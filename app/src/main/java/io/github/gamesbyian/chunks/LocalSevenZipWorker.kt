@@ -52,7 +52,7 @@ class LocalSevenZipWorkerService : Service() {
                 val selection = if (code == DECODE_OUTPUT) {
                     val path = requireNotNull(data.readString())
                     val bytes = data.readLong()
-                    require(memberName(path) && bytes in 0..budget)
+                    require(LocalArchiveOutputManifest.validPath(path) && bytes in 0..budget)
                     output = ParcelFileDescriptor.CREATOR.createFromParcel(data)
                     MemberSelection(path, bytes)
                 } else {
@@ -226,7 +226,7 @@ class LocalSevenZipWorkerService : Service() {
             if (member.isDirectory || member.isAntiItem || member.hasStream() != (size > 0) || member.hasStream() && !member.hasCrc ||
                 member.hasWindowsAttributes && (attributes and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
                     attributes and UNIX_EXTENSION != 0 && unixType != 0x8000) ||
-                !memberName(name)) return null
+                !LocalArchiveOutputManifest.validPath(name)) return null
             digest.reset()
             crc.reset()
             var read = 0L
@@ -252,15 +252,11 @@ class LocalSevenZipWorkerService : Service() {
         const val DECODE_OUTPUT = RETIRE + 1
         const val DECODE_ALL = DECODE_OUTPUT + 1
         const val MAX_PASSWORD = 128
-        const val MAX_REVIEW_MEMBERS = LocalArchiveOutputManifest.MAX_MEMBERS
         private const val MAX_ENTRIES = 4_096
         private const val WORKER_TIMEOUT_MS = 25_000L
         private const val FILE_ATTRIBUTE_DIRECTORY = 0x10
         private const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
         private const val UNIX_EXTENSION = 0x8000
-        /** The parent parses the same rules again; the wire escapes every separator that could forge a row. */
-        fun memberName(name: String): Boolean = LocalArchiveOutputManifest.validPath(name)
-
         /** LZMA dictionaries of large archives are big; bound by this isolated process's own heap. */
         private fun memoryLimitKiB(): Int =
             (Runtime.getRuntime().maxMemory() / 2 / 1024).coerceIn(32L * 1024, Int.MAX_VALUE.toLong()).toInt()
@@ -275,11 +271,7 @@ internal object LocalSevenZipAndroidWorker {
         // Review writes nothing; the whole archive may declare up to the large limit.
         val budget = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES
         val manifest = request(context, volumes, password, cancelled, budget = budget) ?: return null
-        return LocalArchiveOutputManifest.parse(manifest, budget)
-            ?.members?.takeIf { members ->
-                members.size <= LocalSevenZipWorkerService.MAX_REVIEW_MEMBERS &&
-                    members.all { LocalSevenZipWorkerService.memberName(it.path) }
-            }
+        return LocalArchiveOutputManifest.parse(manifest, budget)?.members
     }
 
     fun decodeAndRetire(

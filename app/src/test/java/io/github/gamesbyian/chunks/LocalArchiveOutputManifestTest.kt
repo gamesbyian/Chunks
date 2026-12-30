@@ -66,6 +66,11 @@ class LocalArchiveOutputManifestTest {
         assertFalse(verifies(a))
         assertFalse(verifies(a + b + byteArrayOf(0)))
         assertFalse(verifies(a + b, true))
+        var revoked = false
+        val revokedAtEof = object : ByteArrayInputStream(a + b) {
+            override fun read(): Int = super.read().also { if (it == -1) revoked = true }
+        }
+        assertFalse(LocalArchiveOutputManifest.verify(manifest, revokedAtEof) { revoked })
     }
 
     @Test fun preservesInteriorPunctuationWithoutAcceptingComponentAliases() {
