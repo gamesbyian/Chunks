@@ -230,5 +230,13 @@ class ClientBackupRestoreTest {
         val v1 = requireNotNull(both.identity.v1)
         client.jobs[v1] = ClientTorrent(v1, "both", ClientRunState.STOPPED, 4, 0, 0, 0, "/d")
         assertEquals(listOf(pure.identity.storedIdentity()), read(port).missing.map { it.first })
+
+        // A complete reported identity is also sufficient to withhold another Add.
+        val reported = QBittorrentReportedIdentity(requireNotNull(pure.identity.v2).take(40), pure.identity, 1L, "/d")
+        val locator = "a".repeat(40)
+        client.jobs[locator] = ClientTorrent(locator, "pure", ClientRunState.STOPPED, 4, 0, 0, 0, "/d",
+            reportedBep52 = reported)
+        assertEquals(2, read(port).present)
+        assertTrue(read(port).missing.isEmpty())
     }
 }
