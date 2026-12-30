@@ -98,7 +98,7 @@ class HomeServicesTest {
         )
         val http = PinnedServiceHttp(resolve = { lan }, transport = transport, use = Use.SOURCES)
         val refused = runCatching { http.get(uri, mapOf("X-Api-Key" to "fixture")) }.exceptionOrNull()
-        assertEquals(ProwlarrClient.LOCAL_NETWORK, refused?.message)
+        assertEquals(TorrentLinkResult.LOCAL_NETWORK, refused?.message)
         assertTrue(HomeServices.isAllowed(origin, Use.MEDIA))
     }
 
