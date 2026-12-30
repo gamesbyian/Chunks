@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -93,17 +94,24 @@ class RemotePeerOriginsCheckTest {
             }
         }
         val replacement = Client { PeerOrigins(dhtNodes = 7) }
-        val shown = mutableStateOf(retired)
-        rule.setContent { ChunksTheme { RemotePeerChecks("ab".repeat(20), "Home", true, shown.value) } }
+        val useReplacement = mutableStateOf(false)
+        rule.setContent {
+            ChunksTheme {
+                val other = useReplacement.value
+                RemotePeerChecks("ab".repeat(20), if (other) "Replacement" else "Home", true,
+                    if (other) replacement else retired)
+            }
+        }
         val check = rule.onNodeWithText("Check peer sources and verified data")
         check.performClick()
         rule.waitUntil(5_000) { entered.isCompleted }
-        rule.runOnIdle { shown.value = replacement }
+        rule.runOnIdle { useReplacement.value = true }
+        check.assertIsEnabled()
         rule.waitUntil(5_000) { cancelled.isCompleted }
         assertEquals(0, replacement.reads)
         check.performClick()
         rule.waitUntil(5_000) {
-            rule.onAllNodesWithText("DHT nodes known to Home: 7", substring = true).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithText("DHT nodes known to Replacement: 7", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(1, replacement.reads)
     }
