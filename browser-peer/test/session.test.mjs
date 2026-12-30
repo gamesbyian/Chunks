@@ -38,3 +38,22 @@ test('disposing during a disconnect joins the same close and cancels its backgro
   await Promise.all([disconnect, disposed])
   assert.equal(calls, 1)
 })
+
+test('starting or stopping progress reports cannot disarm the original deadline', async () => {
+  const session = new PeerSession({ expires: performance.now() })
+  let timeout
+  try {
+    const expired = new Promise(resolve => session.expire(resolve))
+    session.reportEverySecond(() => assert.fail('the expired session reported progress'))
+    session.stopReporting()
+    await Promise.race([
+      expired,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('session deadline was lost')), 500)
+      }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+    await session.dispose()
+  }
+})

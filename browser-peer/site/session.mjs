@@ -1,7 +1,8 @@
 /** Transient resources of one visible browser peer session. The page owns rendering and consent. */
 export class PeerSession {
   #downloads = new Map()
-  #timer
+  #deadline
+  #report
   #disconnecting
 
   constructor(state) {
@@ -20,20 +21,19 @@ export class PeerSession {
     return this.#downloads.has(slot)
   }
 
-  clearTimer() {
-    // Window timeout and interval IDs are allocated from the same pool.
-    clearTimeout(this.#timer)
-    this.#timer = undefined
-  }
-
   expire(action) {
-    this.clearTimer()
-    this.#timer = setTimeout(action, Math.max(0, this.expires - performance.now()))
+    clearTimeout(this.#deadline)
+    this.#deadline = setTimeout(action, Math.max(0, this.expires - performance.now()))
   }
 
   reportEverySecond(action) {
-    this.clearTimer()
-    this.#timer = setInterval(action, 1000)
+    this.stopReporting()
+    this.#report = setInterval(action, 1000)
+  }
+
+  stopReporting() {
+    clearInterval(this.#report)
+    this.#report = undefined
   }
 
   disconnect() {
@@ -48,7 +48,8 @@ export class PeerSession {
   dispose() {
     this.cancelScan?.()
     this.cancelCheck?.()
-    this.clearTimer()
+    clearTimeout(this.#deadline)
+    this.stopReporting()
     for (const url of this.#downloads.values()) URL.revokeObjectURL(url)
     this.#downloads.clear()
     return this.disconnect()
