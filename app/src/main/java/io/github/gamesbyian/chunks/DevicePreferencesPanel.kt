@@ -87,7 +87,7 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
             is PortableDevicePreferences.Parsed.Ok -> {
                 pasted = ""
                 importing = false
-                comparison = preferenceComparison(parsed, DevicePreferences.read(context))
+                comparison = preferenceComparison(parsed, DevicePreferences.read(context, parsed.values.keys))
             }
         }
     }
@@ -137,7 +137,7 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
             PreferenceDifferences(shown, busy) { chosen ->
                 work {
                     val outcome = DevicePreferences.apply(context, shown.current, shown.other.filterKeys { it in chosen })
-                    comparison = shown.copy(current = DevicePreferences.read(context))
+                    comparison = shown.copy(current = DevicePreferences.read(context, shown.other.keys))
                     results = DevicePreferences.all.mapNotNull { field -> outcome[field.id]?.let { "${field.label} · ${it.text}" } }
                 }
             }

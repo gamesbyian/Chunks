@@ -384,7 +384,7 @@ private fun PreferencePart(text: String) {
         scope.launch {
             try {
                 (PortableDevicePreferences.parse(text) as? PortableDevicePreferences.Parsed.Ok)?.let {
-                    comparison = preferenceComparison(it, DevicePreferences.read(context))
+                    comparison = preferenceComparison(it, DevicePreferences.read(context, it.values.keys))
                 }
             } finally { busy = false }
         }
@@ -394,7 +394,7 @@ private fun PreferencePart(text: String) {
         scope.launch {
             try {
                 val outcome = DevicePreferences.apply(context, shown.current, shown.other.filterKeys { it in chosen })
-                comparison = shown.copy(current = DevicePreferences.read(context))
+                comparison = shown.copy(current = DevicePreferences.read(context, shown.other.keys))
                 results = DevicePreferences.all.mapNotNull { field -> outcome[field.id]?.let { "${field.label} · ${it.text}" } }
             } finally { busy = false }
         }

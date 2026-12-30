@@ -184,6 +184,28 @@ class DevicePreferencesTest {
         assertEquals("8.8.8.8:6881", LocalEngineHolder.trackerPolicy(context).saved.bootstrap)
     }
 
+    @Test fun aPartialPreferenceComparisonReadsOnlyItsRegisteredValues() = offMain {
+        val keys = setOf("settings.unknown", "peer.dscp", "network.localListenPort")
+        assertEquals(defaults.filterKeys { it in keys }, DevicePreferences.read(context, keys))
+        assertTrue(DevicePreferences.read(context, emptySet()).isEmpty())
+    }
+
+    @Test fun aStaleOwnerDoesNotAuthorizeAWriteOrReopenItForAReceipt() = offMain {
+        var reads = 0
+        val owner = PreferenceOwner(
+            effect = "", read = {
+                reads++
+                true
+            },
+            refuses = { _, _ -> error("An unchanged destination needs no admission") },
+            save = { _, _, _ -> error("A stale review cannot be written") }
+        )
+        val field = DevicePreference(owner, SettingsRegistry.localDht, false, PreferenceCodec.switch, { it }, { _, on -> on })
+        val result = DevicePreferences.apply(context, owner, listOf(field), mapOf(field.id to "off"), mapOf(field.id to "on"))
+        assertEquals(mapOf(field.id to Result.CHANGED), result)
+        assertEquals(1, reads)
+    }
+
     @Test fun aFailedSaveIsNeverReportedAsSavedAndALiveOneIsUnconfirmed() = offMain {
         fun result(live: Boolean, keepsNewValue: Boolean, saves: Boolean): Result {
             var stored = false
