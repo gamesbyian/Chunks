@@ -104,6 +104,13 @@ INSTALLED_GROUPS = {
         CASES["installed"]["watched-picker-revocation"],
         PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#optedInAndroidCheckPostsOnlyCountsAndLeavesTransfersUntouched",
     ),
+    "private-cache-shares": (
+        PKG + "create.CreatedTorrentProviderInstrumentedTest#sameNameSharesKeepOriginalAndReturnFreshReadableUris",
+        PKG + "create.CreatedTorrentProviderInstrumentedTest#fifoSymlinkAndHardlinkShareNamesRefuseWithoutTouchingOtherBytes",
+        PKG + "OwnedDiagnosticExportProviderInstrumentedTest#positiveNewOwnedSnapshotAndReportCanBeSharedReadOnly",
+        PKG + "OwnedDiagnosticExportProviderInstrumentedTest#maximumAcceptedNameAlwaysReturnsReadableUniqueContentUri",
+        PKG + "OwnedDiagnosticExportProviderInstrumentedTest#actualFifoSymlinkAndHardlinkNamesNeverBlockOrExposeForeignExports",
+    ),
     "owned-platform-fixture-cohort": tuple(CASES["installed"][alias] for alias in
                                            ("watched-picker-add-review", "watched-picker-revocation", "clipboard-uri-fixture")),
     "foreign-partial-rebind": tuple(

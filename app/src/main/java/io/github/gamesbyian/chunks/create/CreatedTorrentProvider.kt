@@ -7,12 +7,10 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import io.github.gamesbyian.chunks.storage.PinnedReadOnlyShare
+import io.github.gamesbyian.chunks.storage.PrivateShareFiles
 import java.io.File
-import java.io.FileNotFoundException
-import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
-import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 
@@ -38,24 +36,7 @@ class CreatedTorrentProvider : ContentProvider() {
                 name.endsWith(".torrent") &&
                 !name.startsWith('.') && name.none { it == '/' || it == '\\' ||
                     it.isISOControl() }) { "Unsafe torrent share filename" }
-            val dir = folder(context)
-            val path = dir.toPath()
-            val createdDirectory = try {
-                Files.createDirectory(path)
-                true
-            } catch (_: FileAlreadyExistsException) {
-                // Only an actual directory counts, never a symlink.
-                false
-            }
-            check(Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                "Cache share root is not a plain private directory"
-            }
-            if (createdDirectory) {
-                // A newly created private directory must itself be durably
-                // linked before publishing objects inside it.
-                FileChannel.open(context.cacheDir.toPath(), StandardOpenOption.READ)
-                    .use { it.force(true) }
-            }
+            val path = PrivateShareFiles.prepare(folder(context))
             val stem = name.removeSuffix(".torrent")
             for (attempt in 1..1000) {
                 val candidate = if (attempt == 1) name else "${stem} (${attempt}).torrent"
@@ -66,16 +47,9 @@ class CreatedTorrentProvider : ContentProvider() {
                 } catch (_: FileAlreadyExistsException) {
                     continue
                 }
-                output.use { channel ->
-                    val remaining = ByteBuffer.wrap(bytes)
-                    while (remaining.hasRemaining()) channel.write(remaining)
-                    channel.force(true)
-                }
-                // Do not announce a URI until the new directory entry is
-                // durably requested. No fallback to an overwrite-capable open.
-                FileChannel.open(path, StandardOpenOption.READ).use { it.force(true) }
-                return Uri.Builder().scheme("content").authority(authority(context))
-                    .appendPath(candidate).build()
+                output.use { PrivateShareFiles.writeAndSync(it, bytes) }
+                PrivateShareFiles.syncDirectory(path)
+                return PrivateShareFiles.uri(authority(context), candidate)
             }
             throw java.io.IOException("Could not reserve an exclusive share filename")
         }
@@ -83,16 +57,7 @@ class CreatedTorrentProvider : ContentProvider() {
 
     private fun file(uri: Uri): File {
         val context = requireNotNull(context)
-        val name = uri.pathSegments.singleOrNull() ?: throw FileNotFoundException()
-        val dir = folder(context)
-        val file = File(dir, name)
-        if (uri.scheme != "content" || uri.authority != authority(context) ||
-            uri.query != null || uri.fragment != null ||
-            file.parentFile != dir || !file.name.endsWith(".torrent") ||
-            !Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS))
-            throw FileNotFoundException()
-        // The shared reader validates the actual opened descriptor.
-        return file
+        return PrivateShareFiles.file(uri, authority(context), folder(context)) { it.endsWith(".torrent") }
     }
 
     override fun onCreate() = true

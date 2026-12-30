@@ -57,6 +57,7 @@ on:
           - plex-publication-owner
           - create-share-review
           - create-share-cohort
+          - private-cache-shares
           - lan-seed-tracker
           - saved-profile-edit-owner
           - completion-webhook-review
