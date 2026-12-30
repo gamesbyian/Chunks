@@ -87,6 +87,35 @@ jobs:
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
+      - uses: ./.github/actions/prepare-pinned-native-assets
+        id: natives
+      - name: Verify the split native build owners with absent and changed inputs
+        env:
+          PINNED_ASSETS: ${{ steps.natives.outputs.path }}
+        run: |
+          set -euo pipefail
+          gradle --dry-run :app:assembleDebug > "$RUNNER_TEMP/android-native-tasks.txt"
+          rg '^:app:fetchPinnedLibtorrent4jAndroid ' "$RUNNER_TEMP/android-native-tasks.txt"
+          if rg '^:app:fetchPinnedLibtorrent4jLinux ' "$RUNNER_TEMP/android-native-tasks.txt"; then exit 1; fi
+          android="$RUNNER_TEMP/android-only-assets"
+          linux="$RUNNER_TEMP/linux-only-assets"
+          mkdir -p "$android" "$linux"
+          cp "$PINNED_ASSETS"/libtorrent4j-android-*.so "$android/"
+          cp "$PINNED_ASSETS/libtorrent4j-linux-x86_64.so" "$linux/"
+          gradle --max-workers=2 :app:fetchPinnedLibtorrent4jAndroid "-Pchunks.pinnedNativeDir=$android"
+          cmp "$android/libtorrent4j-android-arm64.so" app/build/pinned-native/jniLibs/arm64-v8a/libtorrent4j.so
+          cmp "$android/libtorrent4j-android-x86_64.so" app/build/pinned-native/jniLibs/x86_64/libtorrent4j.so
+          test ! -e app/build/pinned-native/desktop/lib/x86_64/libtorrent4j.so
+          gradle --max-workers=2 :app:pinnedLibtorrent4jLinuxJar "-Pchunks.pinnedNativeDir=$linux"
+          unzip -p app/build/pinned-native/jar/libtorrent4j-linux-pinned.jar lib/x86_64/libtorrent4j.so | cmp - "$linux/libtorrent4j-linux-x86_64.so"
+          printf 'changed' >> "$android/libtorrent4j-android-x86_64.so"
+          if gradle --max-workers=2 :app:fetchPinnedLibtorrent4jAndroid "-Pchunks.pinnedNativeDir=$android" > "$RUNNER_TEMP/refused-native.txt" 2>&1; then
+            echo 'Changed native bytes were accepted'
+            exit 1
+          fi
+          rg 'libtorrent4j-android-x86_64.so sha256 [0-9a-f]+ does not match pinned [0-9a-f]+; refusing it' "$RUNNER_TEMP/refused-native.txt"
+          test -z "$(find app/build/pinned-native -name '*.partial' -print)"
+          echo 'CHUNKS_NATIVE_TARGETS: android_only=verified linux_only=verified altered_input=refused'
       - name: Prepare verified Robolectric SDKs only for focused JVM tests
         if: steps.focus.outputs.selected == 'true'
         run: |
