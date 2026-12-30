@@ -113,14 +113,26 @@ internal object RemoteBackgroundMonitor {
             write(if (binding == null) rest else rest + Entry(profileId, binding))
         }
 
-        /** Saves a check's result only if its observations were not changed meanwhile; the automation choice is kept as stored. */
-        fun update(expected: Entry, next: Entry): Boolean = synchronized(LOCK) {
+        fun update(expected: Entry, next: Entry): Boolean = update(expected, { next })
+
+        /** Settle one observation and its notices while alert edits use the same lock. */
+        fun update(
+            expected: Entry,
+            change: (Entry) -> Entry,
+            afterSave: (Entry) -> Unit = {}
+        ): Boolean = synchronized(LOCK) {
             val all = entriesOrNull() ?: return@synchronized false
-            val same: (Entry) -> Boolean = { it.choicesOf(expected).copy(waitingFor = expected.waitingFor) == expected }
-            if (all.none(same)) return@synchronized false
-            // What automation waited for says nothing about conditions chosen since.
-            write(all.map { if (same(it)) next.choicesOf(it).copy(
-                waitingFor = next.waitingFor.takeIf { _ -> it.phone == expected.phone }) else it })
+            val index = all.indexOfFirst { it.profileId == expected.profileId }
+            if (index < 0) return@synchronized false
+            val current = all[index]
+            if (current.choicesOf(expected).copy(waitingFor = expected.waitingFor) != expected) return@synchronized false
+            val next = change(current).choicesOf(current).let {
+                // A wait only describes the phone conditions under which the check started.
+                if (current.phone == expected.phone) it else it.copy(waitingFor = null)
+            }
+            if (!write(all.toMutableList().apply { this[index] = next })) return@synchronized false
+            afterSave(next)
+            true
         }
 
         /** Saves a traffic sample only while this client's history is still on under the same binding. */
@@ -360,12 +372,15 @@ internal object RemoteBackgroundMonitor {
             }
             fun missed() {
                 // A check Android stopped says nothing about the client.
-                if (cancelled()) return
+                if (cancelled() || locked(profile)) return
                 val failures = entry.failures + 1
-                val tell = entry.alerts.unreachable && !entry.unreachableNotified && failures >= UNREACHABLE_AFTER
-                val saved = store.update(entry, attempt.copy(problem = "The last background check could not reach this client.",
-                    failures = failures, unreachableNotified = entry.unreachableNotified || tell))
-                if (saved && tell) connection(profile.id, profile.label)
+                store.update(entry, change = { current ->
+                    val tell = entry.alerts.unreachable && current.alerts.unreachable && failures >= UNREACHABLE_AFTER
+                    attempt.copy(problem = "The last background check could not reach this client.",
+                        failures = failures, unreachableNotified = entry.unreachableNotified || tell)
+                }, afterSave = { result ->
+                    if (!entry.unreachableNotified && result.unreachableNotified) connection(profile.id, profile.label)
+                })
             }
             val listed = try {
                 client.torrents()
@@ -380,6 +395,7 @@ internal object RemoteBackgroundMonitor {
                 continue
             }
             if (cancelled()) break
+            if (locked(profile)) continue
             val completeHashes = linkedSetOf<String>()
             val errorHashes = linkedSetOf<String>()
             for (transfer in listed) {
@@ -394,20 +410,36 @@ internal object RemoteBackgroundMonitor {
                 if (profile.backend != RemoteBackendKind.RTORRENT) ", ${errors.size} with errors" else ", ${errors.size} with a failed file check"
             // Add to a notification the person has not dismissed yet, rather than replacing its count.
             val unread = shown(profile.id)
-            val totalCompleted = (if (entry.alerts.finished) newComplete else 0) + if (unread) entry.shownCompleted else 0
-            val totalErrors = (if (entry.alerts.errors) newErrors else 0) + if (unread) entry.shownErrors else 0
-            val notifying = newComplete > 0 && entry.alerts.finished || newErrors > 0 && entry.alerts.errors
+            fun willNotify(alerts: Alerts) =
+                newComplete > 0 && entry.alerts.finished && alerts.finished ||
+                    newErrors > 0 && entry.alerts.errors && alerts.errors
             fun unmet(e: Entry) = if (e.phone.enabled) e.phone.unmet(phone()) else emptyList()
             val waiting = if (entry.automation && handsOff(profile)) unmet(entry) else emptyList()
-            val next = attempt.copy(waitingFor = waiting.takeIf { it.isNotEmpty() }?.joinToString(" and "), complete = complete, errors = errors, lastSuccessMillis = attempt.lastAttemptMillis,
-                summary = summary, problem = null, failures = 0, unreachableNotified = false,
-                shownCompleted = if (notifying) totalCompleted else if (unread) entry.shownCompleted else 0,
-                shownErrors = if (notifying) totalErrors else if (unread) entry.shownErrors else 0)
-            val updated = store.update(entry, next)
-            if (updated && entry.unreachableNotified) connection(profile.id, null)
-            if (updated && notifying) {
-                Found(profile.id, profile.label, totalCompleted, totalErrors).also { found += it; notify(it) }
-            }
+            val updated = store.update(entry, change = { current ->
+                val notifying = willNotify(current.alerts)
+                val previousCompleted = if (unread) current.shownCompleted else 0
+                val previousErrors = if (unread) current.shownErrors else 0
+                attempt.copy(waitingFor = waiting.takeIf { it.isNotEmpty() }?.joinToString(" and "),
+                    complete = complete, errors = errors, lastSuccessMillis = attempt.lastAttemptMillis,
+                    summary = summary, problem = null, failures = 0, unreachableNotified = false,
+                    shownCompleted = when {
+                        !notifying -> previousCompleted
+                        !current.alerts.finished -> 0
+                        entry.alerts.finished -> previousCompleted + newComplete
+                        else -> previousCompleted
+                    },
+                    shownErrors = when {
+                        !notifying -> previousErrors
+                        !current.alerts.errors -> 0
+                        entry.alerts.errors -> previousErrors + newErrors
+                        else -> previousErrors
+                    })
+            }, afterSave = { result ->
+                if (entry.unreachableNotified) connection(profile.id, null)
+                if (willNotify(result.alerts)) {
+                    Found(profile.id, profile.label, result.shownCompleted, result.shownErrors).also { found += it; notify(it) }
+                }
+            })
             if (updated && entry.traffic && tracksTraffic(profile) && !cancelled() && !locked(profile)) recordTraffic(store, profile, entry.binding, client, now)
             if (entry.automation && handsOff(profile) && waiting.isEmpty() && !cancelled()) {
                 // The same exact saved client, login generation, unlocked state and consent must hold through every write.
