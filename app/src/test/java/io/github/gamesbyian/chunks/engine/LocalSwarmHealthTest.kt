@@ -72,6 +72,21 @@ class LocalSwarmHealthTest {
         assertNotNull("availability is computed while downloading", availability)
         availability!!
         assertTrue("one complete connected seed is at least one full copy: $availability", availability >= 1_000)
+
+        val ordinary = leecher.screenInventory(LocalInventoryDetailDemand()).single()
+        assertEquals(1, ordinary.swarm?.connectedSeeds)
+        assertNull(ordinary.swarm?.availabilityThousandths)
+        val unrelated = leecher.screenInventory(LocalInventoryDetailDemand(
+            availabilityLocators = setOf("0".repeat(40)))).single()
+        assertNull(unrelated.swarm?.availabilityThousandths)
+        val focused = leecher.screenInventory(LocalInventoryDetailDemand(
+            availabilityLocators = setOf(hash))).single()
+        assertEquals(ordinary.nativeReviewToken, focused.nativeReviewToken)
+        assertTrue("The focused transfer reads native availability",
+            (focused.swarm?.availabilityThousandths ?: 0) >= 1_000)
+        val sorted = leecher.screenInventory(LocalInventoryDetailDemand(allAvailability = true)).single()
+        assertTrue("Availability ordering reads native availability",
+            (sorted.swarm?.availabilityThousandths ?: 0) >= 1_000)
         val sender = requireNotNull(UnifiedTransferObservations.fromLocal(EnvironmentId("local"),
             requireNotNull(seeder.status(hash))).localPayloadTraffic)
         val receiver = requireNotNull(UnifiedTransferObservations.fromLocal(EnvironmentId("local"),

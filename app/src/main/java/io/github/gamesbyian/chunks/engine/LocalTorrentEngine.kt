@@ -1828,7 +1828,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     fun setPeerProxy(proxy: LocalPeerProxy?): Boolean {
         check(started) { "Engine not started" }
-        if (proxy != null && list().any { !it.stopped }) return false
+        if (proxy != null && hasRunningOrQueuedTransfers()) return false
         // O074: a VPN-required route and a peer proxy are not composed; refuse rather than guess.
         if (proxy != null && appliedRoute != null) return false
         // O108: WebRTC does not use the proxy; a later Start must not resume browser signaling.
@@ -8289,7 +8289,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             snapshot(hash, handle, trackers, details.allAvailability || hash in details.availabilityLocators)
         }
 
-    /** A fresh post-policy proof for the foreground service. No row or tracker projections. */
+    /** A fresh native activity proof for service keep-alive and peer proxy admission. */
     @Synchronized
     internal fun hasRunningOrQueuedTransfers(): Boolean {
         val current = synchronized(handles) { handles.values.toList() }
