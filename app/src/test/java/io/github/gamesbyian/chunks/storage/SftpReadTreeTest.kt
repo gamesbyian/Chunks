@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.storage
 
 import io.github.gamesbyian.chunks.MappingCheck
+import io.github.gamesbyian.chunks.MappedTree
 import io.github.gamesbyian.chunks.RemotePathMapper
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.rpc.ClientRunState
@@ -8,6 +9,10 @@ import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import net.schmizz.sshj.SSHClient
 import org.junit.Assert.*
@@ -29,6 +34,32 @@ class SftpReadTreeTest {
         assertNull(SftpReadPlace.of("a", "me", pin, "/"))
         assertNull(SftpReadPlace.of("a", "me", pin, "/x/../y"))
         assertNull(SftpReadPlace.of("a", "me", "MD5:00", "/x"))
+    }
+
+    @Test fun closingDuringRouteSelectionRetiresTheSignInBeforeTheWorkerReturns() {
+        val place = requireNotNull(SftpReadPlace.of("127.0.0.1:1", "fixture", "SHA256:" + "A".repeat(43), "/library"))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val threads = Executors.newFixedThreadPool(2)
+        val tree = SftpReadTree(place, { _, _, current ->
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            assertFalse(current.asBoolean)
+            null
+        }, { true }, { _, _ -> fail("A retired route must never authenticate") })
+        try {
+            val read = threads.submit<MappedTree.Node?> { tree.root() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            threads.submit { tree.close() }.get(3, TimeUnit.SECONDS)
+            release.countDown()
+            val refused = assertThrows(ExecutionException::class.java) { read.get(5, TimeUnit.SECONDS) }
+            assertTrue(refused.cause is IOException)
+            assertThrows(IOException::class.java) { tree.root() }
+        } finally {
+            release.countDown()
+            threads.shutdownNow()
+            tree.close()
+        }
     }
 
     @Test fun realServerFilesAreFoundReadAndSoughtWithEveryPieceChecked() = runBlocking {
