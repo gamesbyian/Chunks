@@ -626,10 +626,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/TemporarySpeedMode.kt",
   "kind": "broad-catch",
-  "fingerprint": "c23b7af4575904e55d910938",
+  "fingerprint": "f21aa2236646be97d735b5e7",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "The background pass rethrows cancellation when its job is stopped; a write-fence stop for one changed client ends only that client's attempt, which revert has already left for a later try."
+  "reason": "Parent cancellation and an obsolete job still propagate. A changed credential or visibility owner stops this client pass. Other client failures move only the affected durable change to its next retry, and the profile lease always closes."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/media/CompletionHandoff.kt",
