@@ -1380,13 +1380,11 @@ internal class QBittorrentClient(
         requireMetadata: Boolean = false, recoverHybrid: Boolean = false
     ): ClientTorrent? {
         val locator = requireNotNull(identity.v2).take(40)
+        val topics = setOfNotNull(locator, identity.v1)
         suspend fun read(): ClientTorrent? {
             RemoteWriteOwnerFence.check()
             val rows = info(null, requireMetadataFor = locator.takeIf { requireMetadata || recoverHybrid },
-                onlyIfHybrid = recoverHybrid && !requireMetadata).filter {
-                it.hash == locator || it.reportedBep52?.identity?.v1 == locator ||
-                    identity.v1 != null && (it.hash == identity.v1 || it.reportedBep52?.identity?.v1 == identity.v1)
-            }
+                onlyIfHybrid = recoverHybrid && !requireMetadata, relatedTopics = topics)
             if (rows.isEmpty()) return null
             val row = rows.singleOrNull() ?: throw IOException("Related qBittorrent registration")
             val observed = row.reportedBep52?.identity ?: throw IOException("Missing full identity")
@@ -2506,7 +2504,8 @@ internal class QBittorrentClient(
         null
     }
 
-    private suspend fun info(hash: String?, requireMetadataFor: String? = null, onlyIfHybrid: Boolean = false): List<ClientTorrent> {
+    private suspend fun info(hash: String?, requireMetadataFor: String? = null, onlyIfHybrid: Boolean = false,
+                             relatedTopics: Set<String>? = null): List<ClientTorrent> {
         val body = request("GET", "torrents/info" + (hash?.let { "?hashes=$it" } ?: ""))
         val rows = ExactRpcJson.arrayBody(body)
         if (rows.length() > 50_000) throw IOException("qBittorrent inventory exceeds safety limit")
@@ -2514,29 +2513,33 @@ internal class QBittorrentClient(
         // This port serves legacy commands, policy and uncertain-write reconciliation.
         // An addressed BEP 52 row is neither the requested v1 owner nor proof of absence.
         if (hash != null && reported.isNotEmpty()) throw IOException("Full identity required for this qBittorrent job")
-        val seen = HashSet<String>()
-        return (0 until rows.length()).map { i ->
-            val row = rows.getJSONObject(i)
-            val h = row.getString("hash").lowercase()
-            if (h.length != 40 || !h.all { it in "0123456789abcdef" } || !seen.add(h)) throw IOException("Ambiguous qBittorrent identity")
-            if (h == requireMetadataFor && (!onlyIfHybrid || reported[h]?.identity?.v1 != null) &&
-                (metadataPending(row) != false || row.opt("state") != "stoppedDL" ||
-                    (exactWireInteger(row.opt("size")) ?: 0L) <= 0L || exactWireInteger(row.opt("completed")) != 0L))
-                throw IOException("Stopped metadata registration not confirmed")
-            val size = row.optLong("size", -1).takeIf { it >= 0 }
-            val done = row.optLong("completed", -1).takeIf { it >= 0 }
-            ClientTorrent(
-                hash = h,
-                reportedBep52 = reported[h],
-                name = row.optString("name").ifBlank { h },
-                runState = stateOf(row.optString("state")),
-                stoppedByError = row.optString("state") == "error",
-                totalBytes = size?.takeIf { it > 0 },
-                completedBytes = done?.takeIf { size != null && it <= size },
-                downloadBytesPerSecond = row.optLong("dlspeed", -1).takeIf { it >= 0 },
-                uploadBytesPerSecond = row.optLong("upspeed", -1).takeIf { it >= 0 },
-                downloadDirectory = row.optString("save_path").takeIf { it.startsWith("/") }
-            )
+        return buildList(if (relatedTopics == null) rows.length() else 1) {
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                val h = row.getString("hash").lowercase()
+                if (h.length != 40 || !h.all { it in "0123456789abcdef" }) throw IOException("Ambiguous qBittorrent identity")
+                val registration = reported[h]
+                if (h == requireMetadataFor && (!onlyIfHybrid || registration?.identity?.v1 != null) &&
+                    (metadataPending(row) != false || row.opt("state") != "stoppedDL" ||
+                        (exactWireInteger(row.opt("size")) ?: 0L) <= 0L || exactWireInteger(row.opt("completed")) != 0L))
+                    throw IOException("Stopped metadata registration not confirmed")
+                // All locators and overlapping topics are checked above. Only related rows need transfer details.
+                if (relatedTopics != null && h !in relatedTopics && registration?.identity?.v1 !in relatedTopics) continue
+                val size = row.optLong("size", -1).takeIf { it >= 0 }
+                val done = row.optLong("completed", -1).takeIf { it >= 0 }
+                add(ClientTorrent(
+                    hash = h,
+                    reportedBep52 = registration,
+                    name = row.optString("name").ifBlank { h },
+                    runState = stateOf(row.optString("state")),
+                    stoppedByError = row.optString("state") == "error",
+                    totalBytes = size?.takeIf { it > 0 },
+                    completedBytes = done?.takeIf { size != null && it <= size },
+                    downloadBytesPerSecond = row.optLong("dlspeed", -1).takeIf { it >= 0 },
+                    uploadBytesPerSecond = row.optLong("upspeed", -1).takeIf { it >= 0 },
+                    downloadDirectory = row.optString("save_path").takeIf { it.startsWith("/") }
+                ))
+            }
         }
     }
 
