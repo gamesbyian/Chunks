@@ -206,8 +206,7 @@ class MainActivity : ComponentActivity() {
             localAddAttemptOwner.sharedTorrentError.value = INTERRUPTED_DOCUMENT_REVIEW
         }
         setContent {
-            ChunksSystemBars(window)
-            ChunksTheme(AppThemePreference.current) {
+            ChunksTheme(AppThemePreference.current, window = window) {
                 // One process-wide media controller for rows, details and settings alike.
                 val mediaController = androidx.compose.runtime.remember {
                     io.github.gamesbyian.chunks.media.ChunksMedia.get(applicationContext).controller
