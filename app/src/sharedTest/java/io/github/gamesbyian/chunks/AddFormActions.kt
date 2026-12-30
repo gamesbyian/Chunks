@@ -2,23 +2,24 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
-import androidx.compose.ui.test.performScrollToNode
 
 /**
  * Interacts with the shared Add form through its stable semantics. Opening a disclosure is
  * safe to repeat and leaves unavailable parts alone.
  */
 internal object AddFormActions {
-    private fun find(rule: ComposeTestRule, tag: String) = rule.onAllNodes(hasTestTag(tag)).let { nodes ->
-        if (nodes.fetchSemanticsNodes().isEmpty() &&
-            rule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().size == 1)
-            // A lazy form composes only what is near the viewport; absence is an answer here, not a failure.
-            try { rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(tag)) } catch (_: AssertionError) {}
-        rule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().singleOrNull()
+    private fun find(rule: ComposeTestRule, tag: String) = hasTestTag(tag).let { target ->
+        fun matches() = rule.onAllNodes(target).fetchSemanticsNodes()
+        val visible = matches()
+        if (visible.isNotEmpty()) visible.singleOrNull()
+        else {
+            // Optional controls may be beyond the composed part of a lazy form.
+            LazyComposeActions.reveal(rule, target)
+            matches().singleOrNull()
+        }
     }
 
     private fun open(rule: ComposeTestRule, tag: String) {

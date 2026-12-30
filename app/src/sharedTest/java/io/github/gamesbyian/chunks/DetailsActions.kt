@@ -5,7 +5,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 
 /** Moves between the parts of Transfer Details the way a person does, with its own buttons. */
 internal object DetailsActions {
@@ -49,8 +48,7 @@ internal object DetailsActions {
     }
 
     private fun press(rule: ComposeTestRule, tag: String) {
-        rule.onNode(hasTestTag(tag)).performScrollTo()
-            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        LazyComposeActions.activateOnce(rule, hasTestTag(tag))
         rule.waitForIdle()
     }
 }
