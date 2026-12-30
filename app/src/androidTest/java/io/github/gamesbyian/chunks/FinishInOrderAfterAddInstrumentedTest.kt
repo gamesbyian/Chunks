@@ -97,7 +97,7 @@ class FinishInOrderAfterAddInstrumentedTest {
                 LocalPendingDefinition.review(shared, locator, pending.nativeReviewToken, pending.savePath, bytes)
             )
             assertEquals(LocalCommandOutcome.VERIFIED, shared.supplyPendingDocument(definition) { true })
-            assertEquals(orderId, shared.confirmedOrderId(requireNotNull(shared.exactStatus(identity))))
+            assertEquals(orderId, shared.orderCheckpoint(requireNotNull(shared.exactStatus(identity)))?.confirmedId)
             FinishInOrderController.tick(context, shared, shared.policyInventory())
             assertNotNull("policy created once metadata is known", store.get(identity.encode()))
             assertNull(store.get(locator))
