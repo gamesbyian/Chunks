@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -50,8 +52,8 @@ class TransferShortcutsTest {
         val store = TransferShortcuts(context)
         val other = UnifiedTransferKey.of(EnvironmentId("c".repeat(64)), hash)
         for (key in listOf(local, remote, other)) {
-            assertTrue(store.setPinned(key, true) { true })
-            assertTrue(store.recordOpened(key) { true })
+            assertTrue(store.setPinned(key, true) { true }.saved)
+            assertTrue(store.recordOpened(key) { true }.saved)
         }
         assertTrue(store.forgetAccount(remote.environment))
         val reopened = requireNotNull(TransferShortcuts(context).read())
@@ -63,9 +65,9 @@ class TransferShortcutsTest {
         val store = TransferShortcuts(context)
         val id = io.github.gamesbyian.chunks.model.TorrentIdentity(hash, "a".repeat(64))
         val pair = UnifiedTransferKey.verified(local.environment, id)
-        assertTrue(store.setPinned(remote, true) { true })
-        assertTrue(store.setPinned(pair, true) { true })
-        assertTrue(store.recordOpened(pair) { true })
+        assertTrue(store.setPinned(remote, true) { true }.saved)
+        assertTrue(store.setPinned(pair, true) { true }.saved)
+        assertTrue(store.recordOpened(pair) { true }.saved)
         val reopened = requireNotNull(TransferShortcuts(context).read())
         assertEquals(listOf(remote, pair), reopened.pins)
         assertEquals(listOf(pair), reopened.recent)
@@ -78,25 +80,74 @@ class TransferShortcutsTest {
 
     @Test fun exactProfilesStayIndependentThroughBoundedRecentsAndClear() {
         val store = TransferShortcuts(context)
-        assertTrue(store.setPinned(local, true) { true })
-        assertFalse(store.setPinned(remote, true) { false })
-        assertTrue(store.setPinned(remote, true) { true })
-        assertTrue(store.recordOpened(remote) { true })
-        assertFalse(store.recordOpened(local) { false })
+        assertTrue(store.setPinned(local, true) { true }.saved)
+        assertFalse(store.setPinned(remote, true) { false }.saved)
+        assertTrue(store.setPinned(remote, true) { true }.saved)
+        assertTrue(store.recordOpened(remote) { true }.saved)
+        assertFalse(store.recordOpened(local) { false }.saved)
         assertEquals(listOf(remote), TransferShortcuts(context).read()?.recent)
-        assertTrue(store.recordOpened(local) { true })
+        assertTrue(store.recordOpened(local) { true }.saved)
         assertEquals(listOf(local, remote), TransferShortcuts(context).read()?.recent)
         repeat(TransferShortcuts.MAX_RECENT + 2) { index ->
             val another = UnifiedTransferKey.of(local.environment, "%040x".format(index))
-            assertTrue(store.recordOpened(another) { true })
+            assertTrue(store.recordOpened(another) { true }.saved)
         }
         assertEquals(TransferShortcuts.MAX_RECENT, store.read()?.recent?.size)
         assertFalse(store.read()?.recent?.contains(remote) == true)
-        assertTrue(store.clearRecents())
+        assertTrue(store.clearRecents().saved)
         assertEquals(TransferShortcuts.Snapshot(listOf(local, remote)), TransferShortcuts(context).read())
-        assertFalse(store.removePinned(listOf(remote)) { false })
-        assertTrue(store.removePinned(listOf(remote)) { true })
+        assertFalse(store.removePinned(listOf(remote)) { false }.saved)
+        assertTrue(store.removePinned(listOf(remote)) { true }.saved)
         assertEquals(listOf(local), store.read()?.pins)
+    }
+
+    @Test fun oneObservedEditKeepsTheConfirmedSnapshotWhenCommitExposesAnUnconfirmedValue() {
+        val backing = context.getSharedPreferences("shortcut-edit-fixture", Context.MODE_PRIVATE)
+        var reads = 0
+        var refuse = false
+        val writes = mutableListOf<String>()
+        val prefs = object : SharedPreferences by backing {
+            override fun getString(key: String?, defValue: String?): String? {
+                reads++
+                return backing.getString(key, defValue)
+            }
+
+            override fun edit(): SharedPreferences.Editor {
+                val editor = backing.edit()
+                return object : SharedPreferences.Editor by editor {
+                    override fun putString(key: String, value: String?): SharedPreferences.Editor {
+                        writes += key
+                        editor.putString(key, value)
+                        return this
+                    }
+
+                    override fun commit(): Boolean = editor.commit() && !refuse
+                }
+            }
+        }
+        val fixture = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = prefs
+        }
+        val first = TransferShortcuts(fixture)
+        val confirmed = TransferShortcuts.Snapshot(pins = listOf(local))
+        assertEquals(TransferShortcuts.Edit(true, confirmed), first.setPinned(local, true) { true })
+        assertEquals(2, reads)
+        assertEquals(listOf("pins"), writes)
+
+        refuse = true
+        assertEquals(TransferShortcuts.Edit(false, confirmed), first.recordOpened(remote) { true })
+        assertFalse(backing.getString("recent", "").isNullOrEmpty())
+        val reopened = TransferShortcuts(fixture)
+        assertEquals(confirmed, reopened.read())
+        assertEquals(4, reads)
+
+        refuse = false
+        writes.clear()
+        val repaired = confirmed.copy(recent = listOf(local))
+        assertEquals(TransferShortcuts.Edit(true, repaired), reopened.recordOpened(local) { true })
+        assertEquals(listOf("pins", "recent"), writes)
+        assertEquals(repaired, reopened.read())
     }
 
     @Test fun resolutionUsesLiveCompleteExactRosterWithoutLookingUpASameHashElsewhere() {
@@ -135,7 +186,7 @@ class TransferShortcutsTest {
 
     @Test fun canonicalDetailsPinsAndTheShortcutHidesUnavailableNamesAcrossExactProfiles() {
         val store = TransferShortcuts(context)
-        assertTrue(store.setPinned(remote, true) { true })
+        assertTrue(store.setPinned(remote, true) { true }.saved)
         val fromLocal = row(local, "Device fixture")
         val fromRemote = row(remote, "Other profile fixture")
         val selected = mutableStateOf<UnifiedTransferKey?>(local)
@@ -187,7 +238,7 @@ class TransferShortcutsTest {
         val unique = UnifiedTransferKey.of(local.environment, "fa".repeat(20))
         val transfers = listOf(row(local, "Repeated fixture"), row(sameName, "Repeated fixture"),
             row(remote, "Repeated fixture"), row(unique, "Unique fixture"))
-        transfers.forEach { assertTrue(store.setPinned(it.key, true) { true }) }
+        transfers.forEach { assertTrue(store.setPinned(it.key, true) { true }.saved) }
         var opened: UnifiedTransferKey? = null
         rule.setContent {
             ChunksTheme {

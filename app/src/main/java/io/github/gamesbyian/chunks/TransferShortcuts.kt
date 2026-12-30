@@ -11,44 +11,40 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
  * paths, timestamps or engine settings. The host application disables Android backup. */
 internal class TransferShortcuts(context: Context) {
     data class Snapshot(val pins: List<UnifiedTransferKey> = emptyList(), val recent: List<UnifiedTransferKey> = emptyList())
+    data class Edit(val saved: Boolean, val snapshot: Snapshot?)
 
     private val prefs = context.applicationContext.getSharedPreferences("chunks-transfer-shortcuts-v1", Context.MODE_PRIVATE)
 
     fun read(): Snapshot? = synchronized(lock) { readLocked() }
 
-    fun setPinned(key: UnifiedTransferKey, pinned: Boolean, authorized: () -> Boolean): Boolean = synchronized(lock) {
-        val current = readLocked() ?: return false
-        if (!TransferListSortStore.validEnvironment(key.environment.value) || !authorized()) return false
-        val present = key in current.pins
-        if (present == pinned) return true
-        if (pinned && current.pins.size == MAX_PINS) return false
-        writeLocked(current.copy(pins = if (pinned) current.pins + key else current.pins - key))
+    fun setPinned(key: UnifiedTransferKey, pinned: Boolean, authorized: () -> Boolean): Edit = edit { current ->
+        when {
+            !TransferListSortStore.validEnvironment(key.environment.value) || !authorized() -> null
+            (key in current.pins) == pinned -> current
+            pinned && current.pins.size == MAX_PINS -> null
+            else -> current.copy(pins = if (pinned) current.pins + key else current.pins - key)
+        }
     }
 
-    fun recordOpened(key: UnifiedTransferKey, authorized: () -> Boolean): Boolean = synchronized(lock) {
-        val current = readLocked() ?: return false
-        if (!TransferListSortStore.validEnvironment(key.environment.value) || !authorized()) return false
-        val recent = (listOf(key) + (current.recent - key)).take(MAX_RECENT)
-        if (recent == current.recent) true else writeLocked(current.copy(recent = recent))
+    fun recordOpened(key: UnifiedTransferKey, authorized: () -> Boolean): Edit = edit { current ->
+        when {
+            !TransferListSortStore.validEnvironment(key.environment.value) || !authorized() -> null
+            current.recent.firstOrNull() == key -> current
+            else -> current.copy(recent = (listOf(key) + (current.recent - key)).take(MAX_RECENT))
+        }
     }
 
-    fun clearRecents(): Boolean = synchronized(lock) {
-        val current = readLocked() ?: return false
-        writeLocked(current.copy(recent = emptyList()))
-    }
+    fun clearRecents(): Edit = edit { it.copy(recent = emptyList()) }
 
     /** F07.10: a forgotten account leaves no pinned or recent transfer behind. Other accounts are untouched. */
-    fun forgetAccount(environment: EnvironmentId): Boolean = synchronized(lock) {
-        val current = readLocked() ?: return false
-        val next = Snapshot(current.pins.filterNot { it.environment == environment },
+    fun forgetAccount(environment: EnvironmentId): Boolean = edit { current ->
+        Snapshot(current.pins.filterNot { it.environment == environment },
             current.recent.filterNot { it.environment == environment })
-        next == current || writeLocked(next)
-    }
+    }.saved
 
-    fun removePinned(reviewed: List<UnifiedTransferKey>, observedUnavailable: () -> Boolean): Boolean = synchronized(lock) {
-        val current = readLocked() ?: return false
-        if (reviewed.isEmpty() || !current.pins.containsAll(reviewed) || !observedUnavailable()) return false
-        writeLocked(current.copy(pins = current.pins - reviewed.toSet()))
+    fun removePinned(reviewed: List<UnifiedTransferKey>, observedUnavailable: () -> Boolean): Edit = edit { current ->
+        if (reviewed.isEmpty() || !current.pins.containsAll(reviewed) || !observedUnavailable()) null
+        else current.copy(pins = current.pins - reviewed.toSet())
     }
 
     private fun readLocked(): Snapshot? {
@@ -63,18 +59,25 @@ internal class TransferShortcuts(context: Context) {
         }
     }
 
-    private fun writeLocked(value: Snapshot): Boolean {
-        // After a failed durable commit SharedPreferences can still expose the attempted
-        // value in memory. Keep the last confirmed snapshot until the next successful commit.
-        val confirmed = readLocked() ?: return false
-        return try {
-            val saved = prefs.edit().putString("pins", encode(value.pins))
-                .putString("recent", encode(value.recent)).commit()
-            if (saved) pendingCommit.remove(prefs) else pendingCommit[prefs] = confirmed
-            saved
-        } catch (_: RuntimeException) {
-            pendingCommit[prefs] = confirmed
-            false
+    private fun edit(update: (Snapshot) -> Snapshot?): Edit = synchronized(lock) {
+        val current = readLocked() ?: return@synchronized Edit(false, null)
+        val next = update(current) ?: return@synchronized Edit(false, current)
+        // A failed commit can change the preferences cache. Repair both keys from the confirmed
+        // before-image on the next accepted edit. Ordinary edits encode only their changed keys.
+        val repair = prefs in pendingCommit
+        if (next == current && !repair) return@synchronized Edit(true, current)
+        val saved = try {
+            prefs.edit().apply {
+                if (repair || next.pins != current.pins) putString("pins", encode(next.pins))
+                if (repair || next.recent != current.recent) putString("recent", encode(next.recent))
+            }.commit()
+        } catch (_: RuntimeException) { false }
+        if (saved) {
+            pendingCommit.remove(prefs)
+            Edit(true, next)
+        } else {
+            pendingCommit[prefs] = current
+            Edit(false, current)
         }
     }
 
