@@ -130,7 +130,7 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
                 val job = id?.let { client.torrent(it) }
                 val path = job?.downloadDirectory
                 if (selected != null && job != null && job.completedBytes == job.totalBytes &&
-                    path != null && RemotePaths.below(root, path) != null && admitted())
+                    path != null && RemotePaths.contains(root, path) && admitted())
                     FileProofs.Some(listOf(FileProof(job, selected.bytes, null)))
                 else FileProofs.None("Choose the matching .torrent for a completed transfer in this folder.")
             }, login = { savedLogin(context, clientId)?.takeIf(::matches) },

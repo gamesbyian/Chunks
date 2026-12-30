@@ -56,7 +56,7 @@ internal class RemoteMovedFileRecovery(
             ?: return@withContext Search(emptyList(), "This torrent’s layout is outside the supported recovery limits.")
         val layout = reviewed.layout
         val stopped = binding.stopped(reviewed.multiFile, name)?.takeIf {
-            it.multiFile == reviewed.multiFile && RemotePaths.below(root, it.directory) != null &&
+            it.multiFile == reviewed.multiFile && RemotePaths.contains(root, it.directory) &&
                 binding.layoutMatches(it, name, layout)
         } ?: return@withContext Search(emptyList(), "The client could not confirm the exact stopped transfer and its file layout in this authorized folder.")
         val scan = RecoveryDirectoryScan(tree, root, authorized)
