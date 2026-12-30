@@ -49,6 +49,18 @@ class EnvironmentPaletteTest {
         assertNotEquals(EnvironmentHue.CYAN, next.hueOf(c))
     }
 
+    @Test fun automaticAssignmentExcludesAllOccurrencesOfItsOwnManualColour() {
+        val a = server('a')
+        val b = server('b')
+        val previous = empty.copy(chosen = mapOf(a to EnvironmentHue.CYAN))
+
+        val assigned = EnvironmentPalette.assign(previous, listOf(a, b, a))
+
+        assertEquals(EnvironmentHue.CYAN, assigned.automatic[a])
+        assertEquals(EnvironmentHue.BLUE, assigned.automatic[b])
+        assertSame(assigned, EnvironmentPalette.assign(assigned, listOf(b, a, a)))
+    }
+
     @Test fun displayContrastMatchesReferenceEndpoints() {
         assertEquals(21f, contrast(Color.Black, Color.White), 0.01f)
         assertEquals(1f, contrast(Color(0xFF3B82FF), Color(0xFF3B82FF)), 0.01f)
