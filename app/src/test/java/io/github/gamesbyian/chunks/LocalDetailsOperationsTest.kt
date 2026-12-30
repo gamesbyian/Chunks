@@ -589,8 +589,9 @@ class LocalDetailsOperationsTest {
 
     @Test fun theFileListExplainsPiecesSharedAcrossAFileBoundary() {
         val port = FakePort(status)
-        port.notes = mapOf(0 to io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note(1, emptyList(), 1, listOf(1)),
-            1 to io.github.gamesbyian.chunks.engine.LocalSharedPieces.Note(1, emptyList(), 0, listOf(0)))
+        val layout = io.github.gamesbyian.chunks.engine.LocalSharedPieces.Layout(4, 3,
+            longArrayOf(0, 5), longArrayOf(5, 5), booleanArrayOf(false, false))
+        port.notes = io.github.gamesbyian.chunks.engine.LocalSharedPieces.notes(layout, { true }, { it == 0 })
         show(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_FILES).performClick()
         waitText("Waiting only on 1 piece it shares with e02.mkv.")
