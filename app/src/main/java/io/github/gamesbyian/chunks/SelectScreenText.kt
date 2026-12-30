@@ -56,22 +56,28 @@ internal const val SELECT_TEXT_REVIEW = "select-screen-text-review"
 internal fun screenTextItems(root: SemanticsNode): List<ScreenTextItem> {
     val items = ArrayList<ScreenTextItem>()
 
-    fun texts(node: SemanticsNode): List<ScreenTextItem> {
+    fun collect(node: SemanticsNode) {
         val config = node.config
         if (config.getOrNull(SemanticsProperties.Password) != null ||
             config.getOrNull(SemanticsProperties.EditableText) != null ||
             config.getOrNull(SemanticsProperties.HideFromAccessibility) != null ||
-            config.getOrNull(SemanticsProperties.TestTag) == SELECT_TEXT_ACTION) return emptyList()
-        val own = config.getOrNull(SemanticsProperties.Text).orEmpty()
-            .map { ScreenTextItem(node.id, it.text) }
-            .filter { it.text.isNotBlank() }
-        val shown = own + node.children.flatMap(::texts)
+            config.getOrNull(SemanticsProperties.TestTag) == SELECT_TEXT_ACTION) return
+        val start = items.size
+        for (text in config.getOrNull(SemanticsProperties.Text).orEmpty()) {
+            if (text.text.isNotBlank()) items.add(ScreenTextItem(node.id, text.text))
+        }
+        node.children.forEach(::collect)
         // A lone label names an action. A button holding several texts is a row of information.
-        if (config.getOrNull(SemanticsProperties.Role) == Role.Button && shown.size <= 1) return emptyList()
-        return shown + config.getOrNull(ExactValues).orEmpty().map { ScreenTextItem(node.id, "Exact · $it", it.value) }
+        if (config.getOrNull(SemanticsProperties.Role) == Role.Button && items.size - start <= 1) {
+            if (items.size != start) items.removeAt(start)
+            return
+        }
+        for (value in config.getOrNull(ExactValues).orEmpty()) {
+            items.add(ScreenTextItem(node.id, "Exact · $value", value.value))
+        }
     }
 
-    items += texts(root)
+    collect(root)
     return items
 }
 
@@ -97,9 +103,8 @@ internal fun SelectTextAction(modifier: Modifier = Modifier) {
 
     open?.let { items ->
         ScreenTextReview(items, stillShown = { wanted ->
-            // Recheck at dispatch: a lock, a disconnect or a changed screen removes the source nodes.
-            val shown = read().mapTo(HashSet()) { it.nodeId }
-            wanted.all { it.nodeId in shown }
+            // Compose can reuse a node when its text changes or its scope becomes locked.
+            read().toHashSet().containsAll(wanted)
         }, onDone = { open = null })
     }
 }
@@ -114,9 +119,14 @@ private fun ScreenTextReview(
     // Leaving the app discards the snapshot; nothing is kept for a later return.
     LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { onDone() }
     val clipboard = rememberInformationClipboard(items, sensitive = true) { true }
+    // Compose's selection clipboard receives the selected text without its source node IDs.
+    // Authorize that route against the complete review; explicit buttons know their own sources.
+    fun authorize(wanted: List<ScreenTextItem>): Boolean = stillShown(wanted).also { if (!it) stale = true }
+    val selectionClipboard = rememberInformationClipboard(items, sensitive = true) { authorize(items) }
 
     fun copy(wanted: List<ScreenTextItem>) {
-        if (stillShown(wanted)) clipboard.copy(wanted.singleOrNull()?.copied ?: wanted.joinToString("\n") { it.text }) else stale = true
+        if (!authorize(wanted)) return
+        clipboard.copy(wanted.singleOrNull()?.copied ?: wanted.joinToString("\n") { it.text })
     }
 
     AlertDialog(
@@ -129,7 +139,7 @@ private fun ScreenTextReview(
                 if (items.isEmpty()) Text("There is no text to select here.")
                 if (stale) Text("This screen has changed. Close and choose Select text again.",
                     color = MaterialTheme.colorScheme.error)
-                SelectableInformation(clipboard) {
+                SelectableInformation(selectionClipboard) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items.forEach { item ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

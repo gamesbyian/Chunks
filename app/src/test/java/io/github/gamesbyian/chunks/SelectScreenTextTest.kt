@@ -10,10 +10,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -106,13 +109,35 @@ class SelectScreenTextTest {
             Column {
                 SelectTextAction()
                 Column(Modifier.semantics { selectTextRegion = true }) {
-                    if (!locked) Text("private name") else Text("Locked")
+                    Text(if (locked) "Locked" else "private name")
                 }
             }
         }
         rule.onNodeWithTag(SELECT_TEXT_ACTION).performClick()
         rule.runOnIdle { locked = true }
         rule.onNode(hasContentDescription("Copy private name")).performClick()
+        rule.onNodeWithText("This screen has changed. Close and choose Select text again.").assertExists()
+        rule.runOnIdle { assertEquals(null, clip()) }
+    }
+
+    @Test fun selectedTextCannotBeCopiedAfterItsSourceChanges() {
+        var name by mutableStateOf("private name")
+        rule.setContent {
+            Column {
+                SelectTextAction()
+                Column(Modifier.semantics { selectTextRegion = true }) { Text(name) }
+            }
+        }
+        rule.onNodeWithTag(SELECT_TEXT_ACTION).performClick()
+        val canSelectAll = SemanticsMatcher("has Select all text action") { node ->
+            node.config.getOrNull(SemanticsActions.CustomActions)?.any { it.label == "Select all text" } == true
+        }
+        rule.onNode(canSelectAll, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.CustomActions) { actions ->
+                actions.single { it.label == "Select all text" }.action()
+            }
+        rule.runOnIdle { name = "Locked" }
+        rule.onNode(inReview("Copy selected text")).performClick()
         rule.onNodeWithText("This screen has changed. Close and choose Select text again.").assertExists()
         rule.runOnIdle { assertEquals(null, clip()) }
     }
