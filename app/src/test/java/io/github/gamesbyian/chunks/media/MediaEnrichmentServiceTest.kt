@@ -59,11 +59,12 @@ class MediaEnrichmentServiceTest {
         cache.put(CachedLookup(MediaMetadataCacheReceipt(key, 1, MediaEnrichmentService.SCHEMA_VERSION,
             clock.now, retry, MediaMetadataReceiptState.RATE_LIMITED, retry), emptyList()))
         val http = FakeMediaHttp()
-        val result = service(http, TvMazeProvider(), cache = cache)
-            .artworkFrom("tvmaze", null, query, consent, online)
+        val service = service(http, TvMazeProvider(), cache = cache)
+        val result = service.artworkFrom("tvmaze", null, query, consent, online)
 
         assertEquals("is busy", result.problem)
         assertTrue(result.images.isEmpty())
+        assertEquals("is offline", service.artworkFrom("tvmaze", null, query, consent, online.copy(online = false)).problem)
         assertTrue(http.requests.isEmpty())
     }
 

@@ -443,7 +443,8 @@ class MediaEnrichmentService(
                 MediaMetadataCacheDecision.OFFLINE_MISS ->
                     return if (cached?.receipt?.state == MediaMetadataReceiptState.NOT_FOUND) ProviderArtwork(none)
                     else ProviderArtwork(none, "is offline")
-                MediaMetadataCacheDecision.WAIT_FOR_RETRY -> return ProviderArtwork(none, "is busy")
+                MediaMetadataCacheDecision.WAIT_FOR_RETRY ->
+                    return ProviderArtwork(none, if (network.online) "is busy" else "is offline")
                 MediaMetadataCacheDecision.SCHEMA_QUARANTINE -> return ProviderArtwork(none, "didn't answer")
                 MediaMetadataCacheDecision.FETCH_ELIGIBLE -> {
                     if (!available(provider)) return ProviderArtwork(none, "is busy")
