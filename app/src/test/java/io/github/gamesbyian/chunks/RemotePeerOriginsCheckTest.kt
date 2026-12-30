@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -13,6 +15,8 @@ import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import io.github.gamesbyian.chunks.rpc.qBittorrentPeerOrigins
 import io.github.gamesbyian.chunks.rpc.transmissionPeerOrigins
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -29,7 +33,7 @@ import org.robolectric.annotation.Config
 class RemotePeerOriginsCheckTest {
     @get:Rule val rule = createComposeRule()
 
-    private class Client(val reply: () -> PeerOrigins?) :
+    private class Client(val reply: suspend () -> PeerOrigins?) :
         TorrentClient by TransmissionClient(RemoteCredentials("https://example.invalid/transmission/rpc", "", "")) {
         @Volatile var reads = 0
         override val reportsPeerDirections get() = false
@@ -76,6 +80,40 @@ class RemotePeerOriginsCheckTest {
         fail = true
         check("Peer sources could not be read")
         rule.onNodeWithText("DHT nodes known", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun replacingTheDisplayedConnectionCancelsItsPendingRead() {
+        val entered = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val retired = Client {
+            entered.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+            }
+        }
+        val replacement = Client { PeerOrigins(dhtNodes = 7) }
+        val useReplacement = mutableStateOf(false)
+        rule.setContent {
+            ChunksTheme {
+                val other = useReplacement.value
+                RemotePeerChecks("ab".repeat(20), if (other) "Replacement" else "Home", true,
+                    if (other) replacement else retired)
+            }
+        }
+        val check = rule.onNodeWithText("Check peer sources and verified data")
+        check.performClick()
+        rule.waitUntil(5_000) { entered.isCompleted }
+        rule.runOnIdle { useReplacement.value = true }
+        check.assertIsEnabled()
+        rule.waitUntil(5_000) { cancelled.isCompleted }
+        assertEquals(0, replacement.reads)
+        check.performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("DHT nodes known to Replacement: 7", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, replacement.reads)
     }
 
     @Test fun aStaleTransferCannotStartARead() {
