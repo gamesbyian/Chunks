@@ -17,7 +17,9 @@ class TransferListFactsTest {
     @Test fun reportedNumbersThatMeanNothingStayUnknown() {
         val facts = ReportedTransferFacts
         assertEquals(0L, facts.counter(0))
-        for (bad in listOf(-1, 1.5, "7", null)) assertNull("$bad", facts.counter(bad))
+        assertEquals(Long.MAX_VALUE, facts.counter(Long.MAX_VALUE))
+        assertEquals(7L, facts.counter(java.math.BigInteger.valueOf(7)))
+        for (bad in listOf(-1, 1.0, 1.5, "7", null, java.math.BigInteger.valueOf(Long.MAX_VALUE).add(java.math.BigInteger.ONE))) assertNull("$bad", facts.counter(bad))
         assertEquals(1, facts.queuePlace(0, first = 0)) // Transmission and Deluge count from 0.
         assertNull(facts.queuePlace(-1, first = 0))
         assertEquals(1, facts.queuePlace(1, first = 1)) // qBittorrent counts from 1, and 0 means not in the queue.
@@ -26,6 +28,15 @@ class TransferListFactsTest {
         assertEquals(facts.momentsAgo(90, now), facts.momentsAgo(91, now + 1_000))
         assertTrue(now - facts.momentsAgo(90, now)!! in 90_000L..150_000L)
         assertNull("no transfer yet", facts.momentsAgo(-1, now))
+    }
+
+    @Test fun labelsKeepFirstOccurrenceAndRejectMalformedOrOversizedReplies() {
+        val facts = ReportedTransferFacts
+        assertEquals(listOf("one", "two"), facts.labels(org.json.JSONArray(listOf("one", " one ", "", "t\u0001wo"))))
+        assertEquals(emptyList<String>(), facts.labels(org.json.JSONArray()))
+        assertNull(facts.labels(org.json.JSONArray(listOf("ok", 3))))
+        assertNull(facts.labels(org.json.JSONArray(List(201) { "same label" })))
+        assertNull(facts.labels("a".repeat(1_025)))
     }
 
     @Test fun timeLeftNeedsAStartedTransferThatReceivesData() {
