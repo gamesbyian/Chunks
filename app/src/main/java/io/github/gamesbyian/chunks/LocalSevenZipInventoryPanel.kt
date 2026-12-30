@@ -23,7 +23,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
-import io.github.gamesbyian.chunks.model.RarVolumeCandidates
+import io.github.gamesbyian.chunks.engine.LocalVerifiedFileInventory
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,8 +34,10 @@ internal object LocalSevenZipInventory {
     data class Review(val hash: String, val token: String, val place: String, val groups: List<SevenZipVolumeReview.Group>,
                       val full: TorrentIdentity? = null)
 
-    fun review(engine: LocalTorrentEngine, infoHash: String): Review? {
-        val inventory = engine.readVerifiedFileInventory(infoHash, RarVolumeCandidates.MAX_FILES) ?: return null
+    fun review(engine: LocalTorrentEngine, infoHash: String): Review? =
+        LocalArchiveInventory.observe(engine, infoHash)?.let(::review)
+
+    fun review(inventory: LocalVerifiedFileInventory): Review? {
         val groups = SevenZipVolumeReview.groups(inventory.files) ?: return null
         val status = inventory.status
         return Review(status.infoHash, status.nativeReviewToken, status.savePath, groups, status.verifiedV2Identity)

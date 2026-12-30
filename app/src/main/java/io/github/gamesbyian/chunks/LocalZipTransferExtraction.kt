@@ -4,8 +4,8 @@ import android.content.Context
 import android.os.Environment
 import android.os.StatFs
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalVerifiedFileInventory
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
-import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.SplitZip
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.ZipArchiveInventory
@@ -107,8 +107,10 @@ internal object LocalZipTransferExtraction {
     fun complete(file: LocalTransferFile) = file.wanted && file.priority > 0 && file.doneBytes == file.sizeBytes &&
         file.sizeBytes in 22L..MAX_ZIP_BYTES
 
-    fun review(engine: LocalTorrentEngine, infoHash: String): Review? {
-        val inventory = engine.readVerifiedFileInventory(infoHash, RarVolumeCandidates.MAX_FILES) ?: return null
+    fun review(engine: LocalTorrentEngine, infoHash: String): Review? =
+        LocalArchiveInventory.observe(engine, infoHash)?.let(::review)
+
+    fun review(inventory: LocalVerifiedFileInventory): Review {
         val status = inventory.status
         val files = inventory.files.filter { it.sizeBytes > 0 }
         val byPath = files.associateBy { it.path }
