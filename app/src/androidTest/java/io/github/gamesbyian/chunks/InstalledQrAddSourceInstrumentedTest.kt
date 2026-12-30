@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +25,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -42,6 +44,7 @@ class InstalledQrAddSourceInstrumentedTest {
         val initialDraft = draft.value
         val newerDraft = "magnet:?xt=urn:btih:" + "b".repeat(40)
         val uri = DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context), "root/${image.name}")
+        val launched = AtomicInteger()
         val registry = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
                 override fun <I, O> onLaunch(
@@ -49,6 +52,7 @@ class InstalledQrAddSourceInstrumentedTest {
                     options: ActivityOptionsCompat?
                 ) {
                     assertEquals("image/*", input)
+                    launched.incrementAndGet()
                     dispatchResult(requestCode, uri)
                 }
             }
@@ -92,8 +96,10 @@ class InstalledQrAddSourceInstrumentedTest {
             compose.onNodeWithText("Use link in Add").performClick()
             compose.runOnIdle { assertEquals(newerDraft, draft.value) }
             compose.onNodeWithText("Use link in Add").assertDoesNotExist()
+            assertEquals(1, launched.get())
 
-            compose.onNodeWithText("Choose image").performClick()
+            LazyComposeActions.activateOnce(compose, hasText("Choose image"), scrollToTarget = false)
+            assertEquals(2, launched.get())
             waitForDecodedImage()
             compose.onNodeWithText("Use link in Add").performClick()
             compose.runOnIdle { assertEquals(link, draft.value) }
