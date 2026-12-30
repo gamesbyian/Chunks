@@ -44,11 +44,11 @@ import io.github.gamesbyian.chunks.routing.RoutingCondition
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.seeding.SeedingRule
 import io.github.gamesbyian.chunks.seeding.SeedingRuleStore
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -226,20 +226,8 @@ internal object PortableSettingsFile {
     }
 
     /** Bounded, strict UTF-8; null when the document is too large or is not text. */
-    fun readText(input: java.io.InputStream): String? = input.use { stream ->
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (true) {
-            val count = stream.read(buffer)
-            if (count == -1) break
-            out.write(buffer, 0, count)
-            if (out.size() > MAX_CHARS * 4) return null
-        }
-        try {
-            Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(out.toByteArray())).toString()
-        } catch (_: java.nio.charset.CharacterCodingException) { null }
-    }
+    fun readText(input: java.io.InputStream, checkActive: () -> Unit = {}): String? =
+        (readPortableUtf8(input, MAX_CHARS, checkActive) as? PortableTextInput.Text)?.value
 }
 
 private enum class FilePart(val label: String, val detail: String) {
@@ -292,7 +280,9 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
     val picker = rememberLauncherForActivityResult(remember { androidx.activity.result.contract.ActivityResultContracts.OpenDocument() }) { uri ->
         if (uri != null) work {
             review(withContext(Dispatchers.IO) {
-                if (uri.scheme != "content") null else context.contentResolver.openInputStream(uri)?.let(PortableSettingsFile::readText)
+                if (uri.scheme != "content") return@withContext null
+                val operation = currentCoroutineContext()
+                context.contentResolver.openInputStream(uri)?.let { PortableSettingsFile.readText(it, operation::ensureActive) }
             })
         }
     }

@@ -83,6 +83,24 @@ class PortableSettingsFileTest {
         assertNull(PortableSettingsFile.readText(ByteArray(PortableSettingsFile.MAX_CHARS * 4 + 1) { 32 }.inputStream()))
     }
 
+    @Test fun aSettingsDocumentThatStopsMakingProgressIsClosedAndRefused() {
+        var closed = false
+        var reads = 0
+        val stalled = object : java.io.InputStream() {
+            override fun read(): Int = error("Use bounded chunks")
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                reads++
+                check(reads <= 17)
+                return 0
+            }
+            override fun close() { closed = true }
+        }
+        assertNull(PortableSettingsFile.readText(stalled))
+        assertEquals(17, reads)
+        assertTrue(closed)
+        assertNull(PortableSettingsFile.readText("a".repeat(PortableSettingsFile.MAX_CHARS + 1).byteInputStream()))
+    }
+
     @Test fun importedRoutesRankLastAreNotRepeatedAndNeedAClient() {
         val routes = requireNotNull(PortableSettingsFile.parse(file(listOf(route("x", 9, studio), route("y", 5, attic), route("z", 1, local))).text)).routes
         val saved = listOf(route("mine", 3, local, SmartRoutingPreview.Kind.TV), route("same", 7, studio))
