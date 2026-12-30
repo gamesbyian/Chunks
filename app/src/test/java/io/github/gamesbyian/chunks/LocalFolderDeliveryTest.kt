@@ -116,6 +116,18 @@ class LocalFolderDeliveryTest {
         assertEquals(3, folder.walk().drop(1).count())
     }
 
+    @Test fun aSavedDeliveryCannotFollowAReplacementRegistration() {
+        val disk = temp.newFolder("replacement-disk")
+        val row = v1(payload("replacement-payload"))
+        val prior = rule(row, disk, "Would send").copy(added = 1L)
+        assertFalse(prior.owns(row))
+        assertTrue(LocalFolderDeliveries.confirm(app, prior, "secret", keepPassword = true))
+
+        observeUntil(prior.owner, LocalFolderDeliveries.Phase.REVIEW)
+        assertEquals("This torrent was removed and added again.", LocalFolderDeliveries.rules.getValue(prior.owner).note)
+        assertFalse(File(disk, prior.folder).exists())
+    }
+
     @Test fun aFinishedTransferIsDeliveredOnceAndItsPasswordIsErased() {
         val disk = temp.newFolder("disk")
         for ((name, add) in listOf("v1" to ::v1, "v2" to ::v2)) {
