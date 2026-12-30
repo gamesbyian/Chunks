@@ -16,8 +16,15 @@ import java.util.Locale
 import java.util.TimeZone
 
 /** The existing 8-byte digest stored for a feed's item key, without its source text. */
-internal fun feedItemDigest(key: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(key.toByteArray(Charsets.UTF_8)).toHexString(0, 8)
+internal fun feedItemDigest(key: String, digest: MessageDigest = MessageDigest.getInstance("SHA-256")): String =
+    digest.digest(key.toByteArray(Charsets.UTF_8)).toHexString(0, 8)
+
+internal fun feedItemDigests(entries: List<FeedEntry>, digest: MessageDigest = MessageDigest.getInstance("SHA-256")): List<String> =
+    entries.map { feedItemDigest(it.magnetIdentity ?: it.key, digest) }
+
+/** Keep encounter order without materializing history that is older than the retained bound. */
+internal fun recentFeedDigests(newest: List<String>, history: List<String>, limit: Int): List<String> =
+    (newest.asSequence() + history.asSequence()).distinct().take(limit).toList()
 
 private fun discoveryMagnetTopics(magnet: String): TorrentMagnetTopics? = try {
     TorrentMagnetTopics.parse(magnet)

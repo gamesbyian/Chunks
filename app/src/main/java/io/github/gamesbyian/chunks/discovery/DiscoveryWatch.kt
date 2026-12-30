@@ -118,6 +118,7 @@ internal object DiscoveryWatchPolicy {
         val states = previous.filterKeys { it in watchedIds }.toMutableMap()
         val policy = AlertConditions(filters)
         val fresh = mutableSetOf<String>()
+        val digest by lazy(LazyThreadSafetyMode.NONE) { MessageDigest.getInstance("SHA-256") }
         var checked = 0
         for (sub in targets) {
             val state = states[sub.id]
@@ -133,7 +134,7 @@ internal object DiscoveryWatchPolicy {
                     val matches = mutableSetOf<Int>()
                     val pending = linkedSetOf<String>()
                     val entries = result.parse.entries
-                    val current = entries.map { feedItemDigest(it.magnetIdentity ?: it.key) }
+                    val current = feedItemDigests(entries, digest)
                     state?.known?.let { baseline ->
                         val known = baseline.toHashSet()
                         val alertFilter = alertFilters[sub.id]
@@ -142,7 +143,7 @@ internal object DiscoveryWatchPolicy {
                             // An old v1 digest cannot distinguish the hybrid discussed at that time.
                             // Suppress a replay on the first successful migrated check only.
                             val knownFromLegacyWatch = state?.fullTopics != true && entry.magnetIdentity != entry.key &&
-                                feedItemDigest(entry.key) in known
+                                feedItemDigest(entry.key, digest) in known
                             if (current[index] in known || knownFromLegacyWatch) {
                                 if (state.pending.isNotEmpty()) {
                                     val id = fingerprint(sub, entry)
@@ -165,7 +166,7 @@ internal object DiscoveryWatchPolicy {
                     }
                     onFetched(sub, result, matches)
                     // Newest observation first; older digests are dropped beyond the bound.
-                    val known = (current + state?.known.orEmpty()).distinct().take(MAX_KNOWN)
+                    val known = recentFeedDigests(current, state?.known.orEmpty(), MAX_KNOWN)
                     states[sub.id] = FeedState(now + intervalMs, 0, known, fullTopics = true, pending = pending.take(MAX_PENDING).toSet())
                 }
             }

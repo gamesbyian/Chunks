@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.SealedBlob
 import io.github.gamesbyian.chunks.SealingKeys
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
@@ -397,7 +398,12 @@ class DiscoverySeenStore(context: Context) {
         // Compose can be reading the prior snapshot while the IO lane records a review.
         val set = LinkedHashSet(load())
         // Re-inserting moves a mark to the newest end, so eviction drops the oldest.
-        keys.forEach { val d = feedItemDigest(it); set.remove(d); set.add(d) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (key in keys) {
+            val value = feedItemDigest(key, digest)
+            set.remove(value)
+            set.add(value)
+        }
         while (set.size > MAX) set.remove(set.first())
         prefs.edit().putString(K, set.joinToString(",")).apply()
         cache = set
