@@ -19,7 +19,6 @@ import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -308,8 +307,9 @@ internal object RemoteBackgroundMonitor {
             if (label == null) clearUnreachable(context, id) else notifyUnreachable(context, id, label)
         },
         phone: () -> DeviceTransferConditions = { DeviceTransferConditions.read(context) },
+        copyBatch: RemoteFolderCopies.Batch? = null,
         automate: suspend (RememberedRemoteProtocolProfiles.Profile, TorrentClient, () -> Boolean) -> Unit = { p, c, owner ->
-            automate(context, p, c, owner)
+            automate(context, p, c, owner, copyBatch)
         }
     ): List<Found> {
         val store = Store(context)
@@ -454,7 +454,7 @@ internal object RemoteBackgroundMonitor {
 
     /** Feed intake, then completion handoff, for one client with its own records, exactly as in the foreground. */
     private suspend fun automate(context: Context, profile: RememberedRemoteProtocolProfiles.Profile, client: TorrentClient,
-                                 owner: () -> Boolean) {
+                                 owner: () -> Boolean, copyBatch: RemoteFolderCopies.Batch?) {
         if (automatable(profile) || profile.backend == RemoteBackendKind.RTORRENT && feedsAllowed(context, profile)) try {
             val ops = if (automatable(profile)) io.github.gamesbyian.chunks.rpc.ClientOperations(client)
                 else RTorrentFeedIntake.background(profile)
@@ -518,7 +518,7 @@ internal object RemoteBackgroundMonitor {
         if (takesFeeds(profile)) RemoteStandingCopies.tick(context, profile.id, CompletionHandoff.clientBinding(profile), owner,
             metainfo = if (profile.backend != RemoteBackendKind.RTORRENT) null
                 else { hash -> io.github.gamesbyian.chunks.rpc.RTorrentRemote(profile.credentials).readOriginalMetainfo(hash) },
-            background = true) { client }
+            background = true, batch = copyBatch) { client }
     }
 
     private suspend fun stallWatches(context: Context, profile: RememberedRemoteProtocolProfiles.Profile, client: TorrentClient,
@@ -648,9 +648,9 @@ class RemoteBackgroundMonitorJobService : JobService() {
     private val job = ScheduledJobRun(this)
 
     override fun onStartJob(params: JobParameters): Boolean = job.start(params) { active, _ ->
-        RemoteBackgroundMonitor.runOnce(applicationContext, cancelled = { !active() })
-        // Copies that a rule began run on their own lane. They end when Android ends this job.
-        while (active() && RemoteFolderCopies.active > 0) delay(500)
+        val copies = RemoteFolderCopies.Batch()
+        RemoteBackgroundMonitor.runOnce(applicationContext, cancelled = { !active() }, copyBatch = copies)
+        copies.awaitSettled()
     }
 
     override fun onStopJob(params: JobParameters): Boolean = job.stop(params)

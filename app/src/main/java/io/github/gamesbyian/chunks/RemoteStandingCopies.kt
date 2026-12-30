@@ -217,6 +217,7 @@ internal object RemoteStandingCopies {
                      metainfo: (suspend (String) -> ByteArray?)? = null, clock: () -> Long = System::currentTimeMillis,
                      trees: (Context, String) -> MappedTree = ::mappedTree, service: (Context) -> Unit = { LocalEngineService.start(it) },
                      /** An Android background check. Its copies end with it. */ background: Boolean = false,
+                     batch: RemoteFolderCopies.Batch? = null,
                      client: () -> TorrentClient) {
         val app = context.applicationContext
         load(app)
@@ -238,7 +239,8 @@ internal object RemoteStandingCopies {
                 continue
             }
             val waiting = complete.filterKeys { it !in rule.settled }.filter { (owner, row) -> open(app, rule, owner, row) }
-            if (waiting.isNotEmpty()) copy(app, rule, waiting, reader, metainfo ?: { reader.metainfo(it) }, now, trees, service, background, ownerCurrent)
+            if (waiting.isNotEmpty()) copy(app, rule, waiting, reader, metainfo ?: { reader.metainfo(it) },
+                now, trees, service, background, batch, ownerCurrent)
         }
     }
 
@@ -255,7 +257,7 @@ internal object RemoteStandingCopies {
 
     private suspend fun copy(app: Context, rule: Rule, waiting: Map<String, ClientTorrent>, client: TorrentClient,
                              metainfo: suspend (String) -> ByteArray?, now: Long, trees: (Context, String) -> MappedTree,
-                             service: (Context) -> Unit, background: Boolean, ownerCurrent: () -> Boolean) {
+                             service: (Context) -> Unit, background: Boolean, batch: RemoteFolderCopies.Batch?, ownerCurrent: () -> Boolean) {
         val mapping = mapping(app, rule) ?: run { stop(app, rule, NOT_MAPPED); return }
         if (!FolderRequirements(rule.unmetered, rule.charging).guard(app).permits()) return
         if (!signedIn(app, rule, mapping.treeUri, now)) return
@@ -299,7 +301,7 @@ internal object RemoteStandingCopies {
                     // Saved before anything is written, so an ended process cannot begin it over and over.
                     if (background && !change(app, rule.id) { it.copy(begun = it.begun + (owner to progress)) }) return
                     val started = RemoteFolderCopies.startTo(app, owner, exact.hash, rule.target, targetPassword, folder, items, rule.id, copy?.plex ?: rule.plex,
-                        rule.profileId.takeIf { check.others == 0 && items.size == check.files.size }) {
+                        rule.profileId.takeIf { check.others == 0 && items.size == check.files.size }, batch) {
                         rules.orEmpty().any { it.id == rule.id } && mapping(app, rule) == mapping && guard.permits() &&
                             (!background || ownerCurrent())
                     }

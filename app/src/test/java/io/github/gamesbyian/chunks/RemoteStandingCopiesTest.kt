@@ -327,7 +327,9 @@ class RemoteStandingCopiesTest {
         fun check() = runBlocking {
             now += 60 * 60_000L
             val running = java.util.concurrent.atomic.AtomicBoolean(true)
+            val copies = RemoteFolderCopies.Batch()
             RemoteStandingCopies.tick(app, "studio", binding, running::get, clock = { now }, background = true,
+                batch = copies,
                 service = { error("Android refuses a service started from the background") }, trees = { _, _ ->
                     object : MappedTree by FileMappedTree(server) {
                         override fun open(file: MappedTree.Node, offset: Long, length: Long): java.io.InputStream {
@@ -336,7 +338,7 @@ class RemoteStandingCopiesTest {
                         }
                     }
                 }) { client }
-            for (i in 1..400) if (RemoteFolderCopies.active > 0) Thread.sleep(25)
+            kotlinx.coroutines.withTimeout(10_000L) { copies.awaitSettled() }
         }
         val first = offer("First")
         val reads = client.reads
