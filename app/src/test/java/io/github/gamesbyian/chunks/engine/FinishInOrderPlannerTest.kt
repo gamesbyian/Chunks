@@ -35,6 +35,15 @@ class FinishInOrderPlannerTest {
         ) { names[it] })
     }
 
+    @Test fun mixedScriptsAndTextUseOneConsistentNumericSortGroup() {
+        val expected = listOf("Part -", "Part 2", "Part ١", "Part 10", "Part a")
+        for (offset in expected.indices) {
+            val rotated = expected.drop(offset) + expected.take(offset)
+            assertEquals(expected, rotated.sortedByNaturalPath { it })
+            assertEquals(expected, rotated.asReversed().sortedByNaturalPath { it })
+        }
+    }
+
     @Test fun reviewedGroupsSurviveReloadAndAdvancePastVerifiedCompanions() {
         val files = listOf(file(0, "A/E1.mkv"), file(1, "B/E2.mp4"), file(2, "A/E3.mp4"),
             file(3, "B/E2.en.srt"), file(4, "B/E2.nfo", wanted = false), file(5, "Other/E2.srt"),

@@ -38,6 +38,15 @@ class EpubReaderTest {
         assertEquals("9780385086950", t.isbn); assertEquals("9780385086950", r.isbn)
     }
 
+    @Test fun explicitEpub3CoverPrecedesLegacyMetadataAndAnIncompleteMarkerStaysUnresolved() {
+        val legacy = """<meta name="cover" content="v2"/><item id="v2" href="old.png"/>"""
+        val explicit = """<item id="v3" properties="cover-image scripted" href="new&amp;safe.png"/>"""
+        val incomplete = """<item id="v3" properties="cover-image"/>"""
+        assertEquals("new&safe.png", EpubReader.coverHref(legacy + explicit))
+        assertEquals("old.png", EpubReader.coverHref(legacy))
+        assertNull(EpubReader.coverHref(legacy + incomplete + explicit))
+    }
+
     @Test fun epub2MetaCoverAndEscapesAreRefused() {
         val png = ByteArray(10) { 9 }
         val opf2 = """<package><metadata><dc:title>Dracula</dc:title><meta name="cover" content="img"/></metadata>

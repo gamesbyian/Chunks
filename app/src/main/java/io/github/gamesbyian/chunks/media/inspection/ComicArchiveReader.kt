@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media.inspection
 
+import io.github.gamesbyian.chunks.model.compareNaturalPathRuns
 import java.util.zip.Inflater
 
 /**
@@ -15,6 +16,9 @@ object ComicArchiveReader {
     private const val MAX_INFO_BYTES = 256 * 1024
     private const val MAX_COVER_BYTES = 6 * 1024 * 1024
     private val imageExtensions = setOf("jpg", "jpeg", "png", "webp")
+    private val issueNumber = Regex("^\\d{1,5}")
+    private val infoFields = listOf("Series", "Number", "Volume", "Year", "Writer", "Title", "Publisher")
+        .associateWith { field -> Regex("<$field>([^<]{1,300})</$field>") }
 
     internal data class Entry(val name: String, val method: Int, val flags: Int, val compressed: Long, val size: Long, val localOffset: Long)
 
@@ -23,31 +27,32 @@ object ComicArchiveReader {
         val entries = directory(bounded) ?: return@mediaObservation null
         val info = entries.firstOrNull { it.name.substringAfterLast('/').equals("ComicInfo.xml", ignoreCase = true) }
             ?.let { data(bounded, it, MAX_INFO_BYTES) }?.toString(Charsets.UTF_8)
-        val cover = entries.filter { e -> visible(e.name) && e.name.substringAfterLast('.', "").lowercase() in imageExtensions }
-            .minWithOrNull(compareBy(naturalOrder) { it.name.lowercase() })
+        val cover = firstCover(entries)
         val picture = cover?.let { data(bounded, it, MAX_COVER_BYTES) }
         val mime = cover?.name?.substringAfterLast('.')?.lowercase()?.let { if (it == "jpg") "image/jpeg" else "image/$it" }
         val fields = info?.let(::comicInfo) ?: emptyMap()
         if (fields.isEmpty() && picture == null) return@mediaObservation null
         EmbeddedMediaTags(EmbeddedTagFormat.COMIC_INFO, title = fields["Title"], artist = fields["Writer"]?.substringBefore(',')?.trim(),
             album = fields["Series"], year = fields["Year"]?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 },
-            track = fields["Number"]?.let { Regex("^\\d{1,5}").find(it.trim())?.value?.toIntOrNull() },
+            track = fields["Number"]?.let { issueNumber.find(it.trim())?.value?.toIntOrNull() },
             picture = picture, pictureMime = mime.takeIf { picture != null })
     }
 
-    private fun visible(name: String) = name.split('/').none { it.startsWith(".") || it == "__MACOSX" }
+    private fun visible(name: String) = name.splitToSequence('/').none { it.startsWith(".") || it == "__MACOSX" }
 
-    /** Natural order so "page2" sorts before "page10". */
-    private val naturalOrder = Comparator<String> { a, b ->
-        val ra = Regex("\\d+|\\D+").findAll(a).map { it.value }.toList()
-        val rb = Regex("\\d+|\\D+").findAll(b).map { it.value }.toList()
-        for (i in 0 until minOf(ra.size, rb.size)) {
-            val x = ra[i]; val y = rb[i]
-            val c = if (x[0].isDigit() && y[0].isDigit()) compareValues(x.trimStart('0').length, y.trimStart('0').length)
-                .takeIf { it != 0 } ?: x.trimStart('0').compareTo(y.trimStart('0')) else x.compareTo(y)
-            if (c != 0) return@Comparator c
+    private fun firstCover(entries: List<Entry>): Entry? {
+        var cover: Entry? = null
+        var bestName = ""
+        for (entry in entries) {
+            val name = entry.name
+            if (name.substringAfterLast('.', "").lowercase() !in imageExtensions || !visible(name)) continue
+            val normalized = name.lowercase()
+            if (cover == null || compareNaturalPathRuns(normalized, bestName) < 0) {
+                cover = entry
+                bestName = normalized
+            }
         }
-        ra.size - rb.size
+        return cover
     }
 
     internal fun directory(src: MediaByteSource): List<Entry>? {
@@ -107,15 +112,17 @@ object ComicArchiveReader {
 
     /** Simple ComicInfo field extraction; values are entity-decoded and length-bounded. */
     internal fun comicInfo(xml: String): Map<String, String> = buildMap {
-        for (field in listOf("Series", "Number", "Volume", "Year", "Writer", "Title", "Publisher")) {
-            Regex("<$field>([^<]{1,300})</$field>").find(xml)?.groupValues?.get(1)?.let { v ->
-                val clean = v.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
-                    .replace("&amp;", "&").trim()
-                if (clean.isNotEmpty()) put(field, clean)
-            }
+        for ((field, pattern) in infoFields) {
+            val value = pattern.find(xml)?.groupValues?.get(1)?.let(::decodeArchiveXmlText)?.trim()
+            if (!value.isNullOrEmpty()) put(field, value)
         }
     }
 
     private fun u16(b: ByteArray, i: Int) = (b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8)
     private fun u32(b: ByteArray, i: Int) = (u16(b, i).toLong()) or (u16(b, i + 2).toLong() shl 16)
 }
+
+/** Decode predefined XML entities only. The parsed value remains inert display text. */
+internal fun decodeArchiveXmlText(value: String): String = value
+    .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+    .replace("&apos;", "'").replace("&amp;", "&")
