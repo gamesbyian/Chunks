@@ -77,15 +77,29 @@ class HomeServicesTest {
 
     @Test fun theProductionTransportReachesAnAllowedAddressAndNoOther() {
         val reached = mutableListOf<String>()
-        val transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) },
-            beforeConnect = { reached += "${it.address.hostAddress}:${it.port}"; throw IOException("stop before TCP") })
-        fun http(use: Use) = PinnedServiceHttp(resolve = { lan }, transport = transport, use = use)
+        fun http(use: Use) = PinnedServiceHttp(resolve = { lan }, use = use,
+            transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) }, homeUse = use,
+                beforeConnect = { reached += "${it.address.hostAddress}:${it.port}"; throw IOException("stop before TCP") }))
         fun attempt(use: Use) = runCatching { http(use).get(uri, mapOf("X-Api-Key" to "k")) }.exceptionOrNull()?.message
         assertEquals(ProwlarrClient.LOCAL_NETWORK, attempt(Use.SOURCES))
         HomeServices.allow(origin, Use.SOURCES)
         assertEquals("stop before TCP", attempt(Use.SOURCES))
         assertEquals(ProwlarrClient.LOCAL_NETWORK, attempt(Use.MEDIA))
         assertEquals(listOf("192.168.1.5:6969"), reached.distinct())
+    }
+
+    @Test fun anUnrelatedGrantDoesNotKeepARevokedPurposeAtConnectTime() {
+        assertTrue(HomeServices.allow(origin, Use.SOURCES))
+        assertTrue(HomeServices.allow(origin, Use.MEDIA))
+        val transport = PinnedTorrentLinkTransport(
+            proxies = { listOf(Proxy.NO_PROXY) }, homeUse = Use.SOURCES,
+            observe = { assertTrue(HomeServices.forget(origin, Use.SOURCES)) },
+            beforeConnect = { throw IOException("offline test witness") }
+        )
+        val http = PinnedServiceHttp(resolve = { lan }, transport = transport, use = Use.SOURCES)
+        val refused = runCatching { http.get(uri, mapOf("X-Api-Key" to "fixture")) }.exceptionOrNull()
+        assertEquals(ProwlarrClient.LOCAL_NETWORK, refused?.message)
+        assertTrue(HomeServices.isAllowed(origin, Use.MEDIA))
     }
 
     @Test fun aTorrentLinkStaysOnItsAllowedSourceAndARedirectCannotReachHome() {

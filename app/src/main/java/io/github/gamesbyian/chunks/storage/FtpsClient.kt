@@ -68,6 +68,7 @@ internal class FtpsClient(
     }
 
     private val lease = WebTraffic.DELIVERY.lease()
+    private val permitted = HomeServices.peerPermission(place.uri, HomeServices.Use.WEBDAV)
     private var address: InetAddress? = null
     private var plain: Socket? = null
     private var control: ControlChannel? = null
@@ -77,7 +78,7 @@ internal class FtpsClient(
     private fun socket(ip: InetAddress, port: Int): Socket {
         if (!lease.current()) throw IOException("Route changed")
         val made = sockets?.invoke(ip, port) ?: PinnedTorrentSocketFactory(setOf(ip), port, lease.route()?.forHost(place.host),
-            { HomeServices.permits(place.uri, it) }, namedPort = place.port).createSocket()
+            permitted, namedPort = place.port).createSocket()
         try {
             made.keepAlive = true
             made.connect(InetSocketAddress(ip, port), CONNECT_MS)

@@ -139,6 +139,7 @@ internal class PinnedTorrentLinkTransport(
     },
     private val beforeConnect: (InetSocketAddress) -> Unit = {},
     private val routeLease: WebTraffic.Lease? = null,
+    private val homeUse: HomeServices.Use? = null,
     /** Test seam: sees each built request (headers included) just before it is sent. */
     private val observe: (Request) -> Unit = {}
 ) : TorrentLinkTransport {
@@ -284,8 +285,12 @@ internal class PinnedTorrentLinkTransport(
         }
         requireCurrent()
         val pins = addresses.toSet()
-        if (pins.isEmpty() || !pins.all { HomeServices.permits(uri, it) })
-            throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
+        val permitted = HomeServices.peerPermission(uri, homeUse)
+        fun requirePermitted() {
+            if (pins.isEmpty() || !pins.all(permitted))
+                throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
+        }
+        requirePermitted()
         val proxyRoute = routeLease?.route()
         // A system PAC selector can observe the whole URL and perform DNS.
         val routes = try { if (proxyRoute == null) proxies(uri) else listOf(Proxy.NO_PROXY) } catch (_: Exception) {
@@ -324,16 +329,15 @@ internal class PinnedTorrentLinkTransport(
                     throw UnknownHostException("Unexpected source host")
                 pins.toList()
             })
-            .socketFactory(PinnedTorrentSocketFactory(pins, url.port, proxyRoute?.forHost(host), { HomeServices.permits(uri, it) }) { address ->
+            .socketFactory(PinnedTorrentSocketFactory(pins, url.port, proxyRoute?.forHost(host), permitted) { address ->
                 requireCurrent()
                 beforeConnect(address)
                 requireCurrent()
             })
-            .apply {
-                if (current != null || routeLease != null) addNetworkInterceptor { chain ->
-                    requireCurrent()
-                    chain.proceed(chain.request())
-                }
+            .addNetworkInterceptor { chain ->
+                requireCurrent()
+                requirePermitted()
+                chain.proceed(chain.request())
             }
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout((replyMs ?: timeoutMs).toLong(), TimeUnit.MILLISECONDS)
@@ -501,6 +505,7 @@ internal class PinnedTorrentSocketFactory(
                 peer !in pins || !permitted(peer))
                 throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
             beforeConnect(target)
+            if (!permitted(peer)) throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
             val proxy = route
             if (proxy == null) super.connect(target, timeout)
             else {

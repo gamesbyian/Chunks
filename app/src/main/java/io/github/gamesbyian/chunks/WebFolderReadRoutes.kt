@@ -100,7 +100,7 @@ internal data class WebFolder(val base: String, val user: String, val keyed: Boo
 /** What the web server said about one file. */
 internal class WebFolderReader(
     private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY)
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY, HomeServices.Use.WEBDAV)
 ) {
     private fun request(folder: WebFolder, secret: String, path: List<String>, first: Long, last: Long, current: () -> Boolean): TorrentLinkHop {
         val plain = folder.address(path)

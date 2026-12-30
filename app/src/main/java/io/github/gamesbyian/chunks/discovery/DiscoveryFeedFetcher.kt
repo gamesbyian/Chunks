@@ -46,9 +46,9 @@ class DiscoveryFeedFetcher internal constructor(
     private val indexers: DiscoveryFeedFetcher? = null
 ) {
     constructor(gate: DiscoveryGate) : this(gate, defaultTorrentLinkResolver(WebTraffic.DISCOVERY),
-        defaultTorrentLinkTransport(WebTraffic.DISCOVERY), System::currentTimeMillis,
+        defaultTorrentLinkTransport(WebTraffic.DISCOVERY, HomeServices.Use.SOURCES), System::currentTimeMillis,
         indexers = DiscoveryFeedFetcher(gate, defaultTorrentLinkResolver(WebTraffic.INDEXERS),
-            defaultTorrentLinkTransport(WebTraffic.INDEXERS), System::currentTimeMillis))
+            defaultTorrentLinkTransport(WebTraffic.INDEXERS, HomeServices.Use.SOURCES), System::currentTimeMillis))
 
     fun refresh(feedUrl: String): FeedFetch {
         val ticket = gate.begin() ?: return FeedFetch.Stopped
@@ -183,13 +183,16 @@ class DiscoveryFeedFetcher internal constructor(
 
     companion object {
         internal fun watch(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate,
-            defaultTorrentLinkResolver(WebTraffic.WATCH_FEEDS), defaultTorrentLinkTransport(WebTraffic.WATCH_FEEDS),
+            defaultTorrentLinkResolver(WebTraffic.WATCH_FEEDS),
+            defaultTorrentLinkTransport(WebTraffic.WATCH_FEEDS, HomeServices.Use.SOURCES),
             System::currentTimeMillis, indexers = DiscoveryFeedFetcher(gate,
-                defaultTorrentLinkResolver(WebTraffic.WATCH_INDEXERS), defaultTorrentLinkTransport(WebTraffic.WATCH_INDEXERS),
+                defaultTorrentLinkResolver(WebTraffic.WATCH_INDEXERS),
+                defaultTorrentLinkTransport(WebTraffic.WATCH_INDEXERS, HomeServices.Use.SOURCES),
                 System::currentTimeMillis))
 
         internal fun intake(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate,
-            defaultTorrentLinkResolver(WebTraffic.INTAKE_FEEDS), defaultTorrentLinkTransport(WebTraffic.INTAKE_FEEDS),
+            defaultTorrentLinkResolver(WebTraffic.INTAKE_FEEDS),
+            defaultTorrentLinkTransport(WebTraffic.INTAKE_FEEDS, HomeServices.Use.SOURCES),
             System::currentTimeMillis)
 
         const val SNAPSHOT_CHANGED = "The feed does not match the Chunks snapshot link. Ask the publisher for a current link."
