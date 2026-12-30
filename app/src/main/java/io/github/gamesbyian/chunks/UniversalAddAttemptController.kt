@@ -11,7 +11,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -36,29 +38,31 @@ internal class UniversalAddAttemptController(
     private val scope: () -> CoroutineScope
 ) {
     private val writing = mutableStateMapOf<EnvironmentId, UniversalAddCoordinator.Ticket>()
-    private val checking = mutableStateMapOf<EnvironmentId, Boolean>()
+    private enum class Check { MANUAL, FOLLOW_UP }
+    private val checking = mutableStateMapOf<EnvironmentId, Check>()
     // Compose-observable count of read-only observations applied per client, so
     // any screen showing a receipt recomposes when retained evidence changes.
     private val observations = mutableStateMapOf<EnvironmentId, Int>()
-    private val following = mutableMapOf<EnvironmentId, Job>()
+    private class FollowUp { var job: Job? = null }
+    private val following = mutableMapOf<EnvironmentId, FollowUp>()
     // A person's explicit recheck that arrived while a background follow-up check was in flight
     // (#2138): queued, at most one per client, and started as soon as that follow-up check ends.
     private class QueuedRecheck(
         val coordinator: UniversalAddCoordinator,
+        val ticket: UniversalAddCoordinator.Ticket,
         val observer: UniversalAddObserver,
         val onResult: (UniversalAddCoordinator.Readback?) -> Unit
     )
-    private val followUpChecking = mutableSetOf<EnvironmentId>()
     private fun note(event: String) = noteEvent(event)
     private val queuedRechecks = mutableMapOf<EnvironmentId, QueuedRecheck>()
 
     /** A write for this exact client is between admission and settlement. */
     fun isSubmitting(environment: EnvironmentId): Boolean = writing.containsKey(environment)
-    fun isChecking(environment: EnvironmentId): Boolean = checking[environment] == true
+    fun isChecking(environment: EnvironmentId): Boolean = checking.containsKey(environment)
     /** Changes whenever a read-only observation for this client was applied. */
     fun observationRevision(environment: EnvironmentId): Int = observations[environment] ?: 0
     /** A bounded app-owned read-only follow-up is scheduled for this client. */
-    fun isFollowingUp(environment: EnvironmentId): Boolean = following[environment]?.isActive == true
+    internal fun isFollowingUp(environment: EnvironmentId): Boolean = following.containsKey(environment)
 
     /**
      * Execute [ticket] once in the app-owned scope. A second ticket for a
@@ -160,29 +164,33 @@ internal class UniversalAddAttemptController(
         val ticket = coordinator.retainedTicket ?: return false
         if (coordinator.phase !in UniversalAddLifecycle.UNRESOLVED) return false
         val environment = ticket.intent.target.environment
-        following.remove(environment)?.cancel()
-        following[environment] = scope().launch {
-            for (wait in schedule) {
-                delay(wait)
-                if (coordinator.retainedTicket !== ticket ||
-                    coordinator.phase !in UniversalAddLifecycle.UNRESOLVED) break
-                // Never alongside a write or a person's own Check status.
-                if (writing.containsKey(environment) || checking[environment] == true) continue
-                checking[environment] = true
-                followUpChecking += environment
-                val readback = try {
-                    UniversalAddLifecycle.recheck(coordinator, observer)
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Exception) { null } finally {
-                    followUpChecking -= environment
-                    checking.remove(environment)
-                    startQueuedRecheck(environment)
+        val owner = FollowUp()
+        following.put(environment, owner)?.job?.cancel()
+        owner.job = scope().launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                for (wait in schedule) {
+                    delay(wait)
+                    currentCoroutineContext().ensureActive()
+                    if (following[environment] !== owner || coordinator.retainedTicket !== ticket ||
+                        coordinator.phase !in UniversalAddLifecycle.UNRESOLVED) break
+                    // Never alongside a write or a person's own Check status.
+                    if (writing.containsKey(environment) || isChecking(environment)) continue
+                    checking[environment] = Check.FOLLOW_UP
+                    val readback = try {
+                        UniversalAddLifecycle.recheck(coordinator, observer)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) { null } finally {
+                        checking.remove(environment)
+                        startQueuedRecheck(environment)
+                    }
+                    note("follow-up:" + (readback?.name ?: "none"))
+                    if (readback != null) observations[environment] = observationRevision(environment) + 1
+                    onResult(readback)
+                    onObserved(coordinator)
                 }
-                note("follow-up:" + (readback?.name ?: "none"))
-                if (readback != null) observations[environment] = observationRevision(environment) + 1
-                onResult(readback)
-                onObserved(coordinator)
+            } finally {
+                if (following[environment] === owner) following.remove(environment)
             }
         }
         return true
@@ -205,18 +213,21 @@ internal class UniversalAddAttemptController(
         if (coordinator.phase !in UniversalAddLifecycle.UNRESOLVED &&
             coordinator.phase != UniversalAddCoordinator.Phase.SESSION_CONFIRMED)
             return false.also { note("manual-refused:" + coordinator.phase.name) }
-        if (checking[environment] == true) {
+        if (isChecking(environment)) {
             // A background follow-up must not swallow the person's own check: run it right after.
             // Another manual check in flight still refuses (single-flight), as does a second queue.
-            if (environment !in followUpChecking || environment in queuedRechecks)
+            if (checking[environment] != Check.FOLLOW_UP || environment in queuedRechecks)
                 return false.also { note("manual-refused:in-flight") }
-            queuedRechecks[environment] = QueuedRecheck(coordinator, observer, onResult)
+            queuedRechecks[environment] = QueuedRecheck(coordinator, ticket, observer, onResult)
             note("manual-queued")
             return true
         }
-        checking[environment] = true
-        scope().launch {
+        checking[environment] = Check.MANUAL
+        // Enter the cleanup even if the retained scope was cancelled before the observer starts.
+        scope().launch(start = CoroutineStart.UNDISPATCHED) {
             try {
+                currentCoroutineContext().ensureActive()
+                if (coordinator.retainedTicket !== ticket) return@launch
                 val readback = try {
                     UniversalAddLifecycle.recheck(coordinator, observer)
                 } catch (cancel: CancellationException) {
@@ -242,6 +253,7 @@ internal class UniversalAddAttemptController(
      */
     private fun startQueuedRecheck(environment: EnvironmentId) {
         val queued = queuedRechecks.remove(environment) ?: return
+        if (queued.coordinator.retainedTicket !== queued.ticket) return
         recheck(queued.coordinator, queued.observer, queued.onResult)
     }
 
