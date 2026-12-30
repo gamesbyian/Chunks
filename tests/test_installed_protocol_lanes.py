@@ -70,7 +70,8 @@ class LaneTests(unittest.TestCase):
                         workflow.index("uses: reactivecircus/android-emulator-runner@v2"))
         self.assertIn("fail-fast: false", workflow)
         self.assertIn("if: inputs.artifact_name == ''", workflow)
-        self.assertIn("inputs.artifact_name || (inputs.diagnostic_local_document && "
+        self.assertIn("inputs.artifact_name || (inputs.diagnostic_transmission_fault && "
+                      "'chunks-transmission-fault-diagnostic-apks' || inputs.diagnostic_local_document && "
                       "'chunks-local-document-diagnostic-apks' || inputs.diagnostic_deluge_positive && "
                       "'chunks-deluge-positive-diagnostic-apks' || 'chunks-protocol-apks')", workflow)
         self.assertIn("sha256sum --strict --check SHA256SUMS", workflow)
@@ -120,6 +121,10 @@ class LaneTests(unittest.TestCase):
         self.assertIn("deluge positive || failed=1", isolated)
         self.assertNotIn("run_pair", isolated)
         self.assertNotIn("QBITTORRENT", isolated)
+        transmission = runner.rsplit("  transmission-fault)", 1)[1].split("  qbittorrent-deluge)", 1)[0]
+        self.assertIn("run_one TRANSMISSION", transmission)
+        self.assertIn("chunkspass fault || failed=1", transmission)
+        self.assertNotIn("run_pair", transmission)
         self.assertIn('> "$out/passed-diagnostic"', runner)
         self.assertIn('--require-case "$class#$test_method"', runner)
         self.assertIn('installed-stage-log', runner)

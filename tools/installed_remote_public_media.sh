@@ -14,12 +14,21 @@ adb shell wm density 420
 adb install -r app/build/outputs/apk/debug/app-debug.apk >/dev/null
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk >/dev/null
 adb shell pm path "$pkg" | head -1 | sed 's/^package://' | tr -d '\r' > "$out/installed-path.txt"
-adb pull "$(cat "$out/installed-path.txt")" "$out/installed.apk" >/dev/null
-cmp app/build/outputs/apk/debug/app-debug.apk "$out/installed.apk"
-sha256sum "$out/installed.apk" | tee "$out/installed-apk.sha256"
-stat -c '%s bytes' "$out/installed.apk" | tee -a "$out/installed-apk.sha256"
-rm -f "$out/installed.apk"
-echo "source_sha=${GITHUB_SHA:-unknown}" | tee -a "$out/installed-apk.sha256"
+apk=app/build/outputs/apk/debug/app-debug.apk
+expected_sha="$(sha256sum "$apk" | cut -d' ' -f1)"
+if ! installed_sha="$(adb exec-out cat "$(cat "$out/installed-path.txt")" | sha256sum | cut -d' ' -f1)"; then
+  echo "::error::Could not read the installed remote-media APK for source verification"
+  exit 1
+fi
+if [[ "$installed_sha" != "$expected_sha" ]]; then
+  echo "::error::Installed remote-media APK differs from the source-matched build"
+  exit 1
+fi
+{
+  printf '%s  installed.apk\n' "$installed_sha"
+  stat -c '%s bytes' "$apk"
+  echo "source_sha=${GITHUB_SHA:-unknown}"
+} | tee "$out/installed-apk.sha256"
 adb reverse tcp:18082 tcp:18082 >/dev/null
 b64() { printf '%s' "$1" | base64 -w 0; }
 field() { python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$receipt" "$1"; }

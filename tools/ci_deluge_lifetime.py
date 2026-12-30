@@ -61,6 +61,21 @@ INSTALLED_STAGES = (
     "add-dispatched-once",
     "transfer-receipt-kept-across-recreation",
     "add-receipt-kept-across-recreation",
+    "move-source-deluge-public-definition-verified",
+    "move-to-device-dispatched-once",
+    "move-copy-verified-on-device",
+    "move-source-retired-independently",
+    "move-from-device-dispatched-once",
+    "move-back-copy-verified-on-remote",
+    "move-back-local-retired-independently",
+    "choices-source-review-applied",
+    "choices-source-review-preserved-with-blank-draft",
+    "move-timeout-device-read-present",
+    "move-timeout-device-read-not-observed",
+    "move-timeout-device-read-unavailable",
+    "move-timeout-copy-receipt-blocked",
+    "move-timeout-copy-receipt-final",
+    "move-timeout-copy-receipt-missing",
 )
 INSTALLED_STAGE_LOG = re.compile(
     r"([0-9]{10}\.[0-9]{3,6}) +[0-9]{1,8} +[0-9]{1,8} +I +ChunksDelugeStages: ("

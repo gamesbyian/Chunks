@@ -5,7 +5,7 @@ set -euo pipefail
 # Bound every Android instrumentation phase independently; timeouts are failures.
 lane="${1:?required installed protocol lane}"
 case "$lane" in
-  transmission-rtorrent|qbittorrent-deluge|local-document|deluge-positive) ;;
+  transmission-rtorrent|qbittorrent-deluge|local-document|deluge-positive|transmission-fault) ;;
   *) echo "::error::Unknown installed protocol lane"; exit 1 ;;
 esac
 out="$RUNNER_TEMP/interop/evidence"
@@ -29,8 +29,8 @@ installed="$(adb shell pm path "$pkg" | sed -n 's/^package://p' | tr -d '\r' | h
   printf 'CHUNKS_PROTOCOL_SOURCE: commit=%s tree=%s package=%s version=%s\n' "$source_sha" "$source_tree" "$pkg" "$version"
   bash tools/verify_installed_apk_bytes.sh "$app_apk" "$installed" "$out/installed-pull-tmp.apk"
 } | tee "$out/installed-identity.txt"
-if [[ "$lane" == deluge-positive ]]; then
-  # The isolated diagnostic binds both installed byte streams independently.
+if [[ "$lane" == deluge-positive || "$lane" == transmission-fault ]]; then
+  # The isolated diagnostics bind both installed byte streams independently.
   test_path="$(adb shell pm path "$pkg.test" | tr -d '\r\n')"
   [[ "$test_path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]]
   bash tools/verify_installed_apk_bytes.sh "$test_apk" "${test_path#package:}" "$out/test-pull-tmp.apk" |
@@ -57,6 +57,9 @@ case "$lane" in
     start_proxy transmission 19191
     start_proxy rtorrent 18190
     ports=(19091 18090 19191 18190) ;;
+  transmission-fault)
+    start_proxy transmission 19191
+    ports=(19091 19191) ;;
   qbittorrent-deluge)
     start_proxy qbittorrent 18180
     start_proxy deluge 18212
@@ -112,6 +115,9 @@ run_one() {
   if [[ "$lane" == deluge-positive ]]; then
     raw="$RUNNER_TEMP/deluge-positive-instrumentation.txt"
     stage_arguments=(-e chunks_protocol_diagnostic_stages authorized)
+  elif [[ "$lane" == transmission-fault ]]; then
+    # Custom status=0 milestones otherwise look like anonymous passes to the exact runner parser.
+    stage_arguments=(-e chunks_protocol_diagnostic_stages transmission)
   fi
   local phase_started=$SECONDS
   echo "CHUNKS_INSTALLED_PROTOCOL: $kind $mode started (12m instrumentation deadline)"
@@ -126,7 +132,7 @@ run_one() {
   # Android shell sometimes resolves 'current' to USER_CURRENT (-2) after prior instrumentation.
   # This disposable emulator has a known primary user; clear exactly user 0.
   adb shell pm clear --user 0 "$pkg" >/dev/null || return 1
-  if [[ "$lane" == deluge-positive ]]; then
+  if [[ "$lane" == deluge-positive || "$lane" == transmission-fault ]]; then
     timeout 10s adb logcat -c || return 1
   fi
   set +e
@@ -160,10 +166,10 @@ run_one() {
   if [ "$status" -eq 0 ] && instrumentation_passed "$raw" 1; then
     outcome=passed
   fi
-  if [[ "$lane" == deluge-positive ]]; then
+  if [[ "$lane" == deluge-positive || "$lane" == transmission-fault ]]; then
     # Bind the diagnostic to the actual named executed test even if adb exits zero.
     if ! python3 tools/parse_instrumentation_stream.py --raw "$raw" \
-      --junit "$out/TEST-deluge-positive.xml" --require-case "$class#$test_method"; then
+      --junit "$out/TEST-$lane.xml" --require-case "$class#$test_method"; then
       outcome=failed
     fi
   fi
@@ -179,22 +185,28 @@ run_one() {
     timeout 10s adb logcat -d -v epoch -s 'ChunksDelugeStages:I' '*:S' |
       python3 -m tools.ci_deluge_lifetime installed-stage-log \
         --timeline "$out/deluge-positive-stage-epoch.txt" > "$stages" || stage_status=$?
+  elif [[ "$lane" == transmission-fault ]]; then
+    timeout 10s adb logcat -d -v raw -s 'ChunksTransmissionStages:I' '*:S' |
+      sed -n -E 's/^(add-fault-(drop|timeout)-one-write-present-origin-unverified|add-delayed-valid-ack-then-exact-verified-readback|changed-default-refused-without-write)$/INSTRUMENTATION_STATUS: chunks_stage=\1/p' > "$stages" || stage_status=$?
+    if [ "$stage_status" -ne 0 ]; then
+      echo '::error::Could not read fixed Transmission fault witnesses'
+      return 1
+    fi
   else
     tr -d '\r' < "$raw" | grep -E '^INSTRUMENTATION_STATUS: chunks_stage=' > "$stages" || true
   fi
   if [ "$outcome" = failed ]; then
-    if [[ "$lane" != deluge-positive ]]; then
-      PYTHONDONTWRITEBYTECODE=1 python3 - "$raw" <<'PY' || true
+    PYTHONDONTWRITEBYTECODE=1 python3 - "$raw" "$lane" <<'PY' || true
 from pathlib import Path
 import sys
 from tools.parse_instrumentation_stream import failure_locations, interrupted_stream_witness
 
 receipt = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE: " + interrupted_stream_witness(receipt))
+if sys.argv[2] != "deluge-positive":
+    print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE: " + interrupted_stream_witness(receipt))
 for location in failure_locations(receipt)[:4]:
     print("::notice::CHUNKS_INSTALLED_PROTOCOL_FAILURE_LOCATION: " + location)
 PY
-    fi
     abort_on_instrument_timeout "$status" "$kind-$mode"
     if [ "$kind" = DELUGE ]; then
       # Do not reconnect the selected daemon or change the failed receipt.
@@ -565,6 +577,8 @@ case "$lane" in
     run_rtorrent_death || failed=1
     run_transmission_stop_death || failed=1
     run_transmission_remove_death || failed=1 ;;
+  transmission-fault)
+    run_one TRANSMISSION http://127.0.0.1:19091/transmission/rpc http://127.0.0.1:19191/transmission/rpc chunks chunkspass fault || failed=1 ;;
   qbittorrent-deluge)
     run_pair QBITTORRENT http://127.0.0.1:18080/ http://127.0.0.1:18180/ chunks chunkspass || failed=1
     # Deluge ignores username; nonempty placeholder preserves adb argument positions.
@@ -578,7 +592,7 @@ case "$lane" in
     run_local_add_death || failed=1 ;;
 esac
 if [[ "$failed" == 0 ]]; then
-  if [[ "$lane" == deluge-positive ]]; then
+  if [[ "$lane" == deluge-positive || "$lane" == transmission-fault ]]; then
     printf '%s\n' "$lane" > "$out/passed-diagnostic"
   else
     printf '%s\n' "$lane" > "$out/passed-lane"

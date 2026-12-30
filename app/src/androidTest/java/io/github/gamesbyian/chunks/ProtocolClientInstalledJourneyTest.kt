@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -111,7 +113,17 @@ class ProtocolClientInstalledJourneyTest {
         String(Base64.decode(requireNotNull(args.getString(name)) { name }, Base64.NO_WRAP), Charsets.UTF_8)
 
     private fun stage(name: String) {
-        if (args.getString("chunks_protocol_diagnostic_stages") == "authorized") {
+        val diagnostic = args.getString("chunks_protocol_diagnostic_stages")
+        if (diagnostic == "transmission") {
+            when (name) {
+                "add-fault-drop-one-write-present-origin-unverified",
+                "add-fault-timeout-one-write-present-origin-unverified",
+                "add-delayed-valid-ack-then-exact-verified-readback",
+                "changed-default-refused-without-write" -> android.util.Log.i("ChunksTransmissionStages", name)
+            }
+            return
+        }
+        if (diagnostic == "authorized") {
             // Keep diagnostic milestones outside the strict AndroidJUnitRunner stream.
             when (name) {
                 "smart-routing-exact-live-default-no-write",
@@ -120,7 +132,22 @@ class ProtocolClientInstalledJourneyTest {
                 "native-bandwidth-edit-verified-and-restored-deluge",
                 "add-dispatched-once",
                 "transfer-receipt-kept-across-recreation",
-                "add-receipt-kept-across-recreation" -> android.util.Log.i("ChunksDelugeStages", name)
+                "add-receipt-kept-across-recreation",
+                "move-source-deluge-public-definition-verified",
+                "move-to-device-dispatched-once",
+                "move-copy-verified-on-device",
+                "move-source-retired-independently",
+                "move-from-device-dispatched-once",
+                "move-back-copy-verified-on-remote",
+                "move-back-local-retired-independently",
+                "choices-source-review-applied",
+                "choices-source-review-preserved-with-blank-draft",
+                "move-timeout-device-read-present",
+                "move-timeout-device-read-not-observed",
+                "move-timeout-device-read-unavailable",
+                "move-timeout-copy-receipt-blocked",
+                "move-timeout-copy-receipt-final",
+                "move-timeout-copy-receipt-missing" -> android.util.Log.i("ChunksDelugeStages", name)
             }
         } else {
             InstrumentationRegistry.getInstrumentation().sendStatus(0,
@@ -1349,14 +1376,20 @@ class ProtocolClientInstalledJourneyTest {
                 assertTrue("Shared sibling registered", siblingAdded is ClientOperationOutcome.Verified)
                 assertTrue("Sibling uses exact reviewed root", ClientHashes.sameDirectory(
                     runBlocking { independentRead(siblingHash) }?.downloadDirectory, reviewedRoot))
-                clickOnce(ChunksSemantics.PROTOCOL_REMOVE, "Review shared payload Remove", 60_000)
-                val deleteChoice = hasText("Also delete its downloaded files on the remote client")
-                scrollToNode(deleteChoice)
-                rule.onNode(deleteChoice).assertIsEnabled().performClick()
-                rule.onNodeWithText("Remove and delete files").assertExists()
-                clickOnce(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM, "Explicit Remove and delete files", 60_000)
+                clickOnce(ChunksSemantics.TRANSFER_REMOVE, "Review shared payload Remove", 60_000)
+                clickOnce(ChunksSemantics.TRANSFER_REMOVE_DATA, "Explicit Remove transfer + data", 60_000)
+                val inActivity = hasAnyAncestor(hasTestTag(ChunksSemantics.ACTIVITY_STRIP))
+                val explanation = inActivity and hasText(
+                    "Another transfer in this client uses some of these files", substring = true)
+                val expand = inActivity and hasClickAction() and
+                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed")
                 waitFor("shared payload deletion refused", 60_000) {
-                    visible("Another transfer in this client uses some of these files")
+                    rule.onAllNodes(explanation or expand, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                if (rule.onAllNodes(expand, useUnmergedTree = true).fetchSemanticsNodes().size == 1)
+                    rule.onNode(expand, useUnmergedTree = true).performClick()
+                waitFor("overlap explanation in activity details", 60_000) {
+                    rule.onAllNodes(explanation, useUnmergedTree = true).fetchSemanticsNodes().size == 1
                 }
                 assertEquals("Reviewed registration remains", hash, runBlocking { independentRead(hash) }?.hash)
                 assertEquals("Shared sibling registration remains", siblingHash,
@@ -1432,10 +1465,9 @@ class ProtocolClientInstalledJourneyTest {
             val refreshedRoutingForAdd = routingForAdd.read() as SmartRoutingPolicyStore.Read.Ready
             assertEquals(SmartRoutingPolicyStore.Save.SAVED,
                 routingForAdd.save(refreshedRoutingForAdd.revision, previousRoutingForAdd.policy))
-            waitFor("protocol Add review") {
-                runCatching { scrollToNode(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)); true }.getOrDefault(false)
-            }
-            rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD).performTextReplacement(magnet)
+            AddFormActions.awaitReviewedSource(rule)
+            AddFormActions.source(rule)
+            LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD), magnet)
             rule.waitForIdle()
             ensureStartWhenAddedOff()
             showArtworkChoice()
@@ -1512,7 +1544,30 @@ class ProtocolClientInstalledJourneyTest {
             assertEquals("Duplicate refusal must keep the existing job stopped", ClientRunState.STOPPED,
                 runBlocking { independentRead(second.infoHashV1) }?.runState)
             stage("add-another-duplicate-refused")
+            if (kind == io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE) runBlocking {
+                // The trackerless stopped magnet has no source for metadata.
+                // Deluge needs metadata before it can prove a single public v1 topic for Copy.
+                if (client.transferSource(second.infoHashV1) == null) {
+                    val replacement = witness.remove(second.infoHashV1, deleteData = false)
+                    assertTrue("Disposable magnet removed with its files kept", replacement is ClientOperationOutcome.Verified)
+                    assertNull(independentRead(second.infoHashV1))
+                    assertTrue("Supply the exact original definition without requesting Start",
+                        witness.add(ClientAddRequest(ClientAddSource.TorrentFile(second.torrent), null, startNow = false))
+                            is ClientOperationOutcome.Verified)
+                }
+                assertEquals(second.infoHashV1, client.transferSource(second.infoHashV1)?.infoHash)
+                assertEquals(ClientRunState.STOPPED, independentRead(second.infoHashV1)?.runState)
+                stage("move-source-deluge-public-definition-verified")
+            }
             addJourney.activate(ChunksSemantics.FOOTER_TRANSFERS)
+
+            // The enabled Finish move action is the verified Copy handoff.
+            // Its availability is independent of whether the Activity strip is expanded.
+            val finishMove = hasTestTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE) and isEnabled()
+            fun awaitCopy(what: String) = waitFor(what, 90_000) {
+                runCatching { scrollToNode(finishMove) }.isSuccess &&
+                    rule.onAllNodes(finishMove).fetchSemanticsNodes().size == 1
+            }
 
             // Cached remote and live Local rows may temporarily have the same
             // original name and hash. Open the exact owner before each move.
@@ -1523,7 +1578,32 @@ class ProtocolClientInstalledJourneyTest {
             clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Copy or move", 60_000)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE + "." + localId, "Copy job to This device")
             stage("move-to-device-dispatched-once")
-            waitFor("job copied to This device", 90_000) { visible("Job copied to This device") }
+            try {
+                awaitCopy("verified copy to This device can finish")
+            } catch (failure: AssertionError) {
+                // Read the exact destination and receipt without dispatching Copy again.
+                // Only fixed observations leave this disposable fixture.
+                val evidence = java.util.concurrent.FutureTask {
+                    val key = ProtocolOperationReceiptOwner.Key(localId, second.infoHashV1)
+                    val receipt = ProtocolOperationReceipts.owner.receipt(key)
+                    val registered = LocalEngineHolder.current()?.status(second.infoHashV1) != null
+                    registered to receipt
+                }
+                Thread(evidence, "chunks-copy-failure-readback").apply { isDaemon = true; start() }
+                val observed = try { evidence.get(3, java.util.concurrent.TimeUnit.SECONDS) }
+                    catch (_: Exception) { evidence.cancel(true); null }
+                stage(when (observed?.first) {
+                    true -> "move-timeout-device-read-present"
+                    false -> "move-timeout-device-read-not-observed"
+                    null -> "move-timeout-device-read-unavailable"
+                })
+                if (observed != null) stage(when (observed.second?.blocksWrites) {
+                    true -> "move-timeout-copy-receipt-blocked"
+                    false -> "move-timeout-copy-receipt-final"
+                    null -> "move-timeout-copy-receipt-missing"
+                })
+                throw failure
+            }
             val local = requireNotNull(LocalEngineHolder.current()) { "Local engine not started by the Move" }
             assertTrue("Independent Local readback: job registered", local.status(second.infoHashV1) != null)
             stage("move-copy-verified-on-device")
@@ -1543,7 +1623,7 @@ class ProtocolClientInstalledJourneyTest {
             clickOnce(ChunksSemantics.PROTOCOL_MOVE, "Copy or move (from this device)", 60_000)
             clickOnce(ChunksSemantics.PROTOCOL_MOVE + "." + profileId, "Copy job back to the remote client")
             stage("move-from-device-dispatched-once")
-            waitFor("job copied back to the remote client", 90_000) { visible("Job copied to") && !visible("Job copied to This device") }
+            awaitCopy("verified copy to the remote client can finish")
             assertTrue("Independent remote readback: job registered again",
                 runBlocking { client.torrent(second.infoHashV1) } != null)
             stage("move-back-copy-verified-on-remote")
@@ -1604,27 +1684,33 @@ class ProtocolClientInstalledJourneyTest {
             // The accepted provider result is read asynchronously. A text edit while
             // that read still owns the previous draft can legitimately supersede it.
             // Prove the exact review exists before exercising blank-field preservation.
-            val reviewedSource = "Using $choicesName · 2 file(s)"
-            waitFor("shared .torrent applied to this protocol draft", 30_000) { visible(reviewedSource) }
+            val chosenSource = hasTestTag(ADD_CHOSEN_SOURCE) and
+                hasAnyDescendant(hasText(choicesName)) and hasAnyDescendant(hasText(" · 2 files", substring = true))
+            fun chosenDocumentIsShown() = rule.onAllNodes(chosenSource).fetchSemanticsNodes().size == 1
+            waitFor("shared .torrent applied to this protocol draft", 30_000) { chosenDocumentIsShown() }
             stage("choices-source-review-applied")
+            clickOnce(ADD_CHANGE_SOURCE, "Change reviewed .torrent source")
             waitFor("protocol Add source") {
                 runCatching { scrollToNode(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)); true }.getOrDefault(false)
             }
             val sourceField = rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
-            // A complete magnet intentionally replaces the review. Incomplete text
-            // masks it and gives the clear action a nonempty draft to remove.
+            // Incomplete text masks the retained review without replacing it.
             val incompleteSource = "magnet:?"
             sourceField.assertIsEnabled().performTextReplacement(incompleteSource)
             waitFor("incomplete draft masks the document without replacing it") {
                 sourceField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == incompleteSource &&
-                    !visible(reviewedSource)
+                    !chosenDocumentIsShown() &&
+                    rule.onAllNodes(hasTestTag(ADD_KEEP_SOURCE)).fetchSemanticsNodes().isEmpty()
             }
             sourceField.performTextReplacement("")
-            rule.waitForIdle()
-            waitFor("reviewed .torrent in protocol Add", 30_000) {
-                sourceField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty() &&
-                    visible(reviewedSource)
+            val keepSource = hasTestTag(ADD_KEEP_SOURCE)
+            waitFor("reviewed .torrent available after clearing the incomplete draft", 30_000) {
+                chosenDocumentIsShown() ||
+                    (rule.onAllNodes(keepSource).fetchSemanticsNodes().size == 1 &&
+                        sourceField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty())
             }
+            if (!chosenDocumentIsShown()) clickOnce(ADD_KEEP_SOURCE, "Keep the exact reviewed .torrent")
+            waitFor("reviewed .torrent in protocol Add", 30_000) { chosenDocumentIsShown() }
             stage("choices-source-review-preserved-with-blank-draft")
             clickOnce(ChunksSemantics.ADD_FILE_CHOICE, "Files to download", 30_000)
             waitFor("both reviewed files listed") {
@@ -1683,9 +1769,14 @@ class ProtocolClientInstalledJourneyTest {
             assertTrue("Exact custom folder independently verified",
                 io.github.gamesbyian.chunks.rpc.ClientHashes.sameDirectory(customJob?.downloadDirectory, customFolder))
             stage("choices-skip-and-high-verified-independently")
-            LazyComposeActions.activateOnce(rule, hasText("Use the default folder") and hasClickAction())
-            LazyComposeActions.activateOnce(rule, hasText("Choose a recent or pinned folder") and hasClickAction())
-            LazyComposeActions.activateOnce(rule, hasContentDescription("Use recent remote folder: $customFolder"))
+            scrollToNode(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
+            val useDefault = hasText("Use default") and hasClickAction()
+            if (rule.onAllNodes(useDefault).fetchSemanticsNodes().isEmpty()) addJourney.activate(ADD_CHANGE_PLACE)
+            LazyComposeActions.activateOnce(rule, useDefault)
+            val recentFolder = hasContentDescription("Use recent remote folder: $customFolder")
+            if (rule.onAllNodes(recentFolder).fetchSemanticsNodes().isEmpty())
+                LazyComposeActions.activateOnce(rule, hasText("Recent and pinned folders") and hasClickAction())
+            LazyComposeActions.activateOnce(rule, recentFolder)
             LazyComposeActions.activateOnce(rule, hasText("Pin selected folder") and hasClickAction())
             val pinnedFolder = hasContentDescription("Use pinned remote folder: $customFolder")
             waitFor("verified custom folder is pinned") { rule.onAllNodes(pinnedFolder).fetchSemanticsNodes().isNotEmpty() }
@@ -2365,8 +2456,10 @@ class ProtocolClientInstalledJourneyTest {
                 val pending = fixture("changed-default")
                 typeInto(UniversalAddSourceText.FIELD_LABEL, requireNotNull(pending.magnet))
                 ensureStartWhenAddedOff()
+                val reviewedDefault = hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO) and hasText("$original (default)")
                 waitFor("the original default is still the reviewed Save to folder") {
-                    visible("default folder ($original)")
+                    runCatching { scrollToNode(reviewedDefault) }.isSuccess &&
+                        rule.onAllNodes(reviewedDefault).fetchSemanticsNodes().size == 1
                 }
                 assertNull(runBlocking { independentRead(pending.infoHashV1) })
                 try {
