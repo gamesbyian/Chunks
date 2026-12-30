@@ -128,8 +128,11 @@ internal object LocalRarDownloadsExtraction {
             val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
             if (all == null && Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return@use previous(context, key)
             // An automatic multi-file save that already completed is not decoded again.
-            if (request == null) LocalRarGroupOutputs.read(context, automaticId(group))?.let { done ->
-                return@use Outcome.PublishedAll(0, done.size, LocalRarGroupOutputs.read(context, group) != null)
+            if (request == null) {
+                val subset = ArchiveGroupPublicationReceipts.automaticSubsetId(group)
+                ArchiveGroupPublicationReceipts.read(context, subset)?.let { done ->
+                    return@use Outcome.PublishedAll(0, done.size, ArchiveGroupPublicationReceipts.read(context, group) != null)
+                }
             }
             var outcome: Outcome = Outcome.Refused
             // Measured again after any private input copy. The private output and its
@@ -211,15 +214,12 @@ internal object LocalRarDownloadsExtraction {
         val outcome = saveAll(context, group, manifest, choices, bytes, stopped)
         // Every choice now has a receipt, verified or not, and receipts are never replayed:
         // a later decode could publish nothing more.
-        if (outcome is Outcome.PublishedAll && outcome.saved + outcome.previously + outcome.unverified == choices.size)
-            LocalRarGroupOutputs.record(context, automaticId(group), choices.map { it.operationId })
+        if (outcome is Outcome.PublishedAll && outcome.saved + outcome.previously + outcome.unverified == choices.size) {
+            val subset = ArchiveGroupPublicationReceipts.automaticSubsetId(group)
+            ArchiveGroupPublicationReceipts.record(context, subset, choices.map { it.operationId })
+        }
         return outcome
     }
-
-    /** Distinct from every group and member ID, so it never stands for a whole-group record. */
-    internal fun automaticId(group: String) = MessageDigest.getInstance("SHA-256")
-        .digest("rar-automatic-subset-v1:$group".toByteArray())
-        .take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
 
     /** Consumes the verified stage in manifest order; members not chosen are skipped unread. */
     private fun saveAll(
@@ -262,7 +262,7 @@ internal object LocalRarDownloadsExtraction {
             verified += key
         }
         val whole = verified.size == manifest.members.size &&
-            (verified.singleOrNull() == group || LocalRarGroupOutputs.record(context, group, verified))
+            (verified.singleOrNull() == group || ArchiveGroupPublicationReceipts.record(context, group, verified))
         return Outcome.PublishedAll(saved, previously, whole, unverified)
     }
 

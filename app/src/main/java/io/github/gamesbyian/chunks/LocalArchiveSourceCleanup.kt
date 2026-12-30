@@ -277,7 +277,7 @@ internal object LocalArchiveSourceCleanup {
 
     /** Extract all: every member of the verified manifest, each under its own receipt. */
     private fun groupOutputs(context: Context, key: String, cancelled: () -> Boolean): Pair<String, Long> {
-        val members = LocalRarGroupOutputs.read(context, key)
+        val members = ArchiveGroupPublicationReceipts.read(context, key)
             ?: fail("No verified extraction of exactly these bytes was found in Downloads/Chunks Exports")
         var total = 0L
         for (member in members) {
