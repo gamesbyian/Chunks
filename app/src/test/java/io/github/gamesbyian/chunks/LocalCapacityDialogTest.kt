@@ -1,5 +1,10 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -14,6 +19,7 @@ import io.github.gamesbyian.chunks.engine.LocalQueueDeletion
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -25,6 +31,51 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class LocalCapacityDialogTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun hidingTheHostCancelsConsentAndCannotLetAnOldDecisionCompleteANewReview() {
+        val host = CapacityReviewHost<String, String>()
+        val visible = mutableStateOf(true)
+        val answers = mutableMapOf<String, String?>()
+        lateinit var launch: (String, Any?) -> Unit
+        lateinit var finish: (String?) -> Unit
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            SideEffect {
+                launch = { request, lease ->
+                    scope.launch { answers[request] = host.review(request, lease) }
+                }
+            }
+            host.Host(visible.value) { request, complete ->
+                SideEffect { finish = complete }
+                Column { Text("Review $request") }
+            }
+        }
+        val original = rule.runOnIdle {
+            requireNotNull(host.lease).also { launch("first", it) }
+        }
+        rule.onNodeWithText("Review first").assertExists()
+        val late = rule.runOnIdle {
+            val callback = finish
+            launch("overlapping", original)
+            visible.value = false
+            callback
+        }
+        rule.runOnIdle {
+            assertEquals(mapOf("first" to null, "overlapping" to null), answers)
+            visible.value = true
+        }
+        rule.runOnIdle {
+            launch("stale", original)
+            launch("next", requireNotNull(host.lease))
+        }
+        rule.onNodeWithText("Review next").assertExists()
+        rule.runOnIdle {
+            late("old approval")
+            assertEquals(mapOf("first" to null, "overlapping" to null, "stale" to null), answers)
+            finish("current approval")
+        }
+        rule.runOnIdle { assertEquals("current approval", answers["next"]) }
+    }
 
     @Test fun destructiveSelectionNeedsItsOwnReviewAndCanStillBeCancelled() = destructiveReview(null)
 
