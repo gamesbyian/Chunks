@@ -3787,19 +3787,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     return LocalOriginalRemoval.Refused("The transfer no longer uses the copied folder")
                 // A live switch alone cannot justify deleting the only copy at
                 // the path a cold engine would use. Inspect the committed bytes.
-                val saved = readStoredResume(key)
-                val persisted = try {
-                    saved != null && File(saved.savePath).canonicalFile == there &&
+                val persisted = withStoredResume(key) { saved ->
+                    File(saved.savePath).canonicalFile == there &&
                         saved.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) == review.identity &&
-                        LocalResumeIdentity.read(saved.infoHashes) == review.identity &&
-                        saved.swig().get_renamed_files().isEmpty() && saved.swig().getPart_file_dir().isEmpty()
-                } catch (_: Exception) { false }
-                if (!persisted)
+                        LocalResumeIdentity.read(saved.infoHashes) == review.identity && saved.hasDefaultBacking()
+                }
+                if (persisted != true)
                     return LocalOriginalRemoval.Refused("The saved transfer does not confirm the copy; originals kept")
                 // Still stopped and complete since the check just made.
                 val unchanged = runCatching {
-                    val status = handle.status(TorrentHandle.QUERY_NAME)
-                    status.runFlags().stopped && status.progressPpm() == 1_000_000
+                    handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { status ->
+                        status.runFlags().stopped && status.progressPpm() == 1_000_000
+                    }
                 }.getOrDefault(false)
                 if (!unchanged || checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key))
                     return LocalOriginalRemoval.Refused("The transfer changed during its check; nothing was removed")
@@ -5398,9 +5397,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!saveResumeDataFor(key, 3_000, expectedHandle = handle)) return false
             synchronized(this) {
                 if (sourceRegistration(key, handle) != owner) return false
-                val record = readStoredResume(key) ?: return false
-                LocalResumeIdentity.read(record.infoHashes) == owner.native.identity &&
-                    File(record.savePath) == File(owner.native.place) && verify(record)
+                withStoredResume(key) { record ->
+                    LocalResumeIdentity.read(record.infoHashes) == owner.native.identity &&
+                        File(record.savePath) == File(owner.native.place) && verify(record)
+                } == true
             }
         } catch (_: Exception) { false }
     }
@@ -6037,23 +6037,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = owner.identity.legacyLocator()
         val live = handles[key]?.let { fileRegistration(key, it) }
         require(owner.confirmsFileReadback(live, checkedPayloadReservations.isRebinding(key)))
-        val saved = readStoredResume(key) ?: return null
-        return try {
-            val info = saved.torrentInfo ?: return null
+        return withStoredResume(key) { saved ->
+            val info = saved.torrentInfo ?: return@withStoredResume null
             if (!info.isValid || LocalResumeIdentity.read(info) != owner.identity ||
                 LocalResumeIdentity.read(saved.infoHashes) != owner.identity ||
-                !File(saved.savePath).isAbsolute) return null
+                !File(saved.savePath).isAbsolute) return@withStoredResume null
             saved.savePath == owner.place
+        }
+    }
+
+    private inline fun <T> withStoredResume(key: String, observe: (AddTorrentParams) -> T?): T? {
+        return try {
+            val bytes = resumeEvents?.current(key) ?: return null
+            readNativeResume(bytes) { observe(AddTorrentParams(it)) }
         } catch (_: Exception) { null }
     }
 
-    private fun readStoredResume(key: String): AddTorrentParams? = try {
-        resumeEvents?.current(key)?.let { bytes ->
-            val error = error_code()
-            val raw = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(bytes), error)
-            if (error.value() != 0 || raw == null) null else AddTorrentParams(raw)
-        }
-    } catch (_: Exception) { null }
+    /** Default save layout is distinct from a bound remapped payload. */
+    private fun AddTorrentParams.hasDefaultBacking(): Boolean {
+        if (swig().getPart_file_dir().isNotEmpty()) return false
+        val renamed = swig().get_renamed_files()
+        return try { renamed.isEmpty() } finally { renamed.delete() }
+    }
 
     /** In-memory identity for reviewed file text; this check never calls native code. */
     internal fun fileCopyGeneration(infoHash: String): String? = nativeReviewTokens[normal(infoHash)]
@@ -6278,13 +6283,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return names.all { Files.notExists(File(handle.savePath(), ".$it.parts").toPath(), LinkOption.NOFOLLOW_LINKS) }
     }
 
-    private fun hasDefaultSnapshotBacking(expected: TorrentIdentity, place: String): Boolean = try {
-        val params = requireNotNull(readStoredResume(expected.legacyLocator()))
-        val info = params.torrentInfo
-        info != null && info.isValid && LocalResumeIdentity.read(info) == expected &&
-            File(params.savePath).canonicalPath == place &&
-            params.swig().getPart_file_dir().isEmpty() && params.swig().get_renamed_files().isEmpty()
-    } catch (_: Exception) { false }
+    private fun hasDefaultSnapshotBacking(expected: TorrentIdentity, place: String): Boolean =
+        withStoredResume(expected.legacyLocator()) { params ->
+            val info = params.torrentInfo
+            info != null && info.isValid && LocalResumeIdentity.read(info) == expected &&
+                File(params.savePath).canonicalPath == place && params.hasDefaultBacking()
+        } == true
 
     /** Check durable backing and stopped admission against the same file vector used by the caller. */
     private fun readStoppedPriorityReview(
@@ -6421,21 +6425,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return savedStoppedPrioritiesMatch(key, review) && current() == expected
     }
 
-    private fun savedStoppedPrioritiesMatch(key: String, expected: LocalStoppedFilePriorityReview): Boolean {
-        val persisted = readStoredResume(key) ?: return false
-        return runCatching {
+    private fun savedStoppedPrioritiesMatch(key: String, expected: LocalStoppedFilePriorityReview): Boolean =
+        withStoredResume(key) { persisted ->
             val priorities = persisted.filePriorities()
             val info = persisted.torrentInfo
             val flags = persisted.getFlags()
-            info != null && info.isValid && persisted.swig().getPart_file_dir().isEmpty() &&
-                persisted.swig().get_renamed_files().isEmpty() &&
+            info != null && info.isValid && persisted.hasDefaultBacking() &&
                 LocalResumeIdentity.read(info) == (expected.verifiedV2Identity ?: TorrentIdentity(key, null)) &&
                 flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
                 !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
                 File(persisted.savePath).canonicalPath == expected.place &&
                 expected.files.all { priorities.getOrNull(it.index)?.swig()?.toInt() == it.priority }
-        }.getOrDefault(false)
-    }
+        } == true
 
     /**
      * Select or skip one file. libtorrent applies priorities asynchronously, so
@@ -6502,14 +6503,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         fun unchanged() = reviewedPriorities(key, handle, owner)?.contentEquals(observed) == true
         val durable = try {
             if (!saveResumeDataFor(key, 3_000, handle, beforeSave = ::unchanged)) return LocalFileBatchOutcome.UNCERTAIN
-            val saved = readStoredResume(key) ?: return LocalFileBatchOutcome.UNCERTAIN
-            val info = saved.torrentInfo ?: return LocalFileBatchOutcome.UNCERTAIN
-            val files = info.files()
-            val priorities = saved.filePriorities()
-            LocalResumeIdentity.read(info) == owner.identity && LocalResumeIdentity.read(saved.infoHashes) == owner.identity &&
-                File(saved.savePath) == File(owner.place) && !saved.flags.and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero() &&
-                priorities.size == observed.size && files.numFiles() == observed.size &&
-                observed.indices.all { files.padFileAt(it) || priorities[it] == observed[it] } && unchanged()
+            withStoredResume(key) { saved ->
+                val info = saved.torrentInfo ?: return@withStoredResume false
+                val files = info.files()
+                val priorities = saved.filePriorities()
+                LocalResumeIdentity.read(info) == owner.identity && LocalResumeIdentity.read(saved.infoHashes) == owner.identity &&
+                    File(saved.savePath) == File(owner.place) && !saved.flags.and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero() &&
+                    priorities.size == observed.size && files.numFiles() == observed.size &&
+                    observed.indices.all { files.padFileAt(it) || priorities[it] == observed[it] } && unchanged()
+            } == true
         } catch (_: Exception) { false }
         return if (durable) LocalFileBatchOutcome.VERIFIED else LocalFileBatchOutcome.UNCERTAIN
     }
@@ -7012,10 +7014,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val saved = saveResumeDataFor(key, 3000L, dispatched)
         return synchronized(this) {
             if (handles[key] !== dispatched || transferCap(owner, reviewed.upload)?.bytes != target) return LocalCapResult.UNKNOWN
-            val record = if (saved) readStoredResume(key) else null
-            if (record != null && (if (reviewed.upload) record.uploadLimit else record.downloadLimit).coerceAtLeast(0) == target &&
-                LocalResumeIdentity.read(record.infoHashes) == owner.identity && File(record.savePath) == File(owner.place))
-                LocalCapResult.SAVED else LocalCapResult.LIVE
+            val persisted = saved && withStoredResume(key) { record ->
+                (if (reviewed.upload) record.uploadLimit else record.downloadLimit).coerceAtLeast(0) == target &&
+                    LocalResumeIdentity.read(record.infoHashes) == owner.identity && File(record.savePath) == File(owner.place)
+            } == true
+            if (persisted) LocalCapResult.SAVED else LocalCapResult.LIVE
         }
     }
 
@@ -7146,11 +7149,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!saveResumeDataFor(key, 3_000, exact)) return false
             synchronized(this) {
                 if (handles[key] !== exact || !registrationCurrent(row)) return false
-                val saved = readStoredResume(key) ?: return false
-                val full = row.verifiedV2Identity ?: TorrentIdentity(key, null)
-                LocalResumeIdentity.read(saved.infoHashes) == full && File(saved.savePath) == File(row.savePath) &&
-                    (sequential == null || sequentialDownload(key) == sequential &&
-                        saved.flags.hasNativeFlag(TorrentFlags.SEQUENTIAL_DOWNLOAD) == sequential)
+                withStoredResume(key) { saved ->
+                    val full = row.verifiedV2Identity ?: TorrentIdentity(key, null)
+                    LocalResumeIdentity.read(saved.infoHashes) == full && File(saved.savePath) == File(row.savePath) &&
+                        (sequential == null || sequentialDownload(key) == sequential &&
+                            saved.flags.hasNativeFlag(TorrentFlags.SEQUENTIAL_DOWNLOAD) == sequential)
+                } == true
             }
         } catch (_: Exception) { false }
     }
@@ -8946,19 +8950,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (!matches() || !saveResumeDataFor(key, 5_000L, handle)) return false
         return synchronized(this) {
             if (handles[key] !== handle || !registrationCurrent(reviewed)) return false
-            val saved = readStoredResume(key) ?: return false
-            val info = saved.torrentInfo?.takeIf { it.isValid } ?: return false
-            val have = saved.swig().get_have_pieces()
-            try {
-                LocalResumeIdentity.read(info) == owner && LocalResumeIdentity.read(saved.infoHashes) == owner &&
-                    File(saved.savePath) == File(reviewed.savePath) &&
-                    saved.flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
-                    !saved.flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
-                    info.numPieces() == pieces.size && savedPieceWidth(pieces.size, have.size(), have::get_bit) &&
-                    pieces.indices.all { have.get_bit(it) == pieces[it] } && matches()
-            } finally {
-                have.delete()
-            }
+            withStoredResume(key) { saved ->
+                val info = saved.torrentInfo?.takeIf { it.isValid } ?: return@withStoredResume false
+                val have = saved.swig().get_have_pieces()
+                try {
+                    LocalResumeIdentity.read(info) == owner && LocalResumeIdentity.read(saved.infoHashes) == owner &&
+                        File(saved.savePath) == File(reviewed.savePath) &&
+                        saved.flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
+                        !saved.flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
+                        info.numPieces() == pieces.size && savedPieceWidth(pieces.size, have.size(), have::get_bit) &&
+                        pieces.indices.all { have.get_bit(it) == pieces[it] } && matches()
+                } finally {
+                    have.delete()
+                }
+            } == true
         }
     }
 

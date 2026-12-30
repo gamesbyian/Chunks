@@ -6,9 +6,6 @@ import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentInfo
-import org.libtorrent4j.Vectors
-import org.libtorrent4j.swig.error_code
-import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.torrent_flags_t
 
 /** Frozen, tracker-free definition. No URI, new peer, start intent or imported resume data. */
@@ -105,20 +102,20 @@ internal class LocalPendingDefinition private constructor(
         val native = engine.persistableResume(params) ?: return null
         val resume = LocalRetainedFileMap.amend(native, orderId = request.orderId, magnetWitness = witness) ?: return null
         val fields = LocalRetainedFileMap.Fields(resume)
-        val error = error_code()
-        val raw = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(resume), error) ?: return null
-        val parsed = AddTorrentParams(raw)
-        if (error.value() != 0 || parsed.savePath != place || LocalResumeIdentity.read(parsed.infoHashes) != identity ||
-            LocalResumeIdentity.read(parsed.torrentInfo ?: return null) != identity ||
-            !parsed.flags.and_(TorrentFlags.PAUSED).non_zero() ||
-            !fields.matchesMagnetRequest(witness, false) ||
-            fields.orderId() != request.orderId) return null
-        if (checkedIndices != null) {
-            val priorities = parsed.filePriorities() ?: return null
-            if (priorities.size != count || checkedIndices.any { (priorities[it] != Priority.IGNORE) != (it in wanted) }) return null
+        return readNativeResume(resume) { raw ->
+            val parsed = AddTorrentParams(raw)
+            if (parsed.savePath != place || LocalResumeIdentity.read(parsed.infoHashes) != identity ||
+                LocalResumeIdentity.read(parsed.torrentInfo ?: return null) != identity ||
+                !parsed.flags.and_(TorrentFlags.PAUSED).non_zero() ||
+                !fields.matchesMagnetRequest(witness, false) ||
+                fields.orderId() != request.orderId) return null
+            if (checkedIndices != null) {
+                val priorities = parsed.filePriorities() ?: return null
+                if (priorities.size != count || checkedIndices.any { (priorities[it] != Priority.IGNORE) != (it in wanted) }) return null
+            }
+            val savedTrackers = parsed.savedTrackerRoster() ?: return null
+            if (!sameTrackerGroups(groups, savedTrackers) || seeds(parsed)?.toSet() != expectedMirrors) return null
+            Snapshot(paths, resume, wanted, groups, expectedMirrors)
         }
-        val savedTrackers = parsed.savedTrackerRoster() ?: return null
-        if (!sameTrackerGroups(groups, savedTrackers) || seeds(parsed)?.toSet() != expectedMirrors) return null
-        return Snapshot(paths, resume, wanted, groups, expectedMirrors)
     }
 }
