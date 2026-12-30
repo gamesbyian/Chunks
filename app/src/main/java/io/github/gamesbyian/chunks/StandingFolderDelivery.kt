@@ -221,8 +221,7 @@ internal object StandingFolderDeliveries {
     }
 
     /** Forgets transfers that are gone, only from a complete reading. */
-    @Synchronized fun prune(context: Context, rows: List<LocalTransferStatus>, listed: List<String>) {
-        val hashes = listed.toHashSet()
+    @Synchronized fun prune(context: Context, rows: List<LocalTransferStatus>, hashes: Set<String>) {
         LocalFolderDeliveries.rules.values.filter { it.standing != null && it.phase == LocalFolderDeliveries.Phase.DONE && it.hash !in hashes }
             .forEach { LocalFolderDeliveries.forget(context, it.owner) }
         if (rows.size != listed.size || rows.any { it.infoHash !in hashes || it.seedingIdentity() == null }) return
@@ -231,6 +230,9 @@ internal object StandingFolderDeliveries {
         val next = rules.orEmpty().map { it.copy(seen = it.seen.filterTo(LinkedHashSet()) { job -> job in present }) }
         if (next != rules) save(context, next)
     }
+
+    fun hasPrunableHistory(): Boolean = rules.orEmpty().any { it.seen.isNotEmpty() } ||
+        LocalFolderDeliveries.rules.values.any { it.standing != null && it.phase == LocalFolderDeliveries.Phase.DONE }
 
     /** The download's own name where a server can hold it, kept apart from another delivery to the same place. */
     internal fun folderName(row: LocalTransferStatus, taken: List<String>) = folderName(row.name, row.infoHash, taken)

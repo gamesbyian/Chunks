@@ -469,20 +469,22 @@ internal object LocalFolderDeliveryRunner {
                 val running = { observationCurrent() && LocalEngineHolder.current() === engine &&
                     permitted(app) }
                 val now = SystemClock.elapsedRealtime()
-                val listed = engine.completeIdentityInventory()
+                val listed by lazy(LazyThreadSafetyMode.NONE) { engine.completeIdentityInventory()?.toHashSet() }
                 if (arming && running()) StandingFolderDeliveries.arm(app, inventory, running)
-                if (listed != null && observationCurrent() && LocalEngineHolder.current() === engine &&
-                    engine.restoreProblems.isEmpty()) StandingFolderDeliveries.prune(app, inventory, listed)
+                if (StandingFolderDeliveries.hasPrunableHistory() && observationCurrent() &&
+                    LocalEngineHolder.current() === engine && engine.restoreProblems.isEmpty()) {
+                    listed?.let { StandingFolderDeliveries.prune(app, inventory, it) }
+                }
                 for (rule in LocalFolderDeliveries.rules.values.toList()) {
                     if (!running()) return@execute
                     if (!rule.unfinished) continue
                     val row = inventory.singleOrNull(rule::owns)
                     if (row == null) {
                         // The observation may be older than this rule, so only a fresh read can end it.
-                        val fresh = engine.list().filter { it.seedingIdentity() == rule.owner }
-                        if (fresh.isNotEmpty() && fresh.none(rule::owns))
+                        val exact = try { engine.exactStatus(rule.hash) } catch (_: IOException) { continue }
+                        if (exact != null && exact.seedingIdentity() == rule.owner && !rule.owns(exact))
                             stop(app, rule, "This torrent was removed and added again.")
-                        else if (listed != null && engine.restoreProblems.isEmpty() && rule.hash !in listed)
+                        else if (exact == null && engine.restoreProblems.isEmpty() && listed?.contains(rule.hash) == false)
                             stop(app, rule, "The transfer was removed from this device.")
                         continue
                     }
