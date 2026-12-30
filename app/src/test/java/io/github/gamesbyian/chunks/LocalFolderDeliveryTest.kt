@@ -419,8 +419,8 @@ class LocalFolderDeliveryTest {
         val part = File(folder, ".chunks-left.part").apply { writeBytes(bytes(1, 120_000)) }
         val other = File(folder, ".chunks-other.part").apply { writeText("keep") }
         val finished = File(folder, "done.mkv").apply { writeText("keep") }
-        val rule = rule(row, disk, "ended").copy(state = io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State(
-            io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.CREATED, part.name, "one.mkv"))
+        val rule = rule(row, disk, "ended").copy(state = io.github.gamesbyian.chunks.storage.FolderDelivery.State(
+            io.github.gamesbyian.chunks.storage.FolderDelivery.Folder.CREATED, part.name, "one.mkv"))
         assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
         // After a restart nothing can be removed until the person signs in, and the delivery stays.
         LocalFolderDeliveries.restart()
@@ -468,8 +468,8 @@ class LocalFolderDeliveryTest {
             // A second name holds the old file, so its number cannot be given to a new one.
             java.nio.file.Files.createLink(File(disk, "$name.link").toPath(), part.toPath())
             val inode = java.nio.file.Files.getAttribute(part.toPath(), "unix:ino")
-            val rule = rule(row, disk, name).copy(state = io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State(
-                io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.CREATED, part.name, "one.mkv"))
+            val rule = rule(row, disk, name).copy(state = io.github.gamesbyian.chunks.storage.FolderDelivery.State(
+                io.github.gamesbyian.chunks.storage.FolderDelivery.Folder.CREATED, part.name, "one.mkv"))
             assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
             observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
             assertDelivered(folder)

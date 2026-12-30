@@ -91,7 +91,7 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
             Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Try again now") }
     if (rule.state.aside != null) Text("The replaced copy of ${rule.state.asideOf} may still be ${rule.there()} as ${rule.state.aside}.",
         style = MaterialTheme.typography.bodySmall)
-    if (rule.unfinished && rule.state.folder != io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder.NONE)
+    if (rule.unfinished && rule.state.folder != io.github.gamesbyian.chunks.storage.FolderDelivery.Folder.NONE)
         Text("Ending it leaves the files already ${rule.there()}.", style = MaterialTheme.typography.bodySmall)
     if (rule.phase != LocalFolderDeliveries.Phase.DONE && rule.phase != LocalFolderDeliveries.Phase.ENDING) UnfinishedFile(rule)
     if (rule.phase != LocalFolderDeliveries.Phase.ENDING) OutlinedButton({ act { LocalFolderDeliveries.forget(app, rule.owner) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {

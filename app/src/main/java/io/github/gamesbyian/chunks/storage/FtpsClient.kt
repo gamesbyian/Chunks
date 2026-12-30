@@ -98,7 +98,7 @@ internal class FtpsClient(
         try { made.startHandshake() } catch (failure: SSLException) {
             made.close()
             if (generateSequence<Throwable>(failure) { it.cause }.take(8).any { it is CertificateException || it is javax.net.ssl.SSLPeerUnverifiedException })
-                throw SftpFolderDelivery.Conflict("Android does not trust the certificate of ${place.host}. Nothing was sent.")
+                throw FolderDelivery.Conflict("Android does not trust the certificate of ${place.host}. Nothing was sent.")
             throw failure
         }
         return made
@@ -126,7 +126,7 @@ internal class FtpsClient(
             expect(reply(raw.getInputStream()), 220)
             raw.getOutputStream().write("AUTH TLS\r\n".toByteArray())
             if (reply(raw.getInputStream()).code != 234)
-                throw SftpFolderDelivery.Conflict("${place.host} does not offer encryption on port ${place.port}. Nothing was sent.")
+                throw FolderDelivery.Conflict("${place.host} does not offer encryption on port ${place.port}. Nothing was sent.")
             // Anything already here was not protected and must not be read as if it were.
             if (raw.getInputStream().available() != 0) throw IOException("Unexpected data before encryption")
         }
@@ -141,7 +141,7 @@ internal class FtpsClient(
         features = ask("FEAT").takeIf { it.code == 211 }?.text.orEmpty().uppercase(Locale.ROOT)
         if ("UTF8" in features) ask("OPTS UTF8 ON")
         expect(ask("PBSZ 0"), 200)
-        if (ask("PROT P").code != 200) throw SftpFolderDelivery.Conflict("${place.host} does not encrypt files. Nothing was sent.")
+        if (ask("PROT P").code != 200) throw FolderDelivery.Conflict("${place.host} does not encrypt files. Nothing was sent.")
         expect(ask("TYPE I"), 200)
     }
 
@@ -198,7 +198,7 @@ internal class FtpsClient(
                     .split(';').firstOrNull { it.startsWith("type=") }?.substringAfter('=')) {
                     "file" -> return Kind.FILE
                     "dir", "cdir", "pdir" -> return Kind.FOLDER
-                    else -> throw SftpFolderDelivery.Conflict("$path is neither a file nor a folder.")
+                    else -> throw FolderDelivery.Conflict("$path is neither a file nor a folder.")
                 }
                 550 -> return null
             }

@@ -1,15 +1,14 @@
 package io.github.gamesbyian.chunks.storage
 
 import io.github.gamesbyian.chunks.storage.FtpsClient.Kind
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Conflict
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Learned
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Member
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Conflict
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Folder
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Held
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Learned
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Member
+import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import java.io.IOException
 import java.io.InputStream
-import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -193,23 +192,15 @@ internal class FtpsFolderDelivery(
     }
 
     private fun digest(server: FtpsClient, path: String): Held {
-        val digest = MessageDigest.getInstance("SHA-256")
         val size = server.size(path)
-        var total = 0L
-        // Some servers end the connection of an empty file before it is encrypted, and there is nothing to read.
-        if (size > 0) server.read(path) { input ->
-            val buffer = ByteArray(BLOCK)
-            while (true) {
-                active()
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                digest.update(buffer, 0, count)
-            }
+        // Some servers close an empty data connection before TLS is established.
+        if (size == 0L) return FolderDelivery.emptyReadback
+        var observed: Held? = null
+        server.read(path) { input ->
+            observed = FolderDelivery.readback(input, BLOCK, ::active)
             true
         }
-        if (total != size) throw IOException("The file was not read completely")
-        return Held(total, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+        return observed?.takeIf { it.size == size } ?: throw IOException("The file was not read completely")
     }
 
     /** 550 and 553 are the server's own no. A full disk or a busy server may answer differently later. */

@@ -5,11 +5,11 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Conflict
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Member
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Conflict
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Folder
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Held
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Member
+import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
@@ -130,7 +130,7 @@ internal class SafFolderDelivery(
             var saved = sent
             fun keep() {
                 if (state.restarts || sent == 0L || sent == saved) return
-                record(state.copy(partHeld = Held(sent, (digest.clone() as MessageDigest).digest().hex())))
+                record(state.copy(partHeld = Held(sent, (digest.clone() as MessageDigest).digest().toHexString())))
                 saved = sent
             }
             try {
@@ -150,7 +150,7 @@ internal class SafFolderDelivery(
                 try { keep() } catch (_: IOException) {}
                 throw failure
             }
-            val all = digest.digest().hex()
+            val all = digest.digest().toHexString()
             // A server's file is read once: its checked bytes are named by what was written.
             written = sha256.ifEmpty { all }
             whole = all
@@ -199,7 +199,7 @@ internal class SafFolderDelivery(
                 progress(at)
             }
         }
-        if ((digest.clone() as MessageDigest).digest().hex() != held.sha256) return null
+        if ((digest.clone() as MessageDigest).digest().toHexString() != held.sha256) return null
         active()
         var opened: FileOutputStream? = null
         try {
@@ -309,22 +309,11 @@ internal class SafFolderDelivery(
 
     private fun read(doc: Doc): Held {
         active()
-        val digest = MessageDigest.getInstance("SHA-256")
-        var total = 0L
-        provider { resolver.openInputStream(uri(doc.id)) ?: throw FileNotFoundException() }.use { input ->
-            val buffer = ByteArray(BLOCK)
-            while (true) {
-                active()
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                digest.update(buffer, 0, count)
-            }
+        return provider { resolver.openInputStream(uri(doc.id)) ?: throw FileNotFoundException() }.use { input ->
+            FolderDelivery.readback(input, BLOCK, ::active)
         }
-        return Held(total, digest.digest().hex())
     }
 
-    private fun ByteArray.hex() = joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun uri(id: String): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
     private fun root() = DocumentsContract.getTreeDocumentId(tree)
 

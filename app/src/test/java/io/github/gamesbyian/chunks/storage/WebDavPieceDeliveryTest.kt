@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks.storage
 
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
+import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -32,7 +32,7 @@ class WebDavPieceDeliveryTest {
     private val transport by lazy { WebDavLoopback(port) }
     private val large = Random(41).nextBytes(23_000_001)
     private val small = Random(42).nextBytes(70_000)
-    private fun member(path: String, bytes: ByteArray) = SftpFolderDelivery.Member(path.split('/'), bytes.size.toLong()) { use ->
+    private fun member(path: String, bytes: ByteArray) = FolderDelivery.Member(path.split('/'), bytes.size.toLong()) { use ->
         use(bytes.inputStream(), sha256(bytes))
     }
     private val members = listOf(member("Show/film é & more.mkv", large), member("notes.txt", small))

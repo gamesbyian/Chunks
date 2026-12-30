@@ -39,7 +39,7 @@ internal class WebDavSeedUpload(
         var failures = 0
         var done = 0
         while (true) {
-            try { return pass(parts, progress) } catch (failure: SftpFolderDelivery.Conflict) {
+            try { return pass(parts, progress) } catch (failure: FolderDelivery.Conflict) {
                 throw Changed(failure.message ?: "The server refused the upload")
             } catch (failure: IOException) {
                 if (files.size > done || advanced) failures = 0
@@ -107,7 +107,7 @@ internal class WebDavSeedUpload(
     }
 
     private fun privateName(path: List<String>) =
-        (path.dropLast(1) + ".chunks-${UUID.randomUUID()}${WebDavFolderDelivery.PRIVATE_SUFFIX}").also { partial += it }
+        (path.dropLast(1) + ".chunks-${UUID.randomUUID()}${FolderDelivery.DAV_PART_SUFFIX}").also { partial += it }
 
     /** The private name of the finished upload, or null when the file has to be sent whole. */
     private fun largeFile(path: List<String>, part: SeedUpload.Part, progress: (Long) -> Unit): List<String>? {
@@ -179,7 +179,7 @@ internal class WebDavSeedUpload(
                 }
             }
             files.isEmpty() && partial.isEmpty() && server.entry(place, listOf(name), signedIn) == null
-        } catch (_: IOException) { false } catch (_: SftpFolderDelivery.Conflict) { false }
+        } catch (_: IOException) { false } catch (_: FolderDelivery.Conflict) { false }
     }
 
     private fun pause(millis: Long) {

@@ -1,9 +1,9 @@
 package io.github.gamesbyian.chunks.storage
 
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Conflict
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Member
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Conflict
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Held
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Member
+import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import java.util.UUID
 
 /**

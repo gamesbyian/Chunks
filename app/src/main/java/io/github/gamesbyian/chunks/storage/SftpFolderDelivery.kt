@@ -1,8 +1,13 @@
 package io.github.gamesbyian.chunks.storage
 
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Conflict
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Folder
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Held
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Learned
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Member
+import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import java.io.IOException
 import java.io.InputStream
-import java.security.MessageDigest
 import java.util.EnumSet
 import java.util.UUID
 import net.schmizz.sshj.SSHClient
@@ -22,69 +27,6 @@ internal class SftpFolderDelivery(
     private val connect: () -> SSHClient, private val root: String, private val name: String,
     private val current: () -> Boolean, private val save: (State) -> Unit
 ) {
-    /** [read] lends the verified bytes and their SHA-256, which is empty when it is learned while sending ([Learned]). */
-    class Member(val path: List<String>, val size: Long, val read: ((InputStream, String) -> Unit) -> Unit) {
-        val key = path.joinToString("/")
-    }
-
-    /** The member's bytes, and their SHA-256 once every one of them was read. */
-    class Learned(private val input: InputStream, private val known: String, private val size: Long) : InputStream() {
-        private val digest = MessageDigest.getInstance("SHA-256")
-        private var count = 0L
-        override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 255 }
-        override fun read(target: ByteArray, offset: Int, length: Int): Int = input.read(target, offset, length).also {
-            if (it > 0 && known.isEmpty()) { digest.update(target, offset, it); count += it }
-        }
-        fun sha256(): String = known.ifEmpty {
-            if (count != size) throw IOException("The file was not read completely")
-            (digest.clone() as MessageDigest).digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-        }
-    }
-
-    enum class Folder { NONE, INTENDED, CREATED }
-
-    data class State(
-        val folder: Folder = Folder.NONE,
-        /** An unfinished upload under a private name. Only this exact file may be continued or removed again. */
-        val part: String? = null,
-        /** The member [part] holds the start of, so a later run can continue it. */
-        val partOf: String? = null,
-        /** Digest of each file about to take, or holding, its final name. */
-        val sent: Map<String, String> = emptyMap(),
-        val verified: Set<String> = emptySet(),
-        /** WebDAV only: this server was seen to continue [part], so an interrupted one is worth keeping. */
-        val appends: Boolean = false,
-        /** WebDAV only: the server was asked for a folder that collects the pieces of [part]. */
-        val pieces: Boolean = false,
-        /** WebDAV only: the server was asked to join the pieces of [part], and may have done so. */
-        val joining: Boolean = false,
-        /** Different files found under members' names, for review. */
-        val held: Map<String, Held> = emptyMap(),
-        /** Members of [held] whose exact file was approved for replacement. */
-        val replace: Set<String> = emptySet(),
-        /** Private name of the approved old file of [asideOf], kept until the new one was read back. */
-        val aside: String? = null,
-        val asideOf: String? = null,
-        /** [SafFolderDelivery] only: how much of [part] was written, and the digest of exactly those bytes. */
-        val partHeld: Held? = null,
-        /** [SafFolderDelivery] only: the folder's app could not continue a file, so none is kept to continue. */
-        val restarts: Boolean = false
-    ) {
-        /** Grows with every finished file and with what an unfinished one can continue from. */
-        val progress: Long get() = (verified.size.toLong() shl 44) + (partHeld?.takeIf { part != null }?.size ?: 0).coerceIn(0, (1L shl 44) - 1)
-
-        init { require(part == null || part.startsWith(".chunks-") && '/' !in part &&
-            (part.endsWith(".part") || part.endsWith(WebDavFolderDelivery.PRIVATE_SUFFIX)))
-            require((aside == null) == (asideOf == null) && (aside == null || aside.startsWith(".chunks-") && '/' !in aside &&
-                aside.endsWith(".old")) && held.keys.containsAll(replace)) }
-    }
-
-    /** One file as it was on the server. */
-    data class Held(val size: Long, val sha256: String)
-
-    /** Something on the server differs from what this delivery recorded. Trying again cannot settle it. */
-    class Conflict(message: String) : Exception(message)
-
     private val folder = "$root/$name"
 
     /** Removes only the unfinished private file [from] recorded, for a delivery that will not continue. */
@@ -266,22 +208,10 @@ internal class SftpFolderDelivery(
         }
     }
 
-    private fun read(sftp: SFTPClient, path: String): Held {
-        val digest = MessageDigest.getInstance("SHA-256")
-        var total = 0L
+    private fun read(sftp: SFTPClient, path: String): Held =
         sftp.open(path, EnumSet.of(OpenMode.READ)).use { file ->
-            val input = file.ReadAheadRemoteFileInputStream(READS)
-            val buffer = ByteArray(BLOCK)
-            while (true) {
-                active()
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                digest.update(buffer, 0, count)
-            }
+            FolderDelivery.readback(file.ReadAheadRemoteFileInputStream(READS), BLOCK, ::active)
         }
-        return Held(total, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
-    }
 
     private fun kind(sftp: SFTPClient, path: String): FileMode.Type? = try { sftp.lstat(path).type }
         catch (failure: SFTPException) {
