@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
@@ -20,7 +21,8 @@ internal data class LocalScreenInventory(
     val enginePresent: Boolean,
     val transfers: List<LocalTransferStatus>?,
     val restoreNotice: String? = null,
-    val checkedForSavedTransfers: Boolean = true
+    val checkedForSavedTransfers: Boolean = true,
+    val detailsRequested: LocalInventoryDetailDemand = LocalInventoryDetailDemand()
 )
 
 internal sealed interface LocalInventoryUpdate {
@@ -37,9 +39,14 @@ internal class LocalScreenInventoryProducer(
     scope: CoroutineScope,
     private val pump: LocalScreenObservationPump<Read>,
     private val fence: LocalScreenObservationRevision,
-    private val read: (Context, () -> Boolean) -> LocalScreenInventory
+    private val read: (Context, () -> Boolean, LocalInventoryDetailDemand) -> LocalScreenInventory
 ) {
-    private class Subscriber(val context: Context, val job: Job, val mayRestore: () -> Boolean)
+    private class Subscriber(
+        val context: Context,
+        val job: Job,
+        val mayRestore: () -> Boolean,
+        val details: () -> LocalInventoryDetailDemand
+    )
     internal data class Read(val session: Any, val sample: LocalInventoryUpdate.Observed)
 
     private val subscribers = mutableSetOf<Subscriber>()
@@ -57,11 +64,14 @@ internal class LocalScreenInventoryProducer(
             },
             overdue = ::unavailable,
             prepareRead = {
-                val context = synchronized(subscribers) { subscribers.firstOrNull { it.job.isActive }?.context }
-                context?.let { appContext ->
+                val mounted = synchronized(subscribers) { subscribers.filter { it.job.isActive } }
+                mounted.firstOrNull()?.let { subscriber ->
+                    val details = mounted.fold(LocalInventoryDetailDemand()) { combined, consumer ->
+                        combined.merge(consumer.details())
+                    }
                     val revision = fence.snapshot()
                     val attempt = {
-                        val inventory = read(appContext, ::hasRestoreAuthority)
+                        val inventory = read(subscriber.context, ::hasRestoreAuthority, details)
                         Read(session, LocalInventoryUpdate.Observed(inventory, revision, System.currentTimeMillis()))
                     }
                     attempt
@@ -75,8 +85,13 @@ internal class LocalScreenInventoryProducer(
         return mounted.any { it.job.isActive && it.mayRestore() }
     }
 
-    suspend fun observe(context: Context, mayRestore: () -> Boolean, consume: suspend (LocalInventoryUpdate) -> Unit) {
-        val subscriber = Subscriber(context.applicationContext, currentCoroutineContext().job, mayRestore)
+    suspend fun observe(
+        context: Context,
+        mayRestore: () -> Boolean,
+        details: () -> LocalInventoryDetailDemand = { LocalInventoryDetailDemand() },
+        consume: suspend (LocalInventoryUpdate) -> Unit
+    ) {
+        val subscriber = Subscriber(context.applicationContext, currentCoroutineContext().job, mayRestore, details)
         synchronized(subscribers) { subscribers.add(subscriber) }
         try {
             updates.collect(consume)
@@ -98,7 +113,11 @@ internal object LocalScreenInventoryReader {
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), pump, LocalMutationFence.revision, ::read
     )
 
-    private fun read(context: Context, mayRestore: () -> Boolean): LocalScreenInventory {
+    private fun read(
+        context: Context,
+        mayRestore: () -> Boolean,
+        details: LocalInventoryDetailDemand
+    ): LocalScreenInventory {
         val engine = try {
             phase.set("restore-check")
             LocalEngineHolder.current() ?: run {
@@ -120,9 +139,9 @@ internal object LocalScreenInventoryReader {
         val problems = engine.restoreProblems
         val notice = if (problems.isEmpty()) null
             else "${problems.size} saved transfer record(s) could not be restored and were left untouched."
-        val transfers = try { engine.list() } catch (_: Exception) { null }
+        val transfers = try { engine.screenInventory(details) } catch (_: Exception) { null }
         phase.set(if (transfers == null) "list-unavailable" else "read-complete")
-        return LocalScreenInventory(true, transfers, notice)
+        return LocalScreenInventory(true, transfers, notice, detailsRequested = details)
     }
 
     /** Read-only first-failure evidence. */

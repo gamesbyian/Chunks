@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -65,6 +66,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
 import io.github.gamesbyian.chunks.model.LocalInventoryFrame
 import io.github.gamesbyian.chunks.model.TransferSortOrdering
+import io.github.gamesbyian.chunks.model.TransferRowField
 import io.github.gamesbyian.chunks.model.UnifiedSortKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferCatalog
@@ -803,7 +805,17 @@ internal fun CombinedTransfersScreen(
                 TransferPrivacyPolicyStore.revision) == true &&
             privacySession.mayAct(localPrivacyScope)
     }
-    ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTargetState)
+    val localInCatalog = localPrivacy.mayShow && environmentVisible(query.scope, EnvironmentSnapshots.LOCAL)
+    val trackerFilterNeedsLocal = localInCatalog && query.filter == UnifiedTransferFilter.TRACKER_ERROR
+    val availabilitySortNeedsLocal = localInCatalog && query.sortKey == UnifiedSortKey.AVAILABILITY
+    val localDetailDemand = rememberUpdatedState(LocalInventoryDetailDemand(
+        allTrackers = trackerFilterNeedsLocal || localInCatalog && TransferRowField.TRACKERS in query.rowPresentation.fields,
+        allAvailability = availabilitySortNeedsLocal || localInCatalog && TransferRowField.AVAILABILITY in query.rowPresentation.fields,
+        availabilityLocators = setOfNotNull(detailKey?.takeIf {
+            localPrivacy.mayShow && it.environment == EnvironmentSnapshots.LOCAL
+        }?.identity?.legacyLocator())
+    ))
+    ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTargetState, localDetailDemand)
     val serverPrivacy = serverPrivacyScope?.let {
         privacyEvidence?.decision(it, privacySession, deviceSecure) ?: CombinedPrivacyEvidence.LOCKED
     }
@@ -1099,6 +1111,9 @@ internal fun CombinedTransfersScreen(
     val mediaTitles = io.github.gamesbyian.chunks.media.rememberMediaSearchTitles().value
     val collectionMemberships = rememberCombinedCollections(context, sources, aliasScopes)
     val mediaTypes = rememberCombinedMediaTypes(sources)
+    val localFactsPending = inventory.localFrame.entries.isNotEmpty() &&
+        (trackerFilterNeedsLocal && !inventory.detailsRequested.allTrackers ||
+            availabilitySortNeedsLocal && !inventory.detailsRequested.allAvailability)
     val searched = rememberCombinedTransferSearch(sources, query, mediaTitles, collectionMemberships, sessionView.collection,
         mediaTypes, sessionView.type, sessionView.label)
     val result = searched ?: remember(sources, query.scope) {
@@ -2393,7 +2408,7 @@ internal fun CombinedTransfersScreen(
         // Even when a saved subset or a filter hides every row, the way back
         // remains visible without finding an offscreen chip or opening Settings.
         // This changes presentation only, never an Add destination or command target.
-        if (searched != null && result.transfers.isEmpty() &&
+        if (searched != null && !localFactsPending && result.transfers.isEmpty() &&
             (CombinedViewPreferences.narrowingActive(query) || sessionView.narrowing)) {
             item(key = "recover-empty-combined-view") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2414,6 +2429,9 @@ internal fun CombinedTransfersScreen(
                     ) { Text("Show all transfers") }
                 }
             }
+        }
+        if (localFactsPending) item(key = "reading-local-row-facts") {
+            Text("Reading transfer details on this device…", style = MaterialTheme.typography.bodySmall)
         }
         combinedGroupedTransferRows(query, result, labels, hueFor, { row ->
             RevealedCard(row.key, highlight) { showTransferRow(row) }
@@ -3211,6 +3229,8 @@ private class CombinedLocalInventory {
     var localConfirmed by mutableStateOf(false)
     var localRunning by mutableStateOf(LocalEngineHolder.current() != null)
     var localObservedAt by mutableStateOf<Long?>(null)
+    var detailsRequested by mutableStateOf(LocalInventoryDetailDemand())
+        private set
     val untouched get() = !localRunning && !localConfirmed
 
     fun accept(
@@ -3239,6 +3259,7 @@ private class CombinedLocalInventory {
             boundLocalDetailTarget(target.value, localFrame.entries, list)?.let { target.value = it }
         }
         localFrame = LocalInventoryFrame(list, stale = false)
+        detailsRequested = observation.inventory.detailsRequested
         localConfirmed = true
         localObservedAt = observation.observedAt
     }
@@ -3249,7 +3270,8 @@ private fun ObserveLocalInventory(
     inventory: CombinedLocalInventory,
     context: android.content.Context,
     mayRestoreLocal: androidx.compose.runtime.State<() -> Boolean>,
-    target: androidx.compose.runtime.MutableState<ArrayList<String>?>
+    target: androidx.compose.runtime.MutableState<ArrayList<String>?>,
+    details: androidx.compose.runtime.State<LocalInventoryDetailDemand>
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(inventory, context, lifecycle) {
@@ -3257,7 +3279,7 @@ private fun ObserveLocalInventory(
             inventory.localFrame = inventory.localFrame.copy(stale = true)
             LocalScreenInventoryReader.producer.observe(context, {
                 lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && mayRestoreLocal.value()
-            }) { update ->
+            }, details = { if (mayRestoreLocal.value()) details.value else LocalInventoryDetailDemand() }) { update ->
                 inventory.accept(update, mayRestoreLocal.value, target)
             }
         }

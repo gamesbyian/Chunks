@@ -2571,8 +2571,19 @@ class LocalTorrentEngineTest {
             val instance = engine()
             val status = added(instance.addStopped(torrent, parent))
             assertEquals(LocalTrackerSummary(1, 0, 0, 0), status.trackers)
+            val light = instance.screenInventory(LocalInventoryDetailDemand()).single()
+            assertNull(light.trackers)
+            assertNull(light.swarm?.availabilityThousandths)
+            assertEquals(status.nativeReviewToken, light.nativeReviewToken)
+            assertEquals(status.swarm?.connectedSeeds, light.swarm?.connectedSeeds)
+            assertNull(instance.screenInventory(LocalInventoryDetailDemand(
+                trackerRegistrations = setOf(status.infoHash to "stale-registration"))).single().trackers)
+            assertEquals(status.trackers, instance.screenInventory(LocalInventoryDetailDemand(
+                trackerRegistrations = setOf(status.infoHash to status.nativeReviewToken))).single().trackers)
             assertEquals(LocalCommandOutcome.VERIFIED, instance.resume(status.infoHash).outcome)
-            waitFor(20_000) { instance.status(status.infoHash)?.trackers?.working == 1 }
+            waitFor(20_000) {
+                instance.screenInventory(LocalInventoryDetailDemand(allTrackers = true)).single().trackers?.working == 1
+            }
             assertTrue(instance.status(status.infoHash).toString().contains("trackers=LocalTrackerSummary"))
             assertTrue("Status must never carry tracker URLs",
                 !instance.status(status.infoHash).toString().contains("announce"))
