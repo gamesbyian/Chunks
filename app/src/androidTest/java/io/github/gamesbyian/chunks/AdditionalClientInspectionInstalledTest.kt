@@ -69,10 +69,9 @@ class AdditionalClientInspectionInstalledTest {
         val profiles = RememberedRemoteProtocolProfiles(context)
         val before = profiles.list().map { it.id }
 
-        rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
-        rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasTestTag(ConnectionTool.OTHER_CLIENTS.tag))
-        rule.onNodeWithTag(ConnectionTool.OTHER_CLIENTS.tag).performClick()
-        rule.onNodeWithText("Inspect an additional client").performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS) and hasClickAction())
+        LazyComposeActions.activateOnce(rule, hasTestTag(ConnectionTool.OTHER_CLIENTS.tag) and hasClickAction())
+        LazyComposeActions.activateOnce(rule, hasText("Inspect an additional client") and hasClickAction())
         rule.onNodeWithText("BiglyBT").performScrollTo().performClick()
         LazyComposeActions.replaceText(rule, hasText("HTTPS RPC address"), "http://127.0.0.1:19096/transmission/rpc")
         LazyComposeActions.replaceText(rule, hasText("WebUI username"), "chunks-fixture")
