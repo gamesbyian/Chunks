@@ -241,9 +241,7 @@ class InstalledBiglyBtQueueTest {
                 val action = if (start) "Start" else "Stop"
                 val toggle = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText(action)
                 LazyComposeActions.activateOnce(rule, toggle, 45_000)
-                val status = hasTestTag(ChunksSemantics.PROTOCOL_OPERATION_STATUS) and
-                    hasText("$action: confirmed", substring = true)
-                rule.waitUntil(60_000) { rule.onAllNodes(status).fetchSemanticsNodes().size == 1 }
+                reportContains("$action: confirmed")
                 if (start) {
                     rule.waitUntil(30_000) {
                         rule.onAllNodes(hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Stop"))
@@ -290,7 +288,11 @@ class InstalledBiglyBtQueueTest {
                     add.activate(ChunksSemantics.FOOTER_ADD)
                 add.activate(target)
                 // The real client reports its default folder, and the folder its jobs were added to.
-                rule.waitUntil(45_000) { count("Fill from the default folder") == 1 }
+                AddFormActions.place(rule)
+                press("Edit default path")
+                rule.waitUntil(5_000) {
+                    rule.onAllNodes(hasText("/fixture/default") and hasSetTextAction()).fetchSemanticsNodes().size == 1
+                }
                 press("Find folders used by transfers")
                 rule.waitUntil(45_000) { count("Use /fixture/payloads") == 1 }
                 press("Use /fixture/payloads")
