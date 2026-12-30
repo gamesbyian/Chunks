@@ -17,24 +17,21 @@ runs:
       with:
         path: ${{ runner.temp }}/chunks-pinned-native-assets
         key: chunks-native-release-v1-${{ hashFiles('app/native/libtorrent4j-native.properties') }}
-    - name: Fetch complete exact release only on cache miss
-      if: steps.restore.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        python3 -m tools.ci_pinned_native_assets fetch "$RUNNER_TEMP/chunks-pinned-native-assets"
-    - name: Independently verify exact three members
+    - name: Verify the restored members or stage a verified release
       id: verify
       shell: bash
       env:
         EXACT_HIT: ${{ steps.restore.outputs.cache-hit }}
       run: |
-        python3 -m tools.ci_pinned_native_assets verify "$RUNNER_TEMP/chunks-pinned-native-assets"
-        printf 'path=%s\n' "$RUNNER_TEMP/chunks-pinned-native-assets" >> "$GITHUB_OUTPUT"
+        asset_dir="$RUNNER_TEMP/chunks-pinned-native-assets"
         if [[ "$EXACT_HIT" == true ]]; then
+          python3 -m tools.ci_pinned_native_assets verify "$asset_dir"
           echo 'CHUNKS_PINNED_NATIVE_ASSETS: origin=exact-cache'
         else
+          python3 -m tools.ci_pinned_native_assets fetch "$asset_dir"
           echo 'CHUNKS_PINNED_NATIVE_ASSETS: origin=verified-release'
         fi
+        printf 'path=%s\n' "$asset_dir" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/save@v4
       if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
       with:
