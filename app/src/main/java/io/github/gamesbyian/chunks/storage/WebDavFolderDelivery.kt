@@ -75,27 +75,15 @@ internal class WebDavFolderDelivery(
             record(state.copy(folder = Folder.CREATED))
         } else if (entry(listOf(name)) != Entry.FOLDER) throw Conflict("$name is no longer on the server.")
         // An unfinished file is kept only where it can be continued and its member still has to be sent.
-        val waiting = members.firstOrNull { it.key == state.partOf && it.key !in state.verified }
+        val waiting = names.remainingPart(members)
         if (!state.appends || waiting == null ||
             !names.mayBeTaken(waiting.key) && entry(listOf(name) + waiting.path) != null) discardPart()
-        if (members.none { it.key == state.asideOf }) names.restore()
         val folders = HashSet<List<String>>()
-        var settled = 0L
-        for (member in members) {
-            val before = settled
-            if (member.key !in state.verified) {
-                val target = listOf(name) + member.path
-                names.settle(member, ::discardPart) {
-                    if (state.partOf != member.key) discardPart()
-                    parents(target, folders)
-                    upload(member, target) { progress(before + it) }
-                    progress(before + member.size)
-                }
-            }
-            settled += member.size
-            progress(settled)
+        names.deliverMembers(members, ::discardPart, progress) { member, report ->
+            val target = listOf(name) + member.path
+            parents(target, folders)
+            upload(member, target, report)
         }
-        names.finish()
         active()
         return state
     }

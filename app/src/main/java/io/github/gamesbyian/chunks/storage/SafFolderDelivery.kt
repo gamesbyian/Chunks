@@ -94,23 +94,10 @@ internal class SafFolderDelivery(
             folders[emptyList()] = create(root, Document.MIME_TYPE_DIR, shown(name)).id
             record(state.copy(folder = Folder.CREATED))
         } else folders[emptyList()] = existing?.takeIf { it.folder }?.id ?: throw Conflict("${shown(name)} is no longer there.")
-        // An unfinished file is kept only while its member still has to be sent.
-        val partOf = state.partOf
-        if (partOf == null || state.partHeld == null || members.none { it.key == partOf && it.key !in state.verified } ||
-            !names.mayBeTaken(partOf) && find(partOf.split('/')) != null) discardPart()
-        if (members.none { it.key == state.asideOf }) names.restore()
-        var settled = 0L
-        for (member in members) {
-            val before = settled
-            if (member.key !in state.verified) names.settle(member, ::discardPart) {
-                if (state.partOf != member.key) discardPart()
-                upload(member) { progress(before + it) }
-                progress(before + member.size)
-            }
-            settled += member.size
-            progress(settled)
-        }
-        names.finish()
+        val waiting = names.remainingPart(members)
+        if (waiting == null || state.partHeld == null || !names.mayBeTaken(waiting.key) && find(waiting.key.split('/')) != null)
+            discardPart()
+        names.deliverMembers(members, ::discardPart, progress, ::upload)
         active()
         return state
     }
