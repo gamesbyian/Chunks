@@ -316,7 +316,7 @@ class CompletionHandoffTest {
             val live = io.github.gamesbyian.chunks.CombinedReadOnlyProtocolProfile(profile.id, kind, "Bigly", 1) { error("unused") }
             var allowed = false
             val host = object : io.github.gamesbyian.chunks.ProtocolPolicyHost {
-                override fun savedProfiles() = listOf(profile)
+                override fun savedProfile(id: String) = profile.takeIf { it.id == id }
                 override fun transientProfile() = null
                 override val connectInFlight = false
                 override fun mayRun() = allowed

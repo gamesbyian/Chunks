@@ -16,8 +16,8 @@ import kotlinx.coroutines.withContext
 
 /** The live composition as the typed-client policy loop sees it. Members read CURRENT state. */
 internal interface ProtocolPolicyHost {
-    /** The saved typed-client roster right now. */
-    fun savedProfiles(): List<RememberedRemoteProtocolProfiles.Profile>
+    /** The saved typed-client account right now. */
+    fun savedProfile(id: String): RememberedRemoteProtocolProfiles.Profile?
     /** The remember-off typed connection right now. */
     fun transientProfile(): CombinedReadOnlyProtocolProfile?
     /** A typed-client Connect is running. */
@@ -79,12 +79,9 @@ internal suspend fun runProtocolPolicyLoop(
                     lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
                     privacy == TransferPrivacyPolicyStore.revision &&
                     privacySession.mayAct(privacyScope) &&
-                    host.savedProfiles().firstOrNull { it.id == profile.id }.let { current ->
-                        if (expected != null) current == expected &&
-                            profile.verifiedAtMillis == expected.lastVerifiedAtMillis
-                        else current == null && profile === expectedTransient &&
-                            host.transientProfile() === expectedTransient
-                    }
+                    RemoteProtocolCombinedProfiles.ownerCurrent(
+                        profile, expected, host.savedProfile(profile.id), expectedTransient, host::transientProfile
+                    )
             }
             // O027/O093/O114: feed intake and completion handoff for a saved aria2 or BiglyBT client.
             if ((aria != null || factory == null && bigly != null) && expected != null && intakeJobs[profile.id]?.isActive != true) {
