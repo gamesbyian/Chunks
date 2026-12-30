@@ -39,7 +39,19 @@ class LocalStorageFoldersTest {
         val a = java.util.UUID.randomUUID()
         val b = java.util.UUID.randomUUID()
         val roots = listOf(nested, second, first, other, first)
-        val group = requireNotNull(LocalVolumeFolders.select(nested, roots) { if (it == other) b else a })
+        val queries = mutableListOf<File>()
+        val group = requireNotNull(LocalVolumeFolders.select(nested, roots) {
+            queries += it
+            if (it == other) b else a
+        })
+        assertEquals(roots.distinct(), queries)
+        queries.clear()
+        val grouped = LocalVolumeFolders.group(roots) {
+            queries += it
+            if (it == other) b else a
+        }
+        assertEquals(roots.distinct(), queries)
+        assertEquals(listOf(group, LocalVolumeFolders(b, listOf(other))), grouped)
         assertEquals(a, group.id)
         assertEquals(setOf(first, second), group.roots.toSet())
         assertEquals(2, group.roots.size)

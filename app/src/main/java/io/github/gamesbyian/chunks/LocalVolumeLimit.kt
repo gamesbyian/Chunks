@@ -27,19 +27,36 @@ internal data class LocalVolumeFolders(val id: UUID, val roots: List<File>) {
         fun select(selected: File, roots: List<File>, volume: (File) -> UUID?): LocalVolumeFolders? {
             if (selected !in roots) return null
             val id = volume(selected) ?: return null
-            val members = roots.filter { volume(it) == id }.distinct().sortedBy { it.path.length }
-            if (selected !in members) return null
-            val disjoint = members.filter { candidate ->
+            return disjoint(id, roots.distinct().filter { it == selected || volume(it) == id })
+        }
+
+        fun group(roots: List<File>, volume: (File) -> UUID?): List<LocalVolumeFolders> =
+            roots.distinct().mapNotNull { root -> volume(root)?.let { it to root } }
+                .groupBy({ it.first }, { it.second }).map { (id, members) -> disjoint(id, members) }
+
+        private fun disjoint(id: UUID, roots: List<File>): LocalVolumeFolders {
+            val members = roots.sortedBy { it.path.length }
+            return LocalVolumeFolders(id, members.filter { candidate ->
                 members.none { it != candidate && candidate.toPath().startsWith(it.toPath()) }
-            }
-            return LocalVolumeFolders(id, disjoint)
+            })
         }
 
         fun read(context: Context, selected: File): LocalVolumeFolders? {
             val manager = context.getSystemService(StorageManager::class.java) ?: return null
-            return select(selected, LocalDownloadPlaces.storageFolders(context).map { it.root }) { file ->
-                try { manager.getUuidForPath(file) } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
-            }
+            return select(selected, LocalDownloadPlaces.storageFolders(context).map { it.root }) { manager.volumeFor(it) }
+        }
+
+        fun readAll(context: Context, roots: List<File>): List<LocalVolumeFolders> {
+            val manager = context.getSystemService(StorageManager::class.java) ?: return emptyList()
+            return group(roots) { manager.volumeFor(it) }
+        }
+
+        private fun StorageManager.volumeFor(file: File): UUID? = try {
+            getUuidForPath(file)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
         }
     }
 }

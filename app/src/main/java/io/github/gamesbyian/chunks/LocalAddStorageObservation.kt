@@ -71,23 +71,24 @@ internal object LocalAddStorageObservation {
         null
     }
 
-    fun read(context: Context, root: File, target: File, declaredBytes: Long) =
-        read(root, target, declaredBytes,
-            capReader = { LocalCapPreferenceStore(context).get(it) },
+    fun read(context: Context, root: File, target: File, declaredBytes: Long): LocalAddStoragePreflight {
+        val store = LocalCapPreferenceStore(context)
+        return read(root, target, declaredBytes,
+            capReader = store::get,
             freeReader = { StatFs(it.absolutePath).availableBytes.takeIf { bytes -> bytes >= 0L } },
-            folderPercent = { LocalCapPreferenceStore(context).percent(it) },
-            volumeLimit = { readLimit(context, it) })
+            folderPercent = store::percent,
+            volumeLimit = { readLimit(context, it, store) })
+    }
 
-    private fun readLimit(context: Context, target: File): LocalAddStoragePreflight.VolumeProjection? {
+    private fun readLimit(context: Context, target: File,
+                          store: LocalCapPreferenceStore): LocalAddStoragePreflight.VolumeProjection? {
         val manager = context.getSystemService(android.os.storage.StorageManager::class.java) ?: return null
         val id = manager.getUuidForPath(target)
-        val store = LocalCapPreferenceStore(context)
         val limit = store.volume(id) ?: return null
         // The target may be the parent of a not-yet-created Place. It supplies
         // the volume ID only. Never scan it unless it is already a listed root.
-        fun scope() = LocalDownloadPlaces.storageFolders(context).map { it.root }
-            .filter { safeRead { manager.getUuidForPath(it) } == id }
-            .let { roots -> roots.firstOrNull()?.let { LocalVolumeFolders.select(it, roots) { id } } }
+        fun scope() = LocalVolumeFolders.readAll(context, LocalDownloadPlaces.storageFolders(context).map { it.root })
+            .singleOrNull { it.id == id }
         val folders = scope()
         val measurement = folders?.let { LocalAllocatedFolderProbe.measureRoots(it.roots) }
         if (manager.getUuidForPath(target) != id || store.volume(id) != limit) return null
