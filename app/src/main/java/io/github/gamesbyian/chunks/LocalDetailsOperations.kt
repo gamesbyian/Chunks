@@ -571,15 +571,17 @@ internal fun LocalDetailsOperations(
                     if (reviewedRegistration != null) VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
                     else LocalDetailsDiscovery(infoHash, locked, engine, ::change)
                     if (reviewedRegistration?.localIdentityUnresolved != true) {
-                        if (reviewedRegistration != null)
+                        if (reviewedRegistration != null) {
                             LocalDetailsTrackers(reviewedRegistration, locked, engine, ::change, copyOwner)
-                        LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
+                            LocalDetailsWebSeeds(reviewedRegistration, locked, engine, ::change)
+                        }
                         LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
                         LocalDetailsSslCertificate(infoHash, locked, engine, ::changeSuspending, reviewedRegistration)
                     }
                 }
                 InSection(DetailsSection.DIAGNOSTICS) {
-                    LocalDetailsCounters(infoHash, engine, reviewedRegistration, if (locked) null else copyOwner)
+                    if (reviewedRegistration != null)
+                        LocalDetailsCounters(reviewedRegistration, engine, if (locked) null else copyOwner)
                 }
                 if (!locked) InSection(DetailsSection.SHARE) {
                     LocalDetailsMetainfoReview(infoHash, engine, copyOwner = copyOwner, expected = reviewedRegistration)
@@ -646,7 +648,7 @@ private fun LocalV2DetailsOperations(
     InSection(DetailsSection.PEERS) {
         VerifiedDiscoveryControl(registration, locked, engine, change)
         LocalDetailsTrackers(registration, locked, engine, change, copyOwner)
-        LocalDetailsWebSeeds(locator, locked, engine, change, registration)
+        LocalDetailsWebSeeds(registration, locked, engine, change)
         LocalDetailsSslCertificate(locator, locked, engine, changeSuspending, registration)
     }
     InSection(DetailsSection.STORAGE) {

@@ -200,7 +200,7 @@ class LocalDetailsOperationsTest {
             }
         }
     }
-    private fun showTrackers(port: FakePort, stale: Boolean = false) {
+    private fun showWithRegistration(port: FakePort, stale: Boolean = false) {
         val reviewed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(port.current))
         val owner = DetailCopyOwner(reviewed.key) { true }
         rule.setContent {
@@ -845,7 +845,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun trackersAreListedByHostAndAnnounceIsRequestedNotClaimed() {
         val port = FakePort(status.copy(stopped = false))
-        showTrackers(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Tier 1: tracker.example.org (HTTPS), responding. Tracker reports 5 seeds, 3 downloading, 7 completed.")
@@ -862,7 +862,7 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status).apply {
             trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.TOO_SOON
         }
-        showTrackers(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("tracker.example.org (HTTPS)")
@@ -875,7 +875,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun aTransferWithoutTrackersOffersNoTrackerRequest() {
         val port = FakePort(status).apply { trackers = emptyList() }
-        showTrackers(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
         waitText("This transfer has no trackers.")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertIsNotEnabled()
@@ -885,7 +885,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun aStaleListOffersNoTrackerRequest() {
         val port = FakePort(status)
-        showTrackers(port, stale = true)
+        showWithRegistration(port, stale = true)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
         waitText("tracker.example.org (HTTPS)")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertIsNotEnabled()
@@ -895,7 +895,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun transferStatisticsAreReadOnlyOnRequestAndSeparateOverheadFromFileData() {
         val port = FakePort(status)
-        show(port)
+        showWithRegistration(port)
         rule.waitForIdle()
         assertEquals("nothing is read while collapsed", 0, port.counterReads)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS).assertHeightIsAtLeast(48.dp).performClick()
@@ -909,14 +909,14 @@ class LocalDetailsOperationsTest {
 
     @Test fun unreadableStatisticsSayWhy() {
         val port = FakePort(status).apply { counters = null }
-        show(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS).performClick()
         waitText("Statistics could not be read.")
     }
 
     @Test fun webSeedsAreListedByHostWithPlainHttpNamedAsUnencrypted() {
         val port = FakePort(status)
-        show(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
             .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("cdn.example.org (HTTPS).")
@@ -931,7 +931,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun aTransferWithoutWebSeedsSaysSo() {
         val port = FakePort(status).apply { webSeeds = io.github.gamesbyian.chunks.engine.LocalWebSeedView(emptyList(), 0, 0, 0) }
-        show(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
         waitText("This transfer has no web seeds.")
     }
@@ -942,7 +942,7 @@ class LocalDetailsOperationsTest {
             trackers = listOf(first, first.copy(tier = 2, host = "two.example", token = "t2"),
                 first.copy(tier = 2, host = "three.example", token = "t3"))
         }
-        showTrackers(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         val promote = "Move tier 3 earlier…"
@@ -963,7 +963,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun removingATrackerNeedsAReviewedSecondStepAndNamesTheExactEntry() {
         val port = FakePort(status)
-        showTrackers(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("tracker.example.org (HTTPS)")
@@ -982,7 +982,7 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status).apply {
             editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.PRIVATE
         }
-        showTrackers(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         // The list is read off the main thread; the Add controls exist only once it has arrived.
@@ -1001,7 +1001,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun replacementCanCancelAndBindsOnlyTheConfirmedAddressAndRoster() {
         val port = FakePort(status).apply { webSeeds = webSeeds?.copy(replacementWitness = "list") }
-        show(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS).performClick()
         val replace = "Replace cdn.example.org (HTTPS)…"
         val newUrl = "https://new.example.org/file.bin"
@@ -1022,7 +1022,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun removingAWebSeedNeedsAReviewedSecondStepAndNamesTheExactSeed() {
         val port = FakePort(status)
-        show(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("mirror.example.net (HTTP, not encrypted: the network can see what is downloaded from it).")
@@ -1041,7 +1041,7 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status).apply {
             webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.CREDENTIALS
         }
-        show(port)
+        showWithRegistration(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("cdn.example.org (HTTPS).")
