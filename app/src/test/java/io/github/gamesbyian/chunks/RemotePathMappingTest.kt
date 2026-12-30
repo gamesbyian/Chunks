@@ -64,6 +64,41 @@ class RemotePathMappingTest {
     private fun torrent(hash: String, total: Long, dir: String?, done: Long = total, state: ClientRunState = ClientRunState.SEEDING) =
         ClientTorrent(hash, "Album", state, total, done, 0, 0, dir)
 
+    @Test fun recoveryReusesItsListingRootAndIndependentlyChecksEveryCandidate() = runBlocking {
+        val root = temp.newFolder("recovery-share")
+        val original = File(root, "original").apply { mkdir() }
+        val decoy = File(root, "a-decoy").apply { mkdir() }
+        val match = File(root, "b-match").apply { mkdir() }
+        val name = "episode.bin"
+        val payload = bytes(35_000)
+        File(decoy, name).writeBytes(ByteArray(payload.size))
+        File(match, name).writeBytes(payload)
+        val built = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request(name,
+            listOf(TorrentMetainfoBuilder.Entry(listOf(name), payload.size.toLong()) { payload.inputStream() }),
+            pieceLength = 16 * 1024))
+        val roots = AtomicInteger()
+        val backing = FileMappedTree(root)
+        val tree = object : MappedTree by backing {
+            override fun root(): MappedTree.Node? {
+                roots.incrementAndGet()
+                return backing.root()
+            }
+        }
+        val binding = object : RemoteRecoveryBinding {
+            override val engineName = "fixture"
+            override val definition: suspend () -> ByteArray = { built.torrent }
+            override suspend fun stopped(multiFile: Boolean, name: String) = RecoveryRegistration(original.path, false, "review")
+            override suspend fun restore(old: RecoveryRegistration, folder: String, pieces: Int, missing: List<String>,
+                                         start: Boolean, authorized: () -> Boolean, progress: (String) -> Unit):
+                RemoteMovedFileRecovery.RestoreResult = error("Read-only search cannot restore a transfer")
+        }
+        val result = RemoteMovedFileRecovery(binding, built.infoHashV1, name, built.totalBytes, root.path, tree) { true }.search()
+        assertEquals(match.path, result.plans.single().folder)
+        assertEquals(3, result.plans.single().pieces)
+        assertEquals("one discovery read plus the decoy screen, match screen and full byte proof", 4, roots.get())
+        assertTrue(original.list().orEmpty().isEmpty())
+    }
+
     @Test fun rootsMatchWholeSegmentsAndRefuseEscapes() {
         assertEquals("/downloads", RemotePaths.normalRoot("/downloads/"))
         assertNull("too wide", RemotePaths.normalRoot("/"))
