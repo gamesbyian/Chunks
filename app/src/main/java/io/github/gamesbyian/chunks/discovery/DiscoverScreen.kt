@@ -625,7 +625,7 @@ internal fun DiscoverScreen(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Button(onClick = { search(queryText) }, enabled = !savingSearchIds && queryText.isNotBlank() && selectedIndexers.isNotEmpty(),
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search")) { GlyphLabel(R.drawable.chunks_glyph_search, "Search") }
-                    if (activeQuery != null) OutlinedButton(onClick = ::clearSearch, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
+                    if (activeQuery != null) OutlinedButton(onClick = DiscoveryResults::clearSearch, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear search") }
                     val typed = DiscoverySavedFilterStore.normalize(queryText)
                     if (typed != null && typed !in savedSearches) OutlinedButton(onClick = { changeSavedSearch(true, typed) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.save_search")) { Text("Save this search") }
