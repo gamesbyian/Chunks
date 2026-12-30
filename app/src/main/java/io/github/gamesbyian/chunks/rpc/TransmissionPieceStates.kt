@@ -19,17 +19,10 @@ internal object TransmissionPieceStates {
             if (bitfield.length != ((requiredBytes + 2) / 3) * 4) return null
             val bytes = try { Base64.getDecoder().decode(bitfield) } catch (_: IllegalArgumentException) { return null }
             if (bytes.size != requiredBytes || Base64.getEncoder().encodeToString(bytes) != bitfield) return null
-            val unused = bytes.size * 8 - pieceCount
-            if ((bytes.last().toInt() and ((1 shl unused) - 1)) != 0) return null
-            var countedBytes = 0L
-            val grouped = ReportedPieceMap.group(pieceCount) { index ->
-                val present = (bytes[index / 8].toInt() and (0x80 shr (index % 8))) != 0
-                if (!present) 0 else {
-                    countedBytes += minOf(pieceSize, totalSize - index * pieceSize)
-                    2
-                }
+            return ReportedPieceMap.fromCheckedBits(pieceCount, bytes) { verified, tailVerified ->
+                val tailPadding = if (tailVerified) pieceCount * pieceSize - totalSize else 0L
+                verified * pieceSize - tailPadding == validBytes
             }
-            return grouped.takeIf { countedBytes == validBytes }
         }
     }
 

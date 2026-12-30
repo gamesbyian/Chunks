@@ -18,6 +18,38 @@ internal data class ReportedPieceMap(
     companion object {
         const val MAX_PIECES = 524_288
 
+        /** Shared projection for wire formats that report high-bit-first checked pieces. */
+        fun fromCheckedBits(
+            pieceCount: Int, bytes: ByteArray,
+            matchesReport: (verified: Int, tailVerified: Boolean) -> Boolean
+        ): ReportedPieceMap? {
+            if (pieceCount !in 1..MAX_PIECES || bytes.size != (pieceCount + 7) / 8) return null
+            val unused = bytes.size * 8 - pieceCount
+            val lastByte = bytes.last().toInt() and 0xff
+            if ((lastByte and ((1 shl unused) - 1)) != 0) return null
+
+            var verified = 0
+            val ranges = List(PieceGridRanges.count(pieceCount)) { cell ->
+                val start = PieceGridRanges.boundary(pieceCount, cell)
+                val end = PieceGridRanges.boundary(pieceCount, cell + 1)
+                val firstByte = start / 8
+                val last = (end - 1) / 8
+                val leading = 0xff shr (start % 8)
+                val trailing = 0xff shl ((8 - end % 8) % 8)
+                var downloaded = 0
+                for (index in firstByte..last) {
+                    var value = bytes[index].toInt() and 0xff
+                    if (index == firstByte) value = value and leading
+                    if (index == last) value = value and trailing
+                    downloaded += Integer.bitCount(value)
+                }
+                verified += downloaded
+                Range(start, end - start, end - start - downloaded, 0, downloaded)
+            }
+            val tailVerified = (lastByte and (1 shl unused)) != 0
+            return if (matchesReport(verified, tailVerified)) ReportedPieceMap(pieceCount, ranges) else null
+        }
+
         fun group(pieceCount: Int, reportsAvailability: Boolean = false, read: (Int) -> Int): ReportedPieceMap {
             if (pieceCount !in 1..MAX_PIECES) throw IOException("Native piece count exceeds the review bounds")
             val ranges = List(PieceGridRanges.count(pieceCount)) { cell ->

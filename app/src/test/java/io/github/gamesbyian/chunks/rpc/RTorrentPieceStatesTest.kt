@@ -29,6 +29,32 @@ class RTorrentPieceStatesTest {
         assertNull(RTorrentPieceStates.map(ReportedPieceMap.MAX_PIECES + 1, 0, ""))
     }
 
+    @Test fun packedProjectionMatchesGenericGroupingAcrossUnalignedCells() {
+        val bits = java.util.Random(5)
+        for (count in listOf(1, 7, 8, 9, 511, 513, 5555, ReportedPieceMap.MAX_PIECES)) {
+            val states = BooleanArray(count) { bits.nextBoolean() }
+            val bytes = ByteArray((count + 7) / 8)
+            for (piece in states.indices) if (states[piece]) {
+                val index = piece / 8
+                bytes[index] = (bytes[index].toInt() or (0x80 shr (piece % 8))).toByte()
+            }
+            val generic = ReportedPieceMap.group(count) { if (states[it]) 2 else 0 }
+            val packed = ReportedPieceMap.fromCheckedBits(count, bytes) { verified, tail ->
+                verified == states.count { it } && tail == states.last()
+            }
+            assertEquals(generic, packed)
+        }
+    }
+
+    @Test fun transmissionCountsTheExactShortFinalPiece() {
+        val width = 16_384L
+        for ((bits, valid) in listOf("gA==" to width, "IA==" to 7L, "oA==" to width + 7L)) {
+            val report = TransmissionPieceStates.Report(0, 1, 1, "/fixture", 3, width, 2 * width + 7, valid, bits)
+            assertNotNull(report.map())
+            assertNull(report.copy(validBytes = valid + 1).map())
+        }
+    }
+
     @Test fun exactStoppedMapUsesOnlyReadsThroughAnAuthenticatingGateway() {
         for (build in listOf("0.9.8", "0.16.17")) withServer(version = build) { remote, seen ->
         assertEquals(listOf(1, 0, 1), remote.readPieceMap(hash)?.ranges?.map { it.downloaded })
