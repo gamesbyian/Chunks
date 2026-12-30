@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -33,7 +34,7 @@ import kotlinx.coroutines.sync.withLock
 
 /** Short-lived reported metadata, owned by the current authorized Transfers view. */
 internal class TransferFileInventory {
-    private data class Entry(val owner: Any?, val at: Long, val files: List<ClientFile>?)
+    private data class Entry(val owner: Any?, val at: Long, val files: List<ClientFile>?, val pathChars: Int)
     private val entries = linkedMapOf<UnifiedTransferKey, Entry>()
     private val reads = Mutex()
     private var storedPaths = 0
@@ -55,12 +56,12 @@ internal class TransferFileInventory {
                     if (!target.authorized()) throw java.io.IOException("File list changed")
                     val size = files?.sumOf { it.path.length.toLong() } ?: 0
                     if (size <= SelectedFileSearch.MAX_PATH_CHARS_TOTAL) {
-                        entries.remove(target.key)?.let { storedPaths -= it.files?.sumOf { file -> file.path.length } ?: 0 }
+                        entries.remove(target.key)?.let { storedPaths -= it.pathChars }
                         while (entries.size >= 100 || storedPaths + size > SelectedFileSearch.MAX_PATH_CHARS_TOTAL) {
                             val oldest = entries.remove(entries.keys.first())
-                            storedPaths -= oldest?.files?.sumOf { it.path.length } ?: 0
+                            storedPaths -= oldest?.pathChars ?: 0
                         }
-                        entries[target.key] = Entry(owner, now, files)
+                        entries[target.key] = Entry(owner, now, files, size.toInt())
                         storedPaths += size.toInt()
                     }
                     files ?: throw java.io.IOException("File inventory unavailable")
@@ -89,7 +90,7 @@ internal fun UnifiedFileResults(
     var running by remember(rawQuery, witness, group, includeDefinitions) { mutableStateOf(false) }
     var consulted by remember(rawQuery, witness, group, includeDefinitions) { mutableIntStateOf(0) }
     var covered by remember(rawQuery, witness, group, includeDefinitions) { mutableIntStateOf(0) }
-    var matches by remember(rawQuery, witness, group, includeDefinitions) { mutableStateOf(emptyList<SelectedFileSearch.Match>()) }
+    val matches = remember(rawQuery, witness, group, includeDefinitions) { mutableStateListOf<SelectedFileSearch.Match>() }
     var limited by remember(rawQuery, witness, group, includeDefinitions) { mutableStateOf(false) }
     val pageSize = SelectedFileSearch.PAGE_SIZE
     val groupSize = SelectedFileSearch.MAX_TRANSFERS
@@ -100,13 +101,15 @@ internal fun UnifiedFileResults(
         running = true
         consulted = 0
         covered = 0
-        matches = emptyList()
+        matches.clear()
         limited = false
         try {
             delay(350)
             var examined = 0
             var characters = 0
-            for (target in available.drop(from).take(groupSize)) {
+            val offered = available
+            for (index in from until minOf(from + groupSize, offered.size)) {
+                val target = offered[index]
                 if (!current()) return@LaunchedEffect
                 if (examined >= SelectedFileSearch.MAX_FILES_TOTAL || characters >= SelectedFileSearch.MAX_PATH_CHARS_TOTAL) {
                     limited = true
@@ -115,7 +118,7 @@ internal fun UnifiedFileResults(
                 val observed = SelectedFileSearch.scan(rawQuery, listOf(inventory.wrap(target, witness)),
                     viewCurrent = current, includeDefinitions = includeDefinitions)
                 if (observed !is SelectedFileSearch.Outcome.Observed) {
-                    if (observed == SelectedFileSearch.Outcome.Revoked) matches = emptyList()
+                    if (observed == SelectedFileSearch.Outcome.Revoked) matches.clear()
                     break
                 }
                 consulted++
@@ -127,7 +130,7 @@ internal fun UnifiedFileResults(
                     characters <= SelectedFileSearch.MAX_PATH_CHARS_TOTAL
                 }
                 if (keep.size < observed.result.matches.size) limited = true
-                matches = matches + keep
+                matches.addAll(keep)
             }
         } finally {
             running = false
@@ -145,16 +148,18 @@ internal fun UnifiedFileResults(
         Text(coverage, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (unavailableClients || !running && (covered < size || limited))
             Text("Some file inventories are unavailable or exceeded search limits.", style = MaterialTheme.typography.bodySmall)
-        if (targets.drop(from).take(groupSize).any { it.requiresDefinition && it.read != null }) {
+        if ((from until from + size).any { targets[it].requiresDefinition && targets[it].read != null }) {
             TextButton({ includeDefinitions = !includeDefinitions; page = 0 }) {
                 Text(if (includeDefinitions) "Exclude private qBittorrent definitions"
                     else "Include private qBittorrent definitions for this search")
             }
         }
         if (running || cancelled) TextButton({ cancelled = !cancelled }) { Text(if (cancelled) "Continue search" else "Cancel search") }
-        val owners = targets.associateBy { it.key }
-        matches.drop(page * pageSize).take(pageSize).forEach { match ->
-            val target = owners[match.key]?.takeIf { it.authorized() } ?: return@forEach
+        val owners = remember(targets) { targets.associateBy { it.key } }
+        val start = page * pageSize
+        for (index in start until minOf(start + pageSize, matches.size)) {
+            val match = matches[index]
+            val target = owners[match.key]?.takeIf { it.authorized() } ?: continue
             key(match.key, match.index, match.path, match.sizeBytes) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
