@@ -143,7 +143,7 @@ internal object PortableSettingsFile {
         }
         templates?.let { saved ->
             // A file selection belongs to one job on this device, so a restricted template is never widened by moving it.
-            val rows = saved.filter { it.selection == null }.map { JSONObject(PortableCompletionTemplate.encode(it.rule)) }
+            val rows = saved.filter { it.selection == null }.map { PortableCompletionTemplate.document(it.rule) }
             if (rows.isNotEmpty()) parts.put("completionTemplates", JSONArray(rows))
             left(saved.size - rows.size, "download templates limited to one file selection were")
         }
@@ -180,7 +180,7 @@ internal object PortableSettingsFile {
 
     private fun templates(rows: JSONArray): List<LocalCompletionWatches.Rule> {
         require(rows.length() in 1..LocalCompletionTemplates.LIMIT)
-        return List(rows.length()) { requireNotNull(PortableCompletionTemplate.decode(rows.getJSONObject(it).toString())) }
+        return List(rows.length()) { requireNotNull(PortableCompletionTemplate.decodeDocument(rows.getJSONObject(it))) }
     }
 
     private fun routes(rows: JSONArray): List<Route> {
