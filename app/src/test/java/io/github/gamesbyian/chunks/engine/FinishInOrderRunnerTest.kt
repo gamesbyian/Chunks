@@ -404,8 +404,8 @@ class FinishInOrderRunnerTest {
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
             .also { it.start(); engines += it }
-        val infoHash = (engine.addStopped(bytes, temp.newFolder("seq-target")) as LocalAddResult.AddedStopped)
-            .status.infoHash
+        val added = (engine.addStopped(bytes, temp.newFolder("seq-target")) as LocalAddResult.AddedStopped).status
+        val infoHash = added.infoHash
         assertEquals(false, engine.sequentialDownload(infoHash))
         val files = requireNotNull(engine.files(infoHash))
         var stored = FinishInOrderRecord(FinishInOrderPlanner.policyFor(Mode.SEQUENTIAL_PLAYBACK,
@@ -417,17 +417,17 @@ class FinishInOrderRunnerTest {
             override fun save(infoHash: String, record: FinishInOrderRecord): Boolean { stored = record; return true }
             override val supportsSequential get() = true
             override suspend fun sequential(infoHash: String) = engine.sequentialDownload(infoHash)
-            override suspend fun setSequential(infoHash: String, on: Boolean) = engine.setSequentialDownload(infoHash, on)
+            override suspend fun setSequential(infoHash: String, on: Boolean) = infoHash == added.infoHash && engine.setSequentialDownload(added, on)
         })
         assertTrue(runner.step(infoHash, stored) is Step.Applied)
         assertEquals(true, engine.sequentialDownload(infoHash))
         val priorities = requireNotNull(engine.files(infoHash)).map { it.priority }
         val byIndex = requireNotNull(engine.files(infoHash)).associateBy { it.index }
         assertEquals(listOf(7, 1, 1), stored.policy.order.map { byIndex.getValue(it.index).priority })
-        assertTrue(engine.setSequentialDownload(infoHash, false))
+        assertTrue(engine.setSequentialDownload(added, false))
         assertEquals(false, engine.sequentialDownload(infoHash))
         // Clearing the flag leaves file priorities and selection untouched.
         assertEquals(priorities, requireNotNull(engine.files(infoHash)).map { it.priority })
-        assertFalse(engine.setSequentialDownload("b".repeat(40), true))
+        assertFalse(engine.setSequentialDownload(added.copy(infoHash = "b".repeat(40)), true))
     }
 }

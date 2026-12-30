@@ -7115,32 +7115,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * Sequential Playback). True only once a fresh status readback shows the
      * requested state; touches no file priority, selection or payload.
      */
-    internal fun setSequentialDownload(infoHash: String, on: Boolean, readbackTimeoutMs: Long = 5_000L,
-        registration: LocalTransferStatus? = null): Boolean =
-        recorded(infoHash, TransferActionKind.OPTION, ::recordedFlag) {
-            setSequentialDownloadNow(infoHash, on, readbackTimeoutMs, registration)
-        }
-
-    private fun setSequentialDownloadNow(
-        infoHash: String, on: Boolean, readbackTimeoutMs: Long, registration: LocalTransferStatus?
-    ): Boolean {
+    internal fun setSequentialDownload(
+        registration: LocalTransferStatus, on: Boolean, readbackTimeoutMs: Long = 5_000L
+    ): Boolean = recorded(registration.infoHash, TransferActionKind.OPTION, ::recordedFlag) {
         require(readbackTimeoutMs in 0L..60_000L)
-        val key = normal(infoHash)
-        try {
+        val key = registration.infoHash
+        val flag = org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD
+        val (handle, owner) = try {
             synchronized(this) {
-                if (registration != null && (registration.infoHash != key || !registrationCurrent(registration)))
-                    return false
-                val handle = handles[key]?.takeIf { it.isValid } ?: return false
-                if (on && checkedPriorityMutationProblem(key, handle) != null) return false
-                if (on) handle.setFlags(org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD)
-                else handle.unsetFlags(org.libtorrent4j.TorrentFlags.SEQUENTIAL_DOWNLOAD)
+                if (!registrationCurrent(registration)) return@recorded false
+                val handle = handles[key]?.takeIf { it.isValid } ?: return@recorded false
+                val owner = sourceRegistration(key, handle) ?: return@recorded false
+                if (on && checkedPriorityMutationProblem(key, handle) != null) return@recorded false
+                if (on) handle.setFlags(flag) else handle.unsetFlags(flag)
+                handle to owner
             }
-        } catch (_: Exception) { return false }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
-            if (sequentialDownload(infoHash) == on) return registration == null || registrationCurrent(registration)
-            if (System.nanoTime() >= deadline) return false
-            Thread.sleep(25)
+        } catch (_: Exception) { return@recorded false }
+        awaitSourceReadback(key, handle, owner, readbackTimeoutMs) {
+            it.status(TorrentHandle.QUERY_NAME).flags().and_(flag).non_zero() == on
         }
     }
 
@@ -7218,15 +7210,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 handle
             }
         } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (!synchronized(this) {
-            if (sourceRegistration(key, dispatched) != owner) return LocalSuperSeedingOutcome.UNCONFIRMED
-            superSeeding(key) == on
-        }) {
-            // A build without native super-seeding leaves the flag unchanged.
-            if (System.nanoTime() >= deadline) return LocalSuperSeedingOutcome.UNCONFIRMED
-            Thread.sleep(25)
-        }
+        val flag = org.libtorrent4j.TorrentFlags.SUPER_SEEDING
+        if (!awaitSourceReadback(key, dispatched, owner, readbackTimeoutMs) {
+            it.status(TorrentHandle.QUERY_NAME).flags().and_(flag).non_zero() == on
+        }) return LocalSuperSeedingOutcome.UNCONFIRMED
         if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
         val confirmed = saveAndVerifySources(dispatched, owner) { saved ->
             val info = saved.torrentInfo?.takeIf { it.isValid } ?: return@saveAndVerifySources false
