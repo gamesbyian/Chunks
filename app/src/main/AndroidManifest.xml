@@ -144,7 +144,7 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity-alias>
-        <!-- Read-only, per-share access to just-created .torrent files only. -->
+        <!-- Retain read-only access to Create shares already issued under this authority. -->
         <provider
             android:name=".create.CreatedTorrentProvider"
             android:authorities="${applicationId}.created-torrents"

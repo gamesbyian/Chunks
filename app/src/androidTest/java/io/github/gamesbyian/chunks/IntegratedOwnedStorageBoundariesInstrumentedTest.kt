@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.exports.SaveFile
 import org.junit.Assert.assertNotNull
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -61,8 +62,11 @@ class IntegratedOwnedStorageBoundariesInstrumentedTest {
             val shareName = "combined-${UUID.randomUUID()}.torrent"
             val oldTorrent = byteArrayOf(11, 22, 33, 44)
             val newTorrent = byteArrayOf(55, 66)
-            val first = CreatedTorrentProvider.publish(context, shareName, oldTorrent)
-            val second = CreatedTorrentProvider.publish(context, shareName, newTorrent)
+            val legacy = CreatedTorrentProvider.folder(context).apply { mkdirs() }
+            File(legacy, shareName).writeBytes(oldTorrent)
+            val first = android.net.Uri.Builder().scheme("content")
+                .authority(CreatedTorrentProvider.authority(context)).appendPath(shareName).build()
+            val second = publishOwnedExportFixture(context, shareName, newTorrent)
             assertNotEquals(first, second)
             assertArrayEquals(oldTorrent,
                 requireNotNull(resolver.openInputStream(first)).use { it.readBytes() })

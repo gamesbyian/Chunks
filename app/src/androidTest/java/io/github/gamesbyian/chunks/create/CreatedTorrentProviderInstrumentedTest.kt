@@ -15,8 +15,6 @@ import java.io.File
 import java.util.UUID
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -25,40 +23,27 @@ import org.junit.runner.RunWith
 class CreatedTorrentProviderInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    @Test fun sameNameSharesKeepOriginalAndReturnFreshReadableUris() {
-        val name = "owned-share-" + UUID.randomUUID() + ".torrent"
-        val a = byteArrayOf(11, 12, 13, 14)
-        val b = byteArrayOf(31, 32)
-        val first = CreatedTorrentProvider.publish(context, name, a)
-        val second = CreatedTorrentProvider.publish(context, name, b)
-        assertNotEquals(first, second)
-        context.contentResolver.openInputStream(first).use {
-            assertArrayEquals(a, requireNotNull(it).readBytes())
+    @Test fun legacyNumberedShareRetainsItsUriAndReadOnlyBytes() {
+        val folder = CreatedTorrentProvider.folder(context).apply { mkdirs() }
+        val name = "Legacy share ${UUID.randomUUID()} (2).torrent"
+        val bytes = byteArrayOf(11, 12, 13, 14)
+        File(folder, name).writeBytes(bytes)
+        val uri = Uri.Builder().scheme("content")
+            .authority(CreatedTorrentProvider.authority(context)).appendPath(name).build()
+        context.contentResolver.openInputStream(uri).use {
+            assertArrayEquals(bytes, requireNotNull(it).readBytes())
         }
-        context.contentResolver.openInputStream(second).use {
-            assertArrayEquals(b, requireNotNull(it).readBytes())
-        }
-        assertEquals(name, first.lastPathSegment)
-        requireNotNull(context.contentResolver.query(first, null, null, null, null)).use { cursor ->
+        assertEquals("application/x-bittorrent", context.contentResolver.getType(uri))
+        requireNotNull(context.contentResolver.query(uri, null, null, null, null)).use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(name, cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)))
-            assertEquals(a.size.toLong(), cursor.getLong(cursor.getColumnIndexOrThrow(OpenableColumns.SIZE)))
+            assertEquals(bytes.size.toLong(), cursor.getLong(cursor.getColumnIndexOrThrow(OpenableColumns.SIZE)))
         }
-    }
-
-    @Test fun preexistingForeignCacheFileIsNeverTruncated() {
-        val folder = CreatedTorrentProvider.folder(context).apply { mkdirs() }
-        val name = "foreign-canary-" + UUID.randomUUID() + ".torrent"
-        val foreign = File(folder, name)
-        val bytes = "preexisting foreign bytes".toByteArray()
-        foreign.writeBytes(bytes)
-        val uri = CreatedTorrentProvider.publish(context, name, byteArrayOf(1, 2, 3))
-        assertNotNull(uri)
-        assertNotEquals(name, uri.lastPathSegment)
-        assertArrayEquals(bytes, foreign.readBytes())
-        context.contentResolver.openInputStream(uri).use {
-            assertArrayEquals(byteArrayOf(1, 2, 3), requireNotNull(it).readBytes())
-        }
+        try {
+            context.contentResolver.openFileDescriptor(uri, "w")?.use { }
+            fail("Old Create shares must stay read-only")
+        } catch (_: SecurityException) { }
+        assertArrayEquals(bytes, File(folder, name).readBytes())
     }
 
     @Test fun fifoSymlinkAndHardlinkShareNamesRefuseWithoutTouchingOtherBytes() {
