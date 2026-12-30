@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.system.Os
-import android.system.OsConstants
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -90,16 +88,11 @@ internal object LocalSpaceFinder {
         }.sortedWith(compareByDescending<Found> { it.frees ?: -1L }.thenBy { it.status.name }.thenBy { it.status.infoHash })
     }
 
-    private fun observe(file: File): FileObservation {
-        if ('\u0000' in file.path) return FileObservation.Unmeasured
-        return try {
-            val stat = Os.lstat(file.path)
-            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_ino <= 0 || stat.st_blocks !in 0..Long.MAX_VALUE / 512 || stat.st_nlink < 1)
-                FileObservation.Unmeasured
-            else Seen(stat.st_dev, stat.st_ino, stat.st_blocks * 512, stat.st_nlink)
-        } catch (failure: android.system.ErrnoException) {
-            if (failure.errno == OsConstants.ENOENT) FileObservation.Missing else FileObservation.Unmeasured
-        }
+    private fun observe(file: File): FileObservation = try {
+        val stat = file.readAllocatedFileStat() ?: return FileObservation.Missing
+        Seen(stat.st_dev, stat.st_ino, stat.st_blocks * 512, stat.st_nlink)
+    } catch (_: Exception) {
+        FileObservation.Unmeasured
     }
 
     /** Null when the Local engine or its complete list is unavailable. */

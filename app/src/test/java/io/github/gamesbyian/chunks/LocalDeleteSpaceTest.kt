@@ -19,6 +19,7 @@ class LocalDeleteSpaceTest {
 
     /** The device's own block and link counts, without the Android call. */
     private fun real(file: File, totals: LocalInodeAccounting): Boolean {
+        if (Files.notExists(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true
         fun unix(name: String) = (Files.getAttribute(file.toPath(), "unix:$name") as Number).toLong()
         val held = ProcessBuilder("stat", "-c", "%b", file.path).start().inputStream.bufferedReader().readText().trim().toLong()
         return totals.add(unix("dev"), unix("ino"), file.length(), held, unix("nlink"))

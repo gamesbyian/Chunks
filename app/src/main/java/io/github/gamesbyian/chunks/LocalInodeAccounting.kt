@@ -1,5 +1,25 @@
 package io.github.gamesbyian.chunks
 
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructStat
+import java.io.File
+
+/** One no-follow allocation observation. Null means the directory entry is absent. */
+internal fun File.readAllocatedFileStat(): StructStat? {
+    require('\u0000' !in path)
+    val stat = try {
+        Os.lstat(path)
+    } catch (failure: ErrnoException) {
+        if (failure.errno == OsConstants.ENOENT) return null
+        throw failure
+    }
+    require(OsConstants.S_ISREG(stat.st_mode) && stat.st_ino > 0L && stat.st_size >= 0L &&
+        stat.st_blocks in 0..Long.MAX_VALUE / 512 && stat.st_nlink >= 1L)
+    return stat
+}
+
 /**
  * Pure arithmetic shared by the Android lstat survey and deterministic JVM
  * hardlink tests. Linux st_blocks uses 512-byte units. No delete authority.
