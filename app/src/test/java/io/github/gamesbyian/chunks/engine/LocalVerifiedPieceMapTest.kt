@@ -80,6 +80,26 @@ class LocalVerifiedPieceMapTest {
         assertEquals(listOf(0, 1, 0, 0), invalid.ranges.map { it.shared })
     }
 
+    @Test fun sparseOutOfOrderQueueDoesNotChangeEvidenceAtMaximumPieceCount() {
+        val count = LocalVerifiedPieceMap.MAX_PIECES
+        val blocks = listOf(
+            LocalVerifiedPieceMap.BlockState(count - 1, 4, 0, 1, 2),
+            LocalVerifiedPieceMap.BlockState(0, 4, 1, 0, 0)
+        )
+        val observed = requireNotNull(LocalVerifiedPieceMap.observe(count, blocks) { it == 0 })
+        assertEquals(1, observed.verifiedPieces)
+        assertEquals(0, observed.ranges.first().received)
+        assertEquals(1, observed.ranges.last().received)
+        assertEquals(2L, observed.ranges.last().blocksRequested)
+        assertEquals(java.util.BitSet().apply {
+            set(0)
+            set(count - 1)
+        },
+            LocalVerifiedPieceMap.inProgress(count, blocks))
+        assertEquals(java.util.BitSet(), LocalVerifiedPieceMap.inProgress(count, emptyList()))
+        assertNull(LocalVerifiedPieceMap.inProgress(count, blocks + blocks.first()))
+    }
+
     @Test fun invalidGeometryCannotProduceAPieceOwnershipClaim() {
         assertNull(LocalPieceLayoutEvidence.from(
             LocalSharedPieces.Layout(16, 2, longArrayOf(0L, 12L), longArrayOf(16L, 12L), BooleanArray(2))
