@@ -47,6 +47,9 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft && contains(github.event.pull_request.body, 'CI-QUALIFICATION=full')
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Match the existing cold debug build budget for the real PHP fixture.
+    env:
+      GRADLE_OPTS: -Dorg.gradle.project.kotlin.daemon.jvmargs=-Xmx6g -Dorg.gradle.workers.max=2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
