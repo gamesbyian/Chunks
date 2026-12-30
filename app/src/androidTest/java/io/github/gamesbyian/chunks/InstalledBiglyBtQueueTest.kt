@@ -47,6 +47,7 @@ class InstalledBiglyBtQueueTest {
             return rule.onNode(queue).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
         }
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
+        LazyComposeActions.activateOnce(rule, hasTestTag(ConnectionTool.OTHER_CLIENTS.tag) and hasClickAction())
         press("Review BiglyBT queue")
         LazyComposeActions.replaceText(rule, hasText("HTTPS RPC address"), "http://127.0.0.1:19096/transmission/rpc")
         LazyComposeActions.replaceText(rule, hasText("WebUI username"), "chunks-fixture")
@@ -84,6 +85,8 @@ class InstalledBiglyBtQueueTest {
         press("Close BiglyBT queue")
         assertEquals(before, profiles.list().map { it.id })
 
+        LazyComposeActions.activateOnce(rule, hasText("Connections") and hasClickAction() and
+            !hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_ADD))
         LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-biglybt"))
         LazyComposeActions.replaceText(rule, hasText("BiglyBT XMWebUI RPC URL"), "http://127.0.0.1:19096")
