@@ -14,6 +14,7 @@ import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.add_torrent_params
 import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.int_string_map
 import org.libtorrent4j.swig.libtorrent
 
 /** SWIG torrent_info.info_hashes returns a borrowed pointer. Only return copied values. */
@@ -40,11 +41,12 @@ internal inline fun <T> TorrentHandle.withTrackers(read: (List<AnnounceEntry>) -
 
 /** The decoder owns its JNI input, error and output. Copy what is needed before the read ends. */
 internal inline fun <T> readNativeResume(bytes: ByteArray, read: (add_torrent_params) -> T?): T? {
-    val vector = Vectors.bytes2byte_vector(bytes)
+    val vector = try { Vectors.bytes2byte_vector(bytes) } catch (_: Exception) { return null }
     try {
-        val error = error_code()
+        val error = try { error_code() } catch (_: Exception) { return null }
         try {
-            val raw = libtorrent.read_resume_data_ex(vector, error) ?: return null
+            val raw = try { libtorrent.read_resume_data_ex(vector, error) }
+                catch (_: Exception) { return null } ?: return null
             try {
                 return if (error.value() == 0) read(raw) else null
             } finally {
@@ -55,6 +57,17 @@ internal inline fun <T> readNativeResume(bytes: ByteArray, read: (add_torrent_pa
         }
     } finally {
         vector.delete()
+    }
+}
+
+/** Native resume parameters copy the supplied map. */
+internal fun add_torrent_params.replaceRenamedFiles(paths: Map<Int, String>) {
+    val renamed = int_string_map()
+    try {
+        paths.forEach { (index, path) -> renamed.put(index, path) }
+        set_renamed_files(renamed)
+    } finally {
+        renamed.delete()
     }
 }
 
