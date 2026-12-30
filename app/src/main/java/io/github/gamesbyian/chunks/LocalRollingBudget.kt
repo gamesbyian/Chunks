@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.SharedPreferences
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.time.ZoneOffset
 import org.json.JSONObject
@@ -70,32 +71,61 @@ internal object LocalRollingBudget {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("local_rolling_warning", Context.MODE_PRIVATE)
 
-    @Synchronized fun read(context: Context): Pair<Settings, History?> {
-        val p = prefs(context)
-        return Settings(p.getBoolean("enabled", false), p.getInt("days", 7),
-            p.getLong("limit", LocalDataBudgetPolicy.DEFAULT_LIMIT), p.getBoolean("metered", true)) to
-            p.getString("history", null)?.let(::decode)
+    private var decodedHistory: Pair<String, History>? = null
+
+    private fun settings(prefs: SharedPreferences) = Settings(prefs.getBoolean("enabled", false),
+        prefs.getInt("days", 7), prefs.getLong("limit", LocalDataBudgetPolicy.DEFAULT_LIMIT),
+        prefs.getBoolean("metered", true))
+
+    private fun history(prefs: SharedPreferences): History? {
+        val text = prefs.getString("history", null)
+        if (text == null) {
+            decodedHistory = null
+            return null
+        }
+        val decoded = decodedHistory
+        if (decoded?.first == text) return decoded.second
+        return decode(text).also { decodedHistory = text to it }
     }
 
-    @Synchronized fun save(context: Context, settings: Settings): Boolean {
-        val p = prefs(context)
-        val edit = p.edit()
-        if (!settings.enabled || p.getBoolean("metered", true) != settings.metered) edit.remove("history")
+    @Synchronized fun readSettings(context: Context): Settings = settings(prefs(context))
+
+    @Synchronized fun read(context: Context): Pair<Settings, History?> {
+        val prefs = prefs(context)
+        return settings(prefs) to history(prefs)
+    }
+
+    @Synchronized fun saveReviewed(context: Context, expected: Settings, revised: Settings): Boolean {
+        val prefs = prefs(context)
+        return settings(prefs) == expected && save(prefs, revised)
+    }
+
+    @Synchronized fun save(context: Context, settings: Settings): Boolean = save(prefs(context), settings)
+
+    private fun save(prefs: SharedPreferences, settings: Settings): Boolean {
+        val edit = prefs.edit()
+        if (!settings.enabled || prefs.getBoolean("metered", true) != settings.metered) {
+            edit.remove("history")
+            decodedHistory = null
+        }
         return edit.putBoolean("enabled", settings.enabled).putBoolean("metered", settings.metered)
             .putLong("limit", settings.limit).putInt("days", settings.days).commit()
     }
 
     /** An editor's own change, made to what is saved now and not to what it last showed. */
     @Synchronized fun update(context: Context, change: (Settings) -> Settings): Boolean =
-        save(context, change(read(context).first))
+        prefs(context).let { save(it, change(settings(it))) }
 
     @Synchronized fun tick(context: Context, rows: List<LocalTransferStatus>, now: Long) {
         val p = prefs(context)
-        if (!p.getBoolean("enabled", false)) return
-        val (settings, old) = read(context)
+        val settings = settings(p)
+        if (!settings.enabled) return
+        val old = history(p)
         val last = old?.baseline?.lastObservedMillis
         if (last != null && now - last < LocalDataBudget.PERSIST_EVERY_MS) return
         val next = observe(old, rows, now, LocalDataBudget.metered(context), settings.metered)
-        p.edit().putString("history", next.encode()).apply()
+        val text = next.encode()
+        p.edit().putString("history", text).apply()
+        decodedHistory = text to next
     }
 }

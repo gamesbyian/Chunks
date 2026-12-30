@@ -67,6 +67,26 @@ class LocalDataBudgetOptionsTest {
         rule.waitUntil(5_000) { rule.onAllNodes(ready).fetchSemanticsNodes().size == 1 }
     }
 
+    @Test fun rollingWarningReadsSettingsIndependentlyAndRejectsAStaleReviewedEdit() {
+        val prefs = context.getSharedPreferences("local_rolling_warning", 0)
+        assertTrue(prefs.edit().clear().commit())
+        val original = LocalRollingBudget.Settings(enabled = true, metered = false)
+        assertTrue(LocalRollingBudget.save(context, original))
+        LocalRollingBudget.tick(context, emptyList(), 1_000)
+        val first = requireNotNull(LocalRollingBudget.read(context).second)
+        assertTrue(first === LocalRollingBudget.read(context).second)
+        val second = first.copy(lastGap = 0)
+        assertTrue(prefs.edit().putString("history", second.encode()).commit())
+        assertEquals(second, LocalRollingBudget.read(context).second)
+        assertTrue(LocalRollingBudget.update(context) { it.copy(days = 14) })
+        assertFalse(LocalRollingBudget.saveReviewed(context, original, original.copy(enabled = false)))
+        assertTrue(prefs.edit().putString("history", "{broken").commit())
+        val reviewed = LocalRollingBudget.readSettings(context)
+        assertEquals(14, reviewed.days)
+        assertTrue(LocalRollingBudget.saveReviewed(context, reviewed, reviewed.copy(enabled = false)))
+        assertNull(LocalRollingBudget.read(context).second)
+    }
+
     @Test fun exactUsageReportKeepsTimesAndBytesWithoutTheJournalKeys() {
         val zone = ZoneId.of("America/New_York")
         val begin = Instant.parse("2026-12-08T12:12:00.050Z").toEpochMilli()
