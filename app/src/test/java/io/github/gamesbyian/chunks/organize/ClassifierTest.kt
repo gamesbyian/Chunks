@@ -43,6 +43,9 @@ class ClassifierTest {
             val full = Classifier.suggest(name)
             assertEquals(name, full.category == "Unsorted", Classifier.needsSorting(name))
             assertEquals(name, full.collection, Classifier.collectionHint(name))
+            val examples = mutableListOf<Suggestion>()
+            assertEquals(name, full.collection, Classifier.catalogHint(name) { examples.add(it) })
+            assertEquals(name, listOfNotNull(full.takeUnless { it.category == "Unsorted" }), examples)
         }
     }
 }
