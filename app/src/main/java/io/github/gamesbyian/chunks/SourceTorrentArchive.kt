@@ -1,17 +1,19 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
+import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.security.MessageDigest
 
 /** The original is a distinct user/provider document; torrent payload is never involved. */
 internal enum class OriginalTorrentHandling { KEEP, ARCHIVE, DELETE }
@@ -50,7 +52,7 @@ internal sealed interface SourceArchiveOutcome {
  * Private, bounded archive *copy* only. Never calls ContentResolver.delete,
  * DocumentsContract.deleteDocument, any torrent engine or network client.
  *
- * Exact v1 metainfo is revalidated before staging. The file name is derived
+ * Exact metainfo is revalidated before staging. The file name is derived
  * only from canonical infohash and full SHA-256, never a source URI, tracker
  * passkey, provider filename or remote account. All operations are local.
  */
@@ -65,6 +67,7 @@ internal class SourceTorrentArchive(
         const val MAX_ARCHIVED_BYTES = 64L * 1024L * 1024L
         const val MAX_ARCHIVED_FILES = 256
         private val ARCHIVED = Regex("(?:[a-f0-9]{40}(?:-[a-f0-9]{64})?|[a-f0-9]{64})-[a-f0-9]{64}\\.torrent")
+        private val PENDING = Regex("\\.pending-[A-Za-z0-9_-]+\\.tmp")
         // All archive instances in the Android application share one physical
         // filesDir catalog. A per-instance @Synchronized lock permits two Adds
         // to pass a near-full quota concurrently; serialize the complete
@@ -74,15 +77,6 @@ internal class SourceTorrentArchive(
     }
 
     fun apply(
-        handling: OriginalTorrentHandling,
-        origin: OriginalTorrentOrigin,
-        bytes: ByteArray?,
-        proof: SourceAddVerification?
-    ): SourceArchiveOutcome = synchronized(PROCESS_ARCHIVE_LOCK) {
-        applyLocked(handling, origin, bytes, proof)
-    }
-
-    private fun applyLocked(
         handling: OriginalTorrentHandling,
         origin: OriginalTorrentOrigin,
         bytes: ByteArray?,
@@ -107,7 +101,11 @@ internal class SourceTorrentArchive(
         // consent obtained after this result. No source or payload changes here.
         if (handling == OriginalTorrentHandling.DELETE)
             return SourceArchiveOutcome.OriginalDeletionRequiresApproval
+        val name = "$hash-${sha256(bytes)}.torrent"
+        return synchronized(PROCESS_ARCHIVE_LOCK) { publish(name, bytes) }
+    }
 
+    private fun publish(name: String, bytes: ByteArray): SourceArchiveOutcome {
         val root = privateFilesDirectory.toPath()
         val archive = root.resolve(DIRECTORY)
         val nofollow = LinkOption.NOFOLLOW_LINKS
@@ -122,10 +120,6 @@ internal class SourceTorrentArchive(
             return SourceArchiveOutcome.IoFailure
         }
 
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
-            (it.toInt() and 0xff).toString(16).padStart(2, '0')
-        }
-        val name = hash + "-" + digest + ".torrent"
         val target = archive.resolve(name)
         // Even a previously verified copy must not bypass the catalog's
         // no-symlink, bounded-entry and unknown-content checks. Otherwise a
@@ -144,8 +138,7 @@ internal class SourceTorrentArchive(
                 return SourceArchiveOutcome.NeedsReconciliation
             return existing
         }
-        if (inventory.first >= MAX_ARCHIVED_FILES ||
-            inventory.second > MAX_ARCHIVED_BYTES - bytes.size)
+        if (inventory.files >= MAX_ARCHIVED_FILES || inventory.bytes > MAX_ARCHIVED_BYTES - bytes.size)
             return SourceArchiveOutcome.ArchiveFull
 
         var temporary: Path? = null
@@ -199,18 +192,24 @@ internal class SourceTorrentArchive(
     private fun verifyExisting(
         path: Path, expected: ByteArray, wasAlreadyPresent: Boolean = true
     ): SourceArchiveOutcome? {
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
-        if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-            return SourceArchiveOutcome.CorruptOrUnsafeArchive
         val equal = try {
-            Files.size(path) == expected.size.toLong() &&
-                Files.readAllBytes(path).contentEquals(expected)
+            val attrs = try {
+                Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: NoSuchFileException) {
+                return null
+            }
+            attrs.isRegularFile && attrs.size() == expected.size.toLong() &&
+                Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use {
+                    IndependentReadbackWitness.matchesBytes(it, expected)
+                }
         } catch (_: Exception) { false }
         return if (equal) SourceArchiveOutcome.ArchivedCopy(path.fileName.toString(), wasAlreadyPresent)
             else SourceArchiveOutcome.CorruptOrUnsafeArchive
     }
 
-    private fun inventory(directory: Path): Pair<Int, Long> {
+    private data class Inventory(val files: Int, val bytes: Long)
+
+    private fun inventory(directory: Path): Inventory {
         var count = 0
         var entries = 0
         var size = 0L
@@ -224,7 +223,7 @@ internal class SourceTorrentArchive(
                 }
                 val name = item.fileName.toString()
                 val archived = ARCHIVED.matches(name)
-                val temporary = Regex("\\.pending-[A-Za-z0-9_-]+\\.tmp").matches(name)
+                val temporary = PENDING.matches(name)
                 require(archived || temporary) { "Unexpected private archive entry" }
                 val attrs = Files.readAttributes(item, BasicFileAttributes::class.java,
                     LinkOption.NOFOLLOW_LINKS)
@@ -237,7 +236,7 @@ internal class SourceTorrentArchive(
                 if (archived) count++
             }
         }
-        return count to size
+        return Inventory(count, size)
     }
 
     private fun syncDirectory(directory: Path): Boolean = try {

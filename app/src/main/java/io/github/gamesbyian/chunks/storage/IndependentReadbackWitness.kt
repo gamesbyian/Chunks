@@ -4,7 +4,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 
-/** Read-only digest witness from a NEW independently opened, identity-checked stream. */
+/** Read-only byte evidence from a newly opened stream whose identity the caller has checked. */
 internal object IndependentReadbackWitness {
     /**
      * The opener must bind to the exact claimed object, not a rediscovered name.
@@ -41,6 +41,21 @@ internal object IndependentReadbackWitness {
         }
         if (stopped(cancelled) || input.read() != -1 || stopped(cancelled)) return null
         return OwnedPublicationRecovery.Digest(size, digest.digest().toHexString())
+    }
+
+    /** Compare expected bytes and exact EOF without materializing a second copy. */
+    fun matchesBytes(input: InputStream, expected: ByteArray): Boolean {
+        val buffer = ByteArray(minOf(expected.size, 8192))
+        var offset = 0
+        while (offset < expected.size) {
+            val requested = minOf(buffer.size, expected.size - offset)
+            val count = input.read(buffer, 0, requested)
+            if (count < 0) return false
+            if (count !in 1..requested) throw IOException("Readback made no progress")
+            for (index in 0 until count) if (buffer[index] != expected[offset + index]) return false
+            offset += count
+        }
+        return input.read() == -1
     }
 
     private fun stopped(cancelled: () -> Boolean): Boolean =
