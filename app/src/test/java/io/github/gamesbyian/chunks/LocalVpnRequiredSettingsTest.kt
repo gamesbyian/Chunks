@@ -12,6 +12,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalRequiredRoute
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -56,6 +60,30 @@ class LocalVpnRequiredSettingsTest {
         assertEquals(LocalRequiredRoute.HELD, LocalVpnRequiredSettings.startRoute(Journal(true)) { LocalRequiredRoute.HELD })
         assertEquals("unreadable is treated as required", vpn, LocalVpnRequiredSettings.startRoute(Journal(null)) { vpn })
         assertNull(LocalVpnRequiredSettings.startRoute(Journal(false)) { vpn })
+    }
+
+    @Test fun networkCallbacksKeepOnlyOneCurrentReadBehindAnInFlightRouteChange() {
+        val latest = AtomicReference(vpn)
+        val sampled = LinkedBlockingQueue<LocalRequiredRoute>()
+        val release = CountDownLatch(1)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val monitor = LocalVpnRouteMonitor(context, latest::get) { route ->
+            sampled.add(route)
+            if (route == vpn) release.await(5, TimeUnit.SECONDS)
+        }
+        try {
+            monitor.refresh()
+            assertEquals(vpn, sampled.poll(5, TimeUnit.SECONDS))
+            latest.set(rotated)
+            repeat(100) { monitor.refresh() }
+            latest.set(LocalRequiredRoute.HELD)
+            monitor.refresh()
+            release.countDown()
+            assertEquals(LocalRequiredRoute.HELD, sampled.poll(5, TimeUnit.SECONDS))
+            assertNull(sampled.poll(250, TimeUnit.MILLISECONDS))
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test fun requiringIsSavedFirstAndRefusedWithAPeerProxy() {

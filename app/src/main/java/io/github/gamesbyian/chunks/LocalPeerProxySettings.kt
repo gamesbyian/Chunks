@@ -33,7 +33,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
-import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.io.DataInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -114,13 +113,13 @@ internal class LocalPeerProxyStore internal constructor(context: Context, privat
 internal interface LocalPeerProxyAccess {
     fun current(): LocalPeerProxy?
     fun set(proxy: LocalPeerProxy?): Boolean
-    fun observed(): List<LocalTransferStatus>
+    fun hasRunningOrQueuedTransfers(): Boolean
 }
 
 internal fun LocalTorrentEngine.peerProxyAccess() = object : LocalPeerProxyAccess {
     override fun current() = peerProxy()
     override fun set(proxy: LocalPeerProxy?) = setPeerProxy(proxy)
-    override fun observed() = list()
+    override fun hasRunningOrQueuedTransfers() = this@peerProxyAccess.hasRunningOrQueuedTransfers()
 }
 
 internal object LocalPeerProxySettings {
@@ -143,7 +142,7 @@ internal object LocalPeerProxySettings {
             return if (journal.write(proxy)) Result.Applied("Saved. From the start: ${route(proxy)}")
             else Result.Refused("The proxy could not be saved, so nothing was changed.")
         }
-        if (engine.observed().any { !it.stopped })
+        if (engine.hasRunningOrQueuedTransfers())
             return Result.Refused("Pause every transfer on this device first: connections already open would keep going direct.")
         if (!engine.set(proxy)) {
             // Not confirmed: keep it applied (never direct) only if it was already the saved proxy; otherwise restore.

@@ -16,8 +16,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
-import io.github.gamesbyian.chunks.engine.LocalTransferState
-import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.TestHttpProxyServer
 import io.github.gamesbyian.chunks.engine.TestSocks5Server
 import javax.crypto.SecretKey
@@ -52,11 +50,11 @@ class LocalPeerProxySettingsTest {
     }
 
     private class Engine(var proxy: LocalPeerProxy? = null, var confirms: Boolean = true,
-                         var running: List<LocalTransferStatus> = emptyList()) : LocalPeerProxyAccess {
+                         var running: Boolean = false) : LocalPeerProxyAccess {
         val sets = ArrayList<LocalPeerProxy?>()
         override fun current() = proxy
         override fun set(proxy: LocalPeerProxy?): Boolean { sets += proxy; this.proxy = proxy; return confirms || proxy == null }
-        override fun observed() = running
+        override fun hasRunningOrQueuedTransfers() = running
     }
 
     private class Journal(var saved: LocalPeerProxy? = null, var writable: Boolean = true) : LocalPeerProxyJournal {
@@ -92,10 +90,10 @@ class LocalPeerProxySettingsTest {
         assertTrue(LocalPeerProxySettings.use(engine, journal, proxy, dhtOn = true) is LocalPeerProxySettings.Result.Refused)
         assertTrue("nothing applied while DHT is on", engine.sets.isEmpty() && journal.writes.isEmpty())
 
-        engine.running = listOf(LocalTransferStatus("a".repeat(40), "x", LocalTransferState.DOWNLOADING, false, 0, 10, 0, 0, 0, 0, "/d", null))
+        engine.running = true
         assertTrue(LocalPeerProxySettings.use(engine, journal, proxy, dhtOn = false) is LocalPeerProxySettings.Result.Refused)
         assertTrue("nothing applied while a transfer runs", engine.sets.isEmpty() && journal.writes.isEmpty())
-        engine.running = emptyList()
+        engine.running = false
 
         engine.confirms = false
         assertTrue(LocalPeerProxySettings.use(engine, journal, proxy, dhtOn = false) is LocalPeerProxySettings.Result.Refused)
