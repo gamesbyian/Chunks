@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import io.github.gamesbyian.chunks.rpc.ProxySignIn
 import io.github.gamesbyian.chunks.rpc.ProxySignInLookup
 import io.github.gamesbyian.chunks.rpc.ProxySignIns
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -23,7 +24,8 @@ internal class WebProxyRoute private constructor(val endpoint: InetSocketAddress
     fun forHost(host: String): WebProxyRoute {
         val key = host.lowercase(Locale.ROOT)
         val address = pins[key] ?: throw UnknownHostException("No proxy route for this host")
-        return overrides[key] ?: WebProxyRoute(endpoint, mapOf(key to address), socks)
+        return overrides[key] ?: if (pins.size == 1) this
+        else WebProxyRoute(endpoint, mapOf(key to address), socks)
     }
 
     val protocol get() = if (socks) "SOCKS5" else "HTTP CONNECT"
@@ -189,13 +191,21 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
 
     @Volatile private var generation = 0L
     @Volatile private var failed = false
+    private var parsed: Pair<String, WebProxyRoute>? = null
 
     @Synchronized fun raw(): String {
         val parent = directory ?: return ""
         val file = AtomicFile(File(parent, "web-route-$name"))
         if (java.nio.file.Files.notExists(file.baseFile.toPath()) &&
             java.nio.file.Files.notExists(File(file.baseFile.path + ".bak").toPath())) return ""
-        val value = file.openRead().bufferedReader().use { it.readText() }
+        val value = file.openRead().use { input ->
+            val size = input.channel.size()
+            require(size in 1..MAX_STORED_BYTES)
+            val bytes = ByteArray(size.toInt())
+            DataInputStream(input).readFully(bytes)
+            require(input.read() == -1)
+            bytes.decodeToString(throwOnInvalidSequence = true)
+        }
         if (value == "DEFAULT") return ""
         require(value.isNotBlank())
         return value
@@ -220,16 +230,25 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
         !failed
     } catch (_: Exception) { false }
 
+    /** Reopen the current record every time. Only reuse parsing for the same confirmed bytes. */
+    @Synchronized private fun observedRoute(): WebProxyRoute? {
+        val value = raw()
+        if (value.isEmpty()) {
+            parsed = null
+            return null
+        }
+        parsed?.let { (seen, route) -> if (seen == value) return route }
+        return parse(value).also { parsed = value to it }
+    }
+
     fun lease(): Lease = Lease(this, generation, parent?.lease())
 
     class Lease(private val traffic: WebTraffic, private val revision: Long, private val inherited: Lease?) {
         fun current(): Boolean = !traffic.failed && revision == traffic.generation && inherited?.current() != false
         fun route(): WebProxyRoute? = try {
-            val raw = traffic.raw()
             check(current())
-            // No override means the pre-upgrade route still owns this traffic. Never let a
-            // malformed override or a changed parent fall back to a direct connection.
-            val route = if (raw.isEmpty()) inherited?.route() else traffic.parse(raw)
+            // No override inherits the parent. A malformed stored override still refuses the route.
+            val route = traffic.observedRoute() ?: inherited?.route()
             check(current())
             route
         } catch (_: Exception) { throw UnknownHostException("Web routing unavailable") }
@@ -240,6 +259,7 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
     }
 
     companion object {
+        private const val MAX_STORED_BYTES = 8192L * 4
         @Volatile private var directory: File? = null
         fun initialize(context: Context) { directory = context.noBackupFilesDir }
     }
