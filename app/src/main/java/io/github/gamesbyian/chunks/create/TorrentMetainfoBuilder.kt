@@ -117,22 +117,27 @@ object TorrentMetainfoBuilder {
     ): Created {
         require(!v2Only || (!request.hybrid && !request.alignFiles)) { "v2-only has no v1 layout" }
         val includeV2 = request.hybrid || v2Only
-        val name = segment(request.name)
-        // A hybrid's v1 file list must follow the v2 file tree, whose keys are sorted bytewise.
-        val entries = if (includeV2) request.entries.sortedWith { a, b -> comparePaths(a.path, b.path) }
-            else request.entries
-        require(entries.isNotEmpty() && entries.size <= MAX_FILES) { "Choose between 1 and $MAX_FILES files" }
-        val single = entries.size == 1 && entries[0].path.size == 1 && entries[0].path[0] == name
+        val name = request.name
+        val nameBytes = checkedSegmentBytes(name)
+        val requested = request.entries
+        require(requested.size in 1..MAX_FILES) { "Choose between 1 and $MAX_FILES files" }
+        val encodedSegments = if (includeV2) hashMapOf(name to nameBytes) else null
+        val single = requested.size == 1 && requested.single().path == listOf(name)
         val seenFiles = HashSet<List<String>>()
         val seenParents = HashSet<List<String>>()
         var total = 0L
-        for (entry in entries) {
-            require(entry.path.isNotEmpty() && entry.path.size <= 64) { "Invalid file path depth" }
-            val path = entry.path.map(::segment)
+        for (entry in requested) {
+            val path = entry.path
+            require(path.size in 1..64) { "Invalid file path depth" }
+            for (segment in path) {
+                if (encodedSegments != null) encodedSegments.getOrPut(segment) { checkedSegmentBytes(segment) }
+                else checkedSegmentBytes(segment)
+            }
             require(path !in seenFiles && path !in seenParents) { "Duplicate or conflicting file path: ${path.joinToString("/")}" }
             for (i in 1 until path.size) {
-                require(path.take(i) !in seenFiles) { "File path conflicts with a folder: ${path.joinToString("/")}" }
-                seenParents += path.take(i)
+                val parent = path.take(i)
+                require(parent !in seenFiles) { "File path conflicts with a folder: ${path.joinToString("/")}" }
+                seenParents += parent
             }
             seenFiles += path
             require(entry.sizeBytes >= 0) { "Negative file size" }
@@ -140,6 +145,10 @@ object TorrentMetainfoBuilder {
             total += entry.sizeBytes
         }
         require(total > 0) { "The chosen files are empty" }
+        // A hybrid's v1 file list follows the v2 tree's unsigned UTF-8 key order.
+        val entries = if (encodedSegments == null) requested else requested.sortedWith { a, b ->
+            comparePaths(a.path, b.path, encodedSegments)
+        }
         val mirrors = request.webSeeds.toList()
         require(!request.private || mirrors.isEmpty()) { "Remove web seeds before creating a private torrent" }
         require(mirrors.size <= 20 && mirrors.distinct().size == mirrors.size) {
@@ -335,9 +344,9 @@ object TorrentMetainfoBuilder {
         return digests.toByteArray()
     }
 
-    private fun comparePaths(a: List<String>, b: List<String>): Int {
+    private fun comparePaths(a: List<String>, b: List<String>, encoded: Map<String, ByteArray>): Int {
         for (i in 0 until minOf(a.size, b.size)) {
-            val d = Bencode.compareBytes(a[i].toByteArray(Charsets.UTF_8), b[i].toByteArray(Charsets.UTF_8))
+            val d = Bencode.compareBytes(encoded.getValue(a[i]), encoded.getValue(b[i]))
             if (d != 0) return d
         }
         return a.size - b.size
@@ -401,13 +410,15 @@ object TorrentMetainfoBuilder {
         }
     }
 
-    private fun segment(value: String): String {
-        require(value.isNotEmpty() && value.toByteArray(Charsets.UTF_8).size <= 1024 &&
+    private fun checkedSegmentBytes(value: String): ByteArray {
+        require(value.length in 1..1024) { "Unsafe or empty name: $value" }
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= 1024 &&
             value != "." && value != ".." &&
             value.none { it == '/' || it == '\\' || it.code < 32 || it.code == 127 }) {
             "Unsafe or empty name: $value"
         }
-        return value
+        return bytes
     }
 
     // Publishing credentials or local addresses to everyone who gets the torrent
