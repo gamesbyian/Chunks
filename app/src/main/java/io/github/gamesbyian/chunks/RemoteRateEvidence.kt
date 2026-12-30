@@ -62,17 +62,16 @@ internal object RemoteRateEvidence {
 
     /**
      * Each fact gets its own line for 320dp/200%-font screens and screen readers.
-     * Known zero, unknown, and genuinely negative/invalid remote values differ.
+     * Known zero and unknown or invalid telemetry differ.
      */
-    fun detailLines(transfer: RemoteTransfer): List<String> = listOf(
+    fun rateLines(transfer: RemoteTransfer): List<String> = listOf(
         "Download: " + (transfer.downBytesPerSecond?.takeIf { it >= 0L }?.let {
             Units.bytes(it) + "/s"
         } ?: "not reported"),
         "Upload: " + (transfer.upBytesPerSecond?.takeIf { it >= 0L }?.let {
             Units.bytes(it) + "/s"
-        } ?: "not reported"),
-        "Ratio: " + (transfer.ratioThousandths?.takeIf { it >= 0L }?.let {
-            (it / 1000.0).toString()
         } ?: "not reported")
     )
+
+    fun reportedRatio(transfer: RemoteTransfer): Long? = transfer.ratioThousandths?.takeIf { it >= 0L }
 }

@@ -49,13 +49,13 @@ class ColourChoicesTest {
     }
 
     @Test fun aRatioStandsOnTheColourOfTheTwoDecimalsThatAreShown() {
-        fun ground(thousandths: Long) = RatioDisplay.text(thousandths) to RatioDisplay.ground(RatioDisplay.text(thousandths))
+        fun ground(thousandths: Long) = RatioDisplay.text(thousandths) to RatioDisplay.ground(RatioDisplay.reached(thousandths))
         val hues = listOf(null) + EnvironmentHue.entries
         for (palette in listOf(ChunksDarkPalette, ChunksLightPalette)) {
             ChunksColors.palette = palette
             choose(ColourChoices.State())
-            val green = RatioDisplay.ground("1.00")
-            val red = RatioDisplay.ground("0.99")
+            val green = RatioDisplay.ground(true)
+            val red = RatioDisplay.ground(false)
             assertTrue("$green is green", green.green > green.red && green.green > green.blue)
             assertTrue("$red is red", red.red > red.green && red.red > red.blue)
             assertEquals("0.99" to red, ground(994))
@@ -67,12 +67,20 @@ class ColourChoicesTest {
             for (hue in hues) {
                 choose(ColourChoices.State(listOfNotNull(hue).associateBy { ColourRole.RATIO_REACHED }))
                 for (fresh in listOf(true, false))
-                    assertTrue("$hue $fresh", contrast(palette.text, RatioDisplay.ground("2.00", fresh)) >= 4.5f)
-                assertEquals("the other band keeps its own", red, RatioDisplay.ground("0.50"))
+                    assertTrue("$hue $fresh", contrast(palette.text, RatioDisplay.ground(true, fresh)) >= 4.5f)
+                assertEquals("the other band keeps its own", red, RatioDisplay.ground(false))
             }
             choose(ColourChoices.State(ratio = false))
-            assertEquals("neutral without colour coding", palette.surfaceRaised, RatioDisplay.ground("2.00"))
-            assertEquals(palette.surfaceRaised, RatioDisplay.ground("0.50"))
+            assertEquals("neutral without colour coding", palette.surfaceRaised, RatioDisplay.ground(true))
+            assertEquals(palette.surfaceRaised, RatioDisplay.ground(false))
+        }
+    }
+
+    @Test fun clientRatioTextKeepsRoundingAndExtremeRemoteTelemetry() {
+        for (value in listOf(-12_345L, -5L, -1L, 0L, 1L, 5L, 994L, 995L, 12_345L,
+            Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong(), Int.MAX_VALUE + 1L, Long.MIN_VALUE, Long.MAX_VALUE)) {
+            val previous = String.format(java.util.Locale.US, "%.2f", value / 1_000.0)
+            assertEquals(previous, RatioDisplay.text(value))
         }
     }
 

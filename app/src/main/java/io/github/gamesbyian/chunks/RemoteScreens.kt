@@ -1633,7 +1633,7 @@ internal fun TransferCard(
             )
             val timeLeft = if (transfer.started && !stale && transfer.metadataPending != true)
                 Units.timeLeft(transfer.sizeBytes - transfer.completedBytes, transfer.downBytesPerSecond) else null
-            val ratio = transfer.ratioThousandths?.takeIf { it >= 0 }
+            val ratio = RemoteRateEvidence.reportedRatio(transfer)
             val hasRates = transfer.downBytesPerSecond != null || transfer.upBytesPerSecond != null || ratio != null
             val rates: @Composable (Modifier) -> Unit = { rateModifier ->
                 Column(rateModifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1690,10 +1690,9 @@ internal fun TransferCard(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            RemoteRateEvidence.detailLines(transfer).forEach { fact ->
-                if (ratio != null && fact.startsWith("Ratio: ")) RatioBadge(RatioDisplay.text(ratio.toLong()), fresh = !stale)
-                else Text(fact, style = MaterialTheme.typography.bodySmall)
-            }
+            RemoteRateEvidence.rateLines(transfer).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (ratio == null) Text("Ratio: not reported", style = MaterialTheme.typography.bodySmall)
+            else RatioBadge(ratio, fresh = !stale)
             Units.finishedIn(transfer.addedAtEpochMillis, transfer.finishedAtEpochMillis,
                 1_000_000.takeIf { transfer.sizeBytes > 0 && transfer.completedBytes == transfer.sizeBytes })
                 ?.let { Text("Finished in $it", style = MaterialTheme.typography.bodySmall) }
