@@ -2,12 +2,16 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionLog
+import java.io.BufferedReader
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 
 /**
  * Credentials are passed verbatim to HTTP authentication, but must never be
@@ -3252,112 +3256,101 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 
     internal suspend fun call(
         method: String, params: List<Any> = emptyList(), beforeWrite: () -> Unit = {}
-    ): Any? =
-        withContext(Dispatchers.IO) {
-            // A challenge-based credential exchange is scoped to the *same*
-            // HTTPS/loopback endpoint. Never enable redirects or set a
-            // process-global Java Authenticator that could leak credentials.
-            val request = XmlRpcCodec.request(method, params).toByteArray(Charsets.UTF_8)
-            val requestTarget = (endpoint.rawPath?.ifEmpty { "/" } ?: "/") +
-                (endpoint.rawQuery?.let { "?" + it } ?: "")
-            val mutation = !isReadOnlyRpcMethod(method, params)
-            // A 401 may arrive after a broken gateway has applied a write.
-            // Learn a fresh Basic/Digest challenge using a read-only RPC on
-            // this same endpoint, then send the mutation only once.
-            var authorization: String? = if (mutation) preauthorizeWrite(endpoint, requestTarget) else null
-            // Read-only RPCs retain their one challenge retry. For writes,
-            // even a 401 with WWW-Authenticate proves nothing about rollback.
-            var attemptedChallenge = mutation
-            var readChallengeHeaders: List<String>? = null
-            while (true) {
-                val connection = ClientTrusts.open(endpoint.toURL(), auth.username)
-                connection.connectTimeout = 8_000
-                connection.readTimeout = 15_000
-                connection.instanceFollowRedirects = false
-                connection.requestMethod = "POST"
-                connection.setRequestProperty("Content-Type", "text/xml; charset=utf-8")
-                connection.setRequestProperty("Accept", "text/xml")
-                if (authorization != null) connection.setRequestProperty("Authorization", authorization)
-                connection.doOutput = true
-                connection.setFixedLengthStreamingMode(request.size)
-                try {
-                    // A deadline may expire during blocking auth preflight.
-                    // It must revoke dispatch before a destructive body is sent.
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (mutation) RemoteWriteOwnerFence.check()
-                    beforeWrite()
-                    connection.outputStream.use { it.write(request) }
-                    val status = connection.responseCode
-                    if (status == HttpURLConnection.HTTP_UNAUTHORIZED &&
-                        !attemptedChallenge && auth.username.isNotEmpty()) {
-                        val challenges = connection.headerFields.entries
-                            .filter { (name, _) -> name?.equals("WWW-Authenticate", true) == true }
-                            .flatMap { it.value }
-                        // A genuine HTTP 401 with unusable Basic/Digest challenge
-                        // remains an authentication denial, never a transient
-                        // read I/O error. Writes still authorize independently
-                        // and must never be blindly replayed.
-                        authorization = try {
-                            HttpRpcAuthorization.fromChallenge(
-                                challenges, auth, "POST", requestTarget)
-                        } catch (cancel: kotlinx.coroutines.CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            throw RpcHttpStatusException(HttpURLConnection.HTTP_UNAUTHORIZED)
-                        }
-                        if (!mutation && challenges.size in 1..8 &&
-                            challenges.sumOf { it.length } <= 16_384)
-                            readChallengeHeaders = challenges.toList()
-                        attemptedChallenge = true
-                        continue
-                    }
-                    if (status !in 200..299) {
-                        if (status in 100..599) throw RpcHttpStatusException(status)
-                        // HttpURLConnection can report -1 for a malformed
-                        // status line. It is NOT an HTTP response receipt and
-                        // cannot be used to advance Smart Connect discovery.
-                        throw IOException("Invalid rTorrent HTTP response")
-                    }
-                    val length = connection.contentLengthLong
-                    if (length > 4_194_304L) throw RpcReplyTooLarge("RPC response exceeded 4 MiB")
-                    val xml = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                        val chars = CharArray(4096)
-                        val sb = StringBuilder()
-                        while (true) {
-                            val read = reader.read(chars)
-                            if (read < 0) break
-                            sb.append(chars, 0, read)
-                            if (sb.length > 4_194_304) throw RpcReplyTooLarge("RPC response exceeded 4 MiB")
-                        }
-                        sb.toString()
-                    }
-                    return@withContext try {
-                        val decoded = XmlRpcCodec.response(xml)
-                        // Only a successfully decoded READ that first received
-                        // HTTP 401 and retried with this exact endpoint's
-                        // challenge provides read-authentication evidence.
-                        // An anonymous 200, failed 401, malformed XML or write
-                        // preflight does not prove a supplied username.
-                        if (!mutation && attemptedChallenge && authorization != null) {
-                            // Only a fully parsed successful response after
-                            // that same endpoint's 401 may authorize future
-                            // first-attempt writes. Never trust a bare 401.
-                            readChallengeHeaders?.let { acceptedReadAuthHeaders = it }
-                            acceptedReadChallenge = true
-                        }
-                        decoded
-                    } catch (tooWide: XmlRpcSizeLimitExceeded) {
-                        throw RpcReplyTooLarge(tooWide.message.orEmpty())
-                    }
-                } finally {
-                    connection.disconnect()
-                }
-            }
-            @Suppress("UNREACHABLE_CODE")
-            error("RPC challenge negotiation exhausted")
+    ): Any? = withContext(Dispatchers.IO) {
+        val request = XmlRpcCodec.request(method, params).toByteArray(Charsets.UTF_8)
+        val requestTarget = (endpoint.rawPath?.ifEmpty { "/" } ?: "/") +
+            (endpoint.rawQuery?.let { "?" + it } ?: "")
+        if (isReadOnlyRpcMethod(method, params)) return@withContext readRpc(request, requestTarget)
+        // A 401 can arrive after a gateway has applied the write.
+        val authorization = preauthorizeWrite(endpoint, requestTarget)
+        val connection = ClientTrusts.open(endpoint.toURL(), auth.username)
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 15_000
+        connection.instanceFollowRedirects = false
+        connection.requestMethod = "POST"
+        connection.setRequestProperty("Content-Type", "text/xml; charset=utf-8")
+        connection.setRequestProperty("Accept", "text/xml")
+        if (authorization != null) connection.setRequestProperty("Authorization", authorization)
+        connection.doOutput = true
+        connection.setFixedLengthStreamingMode(request.size)
+        try {
+            currentCoroutineContext().ensureActive()
+            RemoteWriteOwnerFence.check()
+            beforeWrite()
+            connection.outputStream.use { it.write(request) }
+            requireRpcSuccess(connection.responseCode)
+            requireRpcReplySize(connection.contentLengthLong)
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use(::decodeRpcReply)
+        } finally {
+            connection.disconnect()
         }
+    }
+
+    private data class ReadReply(val value: Any?, val challenge: List<String>? = null)
+
+    private suspend fun readRpc(request: ByteArray, requestTarget: String): Any? {
+        suspend fun exchange(authorization: String?): ReadReply = ClientRpcHttp.exchange(
+            endpoint, auth.username, "POST", request, XML_CONTENT_TYPE,
+            mapOf("Accept" to "text/xml", "Authorization" to authorization), readTimeoutMs = 15_000
+        ) { response ->
+            if (response.code == HttpURLConnection.HTTP_UNAUTHORIZED &&
+                authorization == null && auth.username.isNotEmpty()) {
+                ReadReply(null, response.headers.values("WWW-Authenticate"))
+            } else {
+                requireRpcSuccess(response.code)
+                val body = response.body ?: throw IOException("Missing rTorrent RPC response")
+                requireRpcReplySize(body.contentLength())
+                ReadReply(body.byteStream().bufferedReader(Charsets.UTF_8).use(::decodeRpcReply))
+            }
+        }
+        val first = exchange(null)
+        val headers = first.challenge ?: return first.value
+        val authorization = try {
+            HttpRpcAuthorization.fromChallenge(headers, auth, "POST", requestTarget)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            throw RpcHttpStatusException(HttpURLConnection.HTTP_UNAUTHORIZED)
+        }
+        val reply = exchange(authorization)
+        // Only a successfully decoded, authenticated read supplies challenge
+        // evidence for this exact endpoint's first write attempt.
+        if (headers.size in 1..8 && headers.sumOf { it.length } <= 16_384) {
+            acceptedReadAuthHeaders = headers
+        }
+        acceptedReadChallenge = true
+        return reply.value
+    }
+
+    private fun requireRpcSuccess(status: Int) {
+        if (status in 200..299) return
+        if (status in 100..599) throw RpcHttpStatusException(status)
+        throw IOException("Invalid rTorrent HTTP response")
+    }
+
+    private fun requireRpcReplySize(length: Long) {
+        if (length > MAX_RPC_REPLY) throw RpcReplyTooLarge("RPC response exceeded 4 MiB")
+    }
+
+    private fun decodeRpcReply(reader: BufferedReader): Any? {
+        val buffer = CharArray(4096)
+        val xml = StringBuilder()
+        while (true) {
+            val read = reader.read(buffer)
+            if (read < 0) break
+            xml.append(buffer, 0, read)
+            requireRpcReplySize(xml.length.toLong())
+        }
+        return try {
+            XmlRpcCodec.response(xml.toString())
+        } catch (tooWide: XmlRpcSizeLimitExceeded) {
+            throw RpcReplyTooLarge(tooWide.message.orEmpty())
+        }
+    }
 
     private companion object {
+        private val XML_CONTENT_TYPE = "text/xml; charset=utf-8".toMediaType()
+        private const val MAX_RPC_REPLY = 4_194_304L
         private val TRAFFIC_GETTERS = listOf("throttle.global_down.total", "throttle.global_up.total")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         private val BANDWIDTH_GETTERS = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
