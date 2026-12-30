@@ -1796,32 +1796,41 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * that is already open cannot be redirected by applying a new proxy. */
     internal fun setPeerProxy(proxy: LocalPeerProxy?): LocalPeerProxyChange {
         val ticket = PeerNetworkReadback("Waiting for Chunks to verify the peer proxy.")
+        var dispatched = false
         var verified = false
         try {
-            synchronized(this) {
+            val browserPending = synchronized(this) {
                 check(started) { "Engine not started" }
                 if (pendingPeerNetworkReadback != null) return LocalPeerProxyChange.REFUSED
                 if (appliedRoute != null) return if (proxy == null) LocalPeerProxyChange.VERIFIED else LocalPeerProxyChange.REFUSED
-                if (proxy != null) {
-                    if (hasRunningOrQueuedTransfers()) return LocalPeerProxyChange.ACTIVE_TRANSFERS
-                    // O108: WebRTC does not use the proxy.
-                    if (!endAllBrowserSharing()) return LocalPeerProxyChange.REFUSED
-                    pendingPeerNetworkReadback = ticket
-                    appliedPeerProxy = proxy
-                }
-                peerReview.invalidate()
-                dhtReadbackGeneration++
-                session.applySettings(peerNetwork.proxy(proxy))
                 if (proxy == null) {
+                    peerReview.invalidate()
+                    dhtReadbackGeneration++
+                    session.applySettings(peerNetwork.proxy(null))
                     val settings = session.settings()
-                    if (!peerNetwork.isDirect(settings)) return LocalPeerProxyChange.UNCONFIRMED
-                    if (!peerNetwork.matchesProxy(settings, null)) return LocalPeerProxyChange.UNCONFIRMED
+                    if (!peerNetwork.isDirect(settings) || !peerNetwork.matchesProxy(settings, null))
+                        return LocalPeerProxyChange.UNCONFIRMED
                     releaseProxyHold()
                     appliedPeerProxy = null
                     return LocalPeerProxyChange.VERIFIED
                 }
+                if (hasRunningOrQueuedTransfers()) return LocalPeerProxyChange.ACTIVE_TRANSFERS
+                // WebRTC does not use the proxy. Block new peers and sharing while retiring it.
+                pendingPeerNetworkReadback = ticket
+                beginBrowserRetirement() ?: return LocalPeerProxyChange.REFUSED
             }
+            if (!awaitBrowserRetirement(browserPending) { pendingPeerNetworkReadback === ticket })
+                return LocalPeerProxyChange.REFUSED
             val wanted = checkNotNull(proxy)
+            synchronized(this) {
+                if (pendingPeerNetworkReadback !== ticket) return LocalPeerProxyChange.UNCONFIRMED
+                if (hasRunningOrQueuedTransfers()) return LocalPeerProxyChange.ACTIVE_TRANSFERS
+                dispatched = true
+                appliedPeerProxy = wanted
+                peerReview.invalidate()
+                dhtReadbackGeneration++
+                session.applySettings(peerNetwork.proxy(wanted))
+            }
             verified = awaitPeerNetworkReadback(3_000) {
                 synchronized(this) {
                     if (pendingPeerNetworkReadback !== ticket) return LocalPeerProxyChange.UNCONFIRMED
@@ -1835,7 +1844,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(this) {
                 if (pendingPeerNetworkReadback === ticket) {
                     try {
-                        if (!verified) holdProxy()
+                        if (dispatched && !verified) holdProxy()
                     } finally {
                         pendingPeerNetworkReadback = null
                     }
@@ -1899,13 +1908,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val ticket = PeerNetworkReadback("Waiting for Chunks to verify the VPN route.", vpn = true)
         var verified = false
         try {
-            val listen = synchronized(this) {
+            val browserPending = synchronized(this) {
                 check(started) { "Engine not started" }
                 if (appliedPeerProxy != null || pendingPeerNetworkReadback != null) return false
                 pendingPeerNetworkReadback = ticket
                 session.pause()
-                // O108: WebRTC is not bound to the VPN.
-                if (route != null && !endAllBrowserSharing()) return false
+                // WebRTC is not bound to the VPN.
+                if (route == null) null else beginBrowserRetirement() ?: return false
+            }
+            if (browserPending != null &&
+                !awaitBrowserRetirement(browserPending) { pendingPeerNetworkReadback === ticket }) return false
+            val listen = synchronized(this) {
+                if (pendingPeerNetworkReadback !== ticket) return false
                 peerReview.invalidate()
                 val wanted = listenValue(peerNetwork.listenBase(route))
                 session.applySettings(peerNetwork.route(route, wanted))
@@ -5680,8 +5694,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         handles[key] === handle && handle.isValid &&
             handle.withTrackers { entries -> entries.all { nativeTrackerUrlAdmitted(it.url()) } }
 
-    /** Submit all removals before waiting. A native tracker may exist even without a confirmed share. */
-    private fun endAllBrowserSharing(): Boolean {
+    /** Submit all removals while holding the engine monitor. Unconfirmed shares may still have native trackers. */
+    private fun beginBrowserRetirement(): MutableMap<String, TorrentHandle>? {
         val keys = synchronized(handles) { handles.keys.toList() }
         val pending = mutableMapOf<String, TorrentHandle>()
         try {
@@ -5689,21 +5703,35 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val handle = removeBrowserTrackers(key)
                 if (handle == null) browserShares.remove(key) else pending[key] = handle
             }
-        } catch (_: Exception) { return false }
+        } catch (_: Exception) { return null }
+        return pending
+    }
+
+    /** A network mutation can keep its admission ticket while yielding the monitor between samples. */
+    private fun awaitBrowserRetirement(
+        pending: MutableMap<String, TorrentHandle>, current: () -> Boolean
+    ): Boolean {
         val deadline = System.nanoTime() + 2_000_000_000L
-        while (pending.isNotEmpty()) {
-            pending.entries.removeAll { (key, handle) ->
-                val cleared = try { browserTrackersCleared(key, handle) } catch (_: Exception) { false }
-                if (cleared) browserShares.remove(key)
-                cleared
+        while (true) {
+            synchronized(this) {
+                if (!started || !current()) return false
+                pending.entries.removeAll { (key, handle) ->
+                    val cleared = try { browserTrackersCleared(key, handle) } catch (_: Exception) { false }
+                    if (cleared) browserShares.remove(key)
+                    cleared
+                }
+                if (pending.isEmpty()) {
+                    clearUnusedBrowserStun()
+                    return true
+                }
             }
-            if (pending.isEmpty()) break
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
         }
-        clearUnusedBrowserStun()
-        return true
     }
+
+    private fun endAllBrowserSharing(): Boolean =
+        beginBrowserRetirement()?.let { awaitBrowserRetirement(it) { true } } == true
 
     /** O108: browser sharing as read back now; null when this transfer is not announced to one. */
     internal fun browserSharing(infoHash: String): LocalBrowserShareStatus? = try {
