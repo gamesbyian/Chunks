@@ -18,9 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import io.github.gamesbyian.chunks.rpc.readAtMost
 import io.github.gamesbyian.chunks.privacy.activityOrNull
 import java.io.IOException
+import java.io.InputStream
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -131,14 +131,25 @@ internal object SaveFile {
         if (!empty) return "That file already has something in it, or could not be checked. Nothing was written. Choose a new name."
         try { (resolver.openOutputStream(uri, "w") ?: throw IOException()).use { it.write(bytes) } }
         catch (_: Exception) { return "The file could not be written completely. Delete it and try again." }
-        val back = try { read(resolver, uri, bytes.size) } catch (_: Exception) { return "The file was written, but Chunks could not read it back to check it." }
-        return if (back.contentEquals(bytes)) null else "The file does not hold what was written. Delete it and try again."
+        val verified = try {
+            (resolver.openInputStream(uri) ?: throw IOException()).use { it.matches(bytes) }
+        } catch (_: Exception) {
+            return "The file was written, but Chunks could not read it back to check it."
+        }
+        return if (verified) null else "The file does not hold what was written. Delete it and try again."
     }
 
-    /** At most one byte more than [max], which tells a longer document from one that fits. */
-    fun read(resolver: ContentResolver, uri: Uri, max: Int): ByteArray {
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("Not a document")
-        return (resolver.openInputStream(uri) ?: throw IOException("No document")).use { it.readAtMost(max + 1) }
+    private fun InputStream.matches(expected: ByteArray): Boolean {
+        val buffer = ByteArray(minOf(expected.size, 8192))
+        var offset = 0
+        while (offset < expected.size) {
+            val count = read(buffer, 0, minOf(buffer.size, expected.size - offset))
+            if (count < 0) return false
+            if (count == 0) throw IOException("Document read made no progress")
+            for (index in 0 until count) if (buffer[index] != expected[offset + index]) return false
+            offset += count
+        }
+        return read() == -1
     }
 
     private fun sizeOf(resolver: ContentResolver, uri: Uri): Long? = try {

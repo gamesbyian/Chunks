@@ -2,9 +2,12 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,6 +49,24 @@ class BoundedReadTest {
         assertArrayEquals(original.copyOf(12_345), Trickle(original).readAtMost(12_345))
         assertArrayEquals(original, Trickle(original).readAtMost(30_000))
         assertEquals(0, Trickle(original).readAtMost(0).size)
+    }
+
+    @Test fun nonProgressingInputIsRefusedAndRevocationDuringEofIsObserved() {
+        val stalled = object : InputStream() {
+            override fun read() = -1
+            override fun read(b: ByteArray, off: Int, len: Int) = 0
+        }
+        assertThrows(IOException::class.java) { stalled.readAtMost(32) }
+        var revoked = false
+        val closing = object : InputStream() {
+            override fun read(): Int {
+                revoked = true
+                return -1
+            }
+        }
+        assertThrows(CancellationException::class.java) {
+            closing.readAtMost(32) { if (revoked) throw CancellationException("Document closed") }
+        }
     }
 
     @Test fun productionSourcesNeverCallApi33OnlyStreamReads() {
