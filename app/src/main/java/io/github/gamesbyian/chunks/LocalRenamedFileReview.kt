@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.isBidiFormattingOrLineSeparator
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
@@ -617,7 +618,7 @@ private fun renamedFileReceipt(window: LocalRenamedFileCheck.PieceWindow, checke
         else -> return null
     }
     fun reviewedPath(value: String) = value.takeIf { text -> text.length <= 4096 && text.none {
-        it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069' ||
+        it.isISOControl() || it.isBidiFormattingOrLineSeparator() ||
             it == '\u061c' || it == '\u200e' || it == '\u200f'
     } } ?: "Path text unavailable"
     return buildList {

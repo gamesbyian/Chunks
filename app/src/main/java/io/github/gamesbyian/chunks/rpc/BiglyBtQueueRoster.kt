@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.isBidiFormattingOrLineSeparator
 import java.io.IOException
 import java.math.BigDecimal
 import java.util.Locale
@@ -30,7 +31,7 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
         }
 
         fun reportName(): String = name.takeIf { text -> text.none {
-            it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069'
+            it.isISOControl() || it.isBidiFormattingOrLineSeparator()
         } } ?: "Job name unavailable"
 
         /** A running job's counters move between reads; a stopped one's must not. */

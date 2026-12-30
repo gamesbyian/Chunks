@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.isBidiFormattingOrLineSeparator
 import java.io.IOException
 import org.json.JSONArray
 
@@ -77,7 +78,7 @@ internal data class TransmissionQueueActivity private constructor(private val ro
                 val status = row.exactFileInteger("status")?.takeIf { it in 0..6 }?.toInt()
                     ?: throw IOException("Unknown Transmission queue state")
                 val name = (row.opt("name") as? String)?.takeIf { text -> text.length in 1..2048 && text.none {
-                    it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069'
+                    it.isISOControl() || it.isBidiFormattingOrLineSeparator()
                 } } ?: "Job name unavailable"
                 if (ordered[position] != null || !hashes.add(hash) || !ids.add(id))
                     throw IOException("Ambiguous Transmission queue identity")

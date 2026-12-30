@@ -31,8 +31,7 @@ internal object TorrentIdentityHandoff {
 
     fun prepare(identity: TorrentIdentity, originalName: String): String {
         val cleaned = originalName.trim().take(140)
-            .filterNot { it.code < 32 || it.code == 127 || it in '\u202A'..'\u202E' ||
-                it in '\u2066'..'\u2069' }
+            .filterNot { it.code < 32 || it.code == 127 || it.isBidiFormattingControl() }
         val base = topics(identity)
         if (cleaned.isEmpty()) return base
         val encoded = URLEncoder.encode(cleaned, StandardCharsets.UTF_8.toString())

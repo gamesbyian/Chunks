@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.isBidiFormattingControl
 import java.io.InputStream
 import java.security.MessageDigest
 import java.text.Normalizer
@@ -30,7 +31,7 @@ internal object LocalArchiveOutputManifest {
      */
     fun validPath(path: String): Boolean {
         if (path.length !in 1..MAX_PATH || drive.containsMatchIn(path) || path.any {
-                it.isISOControl() || it == '\\' || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' ||
+                it.isISOControl() || it == '\\' || it.isBidiFormattingControl() ||
                     it in '\uE000'..'\uF8FF' }) return false
         for (index in path.indices) {
             if (path[index].isHighSurrogate() && !(index + 1 < path.length && path[index + 1].isLowSurrogate()) ||

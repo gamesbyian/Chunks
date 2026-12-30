@@ -17,7 +17,7 @@ object CollectionMembershipRules {
         if (name.isEmpty() || name.codePointCount(0, name.length) > MAX_CODE_POINTS ||
             name.toByteArray(Charsets.UTF_8).size > MAX_UTF8_BYTES ||
             name.any { ch ->
-                ch.isISOControl() || ch in '\u202A'..'\u202E' || ch in '\u2066'..'\u2069'
+                ch.isISOControl() || ch.isBidiFormattingControl()
             }) return null
         return name
     }
