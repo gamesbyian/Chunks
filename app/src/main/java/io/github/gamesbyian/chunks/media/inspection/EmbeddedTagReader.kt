@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media.inspection
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
+import java.util.concurrent.CancellationException
 
 /**
  * Bounded random-access reads of one already-permitted *local* file. Never a remote payload
@@ -56,6 +57,15 @@ internal class BudgetedMediaByteSource(
     }
 }
 
+/** A failed optional read leaves the observation unknown. Cancellation remains control flow. */
+internal inline fun <T> mediaObservation(read: () -> T?): T? = try {
+    read()
+} catch (cancel: CancellationException) {
+    throw cancel
+} catch (_: Exception) {
+    null
+}
+
 enum class EmbeddedTagFormat { ID3V2, FLAC, MP4, OGG, COMIC_INFO, EPUB, MATROSKA }
 
 /** Facts read from the file's own tags: labelled "Embedded tags", still not a verified catalog identity. */
@@ -95,7 +105,7 @@ object EmbeddedTagReader {
     const val READ_BUDGET = 8L * 1024 * 1024 + 128 * 1024
     private const val MAX_TEXT_BYTES = 64 * 1024
 
-    fun read(source: MediaByteSource): EmbeddedMediaTags? = runCatching {
+    fun read(source: MediaByteSource): EmbeddedMediaTags? = mediaObservation {
         val bounded = BudgetedMediaByteSource(source, READ_BUDGET)
         val head = bounded.read(0, 12)
         when {
@@ -109,7 +119,7 @@ object EmbeddedTagReader {
             head.size >= 8 && String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp" -> mp4(bounded)
             else -> null
         }
-    }.getOrNull()
+    }
 
     fun read(file: File): EmbeddedMediaTags? = if (file.isFile) read(FileMediaByteSource(file)) else null
 

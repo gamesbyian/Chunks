@@ -79,7 +79,7 @@ object MediaTrackInspector {
     private val avcExtendedProfiles = setOf(44, 83, 86, 100, 110, 118, 122, 128, 134, 135, 138, 139, 144, 244)
     private val extendedLanguageTag = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}")
 
-    fun inspect(src: MediaByteSource): MediaTechnicalInfo? = runCatching {
+    fun inspect(src: MediaByteSource): MediaTechnicalInfo? = mediaObservation {
         val bounded = BudgetedMediaByteSource(src, READ_BUDGET)
         val head = bounded.read(0, 12)
         when {
@@ -92,7 +92,7 @@ object MediaTrackInspector {
             head.size >= 8 && String(head, 4, 4, Charsets.ISO_8859_1) in setOf("ftyp", "moov", "mdat", "free", "wide") -> mp4(bounded)
             else -> null
         }
-    }.getOrNull()
+    }
 
     // ------------------------------- Matroska / WebM -------------------------------
     private class Ebml(private val src: MediaByteSource) {
@@ -113,27 +113,6 @@ object MediaTrackInspector {
 
         fun bytes(o: Long, n: Int): ByteArray = ByteArray(n) { byteAt(o + it).toByte() }
 
-        /** Element ID (marker bits kept) and its encoded length. */
-        fun id(o: Long): Pair<Long, Int> {
-            val first = byteAt(o)
-            val len = Integer.numberOfLeadingZeros(first) - 24 + 1
-            if (len !in 1..4) throw IllegalStateException("bad id")
-            var v = first.toLong()
-            for (i in 1 until len) v = (v shl 8) or byteAt(o + i).toLong()
-            return v to len
-        }
-
-        /** Data size (marker removed); null for "unknown size". */
-        fun size(o: Long): Pair<Long?, Int> {
-            val first = byteAt(o)
-            val len = Integer.numberOfLeadingZeros(first) - 24 + 1
-            if (len !in 1..8) throw IllegalStateException("bad size")
-            var v = (first and (0xFF shr len)).toLong()
-            var allOnes = v == (0xFF shr len).toLong()
-            for (i in 1 until len) { val b = byteAt(o + i); allOnes = allOnes && b == 0xFF; v = (v shl 8) or b.toLong() }
-            return (if (allOnes) null else v) to len
-        }
-
         fun uint(o: Long, n: Long): Long { var v = 0L; for (i in 0 until minOf(n, 8L)) v = (v shl 8) or byteAt(o + i).toLong(); return v }
         fun float(o: Long, n: Long): Double? = when (n) {
             4L -> java.lang.Float.intBitsToFloat(uint(o, 4).toInt()).toDouble()
@@ -147,13 +126,10 @@ object MediaTrackInspector {
             var o = start
             while (o < end) {
                 if (++elements > MAX_ELEMENTS) { partial = true; return }
-                val (id, il) = id(o)
-                val (sz, sl) = size(o + il)
-                val ds = o + il + sl
-                val de = if (sz == null) end else ds + sz
-                if (de > end || de < ds) { partial = true; return }
-                if (!f(id, ds, de)) return
-                o = de
+                val element = readEbmlElement(o, end, ::byteAt)
+                if (element == null) { partial = true; return }
+                if (!f(element.id, element.start, element.end)) return
+                o = element.end
             }
         }
     }
@@ -187,7 +163,11 @@ object MediaTrackInspector {
                 }
                 true
             }
-        } catch (ex: IllegalStateException) { e.partial = true }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: IllegalStateException) {
+            e.partial = true
+        }
         val ms = duration?.takeIf { it.isFinite() && it > 0 }?.let { (it * scale / 1_000_000.0).toLong() }
         return MediaTechnicalInfo(if (doc == "webm") "WebM" else "Matroska", ms, tracks, e.partial,
             chapters = chapters)
