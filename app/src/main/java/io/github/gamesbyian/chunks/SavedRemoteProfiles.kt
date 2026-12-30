@@ -78,6 +78,23 @@ internal class SavedRemoteProfiles private constructor(
         if (edits.isLatest(revision)) publishRoster(roster)
     }
 
+    fun catalogProtocolOwner(
+        expectedTransient: CombinedReadOnlyProtocolProfile?,
+        currentTransient: () -> CombinedReadOnlyProtocolProfile?,
+        active: () -> Boolean
+    ): (CombinedReadOnlyProtocolProfile) -> Boolean {
+        val expectedSaved = protocolsById
+        return { candidate ->
+            active() && RemoteProtocolCombinedProfiles.ownerCurrent(
+                candidate, expectedSaved[candidate.id], protocolsById[candidate.id],
+                expectedTransient, currentTransient
+            )
+        }
+    }
+
+    fun lateProtocolCopyTargets(profiles: List<CombinedReadOnlyProtocolProfile>): List<ProtocolMoveTarget> =
+        RemoteProtocolCombinedProfiles.copyTargets(profiles) { protocolsById[it] }
+
     suspend fun rememberProtocol(verified: RemoteProtocolConnect.Verified, ticket: Long, label: String?) =
         rememberProtocol(verified.read.environment.value) {
             val config = verified.configuration

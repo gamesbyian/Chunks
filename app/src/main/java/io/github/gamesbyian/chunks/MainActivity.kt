@@ -1753,19 +1753,7 @@ internal fun ChunksApp(
                         TransferMoveObservations.server(connectedRemote, hash)
                     },
                 lateCopyTargets = if (pane != LocalPane.ADD || routingPolicy?.enabled != true) emptyList() else
-                    combinedProtocolProfiles.mapNotNull { profile ->
-                        val saved = savedConnections.protocolsById[profile.id]
-                        val current = {
-                            saved != null && saved.lastVerifiedAtMillis == profile.verifiedAtMillis &&
-                                savedConnections.protocolsById[profile.id] == saved
-                        }
-                        // The same Add that a saved permission uses later, read from BiglyBT as it runs now.
-                        if (profile.backend == RemoteBackendKind.BIGLYBT) saved?.let { AdditionalClientFeedIntake.copyTarget(it, current) }
-                        else profile.addOperations?.let { create ->
-                            ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness,
-                                ownerCurrent = current, createOperations = create)
-                        }
-                    }.distinctBy { it.id } + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
+                    savedConnections.lateProtocolCopyTargets(combinedProtocolProfiles) + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
                     else ProtocolMoveTarget(connectedRTorrentId, "rTorrent", connectionWitness = connectedRemote,
                         ownerCurrent = { server === connectedRemote }) {
                         io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(connectedRemote))
@@ -2101,18 +2089,11 @@ internal fun ChunksApp(
                 },
                 savedProfiles = combinedSavedProfiles(savedProfiles),
                 protocolProfiles = combinedProtocolProfiles,
-                protocolOwnerCurrent = run {
-                    val expectedSaved = savedConnections.protocolsById
-                    val expectedTransient = transientReadOnlyProfile
-                    val checkOwner: (CombinedReadOnlyProtocolProfile) -> Boolean = { candidate ->
-                        section == Section.COMBINED &&
-                            RemoteProtocolCombinedProfiles.ownerCurrent(
-                                candidate, expectedSaved[candidate.id],
-                                savedConnections.protocolsById[candidate.id], expectedTransient
-                            ) { transientReadOnlyProfile }
-                    }
-                    checkOwner
-                },
+                protocolOwnerCurrent = savedConnections.catalogProtocolOwner(
+                    expectedTransient = transientReadOnlyProfile,
+                    currentTransient = { transientReadOnlyProfile },
+                    active = { section == Section.COMBINED }
+                ),
                 onOpenLocal = { localFromCombined = true; section = Section.LOCAL },
                 // Opening the local device inventory is non-mutating. Only the explicit
                 // Add action hands off the pending magnet to its review.

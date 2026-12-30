@@ -44,6 +44,24 @@ internal object RemoteProtocolCombinedProfiles {
             profile.verifiedAtMillis == expectedSaved.lastVerifiedAtMillis
         else currentSaved == null && profile === expectedTransient && currentTransient() === expectedTransient
 
+    fun copyTargets(
+        profiles: List<CombinedReadOnlyProtocolProfile>,
+        savedProfile: (String) -> RememberedRemoteProtocolProfiles.Profile?
+    ): List<ProtocolMoveTarget> = profiles.mapNotNull { profile ->
+        val saved = savedProfile(profile.id)
+        val current = {
+            saved != null && saved.lastVerifiedAtMillis == profile.verifiedAtMillis &&
+                savedProfile(profile.id) == saved
+        }
+        // BiglyBT uses the saved feed-intake permission and reads the client as it runs now.
+        if (profile.backend == RemoteBackendKind.BIGLYBT)
+            saved?.let { AdditionalClientFeedIntake.copyTarget(it, current) }
+        else profile.addOperations?.let { create ->
+            ProtocolMoveTarget(profile.id, profile.label, connectionWitness = profile.identityWitness,
+                ownerCurrent = current, createOperations = create)
+        }
+    }.distinctBy { it.id }
+
     private fun ariaAdd(id: String, endpoint: String, secret: String): () -> ClientOperations = {
         val owner = RemoteCredentialLock.capture()
         ClientOperations(Aria2Rpc(endpoint, secret).AddClient(id) { RemoteCredentialLock.current(owner) })
