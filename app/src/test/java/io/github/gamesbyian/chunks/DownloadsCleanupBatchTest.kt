@@ -58,6 +58,12 @@ class DownloadsCleanupBatchTest {
         val last = requireNotNull(DownloadsPublicationHistory.recent(context, 5) { it.operationId <= id(5) && it.recorded?.phase == Phase.VERIFIED_PUBLISHED })
         assertEquals(listOf(5, 4, 2, 1).map(::id), last.rows.map { it.operationId })
         assertFalse(last.limited)
+
+        // A tie at the page boundary still chooses the lower ID first.
+        val tied = java.nio.file.attribute.FileTime.fromMillis(1_000_000L * (total + 1))
+        for (n in total - 2..total) java.nio.file.Files.setLastModifiedTime(root.resolve(id(n) + ".log"), tied)
+        assertEquals(listOf(total - 2, total - 1).map(::id),
+            requireNotNull(DownloadsPublicationHistory.recent(context, 2)).rows.map { it.operationId })
     }
 
     @Test fun eachCopyIsReviewedAndTwoReceiptsOfOneFileAreBothKept() {
