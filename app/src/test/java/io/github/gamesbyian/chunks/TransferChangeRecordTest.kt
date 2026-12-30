@@ -198,11 +198,17 @@ class TransferChangeRecordTest {
         store.observe("active-account", key.infoHash, now, listOf(recent))
         now += TransferObservationHistoryStore.RETENTION_MILLIS / 2 + 100L
         var commits = 0
+        var inventoryReads = 0
         val observedContext = object : ContextWrapper(context) {
             override fun getApplicationContext(): Context = this
             override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
                 val backing = super.getSharedPreferences(name, mode)
                 return object : SharedPreferences by backing {
+                    override fun getAll(): MutableMap<String, *> {
+                        inventoryReads++
+                        return backing.all
+                    }
+
                     override fun edit(): SharedPreferences.Editor {
                         val editor = backing.edit()
                         return object : SharedPreferences.Editor by editor {
@@ -222,7 +228,9 @@ class TransferChangeRecordTest {
         assertEquals(1, commits)
         assertEquals(1, prefs.all.size)
         assertEquals(listOf(recent), store.observe("active-account", key.infoHash, null, emptyList())?.changes)
-        store.edit("new-account", key.infoHash, null, TransferObservationHistoryStore.Edit.ENABLE)
+        val readsBeforeEnable = inventoryReads
+        pruner.edit("new-account", key.infoHash, null, TransferObservationHistoryStore.Edit.ENABLE)
+        assertEquals(1, inventoryReads - readsBeforeEnable)
         assertEquals(2, prefs.all.size)
     }
 

@@ -20,3 +20,33 @@ internal fun <T : Any> SharedPreferences.commitTransferHistory(
     }
     unconfirmed.removeAll(updates.keys)
 }
+
+private val historyKey = Regex("[0-9a-f]{64}")
+
+/** One persisted history inventory for retention and slot admission. Caller holds the store lock. */
+internal fun <T : Any> SharedPreferences.pruneTransferHistories(
+    limit: Int, unconfirmed: MutableSet<String>, encode: (T) -> String, decode: (String?) -> T?,
+    retain: (T) -> T?
+): Int {
+    val stored = all
+    check(stored.size <= limit) { "History store exceeds capacity" }
+    val changes = mutableMapOf<String, T?>()
+    var remaining = stored.size
+    for ((key, value) in stored) {
+        if (key in unconfirmed || !historyKey.matches(key) || value !is String) continue
+        val before = try {
+            decode(value)
+        } catch (_: org.json.JSONException) {
+            null
+        } catch (_: IllegalStateException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: continue
+        val after = retain(before)
+        if (after != before) changes[key] = after
+        if (after == null) remaining--
+    }
+    commitTransferHistory(changes, unconfirmed, encode, decode)
+    return remaining
+}
