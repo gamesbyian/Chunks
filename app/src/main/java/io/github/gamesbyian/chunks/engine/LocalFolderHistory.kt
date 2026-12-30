@@ -134,7 +134,7 @@ internal class LocalFolderHistory(root: () -> File) {
             }, dispatch)
     }
 
-    fun review(owner: LocalFolderOwner, engine: LocalTorrentEngine, checkActive: () -> Unit): List<String> {
+    fun review(owner: LocalFolderOwner, engine: LocalTorrentEngine, checkActive: () -> Unit = {}): List<String> {
         val records = read(owner, checkActive)
         checkActive()
         val key = owner.identity.legacyLocator()
