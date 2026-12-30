@@ -104,6 +104,12 @@ INSTALLED_GROUPS = {
         CASES["installed"]["watched-picker-revocation"],
         PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#optedInAndroidCheckPostsOnlyCountsAndLeavesTransfersUntouched",
     ),
+    "former-saf-publication": (
+        PKG + "IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentSurvivesSaveRefusalAndReadOnlyZipInspection",
+        PKG + "LocalZipExtractionInstrumentedTest#unsupportedAndTraversalMembersCannotPublish",
+        PKG + "LocalZipExtractionInstrumentedTest#interruptedJournalIsPreservedForReviewWithoutDestinationMutation",
+        PKG + "LocalLibraryCopyInstrumentedTest#singleFileCopyRefusesAMultiFileTransferAndKeepsSeeding",
+    ),
     "private-cache-shares": (
         PKG + "create.CreatedTorrentProviderInstrumentedTest#sameNameSharesKeepOriginalAndReturnFreshReadableUris",
         PKG + "create.CreatedTorrentProviderInstrumentedTest#fifoSymlinkAndHardlinkShareNamesRefuseWithoutTouchingOtherBytes",

@@ -133,7 +133,7 @@ if [[ "$scope" == storage ]]; then
         'LocalPayloadAccessInstrumentedTest#nativeCompletedFileProviderSupportsSeekAndRefusesWritesSubstitutionAndRevocation'
         'RemoteFileHandoffInstrumentedTest#aRemoteFileSeeksThroughOneGrantRefusesChangedBytesAndSavesAVerifiedCopy'
         'IntegratedOwnedStorageBoundariesInstrumentedTest#readOnlyZipAndBothPrivateShareProvidersPreserveTheirSources'
-        'IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentCannotBeTruncatedDeletedOrRenamedByLegacyPaths'
+        'IntegratedOwnedStorageBoundariesInstrumentedTest#existingProviderDocumentSurvivesSaveRefusalAndReadOnlyZipInspection'
         'engine.LocalNativeResumeLayoutInstrumentedTest#androidStartupPreservesMappedResumeAndBothPayloadNames'
         'InstalledLocalFileReattachTest#confirmedReattachmentVerifiesInPlaceAndSurvivesAColdEngineReopen'
         'InstalledLocalFileRenameTest#confirmedRenameKeepsTheFileVerifiesItAndSurvivesAColdEngineReopen'

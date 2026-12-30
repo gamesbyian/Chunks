@@ -3,12 +3,9 @@ package io.github.gamesbyian.chunks
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
-import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import io.github.gamesbyian.chunks.model.ZipExtractionStatus
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,28 +31,6 @@ class LocalPublicationContainmentTest {
         }
     }
 
-    @Test fun newExtractionAndCopyRefuseBeforeStagingOrProviderAccess() {
-        val files = temp.newFolder("files")
-        val context = ProbeContext(files)
-        val source = Uri.parse("content://foreign/archive")
-        val target = Uri.parse("content://foreign/tree")
-        val original = temp.newFile("original").apply { writeText("foreign bytes") }
-        val before = original.readBytes()
-        var cancelledChecked = false
-        val extract = LocalZipExtraction.extract(context, source, target, "archive.zip", true) {
-            cancelledChecked = true
-            false
-        }
-        val copy = LocalZipExtraction.copyFinished(context, original.parentFile!!, emptyList(),
-            "library", target, true) { cancelledChecked = true; false }
-        assertEquals(ZipExtractionStatus.BLOCKED, extract.status)
-        assertEquals(ZipExtractionStatus.BLOCKED, copy.status)
-        assertFalse(cancelledChecked)
-        assertEquals(0, context.providerAccesses)
-        assertArrayEquals(before, original.readBytes())
-        assertTrue(files.listFiles().orEmpty().isEmpty())
-    }
-
     @Test fun legacyIntentsRemainUnresolvedWithoutTouchingForeignFilesOrJournals() {
         val files = temp.newFolder("files")
         val zipId = "a".repeat(32)
@@ -78,11 +53,8 @@ class LocalPublicationContainmentTest {
         val foreignPublished = File(destination, "Archive").apply { mkdir() }
         val foreignDirectory = File(destination, ".chunks-partial-$copyId").apply { mkdir() }
         val context = ProbeContext(files)
-        val results = LocalZipExtraction.reconcilePending(context)
+        assertEquals(2, LegacyFileOperationJournals.unresolvedCount(context))
         assertEquals(0, context.providerAccesses)
-        assertEquals(2, results.size)
-        assertTrue(results.all { it.result.status == ZipExtractionStatus.NEEDS_ATTENTION })
-        assertEquals(setOf(false, true), results.map { it.copy }.toSet())
         assertEquals("preserve", foreign.readText())
         assertTrue(foreignPublished.isDirectory)
         assertTrue(foreignDirectory.isDirectory)

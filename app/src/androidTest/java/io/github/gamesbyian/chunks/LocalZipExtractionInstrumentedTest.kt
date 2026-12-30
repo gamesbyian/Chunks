@@ -24,6 +24,8 @@ import io.github.gamesbyian.chunks.model.ZipExtractionStatus
 import io.github.gamesbyian.chunks.model.LEGACY_ZIP_PARTIAL_PREFIX
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.After
@@ -45,19 +47,24 @@ import org.junit.runner.RunWith
 class LocalZipExtractionInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private val base get() = FixtureDocumentsProvider.baseDir(context)
+    private lateinit var base: File
     private val tree get() = FixtureDocumentsProvider.treeUri(context)
     private val journals get() = File(context.filesDir, "zip-extractions")
 
+    private var ownedJournal: File? = null
+
     @Before fun clean() {
-        base.deleteRecursively(); base.mkdirs()
-        journals.deleteRecursively()
+        val provider = FixtureDocumentsProvider.baseDir(context)
+        assertTrue(provider.isDirectory || provider.mkdirs())
+        base = Files.createTempDirectory(provider.toPath(), "zip-review-").toFile()
     }
 
     @After fun tidy() {
-        base.deleteRecursively()
-        journals.deleteRecursively()
+        if (::base.isInitialized) base.deleteRecursively()
+        ownedJournal?.delete()
     }
+
+    private fun journalNames(): Set<String> = journals.list().orEmpty().toSet()
 
     private fun zip(vararg entries: Pair<String, ByteArray>): ByteArray {
         val output = ByteArrayOutputStream()
@@ -113,11 +120,11 @@ class LocalZipExtractionInstrumentedTest {
         File(base, "chunks-extract-test").mkdirs()
         File(base, "chunks-extract-test/notes.txt").writeText("user's own notes")
         val before = stagedCopies()
+        val previousJournals = journalNames()
         withDocument(zip("Season 1/Episode 01.bin" to episode, "notes.txt" to "archive".toByteArray())) { source ->
-            val result = LocalZipExtraction.extract(context, source, tree, "chunks-extract-test.zip",
-                allowUnknownFreeSpace = true) { false }
-            assertEquals(result.reason, ZipExtractionStatus.BLOCKED, result.status)
-            assertNull(result.folderName)
+            val result = LocalSingleZipMediaStoreExport.extractNew(context, source)
+            assertEquals(result.message, LocalSingleZipMediaStoreExport.State.BLOCKED, result.state)
+            assertNull(result.publishedName)
             assertFalse(File(base, "chunks-extract-test (2)").exists())
             assertEquals("user's own notes", File(base, "chunks-extract-test/notes.txt").readText())
             // The source document is still readable and unchanged in length.
@@ -125,72 +132,62 @@ class LocalZipExtractionInstrumentedTest {
         }
         assertFalse(base.list().orEmpty().any { it.startsWith(LEGACY_ZIP_PARTIAL_PREFIX) })
         assertEquals(before, stagedCopies())
-        assertTrue(journals.list().orEmpty().isEmpty())
+        assertEquals(previousJournals, journalNames())
     }
 
-    @Test fun containmentRefusesBothOrdinaryAndHostileInputsWithoutWriting() {
-        withDocument(zip("a.txt" to "a".toByteArray())) { source ->
-            val refused = LocalZipExtraction.extract(context, source, tree, "a.zip", false) { false }
-            assertEquals(ZipExtractionStatus.BLOCKED, refused.status)
-        }
-        withDocument(zip("../escape.txt" to "x".toByteArray())) { source ->
-            val refused = LocalZipExtraction.extract(context, source, tree, "bad.zip", true) { false }
-            assertEquals(ZipExtractionStatus.BLOCKED, refused.status)
+    @Test fun unsupportedAndTraversalMembersCannotPublish() {
+        for (path in listOf("launcher.exe", "../escape.txt")) {
+            withDocument(zip(path to byteArrayOf(7, 29))) { source ->
+                val refused = LocalSingleZipMediaStoreExport.extractNew(context, source)
+                assertEquals(LocalSingleZipMediaStoreExport.State.BLOCKED, refused.state)
+                assertNull(refused.publishedName)
+            }
         }
         assertTrue(base.list().orEmpty().isEmpty())
         assertFalse(File(base.parentFile, "escape.txt").exists())
     }
 
-    @Test fun disabledExtractionDoesNotStartOrConsultCancellation() {
-        val random = java.util.Random(3)
-        val payload = ByteArray(400_000).also { random.nextBytes(it) }
+    @Test fun preCancelledExportDoesNotStageOrCreateAnOutput() {
         var checks = 0
-        withDocument(zip("big.bin" to payload, "second.bin" to payload)) { source ->
-            val result = LocalZipExtraction.extract(context, source, tree, "big.zip", true) { ++checks > 6 }
-            assertEquals(ZipExtractionStatus.BLOCKED, result.status)
+        val before = stagedCopies()
+        val previousJournals = journalNames()
+        withDocument(zip("member.txt" to byteArrayOf(1, 2, 3))) { source ->
+            val result = LocalSingleZipMediaStoreExport.extractNew(context, source) { ++checks > 0 }
+            assertEquals(LocalSingleZipMediaStoreExport.State.BLOCKED, result.state)
+            assertNull(result.publishedName)
         }
-        assertEquals(0, checks)
-        assertTrue(base.list().orEmpty().isEmpty())
+        assertEquals(1, checks)
+        assertEquals(before, stagedCopies())
+        assertEquals(previousJournals, journalNames())
     }
 
-    @Test fun legacySafTargetRefusesAllMutationsEvenForAnUnoccupiedName() {
+    @Test fun realZipInspectionDoesNotModifyAnExistingProviderFolder() {
         File(base, "taken").mkdirs()
         val foreign = File(base, "file.txt").apply { writeText("foreign bytes") }
         val before = foreign.readBytes()
-        val target = SafZipExtractionTarget(context.contentResolver, tree)
-        val foreignUri = requireNotNull(target.child(target.root, "file.txt"))
-        val existingDirectory = requireNotNull(target.child(target.root, "taken"))
-
-        assertNull(target.createDirectory(target.root, "fresh"))
-        assertNull(target.createFile(target.root, "fresh.txt"))
-        assertNull(target.createDirectory(target.root, "taken"))
-        assertNull(target.createFile(target.root, "file.txt"))
-        assertNull(target.rename(existingDirectory, target.root, "renamed"))
-        assertFalse(target.delete(existingDirectory))
-        assertFalse(target.delete(foreignUri))
-        try {
-            target.openNewOutput(foreignUri)
-            org.junit.Assert.fail("Unowned URI must never be opened for writing")
-        } catch (_: java.io.IOException) { }
+        withDocument(zip("file.txt" to byteArrayOf(7, 11))) { source ->
+            val checked = LocalZipDocumentInspector.inspect(context, source)
+            assertEquals(io.github.gamesbyian.chunks.model.ZipPayloadStatus.VERIFIED_READ_ONLY,
+                checked.verification?.status)
+        }
         assertEquals(setOf("taken", "file.txt"), base.list().orEmpty().toSet())
         assertArrayEquals(before, foreign.readBytes())
     }
 
     @Test fun interruptedJournalIsPreservedForReviewWithoutDestinationMutation() {
-        val operation = "0123456789abcdef0123456789abcdef"
+        val operation = UUID.randomUUID().toString().replace("-", "")
+        val previous = LegacyFileOperationJournals.unresolvedCount(context)
         val partial = File(base, LEGACY_ZIP_PARTIAL_PREFIX + operation).apply { mkdirs() }
         File(partial, "d").mkdirs()
         File(partial, "d/half.bin").writeBytes(ByteArray(10))
         journals.mkdirs()
-        val journal = FileZipExtractionJournal(File(journals, "$operation.log"))
+        val log = File(journals, "$operation.log").also { ownedJournal = it }
+        val journal = FileZipExtractionJournal(log)
         journal.append(listOf("BEGIN", operation, tree.toString(), partial.name, "Pack"))
         journal.append(listOf("DIR", "d"))
         journal.append(listOf("FILE", "d/half.bin"))
 
-        val results = LocalZipExtraction.reconcilePending(context)
-        assertEquals(1, results.size)
-        assertEquals(ZipExtractionStatus.NEEDS_ATTENTION, results.single().result.status)
-        assertFalse(results.single().copy)
+        assertEquals(previous + 1, LegacyFileOperationJournals.unresolvedCount(context))
         assertArrayEquals(ByteArray(10), File(partial, "d/half.bin").readBytes())
         assertTrue(File(journals, "$operation.log").isFile)
     }
@@ -224,18 +221,19 @@ class LocalZipExtractionInstrumentedTest {
     }
 
     @Test fun outcomeExplainsTemporaryRefusal() {
-        withDocument(zip("a.txt" to "a".toByteArray())) { source ->
-            val result = LocalZipExtraction.extract(context, source, tree, "Show pack.zip", true) { false }
-            rule.setContent {
-                MaterialTheme {
-                    androidx.compose.foundation.layout.Column(
-                        androidx.compose.ui.Modifier.fillMaxSize().padding(16.dp)) {
-                        LocalZipExtractionOutcome(result, "Show pack.zip")
-                    }
+        val retiredOutcome = io.github.gamesbyian.chunks.model.ZipExtractionResult(
+            ZipExtractionStatus.BLOCKED, null, null, 0, 0,
+            "Temporarily unavailable while destination file safety is being improved"
+        )
+        rule.setContent {
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column(
+                    androidx.compose.ui.Modifier.fillMaxSize().padding(16.dp)) {
+                    LocalZipExtractionOutcome(retiredOutcome, "Show pack.zip")
                 }
             }
-            rule.onNodeWithText("Not extracted: Temporarily unavailable", substring = true).assertExists()
-            capture("zip-extract-unavailable-real-compose")
         }
+        rule.onNodeWithText("Not extracted: Temporarily unavailable", substring = true).assertExists()
+        capture("zip-extract-unavailable-real-compose")
     }
 }

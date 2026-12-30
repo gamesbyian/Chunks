@@ -202,10 +202,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalZipExtractionPanel.kt",
   "kind": "broad-catch",
-  "fingerprint": "f881920d16a464bdc40fb26b",
+  "fingerprint": "3208de759ab5e4d393e3ab5e",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalZipExtraction.reconcilePending(context) is a plain fun."
+  "reason": "LegacyFileOperationJournals.unresolvedCount reads directory entries synchronously."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
