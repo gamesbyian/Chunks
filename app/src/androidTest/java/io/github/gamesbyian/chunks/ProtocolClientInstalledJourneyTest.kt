@@ -2441,8 +2441,10 @@ class ProtocolClientInstalledJourneyTest {
                 val pending = fixture("changed-default")
                 typeInto(UniversalAddSourceText.FIELD_LABEL, requireNotNull(pending.magnet))
                 ensureStartWhenAddedOff()
+                val reviewedDefault = hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO) and hasText("$original (default)")
                 waitFor("the original default is still the reviewed Save to folder") {
-                    visible("default folder ($original)")
+                    runCatching { scrollToNode(reviewedDefault) }.isSuccess &&
+                        rule.onAllNodes(reviewedDefault).fetchSemanticsNodes().size == 1
                 }
                 assertNull(runBlocking { independentRead(pending.infoHashV1) })
                 try {
