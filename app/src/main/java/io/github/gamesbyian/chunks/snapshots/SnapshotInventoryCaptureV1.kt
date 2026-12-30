@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.time.Instant
@@ -56,7 +57,7 @@ internal object SnapshotInventoryCaptureV1 {
      * qBittorrent reports a v2-capable job under its truncated v2 digest. Hybrid and pure v2 jobs are left out rather
      * than flattened to a v1-only record. Folder fields are never recorded.
      */
-    fun qBittorrent(transfers: List<io.github.gamesbyian.chunks.rpc.ClientTorrent>, createdAt: Instant): Capture = capture(
+    fun qBittorrent(transfers: List<ClientTorrent>, createdAt: Instant): Capture = capture(
         source = SnapshotManifestV1.Source.QBITTORRENT,
         entries = transfers.map { row -> Row(row.hash, row.name, "", unresolved = row.reportedBep52 != null) },
         createdAt = createdAt,
@@ -108,10 +109,33 @@ internal object SnapshotInventoryCaptureV1 {
         else items.map { hash(it).lowercase(Locale.ROOT) to it }.sortedBy { it.first }
             .chunked(MAX_CLIENT_TRANSFERS) { part -> part.map { it.second } }
 
-    /** The v1 jobs of a list of any length, each exactly as [qBittorrent] would record it. */
-    fun qBittorrentChoices(transfers: List<io.github.gamesbyian.chunks.rpc.ClientTorrent>, at: Instant): List<Pair<String, String>> =
-        transfers.chunked(MAX_CLIENT_TRANSFERS).flatMap { part -> qBittorrent(part, at).manifest.items.map { it.infoHashV1 to it.originalName } }
-            .also { all -> require(all.distinctBy { it.first }.size == all.size) { "Duplicate infohash in source inventory" } }
+    /** Apply the inventory admission rules directly to the selection list. The archive is made after selection. */
+    fun qBittorrentChoices(transfers: List<ClientTorrent>): List<Pair<String, String>> {
+        val accepted = HashSet<String>()
+        val part = HashSet<String>()
+        return buildList {
+            transfers.forEachIndexed { index, row ->
+                // Archive capture rejects duplicate locators even when a name in that part is unsafe.
+                if (index % MAX_CLIENT_TRANSFERS == 0) part.clear()
+                val hash = observedV1(row.hash, row.reportedBep52 != null, part) ?: return@forEachIndexed
+                if (validName(row.name)) {
+                    require(accepted.add(hash)) { "Duplicate infohash in source inventory" }
+                    add(hash to row.name)
+                }
+            }
+        }
+    }
+
+    private fun observedV1(raw: String, unresolved: Boolean, seen: MutableSet<String>): String? {
+        if (unresolved) return null
+        val hash = raw.lowercase(Locale.ROOT)
+        if (!v1.matches(hash)) return null
+        require(seen.add(hash)) { "Duplicate infohash in source inventory" }
+        return hash
+    }
+
+    /** A display-only name can contain Unicode, with controls and malformed surrogate pairs refused. */
+    private fun validName(name: String): Boolean = name != "." && name != ".." && validText(name, 1024)
 
     private data class Row(val hash: String, val name: String, val directory: String, val identity: TorrentIdentity? = null,
                            val unresolved: Boolean = false)
@@ -131,28 +155,17 @@ internal object SnapshotInventoryCaptureV1 {
         val omissions = ArrayList<Omitted>()
         var omittedHints = 0
         for (entry in entries) {
-            val hash = entry.hash.lowercase(Locale.ROOT)
-            if (entry.unresolved || !v1.matches(hash)) {
+            val hash = observedV1(entry.hash, entry.unresolved, seen)
+            if (hash == null) {
                 omissions += Omitted(entry.hash.take(64), OmissionReason.UNSUPPORTED_IDENTITY)
                 continue
             }
-            require(seen.add(hash)) { "Duplicate infohash in source inventory" }
-            // A display-only name can contain Unicode, but no controls or
-            // unpaired UTF-16 surrogates. Do not truncate to invent identity.
-            val validName = entry.name.length in 1..1024 &&
-                entry.name != "." && entry.name != ".." &&
-                entry.name.none { it.code < 32 || it.code == 127 } &&
-                wellFormedUnicode(entry.name)
-            if (!validName) {
+            if (!validName(entry.name)) {
                 omissions += Omitted(hash, OmissionReason.UNSAFE_NAME)
                 continue
             }
             val directory = if (includeHistoricalDirectories) {
-                entry.directory.takeIf { value ->
-                    value.length in 1..4096 &&
-                        value.none { it.code < 32 || it.code == 127 } &&
-                        wellFormedUnicode(value)
-                }.also { if (it == null) omittedHints++ }
+                entry.directory.takeIf { validText(it, 4096) }.also { if (it == null) omittedHints++ }
             } else null
             if (entry.identity != null) {
                 require(entry.identity.v2 != null && entry.identity.legacyLocator() == hash)
@@ -175,12 +188,14 @@ internal object SnapshotInventoryCaptureV1 {
         return Capture(manifest, entries.size, omissions, omittedHints)
     }
 
-    private fun wellFormedUnicode(value: String): Boolean {
+    private fun validText(value: String, maxLength: Int): Boolean {
+        if (value.length !in 1..maxLength) return false
         var i = 0
         while (i < value.length) {
+            val char = value[i]
             when {
-                value[i].isLowSurrogate() -> return false
-                value[i].isHighSurrogate() -> {
+                char.code < 32 || char.code == 127 || char.isLowSurrogate() -> return false
+                char.isHighSurrogate() -> {
                     i++
                     if (i >= value.length || !value[i].isLowSurrogate()) return false
                 }

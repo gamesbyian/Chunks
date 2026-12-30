@@ -135,6 +135,30 @@ class QBittorrentSnapshotTest {
         assertThrows(IllegalArgumentException::class.java) { SnapshotManifestV1.encode(aliased, emptyMap()) }
     }
 
+    @Test fun v1SelectionSharesArchiveValidationAcrossPartBoundaries() {
+        val partSize = SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS
+        val rows = List(partSize + 3) { index -> row(index.toString(16).padStart(40, '0'), "item $index") }.toMutableList()
+        rows[10] = rows[10].copy(hash = rows[10].hash.uppercase(), name = "Valid \uD83D\uDE42")
+        rows[11] = rows[11].copy(name = "Unsafe\u0000")
+        rows[12] = rows[12].copy(name = "Unpaired\uD800")
+        rows[13] = rows[13].copy(hash = "wrong")
+        val topic = TorrentIdentity(null, "b".repeat(64))
+        rows[14] = row(topic.legacyLocator(), "v2", QBittorrentReportedIdentity(topic.legacyLocator(), topic, 1, "/srv"))
+        val expected = rows.chunked(partSize).flatMap { group ->
+            SnapshotInventoryCaptureV1.qBittorrent(group, Instant.EPOCH).manifest.items.map { it.infoHashV1 to it.originalName }
+        }
+        assertEquals(expected, SnapshotInventoryCaptureV1.qBittorrentChoices(rows))
+        assertThrows(IllegalArgumentException::class.java) {
+            SnapshotInventoryCaptureV1.qBittorrentChoices(rows + rows.first())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SnapshotInventoryCaptureV1.qBittorrentChoices(listOf(rows[11], rows[11].copy(name = "Valid")))
+        }
+        // An omitted unsafe name from a different part did not enter the selection.
+        assertEquals(rows[11].hash to "Reviewed", SnapshotInventoryCaptureV1.qBittorrentChoices(
+            rows + rows[11].copy(name = "Reviewed")).last())
+    }
+
     @Test fun selectedDefinitionsReachUniversalAddWithoutReadingTheirSameNameNeighbors() = runBlocking {
         val bytes = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("one", listOf(
             TorrentMetainfoBuilder.Entry(listOf("x.bin"), 4) { "data".byteInputStream() }))).torrent
