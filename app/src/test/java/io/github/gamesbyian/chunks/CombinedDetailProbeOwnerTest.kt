@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteProbe
 import io.github.gamesbyian.chunks.rpc.RemoteStallEvidence
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -112,6 +113,63 @@ class CombinedDetailProbeOwnerTest {
         assertEquals(0, reads)
         assertNull(owner.capabilitySnapshot)
         assertFalse(owner.capabilityInProgress)
+    }
+
+    @Test fun aValueEqualReconnectRetiresTheOldReadWithoutTouchingTheNewFocus() = runBlocking {
+        data class Session(val profile: String)
+        val owner = CombinedDetailProbeOwner(this, Dispatchers.Unconfined)
+        val firstSession = Session("same-profile")
+        assertNull(owner.bind(null, client, key, true, "1"))
+        assertNull(owner.bind(firstSession, client, otherKey, true, "1"))
+        val first = requireNotNull(owner.bind(firstSession, client, key, true, "1"))
+        val entered = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        owner.requestStall(first) {
+            try {
+                entered.complete(Unit)
+                awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+            }
+        }
+        withTimeout(5_000) { entered.await() }
+        val reconnect = Session("same-profile")
+        assertEquals(firstSession, reconnect)
+        val fresh = requireNotNull(owner.bind(reconnect, client, key, true, "1"))
+        assertNotSame(first, fresh)
+        val moved = UnifiedTransferKey.of(client, "b".repeat(40))
+        val movedBinding = requireNotNull(owner.bind(reconnect, client, moved, true, "1"))
+        owner.requestStall(movedBinding) { hash -> report(hash) }
+        owner.retire(first)
+        withTimeout(5_000) {
+            cancelled.await()
+            while (owner.stallInProgress) yield()
+        }
+        assertEquals(moved.infoHash, owner.stallReport?.hash)
+    }
+
+    @Test fun supersedingOneProbeCancelsItsReadAndKeepsTheOtherEvidence() = runBlocking {
+        val owner = CombinedDetailProbeOwner(this, Dispatchers.Unconfined)
+        val bound = owner.bind(session, client, key, true, "1")
+        val entered = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        owner.requestStall(bound) { hash -> report(hash) }
+        owner.requestCapabilities(bound) {
+            try {
+                entered.complete(Unit)
+                awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+            }
+        }
+        withTimeout(5_000) { entered.await() }
+        owner.requestCapabilities(bound) { RemoteProbe("new", emptySet()) }
+        withTimeout(5_000) {
+            cancelled.await()
+            while (owner.capabilityInProgress || owner.stallInProgress) yield()
+        }
+        assertEquals("rTorrent new", owner.capabilitySnapshot?.source)
+        assertEquals(key.infoHash, owner.stallReport?.hash)
     }
 
     @Test fun currentFailuresAreFixedCopyAndDoNotExposeRpcText() = runBlocking {
