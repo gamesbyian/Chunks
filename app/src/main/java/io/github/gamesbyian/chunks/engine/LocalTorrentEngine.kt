@@ -7171,7 +7171,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** O215: fresh read of this transfer's native super-seeding (BEP 16) flag, or null when unknown. */
     internal fun superSeeding(infoHash: String): Boolean? = try {
         synchronized(this) {
-            handles[normal(infoHash)]?.takeIf { it.isValid }?.status(true)?.flags()
+            handles[normal(infoHash)]?.takeIf { it.isValid }?.let(::basicNativeStatus)?.flags()
                 ?.and_(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)?.non_zero()
         }
     } catch (_: Exception) { null }
@@ -7201,21 +7201,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!started) return LocalSuperSeedingOutcome.NOT_FOUND
                 val handle = handles[key]?.takeIf { it.isValid } ?: return LocalSuperSeedingOutcome.NOT_FOUND
                 owner = sourceRegistration(key, handle) ?: return LocalSuperSeedingOutcome.NOT_VERIFIED_SEED
+                val status = if (reviewed != null || on) basicNativeStatus(handle) else null
                 if (reviewed != null) {
-                    val current = snapshot(key, handle) ?: return LocalSuperSeedingOutcome.UNCONFIRMED
+                    val current = observedStatusIdentity(key, requireNotNull(status))
                     if (reviewed.infoHash != key || reviewed.nativeReviewToken.isBlank() ||
-                        reviewed.nativeReviewToken != current.nativeReviewToken ||
-                        reviewed.savePath != current.savePath || reviewed.identityUnresolved || current.identityUnresolved ||
-                        reviewed.verifiedV2Identity != current.verifiedV2Identity ||
-                        (reviewed.verifiedV2Identity ?: TorrentIdentity(key, null)) != owner.native.identity)
+                        reviewed.nativeReviewToken != owner.native.token ||
+                        reviewed.savePath != owner.native.place || reviewed.identityUnresolved ||
+                        current != owner.native.identity ||
+                        reviewed.verifiedV2Identity != current?.takeIf { it.v2 != null })
                         return LocalSuperSeedingOutcome.UNCONFIRMED
                 }
                 if (on) {
-                    val status = handle.status(true)
-                    val checking = status.state() == TorrentStatus.State.CHECKING_FILES ||
-                        status.state() == TorrentStatus.State.CHECKING_RESUME_DATA
-                    if (!status.hasMetadata() || !status.isSeeding || checking ||
-                        status.errorCode()?.isError != false || checkedStartProblems.containsKey(key))
+                    val native = requireNotNull(status)
+                    val checking = native.state() == TorrentStatus.State.CHECKING_FILES ||
+                        native.state() == TorrentStatus.State.CHECKING_RESUME_DATA
+                    if (!native.hasMetadata() || !native.isSeeding || checking ||
+                        native.errorCode()?.isError != false || checkedStartProblems.containsKey(key))
                         return LocalSuperSeedingOutcome.NOT_VERIFIED_SEED
                     handle.setFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
                 } else handle.unsetFlags(org.libtorrent4j.TorrentFlags.SUPER_SEEDING)
@@ -7224,7 +7225,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
         val flag = org.libtorrent4j.TorrentFlags.SUPER_SEEDING
         if (!awaitSourceReadback(key, dispatched, owner, readbackTimeoutMs) {
-            it.status(true).flags().and_(flag).non_zero() == on
+            basicNativeStatus(it).flags().and_(flag).non_zero() == on
         }) return LocalSuperSeedingOutcome.UNCONFIRMED
         if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
         val confirmed = saveAndVerifySources(dispatched, owner) { saved ->
@@ -7242,19 +7243,34 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         synchronized(this) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
-            val flags = handle.status(true).flags()
-            LocalTransferDiscovery(
-                dhtAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero(),
-                pexAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero(),
-                privateTorrent = handle.torrentFile()?.takeIf { it.isValid }?.isPrivate,
-                engineBlocksPex = blocksPeerExchange,
-                engineDht = session.isDhtRunning, fallbackOnly = announcePolicy()?.dhtFallback,
-                lsdAllowed = !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_LSD).non_zero(),
-                engineLsd = session.settings()?.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()),
-                registration = nativeReviewTokens[key], place = handle.savePath(),
-                identity = handle.torrentFile()?.takeIf { it.isValid }?.let { LocalResumeIdentity.read(it) })
+            observeDiscovery(key, handle, basicNativeStatus(handle).flags())
         }
     } catch (_: Exception) { null }
+
+    /** Caller holds the engine monitor and already observed the exact transfer's native flags. */
+    private fun observeDiscovery(
+        key: String, handle: TorrentHandle, flags: org.libtorrent4j.swig.torrent_flags_t
+    ): LocalTransferDiscovery {
+        val info = handle.torrentFile()?.takeIf { it.isValid }
+        return LocalTransferDiscovery(
+            dhtAllowed = flags.allows(org.libtorrent4j.TorrentFlags.DISABLE_DHT),
+            pexAllowed = flags.allows(org.libtorrent4j.TorrentFlags.DISABLE_PEX),
+            privateTorrent = info?.isPrivate,
+            engineBlocksPex = blocksPeerExchange,
+            engineDht = session.isDhtRunning, fallbackOnly = announcePolicy()?.dhtFallback,
+            lsdAllowed = flags.allows(org.libtorrent4j.TorrentFlags.DISABLE_LSD),
+            engineLsd = session.settings()?.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()),
+            registration = nativeReviewTokens[key], place = handle.savePath(),
+            identity = info?.let(LocalResumeIdentity::read))
+    }
+
+    private fun org.libtorrent4j.swig.torrent_flags_t.allows(mask: org.libtorrent4j.swig.torrent_flags_t): Boolean =
+        !and_(mask).non_zero()
+
+    private fun org.libtorrent4j.swig.torrent_flags_t.matchesDiscovery(wanted: LocalTransferDiscovery): Boolean =
+        allows(org.libtorrent4j.TorrentFlags.DISABLE_DHT) == wanted.dhtAllowed &&
+            allows(org.libtorrent4j.TorrentFlags.DISABLE_PEX) == wanted.pexAllowed &&
+            allows(org.libtorrent4j.TorrentFlags.DISABLE_LSD) == wanted.lsdAllowed
 
     internal val blocksPeerExchange get() = config.blockPeerExchange
 
@@ -7311,25 +7327,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 handle to current.copy(dhtAllowed = dht, pexAllowed = pex, lsdAllowed = local)
             }
         } catch (_: Exception) { return LocalDiscoveryOutcome.UNCONFIRMED }
+        val (dispatched, wanted) = applied
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
-            val now = discovery(key) ?: return LocalDiscoveryOutcome.UNCONFIRMED
-            if (now.registration != applied.second.registration || handles[key] != applied.first)
-                return LocalDiscoveryOutcome.UNCONFIRMED
-            if (now == applied.second) break
+            val matched = try {
+                synchronized(this) {
+                    if (!started || handles[key] !== dispatched || !dispatched.isValid ||
+                        nativeReviewTokens[key] != wanted.registration) return LocalDiscoveryOutcome.UNCONFIRMED
+                    val flags = basicNativeStatus(dispatched).flags()
+                    flags.matchesDiscovery(wanted) && observeDiscovery(key, dispatched, flags) == wanted
+                }
+            } catch (_: Exception) { return LocalDiscoveryOutcome.UNCONFIRMED }
+            if (matched) break
             if (System.nanoTime() >= deadline) return LocalDiscoveryOutcome.UNCONFIRMED
             Thread.sleep(25)
         }
         if (config.stateDirectory == null) return LocalDiscoveryOutcome.APPLIED
         // A pending request can be narrowed live, but has no metadata checkpoint yet.
-        val verified = owner != null && saveAndVerifySources(applied.first, owner) { record ->
-            val flags = record.flags
-            val wanted = applied.second
+        val verified = owner != null && saveAndVerifySources(dispatched, owner) { record ->
             val info = record.torrentInfo?.takeIf { it.isValid } ?: return@saveAndVerifySources false
             LocalResumeIdentity.read(info) == wanted.identity &&
-                !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_DHT).non_zero() == wanted.dhtAllowed &&
-                !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_PEX).non_zero() == wanted.pexAllowed &&
-                !flags.and_(org.libtorrent4j.TorrentFlags.DISABLE_LSD).non_zero() == wanted.lsdAllowed &&
+                record.flags.matchesDiscovery(wanted) &&
                 discovery(key) == wanted
         }
         return if (verified) LocalDiscoveryOutcome.APPLIED
