@@ -96,10 +96,12 @@ class OpenLibraryProvider : MediaMetadataProvider {
         val olid = candidate.ref.externalId.takeIf { it.matches(Regex("OL\\d{1,12}W")) } ?: return emptyList()
         val (json, failure) = ProviderHttp.fetchJson(http, info, "https://openlibrary.org/works/$olid/editions.json?limit=50")
         if (failure != null || json == null) return emptyList()
-        return (json["entries"] as? Json.Arr)?.items.orEmpty()
-            .flatMap { e -> e["covers"]?.array.orEmpty().mapNotNull { it.long?.takeIf { id -> id in 1..9_999_999_999L } } }
+        return (json["entries"] as? Json.Arr)?.items.orEmpty().asSequence()
+            .flatMap { it["covers"]?.array.orEmpty().asSequence() }
+            .mapNotNull { it.long?.takeIf { id -> id in 1..9_999_999_999L } }
             .distinct().take(12)
             .map { ArtworkCandidate(ID, "https://covers.openlibrary.org/b/id/$it-L.jpg?default=false", ArtworkRole.POSTER, gallery = true) }
+            .toList()
     }
 
     companion object {
@@ -110,10 +112,13 @@ class OpenLibraryProvider : MediaMetadataProvider {
 
         /** Keys and names are parallel arrays; anything misaligned contributes no identity at all. */
         internal fun authorRefs(d: Json): List<MediaCreatorRef> {
-            val keys = d["author_key"]?.array?.map { it.string } ?: return emptyList()
-            val names = d["author_name"]?.array?.map { it.string } ?: return emptyList()
+            val keys = d["author_key"]?.array ?: return emptyList()
+            val names = d["author_name"]?.array ?: return emptyList()
             if (keys.size != names.size) return emptyList()
-            return keys.zip(names).mapNotNull { (k, n) -> k?.takeIf { AUTHOR_KEY.matches(it) }?.let { MediaCreatorRef.of("$ID:author:$it", n) } }.take(4)
+            return keys.indices.asSequence().mapNotNull { index ->
+                val id = keys[index].string?.takeIf(AUTHOR_KEY::matches) ?: return@mapNotNull null
+                MediaCreatorRef.of("$ID:author:$id", names[index].string)
+            }.take(4).toList()
         }
     }
 }

@@ -115,11 +115,11 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         val key = credential()?.trim()?.takeIf { isPlausibleCredential(it) } ?: return emptyList()
         val api = Api(key, http)
         fun list(json: Json, field: String, role: ArtworkRole, size: String, max: Int, season: Int? = null) = (json[field] as? Json.Arr)?.items.orEmpty()
-            .sortedByDescending { it["vote_average"]?.double ?: 0.0 }.mapNotNull { i ->
+            .sortedByDescending { it["vote_average"]?.double ?: 0.0 }.asSequence().mapNotNull { i ->
                 val path = i["file_path"]?.string?.let(::imagePath) ?: return@mapNotNull null
                 runCatching { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/$size$path", role, i["width"]?.int?.takeIf { it > 0 },
                     i["height"]?.int?.takeIf { it > 0 }, i["iso_639_1"]?.string?.takeIf { it.matches(Regex("[a-z]{2}")) }, season, gallery = true) }.getOrNull()
-            }.take(max)
+            }.take(max).toList()
         // A season's own posters come first for a season or episode match; they never serve another season.
         val season = candidate.season?.takeIf { type == "tv" && it in 0..999 }
         val seasonPosters = season?.let { s -> api.get("tv/$id/season/$s/images?include_image_language=en,null")
@@ -155,18 +155,18 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         .mapNotNull { c -> c["id"]?.long?.let { MediaCreatorRef.of("tmdb:cast:$it", c["name"]?.string) } }.distinctBy { it.id }
 
     // Music supervision, orchestration, sound editing and cast are not score credits.
-    private fun composers(json: Json) = json["crew"]?.array.orEmpty()
+    private fun composers(json: Json) = json["crew"]?.array.orEmpty().asSequence()
         .filter { it["job"]?.string == "Original Music Composer" }
         .mapNotNull { c -> c["id"]?.long?.takeIf { it > 0 }?.let { MediaCreatorRef.of("tmdb:composer:$it", c["name"]?.string) } }
-        .distinctBy { it.id }.take(3)
+        .distinctBy { it.id }.take(3).toList()
 
-    private fun directors(json: Json) = json["crew"]?.array.orEmpty().filter { it["job"]?.string == "Director" }
+    private fun directors(json: Json) = json["crew"]?.array.orEmpty().asSequence().filter { it["job"]?.string == "Director" }
         .mapNotNull { c -> c["id"]?.long?.takeIf { it > 0 }?.let { MediaCreatorRef.of("tmdb:director:$it", c["name"]?.string) } }
-        .distinctBy { it.id }.take(3)
+        .distinctBy { it.id }.take(3).toList()
 
-    private fun writers(json: Json) = json["crew"]?.array.orEmpty().filter { c ->
+    private fun writers(json: Json) = json["crew"]?.array.orEmpty().asSequence().filter { c ->
         c["department"]?.string == "Writing" || c["job"]?.string in WRITING_JOBS }.mapNotNull { c ->
-        c["id"]?.long?.let { MediaCreatorRef.of("tmdb:writer:$it", c["name"]?.string) } }.distinctBy { it.id }.take(4)
+        c["id"]?.long?.let { MediaCreatorRef.of("tmdb:writer:$it", c["name"]?.string) } }.distinctBy { it.id }.take(4).toList()
 
     private fun episode(c: MediaCandidate, json: Json?, season: Int, episode: Int): MediaCandidate {
         val name = json?.get("name")?.string?.takeIf { it.isNotBlank() } ?: return c

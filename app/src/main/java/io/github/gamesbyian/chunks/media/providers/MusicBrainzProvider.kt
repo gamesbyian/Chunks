@@ -86,10 +86,11 @@ class MusicBrainzProvider : MediaMetadataProvider {
         val id = candidate.ref.externalId.takeIf { it.matches(UUID) } ?: return emptyList()
         val (json, failure) = ProviderHttp.fetchJson(http, info, "https://musicbrainz.org/ws/2/release?release-group=$id&fmt=json&limit=25")
         if (failure != null || json == null) return emptyList()
-        return (json["releases"] as? Json.Arr)?.items.orEmpty()
+        return (json["releases"] as? Json.Arr)?.items.orEmpty().asSequence()
             .filter { it["cover-art-archive"]?.get("front")?.bool == true }
             .mapNotNull { r -> r["id"]?.string?.takeIf { it.matches(UUID) } }.distinct().take(12)
             .map { ArtworkCandidate(ID, "https://coverartarchive.org/release/$it/front-500", ArtworkRole.SQUARE, gallery = true) }
+            .toList()
     }
 
     private fun luceneEscape(s: String) = s.replace(Regex("([+\\-!(){}\\[\\]^\"~*?:\\\\/]|&&|\\|\\|)"), "\\\\$1")
