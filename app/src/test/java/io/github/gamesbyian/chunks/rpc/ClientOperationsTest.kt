@@ -1,14 +1,29 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClientOperationsTest {
     private val hash = "0123456789abcdef0123456789abcdef01234567"
+
+    @Test fun reviewedMagnetTopicsAndClientDirectoryUseTheirLiveValidation() {
+        val v2 = "b".repeat(64)
+        assertEquals(hash, TorrentMagnetTopics.parse("magnet:?xt=urn:btih:$hash").btih)
+        assertEquals(hash, TorrentMagnetTopics.parse("magnet:?xt=urn%3Abtih%3A$hash").btih)
+        assertEquals(v2, TorrentMagnetTopics.parse("magnet:?xt=urn:btmh:1220$v2").btmh)
+        assertThrows(IllegalArgumentException::class.java) { TorrentMagnetTopics.parse("magnet:?xt=urn:btih:abcdef") }
+        assertThrows(IllegalArgumentException::class.java) { TorrentMagnetTopics.parse("https://example.org/file") }
+        assertEquals("/downloads/TV", ClientHashes.requireDirectory("/downloads/TV"))
+        assertFalse(ClientHashes.usableDirectory(""))
+        assertFalse(ClientHashes.usableDirectory("/downloads/../etc"))
+    }
 
     private class Fake(
         var present: ClientTorrent?,

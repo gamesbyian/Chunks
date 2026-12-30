@@ -1905,11 +1905,7 @@ internal fun OrganizeScreen(
             name to manualCounts.filter { it.first.equals(name, ignoreCase = true) }.sumOf { it.second }
         }
     }
-    val collections = remember(list) { TransferCatalog.discoveredCollections(list) }
-    val examples = remember(list) {
-        list.map { it to Classifier.suggest(it.name) }
-            .filter { it.second.category != "Unsorted" }.take(60)
-    }
+    val (collections, examples) = remember(list) { TransferCatalog.organizationIdeas(list) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),

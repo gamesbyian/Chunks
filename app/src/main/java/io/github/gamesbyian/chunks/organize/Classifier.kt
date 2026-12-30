@@ -16,6 +16,10 @@ object Classifier {
     private val normalizedSeparators = Regex("[._-]+")
     private val starTrek = Regex("""(?i)\bstar\s+trek\b""")
     private val spiderMan = Regex("""(?i)\bspider\s*man\b""")
+    private val comics = setOf("cbz", "cbr", "cb7")
+    private val books = setOf("epub", "mobi", "azw3", "pdf")
+    private val music = setOf("flac", "mp3", "ogg", "m4a", "opus")
+    private val video = setOf("mkv", "mp4", "avi", "mov", "webm")
 
     fun suggest(filename: String): Suggestion {
         val base = filename.substringAfterLast('/').substringAfterLast('\\')
@@ -30,10 +34,10 @@ object Classifier {
         val hasEpisode = episode.containsMatchIn(readable)
         val category = when {
             hasEpisode -> "TV"
-            ext in setOf("cbz", "cbr", "cb7") -> "Comics"
-            ext in setOf("epub", "mobi", "azw3", "pdf") -> "Books"
-            ext in setOf("flac", "mp3", "ogg", "m4a", "opus") -> "Music"
-            ext in setOf("mkv", "mp4", "avi", "mov", "webm") -> "Video"
+            ext in comics -> "Comics"
+            ext in books -> "Books"
+            ext in music -> "Music"
+            ext in video -> "Video"
             else -> "Unsorted"
         }
         val reasons = buildList {
