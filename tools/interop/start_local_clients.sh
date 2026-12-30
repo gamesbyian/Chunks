@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
 # Start real, loopback-only Transmission, qBittorrent and Deluge daemons for
 # Chunks' RealClientInteropTest. Disposable state under $1 (default ./build/interop).
+# An installed Transmission lane can select only the fixtures it actually uses.
 # Prints nothing secret: the credentials are throwaway fixtures for 127.0.0.1.
 set -euo pipefail
 ROOT="$(realpath -m "${1:-build/interop}")"
-mkdir -p "$ROOT"/{tr,qb,de,dl/tr,dl/qb,dl/de}
+mode="${2:-all}"
+case "$mode" in
+  all|transmission|transmission-rtorrent) ;;
+  *) echo "interop: unknown fixture selection" >&2; exit 2 ;;
+esac
+mkdir -p "$ROOT"/{tr,dl/tr}
 
 # Deluge's distro packages target the distro Python; prefer one that imports.
 PY=""
-for candidate in /usr/bin/python3 /usr/bin/python3.12 /usr/bin/python3.11; do
-  if [ -x "$candidate" ] && "$candidate" -c 'import deluge.core.daemon_entry, libtorrent' >/dev/null 2>&1; then
-    PY="$candidate"; break
-  fi
-done
+if [[ "$mode" == all ]]; then
+  mkdir -p "$ROOT"/{qb,de,dl/qb,dl/de}
+  for candidate in /usr/bin/python3 /usr/bin/python3.12 /usr/bin/python3.11; do
+    if [ -x "$candidate" ] && "$candidate" -c 'import deluge.core.daemon_entry, libtorrent' >/dev/null 2>&1; then
+      PY="$candidate"; break
+    fi
+  done
+fi
 
 cat > "$ROOT/tr/settings.json" <<JSON
 {"rpc-enabled":true,"rpc-port":19091,"rpc-bind-address":"127.0.0.1",
@@ -23,7 +32,8 @@ cat > "$ROOT/tr/settings.json" <<JSON
 JSON
 transmission-daemon -g "$ROOT/tr" -f >"$ROOT/tr.log" 2>&1 &
 
-python3 - "$ROOT" <<'PYCONF'
+if [[ "$mode" == all ]]; then
+  python3 - "$ROOT" <<'PYCONF'
 import base64, hashlib, os, sys
 root = sys.argv[1]
 salt = os.urandom(16)
@@ -45,7 +55,8 @@ WebUI\\CSRFProtection=true
 WebUI\\HostHeaderValidation=false
 """)
 PYCONF
-qbittorrent-nox --profile="$ROOT/qb" >"$ROOT/qb.log" 2>&1 &
+  qbittorrent-nox --profile="$ROOT/qb" >"$ROOT/qb.log" 2>&1 &
+fi
 
 if [ -n "$PY" ]; then
   # Exact distro package versions identify the disposable fixture on a
@@ -143,7 +154,7 @@ HOSTS2
   start_deluge_daemon de2 58947
   sleep 2
   "$PY" /usr/bin/deluge-web -c "$ROOT/de2web" -p 18113 -i 127.0.0.1 -L warning -l "$ROOT/deweb2.log" &
-else
+elif [[ "$mode" == all ]]; then
   echo "interop: no Python can import Deluge; Deluge daemon not started" >&2
 fi
 
@@ -152,7 +163,7 @@ python3 -I "$(dirname "$0")/loopback_tracker.py" 16969 > "$ROOT/tracker.log" 2>&
 
 # rTorrent (rakshasa) behind nginx SCGI with Basic auth, when installed.
 RT=""
-if command -v rtorrent >/dev/null 2>&1 && command -v nginx >/dev/null 2>&1; then
+if [[ "$mode" != transmission ]] && command -v rtorrent >/dev/null 2>&1 && command -v nginx >/dev/null 2>&1; then
   RT=1
   mkdir -p "$ROOT/rt/session" "$ROOT/dl/rt"
   cat > "$ROOT/rt/rtorrent.rc" <<RC
@@ -178,6 +189,10 @@ http {
 }
 NG
   ${SUDO:-} nginx -c "$ROOT/rt/nginx.conf"
+fi
+if [[ "$mode" == transmission-rtorrent && -z "$RT" ]]; then
+  echo "interop: rTorrent and nginx are required for this lane" >&2
+  exit 1
 fi
 
 # A Web UI that accepts a login proves nothing about the daemons behind it:
@@ -209,13 +224,23 @@ for i in $(seq 1 30); do
       de_hosts=pending
   fi
   tr=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19091/transmission/rpc || true)
-  qb=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ || true)
-  de=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
-       -d '{"method":"auth.login","params":["deluge"],"id":1}' http://127.0.0.1:18112/json || true)
-  rt=$(curl -s -o /dev/null -w '%{http_code}' -u chunks:chunkspass -H 'Content-Type: text/xml' \
-       --data '<?xml version="1.0"?><methodCall><methodName>system.client_version</methodName></methodCall>' \
-       http://127.0.0.1:18090/RPC2 || true)
-  if [ "$tr" = 401 ] && [ "$qb" = 200 ] && { [ -z "$PY" ] || { [ "$de" = 200 ] && [ "$de_hosts" = ready ]; }; } &&
+  qb=absent
+  de=absent
+  rt=absent
+  if [[ "$mode" == all ]]; then
+    qb=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ || true)
+  fi
+  if [[ -n "$PY" ]]; then
+    de=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+         -d '{"method":"auth.login","params":["deluge"],"id":1}' http://127.0.0.1:18112/json || true)
+  fi
+  if [[ -n "$RT" ]]; then
+    rt=$(curl -s -o /dev/null -w '%{http_code}' -u chunks:chunkspass -H 'Content-Type: text/xml' \
+         --data '<?xml version="1.0"?><methodCall><methodName>system.client_version</methodName></methodCall>' \
+         http://127.0.0.1:18090/RPC2 || true)
+  fi
+  if [ "$tr" = 401 ] && { [[ "$mode" != all ]] || [ "$qb" = 200 ]; } &&
+      { [ -z "$PY" ] || { [ "$de" = 200 ] && [ "$de_hosts" = ready ]; }; } &&
       { [ -z "$RT" ] || [ "$rt" = 200 ]; }; then
     echo "interop: transmission=$tr qbittorrent=$qb deluge=${de:-absent} deluge_daemons=${PY:+$de_hosts} rtorrent=${rt:-absent} root=$ROOT"
     exit 0
