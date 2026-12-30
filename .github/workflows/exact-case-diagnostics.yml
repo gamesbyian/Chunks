@@ -50,6 +50,7 @@ on:
           - clipboard-ownership
           - watched-picker-revocation
           - archive-registration
+          - legacy-resume-migration
           - local-storage-cap
           - local-allocated-storage
           - plex-publication-owner

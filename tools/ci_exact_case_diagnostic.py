@@ -65,6 +65,13 @@ CASES = {
 
 # Each cohort is a fixed disposable fixture. Observe actual runner order.
 INSTALLED_GROUPS = {
+    "legacy-resume-migration": tuple(
+        PKG + "engine.LocalResumeEventStoreInstrumentedTest#" + case for case in (
+            "realAndroidBrokenLatestEventNeverRestoresEarlierValidData",
+            "androidProductionExtraSyncKeepsRemoveIntentAndCommitAcrossFreshOpens",
+            "androidMigrationPreservesTornHistoryRefusalAndOriginalEntries",
+        )
+    ),
     "artwork-assignment-storage": tuple(
         PKG + "media.FileTransferMediaAssignmentStoreTest#" + case for case in (
             "oldRecordAndInterruptedStagingSurviveACompatibleRoundTrip",

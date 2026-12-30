@@ -32,9 +32,23 @@ import java.security.MessageDigest
 internal class LocalResumeEventStore private constructor(
     private val directory: File,
     private val states: MutableMap<String, State>,
-    private val failures: MutableList<String>
+    private val failures: Map<String, String>
 ) : LocalResumeStore {
     private enum class Phase { EMPTY, SAVED, REMOVE_INTENT, REMOVED, CORRUPT }
+
+    private enum class Event {
+        SAVE, REMOVE_INTENT, REMOVED;
+
+        fun next(phase: Phase, payloadSize: Int): Phase? = when (this) {
+            SAVE -> Phase.SAVED.takeIf {
+                payloadSize > 0 && (phase == Phase.EMPTY || phase == Phase.SAVED || phase == Phase.REMOVED)
+            }
+            REMOVE_INTENT -> Phase.REMOVE_INTENT.takeIf {
+                payloadSize == 0 && (phase == Phase.EMPTY || phase == Phase.SAVED)
+            }
+            REMOVED -> Phase.REMOVED.takeIf { payloadSize == 0 && phase == Phase.REMOVE_INTENT }
+        }
+    }
     private data class State(
         val phase: Phase,
         val sequence: Long = 0L,
@@ -42,9 +56,7 @@ internal class LocalResumeEventStore private constructor(
         val payload: ByteArray? = null
     )
     private data class Record(
-        val key: String,
-        val sequence: Long,
-        val kind: String,
+        val event: Event,
         val previousSha: String,
         val payload: ByteArray,
         val digest: String
@@ -57,11 +69,11 @@ internal class LocalResumeEventStore private constructor(
         private const val MAX_SEQUENCE = 999999999999L
         private val ZERO = "0".repeat(64)
         private val HASH = Regex("(?:[a-f0-9]{40}|[a-f0-9]{64})")
+        private val SHA256 = Regex("[0-9a-f]{64}")
         private val EVENT = Regex("^([a-f0-9]{40}|[a-f0-9]{64})\\.resume-event\\.([0-9]{12})$")
         private val LEGACY = Regex("^([a-f0-9]{40}|[a-f0-9]{64})\\.resume$")
 
-        private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        private fun digest(bytes: ByteArray) = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+        private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
         private fun format(key: String, sequence: Long, kind: String, previousSha: String, payload: ByteArray): ByteArray {
             val header = "$MAGIC\n$key\n$sequence\n$kind\n$previousSha\n${digest(payload)}\n${payload.size}\n"
@@ -71,26 +83,25 @@ internal class LocalResumeEventStore private constructor(
 
         private fun parse(raw: ByteArray, key: String, sequence: Long): Record? {
             return try {
-            var cursor = 0
-            fun line(): String {
-                val end = raw.indexOfFirstFrom(cursor) { it == 10.toByte() }
-                if (end < 0 || end - cursor > 128) throw IOException("Bad record header")
-                val text = raw.copyOfRange(cursor, end).toString(Charsets.US_ASCII)
-                cursor = end + 1
-                return text
-            }
-            if (line() != MAGIC || line() != key || line() != sequence.toString()) return null
-            val kind = line()
-            if (kind !in setOf("SAVE", "REMOVE_INTENT", "REMOVED")) return null
-            val prev = line()
-            val sha = line()
-            if (!prev.matches(Regex("[0-9a-f]{64}")) || !sha.matches(Regex("[0-9a-f]{64}"))) return null
-            val size = line().toIntOrNull() ?: return null
-            if (size !in 0..MAX_PAYLOAD_BYTES || size != raw.size - cursor) return null
-            if (kind != "SAVE" && size != 0 || kind == "SAVE" && size == 0) return null
-            val bytes = raw.copyOfRange(cursor, raw.size)
-            if (sha != digest(bytes)) return null
-            Record(key, sequence, kind, prev, bytes, digest(raw))
+                var cursor = 0
+                fun line(): String {
+                    val end = raw.indexOfFirstFrom(cursor) { it == 10.toByte() }
+                    if (end < 0 || end - cursor > 128) throw IOException("Bad record header")
+                    val text = String(raw, cursor, end - cursor, Charsets.US_ASCII)
+                    cursor = end + 1
+                    return text
+                }
+                if (line() != MAGIC || line() != key || line() != sequence.toString()) return null
+                val kind = line()
+                val event = Event.entries.firstOrNull { it.name == kind } ?: return null
+                val prev = line()
+                val sha = line()
+                if (!SHA256.matches(prev) || !SHA256.matches(sha)) return null
+                val size = line().toIntOrNull() ?: return null
+                if (size !in 0..MAX_PAYLOAD_BYTES || size != raw.size - cursor) return null
+                val hash = MessageDigest.getInstance("SHA-256").apply { update(raw, cursor, size) }
+                if (sha != hash.digest().toHexString()) return null
+                Record(event, prev, raw.copyOfRange(cursor, raw.size), hash.digest(raw).toHexString())
             } catch (_: Exception) { null }
         }
 
@@ -119,7 +130,7 @@ internal class LocalResumeEventStore private constructor(
             require(Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                 !Files.isSymbolicLink(directory.toPath()))
             val states = LinkedHashMap<String, State>()
-            val failures = ArrayList<String>()
+            val failures = LinkedHashMap<String, String>()
             val groups = LinkedHashMap<String, MutableList<Pair<Long, File>>>()
             val legacies = LinkedHashMap<String, File>()
             val corrupt = HashSet<String>()
@@ -155,24 +166,17 @@ internal class LocalResumeEventStore private constructor(
                         broken = true
                         break
                     }
-                    val next = when (record.kind) {
-                        "SAVE" -> if (state.phase in setOf(Phase.EMPTY, Phase.SAVED, Phase.REMOVED))
-                            Phase.SAVED else null
-                        "REMOVE_INTENT" -> if (state.phase in setOf(Phase.EMPTY, Phase.SAVED))
-                            Phase.REMOVE_INTENT else null
-                        "REMOVED" -> if (state.phase == Phase.REMOVE_INTENT) Phase.REMOVED else null
-                        else -> null
-                    }
+                    val next = record.event.next(state.phase, record.payload.size)
                     if (next == null) { broken = true; break }
                     state = State(next, seq, record.digest, record.payload.takeIf { next == Phase.SAVED })
                 }
                 if (broken) {
-                    failures += "$key.resume-event (unsafe/incomplete history)"
+                    failures[key] = "$key.resume-event (unsafe/incomplete history)"
                     states[key] = State(Phase.CORRUPT)
                 } else if (state.phase == Phase.EMPTY && legacies.containsKey(key)) {
                     val bytes = LocalResumeFileReader.read(legacies.getValue(key), MAX_PAYLOAD_BYTES.toLong())
                     if (bytes == null) {
-                        failures += "$key.resume (invalid legacy snapshot)"
+                        failures[key] = "$key.resume (invalid legacy snapshot)"
                         states[key] = State(Phase.CORRUPT)
                     } else states[key] = State(Phase.SAVED, payload = bytes)
                 } else states[key] = state
@@ -195,7 +199,7 @@ internal class LocalResumeEventStore private constructor(
             key.takeIf { state.phase == Phase.SAVED && state.payload != null }
         }
 
-    @Synchronized override fun problems(): List<String> = failures.toList()
+    @Synchronized override fun problems(): List<String> = failures.values.toList()
 
     @Synchronized override fun current(key: String): ByteArray? =
         states[key]?.takeIf { it.phase == Phase.SAVED }?.payload?.copyOf()
@@ -205,28 +209,23 @@ internal class LocalResumeEventStore private constructor(
         if (states[key]?.sequence == 0L) "$key.resume" else "$key.resume-event"
 
     /** Read-only migration, including tombstones and corrupt-history refusals. */
-    @Synchronized fun snapshots(): List<LocalResumeSnapshot> = states.map { (key, state) ->
-        LocalResumeSnapshot(key, state.phase.name, state.payload?.copyOf(), savedSourceName(key),
-            failures.firstOrNull { it.startsWith("$key.resume") }, state.sequence)
+    @Synchronized fun forEachSnapshot(consume: (LocalResumeSnapshot) -> Unit) {
+        for ((key, state) in states) {
+            consume(LocalResumeSnapshot(key, state.phase.name, state.payload?.copyOf(), savedSourceName(key),
+                failures[key], state.sequence))
+        }
     }
 
-    @Synchronized private fun append(key: String, kind: String, payload: ByteArray) {
+    @Synchronized private fun append(key: String, event: Event, payload: ByteArray) {
         require(HASH.matches(key))
         if (payload.size > MAX_PAYLOAD_BYTES) throw IOException("Resume record exceeds safety limit")
         val previous = states[key] ?: State(Phase.EMPTY)
-        val nextPhase = when (kind) {
-            "SAVE" -> if (previous.phase in setOf(Phase.EMPTY, Phase.SAVED, Phase.REMOVED) && payload.isNotEmpty())
-                Phase.SAVED else null
-            "REMOVE_INTENT" -> if (previous.phase in setOf(Phase.EMPTY, Phase.SAVED) && payload.isEmpty())
-                Phase.REMOVE_INTENT else null
-            "REMOVED" -> if (previous.phase == Phase.REMOVE_INTENT && payload.isEmpty())
-                Phase.REMOVED else null
-            else -> null
-        } ?: throw IOException("Unsafe resume event transition: $kind after ${previous.phase}")
+        val nextPhase = event.next(previous.phase, payload.size)
+            ?: throw IOException("Unsafe resume event transition: $event after ${previous.phase}")
         if (previous.sequence >= MAX_SEQUENCE) throw IOException("Resume generation exhausted")
         val seq = previous.sequence + 1
         val file = File(directory, "$key.resume-event.${seq.toString().padStart(12, '0')}")
-        val raw = format(key, seq, kind, previous.previousSha, payload)
+        val raw = format(key, seq, event.name, previous.previousSha, payload)
         // CREATE_NEW opens a single fresh descriptor, never the name of an
         // existing regular file, FIFO, symlink, or same-UID foreign hardlink.
         FileChannel.open(file.toPath(), StandardOpenOption.CREATE_NEW,
@@ -249,8 +248,8 @@ internal class LocalResumeEventStore private constructor(
         val previous = states[key]
         if (previous?.phase == Phase.SAVED && previous.payload?.contentEquals(bytes) == true)
             return
-        append(key, "SAVE", bytes)
+        append(key, Event.SAVE, bytes)
     }
-    @Synchronized override fun removeIntent(key: String) = append(key, "REMOVE_INTENT", ByteArray(0))
-    @Synchronized override fun removeCommit(key: String) = append(key, "REMOVED", ByteArray(0))
+    @Synchronized override fun removeIntent(key: String) = append(key, Event.REMOVE_INTENT, ByteArray(0))
+    @Synchronized override fun removeCommit(key: String) = append(key, Event.REMOVED, ByteArray(0))
 }
