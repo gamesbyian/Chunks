@@ -9,7 +9,6 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 /** Restores one original definition at a reviewed rTorrent Place, using the ordinary stopped Add. */
 internal class SnapshotRemoteDefinitionRestore(
@@ -65,9 +64,8 @@ internal class SnapshotRemoteDefinitionRestore(
         selectedPlace: String? = null
     ): Review? = readOrNull {
         if (!stillCurrent() || !authenticated()) return@readOrNull null
-        val observed = remote.listCompleteSessionTransfers().identities()
-        if (observed.size != comparedHashes.size ||
-            observed != comparedHashes.map { it.lowercase(Locale.ROOT) }.toSet() ||
+        val observed = remote.listCompleteSessionTransfers().restoreInventory()?.hashes ?: return@readOrNull null
+        if (SnapshotTargetInventory.read(comparedHashes)?.hashes != observed ||
             (!recoveryOnly && hash in observed)) return@readOrNull null
         if (!recoveryOnly && remote.probe().advertisedMethods?.contains("load.raw_verbose") != true)
             return@readOrNull null
@@ -115,7 +113,7 @@ internal class SnapshotRemoteDefinitionRestore(
                         val destinationVerified = if (review.serverDefault)
                             remote.defaultDirectory() == review.place
                         else SnapshotRemotePlaceProbe.confirm(review.place, remote::browseDirectories)
-                        check(remote.listCompleteSessionTransfers().identities() == review.frozenHashes &&
+                        check(remote.listCompleteSessionTransfers().restoreInventory()?.hashes == review.frozenHashes &&
                             destinationVerified && stillCurrent() && authenticated())
                         check(admitWrite())
                         admitted = true
@@ -165,12 +163,8 @@ internal class SnapshotRemoteDefinitionRestore(
             it.recovery == SnapshotManifestV1.Recovery.METAINFO
         }.sortedBy { it.infoHashV1 }
         if (originals.size !in 1..512 || !stillCurrent() || !authenticated()) return@readOrNull null
-        val initialRows = remote.listCompleteSessionTransfers()
-        val initial = initialRows.identities()
-        val frozen = comparedHashes.map { it.lowercase(Locale.ROOT) }
-        if (initialRows.size != initial.size || frozen.size != initial.size ||
-            frozen.toSet() != initial || frozen.size != frozen.toSet().size)
-            return@readOrNull null
+        val initial = remote.listCompleteSessionTransfers().restoreInventory()?.hashes ?: return@readOrNull null
+        if (SnapshotTargetInventory.read(comparedHashes)?.hashes != initial) return@readOrNull null
 
         // A selected Place need not remain browser-accessible to CHECK an old
         // attempt. Validation is local; unlike restore(), no folder operation
@@ -221,7 +215,7 @@ internal class SnapshotRemoteDefinitionRestore(
         }
         if (!stillCurrent() || !authenticated()) return@readOrNull null
         val finalRows = remote.listCompleteSessionTransfers()
-        if (finalRows.size != initial.size || finalRows.identities() != initial)
+        if (finalRows.restoreInventory()?.hashes != initial)
             return@readOrNull null
         // A later change to a verified item revokes the whole summary. No
         // identity-only end check can prove an earlier stopped/Place result.
@@ -253,7 +247,7 @@ internal class SnapshotRemoteDefinitionRestore(
             entry.placeFingerprint != placeKey(review)) return Outcome.BLOCKED
         if (!stillCurrent() || !authenticated()) return Outcome.UNCERTAIN
 
-        val hashes = readOrNull {
+        val target = readOrNull {
             val rows = remote.listCompleteSessionTransfers()
             val exact = rows.singleOrNull { it.hash.equals(review.hash, true) }
             if (exact == null || exact.started || exact.metadataPending == true ||
@@ -263,12 +257,12 @@ internal class SnapshotRemoteDefinitionRestore(
             if (independentlyStopped != RemoteAddOutcome.VerifiedStopped(
                     review.hash, review.expectedDirectory) || !stillCurrent() || !authenticated())
                 return@readOrNull null
-            rows.identities()
+            rows.restoreInventory()
         } ?: return Outcome.UNCERTAIN
 
         val saved = readOrNull {
             withContext(Dispatchers.IO) {
-                journal.reconcileWithCompleteTarget(hashes, true, listOf(review.hash))
+                journal.reconcileWithStoppedProof(target, listOf(review.hash))
             }
             journal.entries().single().phase == SnapshotRestoreJournalV1.Phase.VERIFIED
         } == true
@@ -295,8 +289,8 @@ internal class SnapshotRemoteDefinitionRestore(
 
     private fun fingerprint(value: String): String = SnapshotArchiveV1.digest(value.toByteArray(Charsets.UTF_8))
 
-    private fun List<RemoteTransfer>.identities(): Set<String> =
-        mapTo(linkedSetOf()) { it.hash.lowercase(Locale.ROOT) }
+    private fun List<RemoteTransfer>.restoreInventory(): SnapshotTargetInventory? =
+        SnapshotTargetInventory.read(this) { it.hash }
 
     private suspend fun <T> readOrNull(read: suspend () -> T): T? = try {
         read()

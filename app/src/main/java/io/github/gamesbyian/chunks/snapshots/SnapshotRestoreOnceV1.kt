@@ -5,7 +5,6 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
-import java.util.Locale
 
 /**
  * A real, explicitly confirmed *single-definition* local restore transaction.
@@ -139,17 +138,17 @@ internal object SnapshotRestoreOnceV1 {
         if (!reviewedPlaceMatches(chosenPlace, verifiedPlaceFingerprint))
             return Outcome.REFUSED
 
-        val observed = canonicalInventory(try { target.completeHashes() }
-            catch (_: Exception) { null } ?: return Outcome.UNCERTAIN)
+        val observed = SnapshotTargetInventory.read(try { target.completeHashes() }
+            catch (_: Exception) { null })
             ?: return Outcome.UNCERTAIN
-        if (infoHashV1 !in observed) return Outcome.UNCERTAIN
+        if (infoHashV1 !in observed.hashes) return Outcome.UNCERTAIN
 
         val actual = try { target.observedStoppedPlace(infoHashV1)?.canonicalPath }
             catch (_: Exception) { null }
         val expected = try { chosenPlace.canonicalPath } catch (_: Exception) { null }
         if (actual == null || actual != expected) return Outcome.UNCERTAIN
         if (entry.phase != SnapshotRestoreJournalV1.Phase.VERIFIED) {
-            try { journal.reconcileWithCompleteTarget(observed, true, listOf(infoHashV1)) }
+            try { journal.reconcileWithStoppedProof(observed, listOf(infoHashV1)) }
             catch (_: Exception) { return Outcome.UNCERTAIN }
         }
         return if (journal.entries().singleOrNull { it.infoHashV1 == infoHashV1 }?.phase ==
@@ -183,12 +182,12 @@ internal object SnapshotRestoreOnceV1 {
             catch (_: Exception) { return Outcome.REFUSED }
         if (preview.infoHashV1 != hash || preview.name != reviewed.originalName)
             return Outcome.REFUSED
-        val frozen = canonicalInventory(frozenHashes) ?: return Outcome.STALE_TARGET
-        if (hash in frozen) return Outcome.STALE_TARGET
-        val observed = canonicalInventory(try { target.completeHashes() }
-            catch (_: Exception) { null } ?: return Outcome.STALE_TARGET)
+        val frozen = SnapshotTargetInventory.read(frozenHashes) ?: return Outcome.STALE_TARGET
+        if (hash in frozen.hashes) return Outcome.STALE_TARGET
+        val observed = SnapshotTargetInventory.read(try { target.completeHashes() }
+            catch (_: Exception) { null })
             ?: return Outcome.STALE_TARGET
-        if (observed != frozen || hash in observed) return Outcome.STALE_TARGET
+        if (observed.hashes != frozen.hashes || hash in observed.hashes) return Outcome.STALE_TARGET
 
         // Do not rewrite an IN_FLIGHT/ACK_UNVERIFIED record even if a later
         // inventory appears absent. The user can use the journal's separate
@@ -218,10 +217,10 @@ internal object SnapshotRestoreOnceV1 {
             // observed postcondition; journal separately records that fact.
             try { journal.acknowledged(hash) } catch (_: Exception) { }
         }
-        val after = canonicalInventory(try { target.completeHashes() }
-            catch (_: Exception) { null } ?: return Outcome.UNCERTAIN)
+        val after = SnapshotTargetInventory.read(try { target.completeHashes() }
+            catch (_: Exception) { null })
             ?: return Outcome.UNCERTAIN
-        if (hash !in after) return Outcome.UNCERTAIN
+        if (hash !in after.hashes) return Outcome.UNCERTAIN
         // Verifying identity and stopped state without the actual *new* Place
         // could claim success after a concurrent Add or native path drift.
         val verifiedPlace = try { target.observedStoppedPlace(hash)?.canonicalPath }
@@ -235,20 +234,10 @@ internal object SnapshotRestoreOnceV1 {
         // hash, stopped native state and canonical reviewed Place above.
         // A concurrent same-hash registration or hash-only inventory is not
         // enough to mark a journal entry verified.
-        try { journal.reconcileWithCompleteTarget(after, true, listOf(hash)) }
+        try { journal.reconcileWithStoppedProof(after, listOf(hash)) }
         catch (_: Exception) { return Outcome.UNCERTAIN }
         return if (journal.entries().singleOrNull { it.infoHashV1 == hash }?.phase ==
             SnapshotRestoreJournalV1.Phase.VERIFIED) Outcome.VERIFIED_PRESENT_STOPPED
         else Outcome.UNCERTAIN
     }
-
-    private fun canonicalInventory(values: List<String>): Set<String>? {
-        if (values.size > 20_000) return null
-        val canonical = values.map { it.lowercase(Locale.ROOT) }
-        if (canonical.size != canonical.toSet().size ||
-            canonical.any { !TARGET_HASH.matches(it) }) return null
-        return canonical.toSet()
-    }
-
-    private val TARGET_HASH = Regex("[0-9a-f]{40}([0-9a-f]{24})?")
 }

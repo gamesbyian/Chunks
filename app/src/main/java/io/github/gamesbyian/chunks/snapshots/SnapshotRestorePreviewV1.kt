@@ -74,21 +74,14 @@ internal object SnapshotRestorePreviewV1 {
         require(targetInventoryComplete) {
             "Target inventory is not complete; cannot safely identify missing transfers"
         }
-        require(targetObservedHashes.size <= 20_000) {
-            "Target inventory too large for a bounded restore comparison"
-        }
-        val normalized = targetObservedHashes.map { it.lowercase(Locale.ROOT) }
-        require(normalized.all { Regex("[0-9a-f]{40}([0-9a-f]{24})?").matches(it) }) {
-            "Target inventory contains unsupported or malformed v1 identity"
-        }
-        require(normalized.size == normalized.toSet().size) {
-            "Target inventory contains duplicate identities"
-        }
-        val targetSet = normalized.toHashSet()
-        val identities = local?.associate { it.locator.lowercase(Locale.ROOT) to it.identity }
-        if (local != null) {
-            require(local.size == normalized.size && identities?.keys == targetSet)
-            require(local.all { it.identity == null || it.identity.legacyLocator() == it.locator.lowercase(Locale.ROOT) })
+        val targetSet = SnapshotTargetInventory.requireValid(targetObservedHashes).hashes
+        val identities = local?.let { rows ->
+            require(rows.size == targetSet.size)
+            rows.associate { row ->
+                val locator = row.locator.lowercase(Locale.ROOT)
+                require(row.identity == null || row.identity.legacyLocator() == locator)
+                locator to row.identity
+            }.also { require(it.keys == targetSet) }
         }
         val blocked = identities.orEmpty().filterValues { it == null || it.v2 != null }.keys
         val rows = archive.manifest.items.map { item ->
