@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.MediaByteStream
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.storage.FolderDelivery
 import io.github.gamesbyian.chunks.storage.SafFolderDelivery
@@ -43,7 +44,6 @@ import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionResult
 import java.io.BufferedInputStream
 import java.io.IOException
-import java.io.InputStream
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Dispatchers
@@ -249,7 +249,7 @@ internal object RemoteFolderCopies {
             val members = items.map { item ->
                 FolderDelivery.Member((names[item.path] ?: item.path).split('/'), item.size) { use ->
                     // One checked block at a time, however small the pieces a server is sent.
-                    use(BufferedInputStream(Bytes(item.open(current)), 1 shl 20), "") }
+                    use(BufferedInputStream(MediaByteStream(item.open(current), item.size), 1 shl 20), "") }
             }
             if (byRule != null && RemoteStandingCopies.targetWasRefused(byRule)) throw WebDavDelivery.SignInRefused()
             writer(app, rule, current) { next ->
@@ -298,22 +298,6 @@ internal object RemoteFolderCopies {
     internal const val INTERRUPTED = "Stopped before it finished."
 
     private const val SIGN_IN_REFUSED = "The server refused the sign-in."
-
-    private class Bytes(private val source: MediaByteSource) : InputStream() {
-        private var position = 0L
-        override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 255 }
-        /** What a continued copy already has is not read from the server again. */
-        override fun skip(count: Long): Long = count.coerceIn(0, source.size - position).also { position += it }
-        override fun read(target: ByteArray, offset: Int, length: Int): Int {
-            if (length == 0) return 0
-            if (position >= source.size) return -1
-            val block = source.read(position, length)
-            if (block.isEmpty()) throw IOException("Short server file")
-            block.copyInto(target, offset)
-            position += block.size
-            return block.size
-        }
-    }
 }
 
 internal const val REMOTE_COPY_TAG = "chunks.details.remote_folder_copy"

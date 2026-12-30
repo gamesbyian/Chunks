@@ -1,0 +1,102 @@
+package io.github.gamesbyian.chunks.media.inspection
+
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+
+/**
+ * Bounded random-access reads of an already-authorized local or mapped file. The caller still
+ * owns file authorization and the source still owns verification of the bytes it returns.
+ */
+interface MediaByteSource {
+    val size: Long
+    /** Up to [length] bytes at [offset]; fewer at end of file. */
+    fun read(offset: Long, length: Int): ByteArray
+}
+
+class FileMediaByteSource(private val file: File) : MediaByteSource {
+    override val size: Long get() = file.length()
+    override fun read(offset: Long, length: Int): ByteArray = RandomAccessFile(file, "r").use { f ->
+        if (offset < 0 || offset >= f.length()) return ByteArray(0)
+        val n = minOf(length.toLong(), f.length() - offset).toInt()
+        val b = ByteArray(n); f.seek(offset); f.readFully(b); b
+    }
+}
+
+class ByteArrayMediaByteSource(private val bytes: ByteArray) : MediaByteSource {
+    override val size: Long get() = bytes.size.toLong()
+    override fun read(offset: Long, length: Int): ByteArray {
+        if (offset < 0 || offset >= bytes.size) return ByteArray(0)
+        return bytes.copyOfRange(offset.toInt(), minOf(bytes.size.toLong(), offset + length).toInt())
+    }
+}
+
+/**
+ * One parser invocation's outer read boundary, including format detection,
+ * box/element headers, payloads and unsuccessful reads. Never trust a
+ * provider's returned length or a mutable source length. A budget breach
+ * refuses the observation; it does not allocate a partial attacker request.
+ */
+internal class BudgetedMediaByteSource(
+    private val delegate: MediaByteSource,
+    maximum: Long
+) : MediaByteSource {
+    override val size = delegate.size.also { require(it >= 0) }
+    private var remaining = maximum.also { require(it >= 0) }
+
+    override fun read(offset: Long, length: Int): ByteArray {
+        if (offset < 0 || length < 0) throw java.io.IOException("Invalid media read range")
+        if (offset >= size || length == 0) return ByteArray(0)
+        val count = minOf(length.toLong(), size - offset).toInt()
+        if (count.toLong() > remaining) throw java.io.IOException("Media read budget exceeded")
+        remaining -= count
+        val bytes = delegate.read(offset, count)
+        if (bytes.size > count) throw java.io.IOException("Media source exceeded requested range")
+        return bytes
+    }
+}
+
+/** A single sequential cursor over an exact file size, with bounded reads and inexpensive resume skips. */
+internal class MediaByteStream(private val source: MediaByteSource, private val size: Long,
+                               private val progress: (Long) -> Unit = {}) : InputStream() {
+    init { if (size < 0 || source.size != size) throw IOException("The remote file size changed.") }
+
+    private var position = 0L
+
+    override fun skip(count: Long): Long = count.coerceIn(0, size - position).also { position += it }
+
+    override fun read(): Int = nextBlock(1)?.first()?.toInt()?.and(255) ?: -1
+
+    override fun read(target: ByteArray, offset: Int, length: Int): Int {
+        if (offset < 0 || length < 0 || length > target.size - offset) throw IndexOutOfBoundsException()
+        if (length == 0) return 0
+        val bytes = nextBlock(length) ?: return -1
+        bytes.copyInto(target, offset)
+        return bytes.size
+    }
+
+    fun sha256Remaining(): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        while (true) {
+            val bytes = nextBlock(BLOCK) ?: return digest.digest().toHexString()
+            digest.update(bytes)
+        }
+    }
+
+    private fun nextBlock(length: Int): ByteArray? {
+        if (position == size) {
+            if (source.size != size) throw IOException("The remote file size changed.")
+            return null
+        }
+        val count = minOf(size - position, length.toLong(), BLOCK.toLong()).toInt()
+        val bytes = source.read(position, count)
+        if (bytes.size !in 1..count) throw IOException("The remote file did not supply the requested bytes.")
+        position += bytes.size
+        progress(position)
+        return bytes
+    }
+
+    private companion object { const val BLOCK = 1024 * 1024 }
+}

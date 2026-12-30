@@ -1,61 +1,8 @@
 package io.github.gamesbyian.chunks.media.inspection
 
 import java.io.File
-import java.io.RandomAccessFile
 import java.nio.charset.Charset
 import java.util.concurrent.CancellationException
-
-/**
- * Bounded random-access reads of one already-permitted *local* file. Never a remote payload
- * reader: rTorrent RPC is not a file reader (MEDIA-INSPECTION "Scope, identity and permissions").
- */
-interface MediaByteSource {
-    val size: Long
-    /** Up to [length] bytes at [offset]; fewer at end of file. */
-    fun read(offset: Long, length: Int): ByteArray
-}
-
-class FileMediaByteSource(private val file: File) : MediaByteSource {
-    override val size: Long get() = file.length()
-    override fun read(offset: Long, length: Int): ByteArray = RandomAccessFile(file, "r").use { f ->
-        if (offset < 0 || offset >= f.length()) return ByteArray(0)
-        val n = minOf(length.toLong(), f.length() - offset).toInt()
-        val b = ByteArray(n); f.seek(offset); f.readFully(b); b
-    }
-}
-
-class ByteArrayMediaByteSource(private val bytes: ByteArray) : MediaByteSource {
-    override val size: Long get() = bytes.size.toLong()
-    override fun read(offset: Long, length: Int): ByteArray {
-        if (offset < 0 || offset >= bytes.size) return ByteArray(0)
-        return bytes.copyOfRange(offset.toInt(), minOf(bytes.size.toLong(), offset + length).toInt())
-    }
-}
-
-/**
- * One parser invocation's outer read boundary, including format detection,
- * box/element headers, payloads and unsuccessful reads. Never trust a
- * provider's returned length or a mutable source length. A budget breach
- * refuses the observation; it does not allocate a partial attacker request.
- */
-internal class BudgetedMediaByteSource(
-    private val delegate: MediaByteSource,
-    maximum: Long
-) : MediaByteSource {
-    override val size = delegate.size.also { require(it >= 0) }
-    private var remaining = maximum.also { require(it >= 0) }
-
-    override fun read(offset: Long, length: Int): ByteArray {
-        if (offset < 0 || length < 0) throw java.io.IOException("Invalid media read range")
-        if (offset >= size || length == 0) return ByteArray(0)
-        val count = minOf(length.toLong(), size - offset).toInt()
-        if (count.toLong() > remaining) throw java.io.IOException("Media read budget exceeded")
-        remaining -= count
-        val bytes = delegate.read(offset, count)
-        if (bytes.size > count) throw java.io.IOException("Media source exceeded requested range")
-        return bytes
-    }
-}
 
 /** A failed optional read leaves the observation unknown. Cancellation remains control flow. */
 internal inline fun <T> mediaObservation(read: () -> T?): T? = try {
