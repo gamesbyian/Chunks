@@ -74,7 +74,7 @@ internal class LocalCapacityStartReview(
 
     private fun read(queued: Boolean = false): LocalStartCapacity? = synchronized(engine) {
         val limits = engine.queueActivity() ?: return null
-        val roster = engine.list()
+        val roster = engine.baseInventory()
         if (limits.jobs.size != roster.size || roster.any { it.nativeReviewToken.isBlank() }) return null
         val target = roster.singleOrNull { it.infoHash == hash && (if (queued) it.waitingForSlot else it.stopped) } ?: return null
         if (!matchesTarget(target)) return null

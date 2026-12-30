@@ -89,11 +89,11 @@ internal object DiagnosticSummary {
     fun collect(context: Context): Facts {
         val info = try { context.packageManager.getPackageInfo(context.packageName, 0) } catch (_: Exception) { null }
         val engine = LocalEngineHolder.current()
-        val (states, stopped, errors) = localCounts(try { engine?.list() } catch (_: Exception) { null })
+        val (states, stopped, errors) = localCounts(try { engine?.baseInventory() } catch (_: Exception) { null })
         val free = try { LocalDownloadPlaces.measuredRoot(context)?.usableSpace } catch (_: Exception) { null }
         return Facts(
             appVersion = info?.versionName.orEmpty().ifEmpty { "unknown" },
-            appVersionCode = info?.let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else @Suppress("DEPRECATION") it.versionCode.toLong() } ?: 0,
+            appVersionCode = info?.longVersionCode ?: 0,
             androidSdk = Build.VERSION.SDK_INT,
             abis = Build.SUPPORTED_ABIS?.toList().orEmpty(),
             localStates = states, localStopped = stopped, localWithErrors = errors,

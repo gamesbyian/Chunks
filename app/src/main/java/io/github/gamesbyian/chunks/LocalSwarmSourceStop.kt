@@ -72,7 +72,7 @@ internal object LocalSwarmSourceStop {
                member: LocalTransferFile? = null, current: () -> Boolean): Review? {
         if (!current() || target.started == null || target.localIdentityUnresolved) return null
         val topics = LocalStoppedSwarmReview.sourceTopics(input) ?: return null
-        val source = engine.list().singleOrNull { row ->
+        val source = engine.baseInventory().singleOrNull { row ->
             val identity = row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null)
             (topics.v1 == null || topics.v1 == identity.v1) && (topics.v2 == null || topics.v2 == identity.v2)
         } ?: return null

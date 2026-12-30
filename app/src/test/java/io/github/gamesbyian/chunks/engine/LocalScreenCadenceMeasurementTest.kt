@@ -81,7 +81,7 @@ class LocalScreenCadenceMeasurementTest {
                     (engine.addStopped(torrent, root) as LocalAddResult.AddedStopped).status.infoHash
                 }
                 val fullInventory = engine.list()
-                val policyInventory = engine.policyInventory()
+                val policyInventory = engine.baseInventory()
                 assertEquals(hashes.size, fullInventory.size)
                 assertTrue(fullInventory.all { it.trackers?.total == 1 })
                 assertTrue(policyInventory.all { it.trackers == null })

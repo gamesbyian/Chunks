@@ -124,7 +124,7 @@ internal object LocalAddExecution {
         val unknown = "Queue capacity could not be confirmed. Refresh Transfers and review Start there."
         return try {
             val limits = engine.queueActivity() ?: return unknown
-            val roster = engine.list()
+            val roster = engine.baseInventory()
             val target = roster.singleOrNull { it.infoHash == added.infoHash } ?: return unknown
             if (!target.stopped || target.nativeReviewToken.isBlank() ||
                 target.nativeReviewToken != added.nativeReviewToken || target.savePath != added.savePath ||

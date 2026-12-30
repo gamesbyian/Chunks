@@ -8351,8 +8351,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     internal fun screenInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> = readInventory(details)
 
-    /** The service policies consume exact registration, activity and progress fields. */
-    internal fun policyInventory(): List<LocalTransferStatus> = readInventory(LocalInventoryDetailDemand())
+    /** Base inventory retains exact registration, activity and progress and skips optional tracker and availability fields. */
+    internal fun baseInventory(): List<LocalTransferStatus> = readInventory(LocalInventoryDetailDemand())
 
     @Synchronized
     private fun readInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> =

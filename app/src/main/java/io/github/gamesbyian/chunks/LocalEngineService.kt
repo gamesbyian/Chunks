@@ -294,7 +294,7 @@ class LocalEngineService : Service() {
         val liveEngine = LocalEngineHolder.current()
         fun observationCurrent() = !stopping && liveEngine === LocalEngineHolder.current()
         val observed = try {
-            liveEngine?.policyInventory().orEmpty()
+            liveEngine?.baseInventory().orEmpty()
         } catch (_: Exception) { null }
         // Finish in Order advances on this same single poll lane, throttled
         // per transfer; it never starts an engine or blocks the stop lane.
@@ -390,7 +390,7 @@ class LocalEngineService : Service() {
                 retriesWaiting = result.waiting
                 if (result.started > 0) {
                     // The pre-retry inventory showed the target stopped. Use a new read to decide service lifetime.
-                    inventoryForService = runCatching { engine.takeIf { observationCurrent() }?.policyInventory() }.getOrNull()
+                    inventoryForService = runCatching { engine.takeIf { observationCurrent() }?.baseInventory() }.getOrNull()
                 }
                 if (result.endedWithNotice > 0) postWatchdogNotice()
             }
