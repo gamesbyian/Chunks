@@ -64,6 +64,6 @@ class WebDavEntryTest {
         status = 401
         assertThrows(WebDavDelivery.SignInRefused::class.java) { read() }
         status = 403
-        assertThrows(SftpFolderDelivery.Conflict::class.java) { read() }
+        assertThrows(FolderDelivery.Conflict::class.java) { read() }
     }
 }

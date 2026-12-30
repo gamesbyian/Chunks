@@ -62,7 +62,7 @@ class ApplyToExistingInteropTest {
         val rule = SeedingRule("apply", "Apply", true, setOf(domain),
             policy = SeedingPolicy(uploadLimit = RateLimit(cap, RateLimit.Unit.KB)),
             environments = setOf(environment), knownEnvironments = setOf(environment))
-        fun tick(rules: List<SeedingRule>) {
+        suspend fun tick(rules: List<SeedingRule>) {
             val port = ProtocolSeedingPort(ops, store.epoch() == null)
             SeedingController(port, store).tick(environment, rules, default, System.currentTimeMillis())
         }

@@ -1,9 +1,10 @@
 package io.github.gamesbyian.chunks.storage
 
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Held
+import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -25,10 +26,21 @@ class DeliveredNamesTest {
     private val film = ByteArray(300_001) { (it * 13 + it / 251).toByte() }
     private val notes = ByteArray(9_000) { (it * 7).toByte() }
     private val extra = ByteArray(500) { 3 }
-    private fun member(path: String, bytes: ByteArray) = SftpFolderDelivery.Member(path.split('/'), bytes.size.toLong()) { use ->
+    private fun member(path: String, bytes: ByteArray) = FolderDelivery.Member(path.split('/'), bytes.size.toLong()) { use ->
         use(bytes.inputStream(), sha256(bytes))
     }
     private val members = listOf(member("Show/film.mkv", film), member("notes.txt", notes), member("extra.bin", extra))
+
+    @Test fun readbackKeepsExactBytesAndRefusesAStalledInput() {
+        val evidence = FolderDelivery.readback(notes.inputStream(), 1_024) {}
+        assertEquals(Held(notes.size.toLong(), sha256(notes)), evidence)
+
+        val stalled = object : InputStream() {
+            override fun read() = error("Expected a block read")
+            override fun read(bytes: ByteArray, offset: Int, length: Int) = 0
+        }
+        assertThrows(IOException::class.java) { FolderDelivery.readback(stalled, 1_024) {} }
+    }
 
     private class Process(val run: (String, State, (State) -> Unit) -> State, val discard: (String, State) -> Unit)
 
@@ -40,8 +52,8 @@ class DeliveredNamesTest {
             File(it, "bystander").writeText("keep")
         }
         fun review(name: String): State {
-            var saved = State(SftpFolderDelivery.Folder.CREATED)
-            val stopped = assertThrows(SftpFolderDelivery.Conflict::class.java) { server.run(name, saved) { saved = it } }
+            var saved = State(FolderDelivery.Folder.CREATED)
+            val stopped = assertThrows(FolderDelivery.Conflict::class.java) { server.run(name, saved) { saved = it } }
             assertTrue(stopped.message, stopped.message!!.startsWith("2 files there are different"))
             return saved
         }
@@ -57,13 +69,13 @@ class DeliveredNamesTest {
 
         // One approved file is replaced. One that changed since the review, or was not approved, stays.
         var saved = reviewed.copy(replace = setOf("Show/film.mkv"))
-        assertThrows(SftpFolderDelivery.Conflict::class.java) { server.run("review", saved) { saved = it } }
+        assertThrows(FolderDelivery.Conflict::class.java) { server.run("review", saved) { saved = it } }
         assertArrayEquals(film, File(first, "Show/film.mkv").readBytes())
         assertEquals("old notes", File(first, "notes.txt").readText())
         assertEquals(setOf("notes.txt"), saved.held.keys)
         File(first, "notes.txt").writeText("newer")
         saved = saved.copy(replace = setOf("notes.txt"))
-        assertThrows(SftpFolderDelivery.Conflict::class.java) { server.run("review", saved) { saved = it } }
+        assertThrows(FolderDelivery.Conflict::class.java) { server.run("review", saved) { saved = it } }
         assertEquals("newer", File(first, "notes.txt").readText())
         assertEquals(mapOf("notes.txt" to Held(5, sha256("newer".toByteArray()))), saved.held)
         assertEquals(emptySet<String>(), saved.replace)
@@ -103,7 +115,7 @@ class DeliveredNamesTest {
         // Something changes the old file while the new one is sent: it is kept aside.
         val raced = folder("raced", "old film", "old notes")
         saved = review("raced").copy(replace = setOf("Show/film.mkv"))
-        val kept = assertThrows(SftpFolderDelivery.Conflict::class.java) {
+        val kept = assertThrows(FolderDelivery.Conflict::class.java) {
             server.run("raced", saved) { next ->
                 if (saved.part == null && next.part != null) File(raced, "Show/film.mkv").writeText("just now")
                 saved = next
@@ -130,7 +142,7 @@ class DeliveredNamesTest {
         val disk = temp.newFolder("card")
         val tree = WritableTreeProvider.install(disk)
         fun delivery(name: String, save: (State) -> Unit) = SafFolderDelivery(app.contentResolver, tree, name, { true }, save)
-        assertThrows(SftpFolderDelivery.Conflict::class.java) { delivery("before access") {}.run(members, State()) {} }
+        assertThrows(FolderDelivery.Conflict::class.java) { delivery("before access") {}.run(members, State()) {} }
         app.contentResolver.takePersistableUriPermission(tree, SafRoute.FLAGS)
         check(disk, Process({ name, from, save -> delivery(name, save).run(members, from) {} },
             { name, from -> delivery(name) {}.discard(from) }))
@@ -152,8 +164,8 @@ class DeliveredNamesTest {
             step++
         }
         assertTrue("$step", step > 8)
-        assertThrows(SftpFolderDelivery.Conflict::class.java) { delivery("new-1") {}.run(odd, State()) {} }
-        assertThrows(SftpFolderDelivery.Conflict::class.java) {
+        assertThrows(FolderDelivery.Conflict::class.java) { delivery("new-1") {}.run(odd, State()) {} }
+        assertThrows(FolderDelivery.Conflict::class.java) {
             delivery("same") {}.run(listOf(member("a?", notes), member("a*", notes)), State()) {}
         }
 
@@ -162,8 +174,8 @@ class DeliveredNamesTest {
         for (fault in WritableTreeProvider.Fault.entries.drop(1)) {
             WritableTreeProvider.fault = fault
             WritableTreeProvider.opened.clear()
-            val stopped = assertThrows(SftpFolderDelivery.Conflict::class.java) {
-                delivery("faults") {}.run(listOf(member("notes.txt", notes)), State(SftpFolderDelivery.Folder.CREATED)) {}
+            val stopped = assertThrows(FolderDelivery.Conflict::class.java) {
+                delivery("faults") {}.run(listOf(member("notes.txt", notes)), State(FolderDelivery.Folder.CREATED)) {}
             }
             assertTrue(stopped.message, "app behind this folder" in stopped.message!!)
             assertEquals("theirs", foreign.readText())
@@ -180,7 +192,7 @@ class DeliveredNamesTest {
         app.contentResolver.takePersistableUriPermission(tree, SafRoute.FLAGS)
         val big = ByteArray(1_000_000).also { java.util.Random(7).nextBytes(it) }
         var read = 0L
-        fun source(content: ByteArray) = SftpFolderDelivery.Member(listOf("sub", "big.bin"), content.size.toLong()) { use ->
+        fun source(content: ByteArray) = FolderDelivery.Member(listOf("sub", "big.bin"), content.size.toLong()) { use ->
             use(object : java.io.ByteArrayInputStream(content) {
                 override fun read(target: ByteArray, offset: Int, length: Int) = super.read(target, offset, length).also { if (it > 0) read += it }
             }, "")

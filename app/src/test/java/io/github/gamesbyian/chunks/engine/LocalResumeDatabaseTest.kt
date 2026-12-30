@@ -55,7 +55,7 @@ class LocalResumeDatabaseTest {
         }
         open(root).use { reopened ->
             assertTrue(reopened.canRegister(retired))
-            assertEquals(listOf(retained), reopened.restorable().map { it.first })
+            assertEquals(listOf(retained), reopened.restorableKeys())
         }
     }
 
@@ -77,12 +77,12 @@ class LocalResumeDatabaseTest {
             }
             open(root).use { restored ->
                 assertArrayEquals(payload, restored.current(hash))
-                assertArrayEquals(payload, restored.restorable().single().second)
+                assertEquals(listOf(hash), restored.restorableKeys())
                 restored.removeIntent(hash)
             }
             open(root).use { interruptedRemove ->
                 assertFalse(interruptedRemove.canRegister(hash))
-                assertTrue(interruptedRemove.restorable().isEmpty())
+                assertTrue(interruptedRemove.restorableKeys().isEmpty())
                 refused { interruptedRemove.save(hash, payload) }
                 interruptedRemove.removeCommit(hash)
             }
@@ -103,6 +103,28 @@ class LocalResumeDatabaseTest {
         val payload = ByteArray(3 * 1024 * 1024) { (it % 251).toByte() }
         open(root).use { it.save(hash, payload) }
         open(root).use { assertArrayEquals(payload, it.current(hash)) }
+    }
+
+    @Test fun payloadReadsAreOwnedAndMustMatchTheOpenStoresVerifiedRecord() {
+        val root = root()
+        val payload = "durable".toByteArray()
+        open(root).use { store ->
+            store.save(hash, payload)
+            checkNotNull(store.current(hash)).fill(0)
+            assertArrayEquals(payload, store.current(hash))
+            store.save(hash, payload)
+            sql(root).use { database ->
+                database.rawQuery("SELECT revision FROM resumes WHERE hash=?", arrayOf(hash)).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(1L, cursor.getLong(0))
+                }
+                database.execSQL("UPDATE resumes SET payload=? WHERE hash=?",
+                    arrayOf("changed".toByteArray(), hash))
+            }
+            refused { store.current(hash) }
+            refused { store.removeIntent(hash) }
+        }
+        refused { open(root).close() }
     }
 
     @Test fun migrationPreservesLatestStateTombstonesAndTornHistoryRefusalWithoutDeletingInputs() {
@@ -127,7 +149,7 @@ class LocalResumeDatabaseTest {
             assertEquals("Only an authentic durable intent may be cold-reconciled",
                 listOf(pending), migrated.pendingRemovals())
             assertEquals(1, migrated.problems().size)
-            assertEquals(hash, migrated.restorable().single().first)
+            assertEquals(hash, migrated.restorableKeys().single())
             migrated.save(removed, "new explicit Add".toByteArray())
         }
         for ((name, bytes) in originals) assertArrayEquals(name, bytes, File(root, name).readBytes())

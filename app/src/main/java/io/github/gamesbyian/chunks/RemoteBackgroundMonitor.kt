@@ -11,8 +11,6 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
 import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
@@ -21,7 +19,7 @@ import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,17 +27,11 @@ import org.json.JSONObject
  * O097 / F14.10: opt-in background monitoring of every saved remote client.
  *
  * Each client is enabled separately. Android runs the check about every half hour when a network is available and
- * may delay or skip it (Doze, battery limits); it persists across a restart of the phone. A check reads the client's
- * transfer list only: it never adds, starts, stops or changes anything, and never runs feed intake or handoffs. A
+ * may delay or skip it (Doze, battery limits); it persists across a restart of the phone. The monitoring read
+ * reports inventory. Separately consented automation uses the same profile's exclusive lease. A
  * private notification counts newly completed transfers and new errors, without names. The first check records
  * the client as it is. rTorrent lists only one kind of error, a file check that could not finish. A client whose server or account changed, or that has a transfer lock, is skipped.
  */
-/** One automatic intake and handoff pass at a time per saved client, whether started in the foreground or background. */
-internal object AutomationGate {
-    private val gates = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
-    fun forProfile(profileId: String): kotlinx.coroutines.sync.Mutex = gates.getOrPut(profileId) { kotlinx.coroutines.sync.Mutex() }
-}
-
 internal object RemoteBackgroundMonitor {
     const val JOB_ID = 4113
     const val CHANNEL_ID = "chunks_remote_monitor"
@@ -407,11 +399,11 @@ internal object RemoteBackgroundMonitor {
                         } == true
                 }
                 // Never alongside the foreground's own intake and handoff for this client.
-                val gate = AutomationGate.forProfile(profile.id)
                 val unchanged = try {
                     profiles {}.firstOrNull { it.id == profile.id }?.let { it == profile && eligible(it) } == true
                 } catch (_: Exception) { false }
-                if (!unchanged || !owner() || !gate.tryLock()) continue
+                if (!unchanged || !owner()) continue
+                val lease = AutomationGate.tryAcquire(profile.id) ?: continue
                 try {
                     kotlinx.coroutines.withContext(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(owner)) {
                         automate(profile, client, owner)
@@ -422,7 +414,7 @@ internal object RemoteBackgroundMonitor {
                 } catch (_: Exception) {
                     // Each runner keeps its own records; an unavailable feed or manager waits for the next check.
                 } finally {
-                    gate.unlock()
+                    lease.close()
                 }
             }
         }
@@ -651,40 +643,20 @@ internal class BiglyMonitorClient(private val rpc: io.github.gamesbyian.chunks.r
         }
 }
 
-/** Android-scheduled background check of the clients the person chose to monitor. Read-only. */
+/** Android-scheduled check of the clients the person chose to monitor. */
 class RemoteBackgroundMonitorJobService : JobService() {
-    @Volatile private var current: kotlinx.coroutines.Job? = null
+    private val job = ScheduledJobRun(this)
 
-    override fun onStartJob(params: JobParameters): Boolean {
-        val main = Handler(Looper.getMainLooper())
-        // A stop from Android cancels the read in flight, not only the next client.
-        lateinit var run: kotlinx.coroutines.Job
-        run = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            try {
-                RemoteBackgroundMonitor.runOnce(applicationContext, cancelled = { current !== run })
-                // Copies that a rule began run on their own lane. They end when Android ends this job.
-                while (current === run && RemoteFolderCopies.active > 0) kotlinx.coroutines.delay(500)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                // An unavailable client must not terminate the app process.
-            } finally {
-                main.post {
-                    if (current === run) {
-                        current = null
-                        jobFinished(params, false)
-                    }
-                }
-            }
-        }
-        current = run
-        run.start()
-        return true
+    override fun onStartJob(params: JobParameters): Boolean = job.start(params) { active, _ ->
+        RemoteBackgroundMonitor.runOnce(applicationContext, cancelled = { !active() })
+        // Copies that a rule began run on their own lane. They end when Android ends this job.
+        while (active() && RemoteFolderCopies.active > 0) delay(500)
     }
 
-    override fun onStopJob(params: JobParameters): Boolean {
-        current?.cancel()
-        current = null
-        return false
+    override fun onStopJob(params: JobParameters): Boolean = job.stop(params)
+
+    override fun onDestroy() {
+        job.close()
+        super.onDestroy()
     }
 }

@@ -45,7 +45,10 @@
 -keep interface io.github.gamesbyian.chunks.LocalDetailsPort { public *; }
 -keep class io.github.gamesbyian.chunks.LocalDetailsOperationsKt { public *** LocalDetailsOperations(...); }
 # Separately compiled Compose archive instrumentation reads this stability field.
--keep class io.github.gamesbyian.chunks.DetailCopyOwner { public static int $stable; }
+-keep class io.github.gamesbyian.chunks.DetailCopyOwner {
+    public static int $stable;
+    public <init>(java.lang.Object,java.lang.String,kotlin.jvm.functions.Function0,int,kotlin.jvm.internal.DefaultConstructorMarker);
+}
 -keep class io.github.gamesbyian.chunks.LocalDetailsRuns { public *; }
 -keep class io.github.gamesbyian.chunks.LocalMutationFence { public *; }
 -keep class io.github.gamesbyian.chunks.LocalScreenObservationRevision { public *; }
@@ -59,7 +62,63 @@
 -keep class io.github.gamesbyian.chunks.LocalArchiveByteSnapshot { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveDiskStage { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveDiskStage$Companion { public *; }
--keep class io.github.gamesbyian.chunks.LocalArchiveDiskStage$ReadOnlyVolume { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveInputStage { public *; }
+-keep class io.github.gamesbyian.chunks.ArchiveReadOnlyVolume { public *; }
+# The separately compiled archive witness calls these publication and source-review members.
+-keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalArchiveSourceCleanup {
+    public static *** INSTANCE;
+    public static *** check$default(...);
+}
+-keep class io.github.gamesbyian.chunks.LocalArchiveSourceCleanup$Check$Eligible {
+    public long getBytes();
+    public long getOutputBytes();
+    public java.lang.String getOutputName();
+}
+-keep class io.github.gamesbyian.chunks.LocalArchiveSourceCleanup$Removal$Removed { public int getFiles(); }
+-keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalSevenZipDownloadsPublication {
+    public static *** INSTANCE;
+    public java.lang.String requestedName(java.lang.String);
+    public static *** extractAutomatically$default(...);
+}
+-keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalSevenZipDownloadsPublication$AllOutcome {
+    public <init>(int,int,io.github.gamesbyian.chunks.LocalSevenZipDownloadsPublication$Outcome,java.lang.String,boolean,boolean,int,kotlin.jvm.internal.DefaultConstructorMarker);
+}
+-keep class io.github.gamesbyian.chunks.LocalSevenZipDownloadsPublication$Outcome$PreviouslyPublished {
+    public java.lang.String getOperationId();
+}
+-keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalSevenZipDownloadsPublication$Outcome$Published {
+    public *** getReceipt();
+}
+-keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalSevenZipInventory {
+    public static *** INSTANCE;
+    public *** review(io.github.gamesbyian.chunks.engine.LocalTorrentEngine,java.lang.String);
+}
+-keep class io.github.gamesbyian.chunks.LocalSevenZipInventory$Review { public java.util.List getGroups(); }
+-keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalZipTransferExtraction {
+    public static *** INSTANCE;
+    public *** review(io.github.gamesbyian.chunks.engine.LocalTorrentEngine,java.lang.String);
+    public boolean complete(io.github.gamesbyian.chunks.engine.LocalTransferFile);
+    public java.lang.String operationId(android.content.Context,io.github.gamesbyian.chunks.LocalZipTransferExtraction$Review,io.github.gamesbyian.chunks.LocalZipTransferExtraction$Inspection$Verified,io.github.gamesbyian.chunks.LocalZipTransferExtraction$Member);
+    public static *** extractAutomatically$default(...);
+}
+-keep class io.github.gamesbyian.chunks.LocalZipTransferExtraction$Inspection$Verified {
+    public java.util.List getMembers();
+}
+-keep class io.github.gamesbyian.chunks.LocalZipTransferExtraction$Member {
+    public java.lang.String getPath();
+    public java.lang.String getSha256();
+    public long getSize();
+}
+-keep class io.github.gamesbyian.chunks.LocalZipTransferExtraction$Outcome$Saved {
+    public <init>(int,int,int,int,boolean,int,kotlin.jvm.internal.DefaultConstructorMarker);
+}
+-keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalZipTransferExtraction$Review {
+    public static *** copy$default(...);
+    public *** getFull();
+    public java.util.List getZips();
+}
+-keep class io.github.gamesbyian.chunks.model.SevenZipVolumeReview$Group { public java.util.List getFiles(); }
+-keep,includedescriptorclasses class io.github.gamesbyian.chunks.rpc.TorrentV2Definition { public *** getIdentity(); }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Manifest { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Member { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputStage { public *; }

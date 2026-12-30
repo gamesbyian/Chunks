@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks.discovery
 import androidx.compose.runtime.mutableStateMapOf
 import com.google.re2j.Pattern
 import com.google.re2j.PatternSyntaxException
-import kotlinx.coroutines.Job
 import java.util.Locale
 
 /** What one feed's last manual or scheduled refresh produced, held in process memory only. */
@@ -462,10 +461,13 @@ internal enum class DiscoverySourceFilter(val label: String) {
 }
 
 internal object DiscoveryResults {
+    val feeds = DiscoveryRequests()
+    val searches = DiscoveryRequests()
+
     /** Subscription id → last feed refresh. Process memory only; turning Discovery off clears it. */
-    val states = mutableStateMapOf<String, FeedRefreshState>()
+    val states = feeds.states
     /** Indexer id → result of the current search ([searchQuery]); cleared with the search. */
-    val searchStates = mutableStateMapOf<String, FeedRefreshState>()
+    val searchStates = searches.states
     val requestedPage = androidx.compose.runtime.mutableStateOf<IndexerPage?>(null)
     val searchQuery = androidx.compose.runtime.mutableStateOf<String?>(null)
     data class WatchedSearch(val queryId: String, val update: FeedRefreshState.Updated)
@@ -473,17 +475,28 @@ internal object DiscoveryResults {
 
     // Results outlive a composition, so its in-flight ownership must be shared as well.
     internal val changingEnabled = androidx.compose.runtime.mutableStateOf(false)
-    internal val foregroundJobs = mutableStateMapOf<String, Job>()
-
     fun clear() {
-        val activeJobs = foregroundJobs.values.toList()
-        foregroundJobs.clear()
-        activeJobs.forEach { it.cancel() }
-        states.clear()
+        feeds.clear()
         watchedSearches.clear()
         clearSearch()
     }
-    fun clearSearch() { searchStates.clear(); searchQuery.value = null; requestedPage.value = null }
+
+    fun clearSearch() {
+        searches.clear()
+        searchQuery.value = null
+        requestedPage.value = null
+    }
+
+    fun startSearch(query: String, page: IndexerPage?) {
+        clearSearch()
+        searchQuery.value = query
+        requestedPage.value = page
+    }
+
+    fun clearWatchedSearch(id: String) {
+        val checked = watchedSearches.remove(id) ?: return
+        if (searchStates[id] === checked.update) clearSearch()
+    }
 
     /** Group matching parsed magnet identities while retaining each independently sourced listing. */
     internal fun rows(

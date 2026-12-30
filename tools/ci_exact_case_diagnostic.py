@@ -52,16 +52,26 @@ CASES = {
         "owned-downloads-backing": PKG + "LocalReattachmentBackingProofInstrumentedTest#ownedPlatformDownloadsDescriptorRequiresDirectNativeIdentity",
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
         "lan-seed-tracker": PKG + "InstalledCreateShareHandoffInstrumentedTest#installedLocalTrackerAdvertisesOnlyTheVerifiedSeedAndClosesOnBackground",
+        "saved-profile-edit-owner": PKG + "RememberedRemoteProfileRosterInstrumentedTest#savedProfileOwnerRenamesAndForgetsOnlyTheReviewedAccount",
         "completion-webhook-review": PKG + "LocalCompletionHandoffInstrumentedTest#foregroundWebhookReviewReservesAndConsumesOneExactEvent",
         "local-add-recent-owner": PKG + "LocalAddDestinationContinuityInstrumentedTest#oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation",
         "local-place-resolver-owner": PKG + "LocalAddPlaceResolutionOwnershipInstrumentedTest#cancelledResolverCannotPublishAResolvedPlace",
         "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",
+        "local-capacity-pure-v2": PKG + "InstalledLocalCapacityTest#mixedPureV2DeletionUsesWholeTopicAndSeparateConsent",
     },
 }
 
 
 # Each cohort is a fixed disposable fixture. Observe actual runner order.
 INSTALLED_GROUPS = {
+    "artwork-assignment-storage": tuple(
+        PKG + "media.FileTransferMediaAssignmentStoreTest#" + case for case in (
+            "oldRecordAndInterruptedStagingSurviveACompatibleRoundTrip",
+            "invalidRecordsDoNotBecomeAnEmptyWritableStore",
+            "oversizedAndNonregularSourcesAreNeverReplaced",
+            "failedReplacementKeepsPublishedSnapshotAndAllowsRetry",
+        )
+    ),
     "artwork-cohort": tuple(CASES["installed"][alias] for alias in
                            ("artwork-details", "artwork-toggle", "artwork-hidden", "artwork-disabled")),
     "create-share-cohort": (
@@ -76,6 +86,10 @@ INSTALLED_GROUPS = {
         PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#installedFeedSignInSurvivesReloadAndRevokesWithoutAnAnonymousRetry",
         PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#revokedAndroidKeystoreSignInCannotBeUsedFromAnOlderRestoredRoster",
         CASES["installed"]["discovery-comparison-viewport"],
+    ),
+    "scheduled-read-cohort": (
+        CASES["installed"]["watched-picker-revocation"],
+        PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#optedInAndroidCheckPostsOnlyCountsAndLeavesTransfersUntouched",
     ),
     "owned-platform-fixture-cohort": tuple(CASES["installed"][alias] for alias in
                                            ("watched-picker-add-review", "watched-picker-revocation", "clipboard-uri-fixture")),

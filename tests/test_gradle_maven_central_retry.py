@@ -90,8 +90,7 @@ done
         build = ('      - name: Build app and instrumentation APKs\n'
                  '        if: ${{ !inputs.same_run_apks && (github.event_name != '
                  "'workflow_dispatch' || !inputs.apk_run_id) }}\n"
-                 '        run: bash tools/retry_gradle_maven_central_429.sh '
-                 '--no-daemon :app:assembleDebug :app:assembleDebugAndroidTest\n')
+                 '        run: bash tools/build_installed_debug_apks.sh\n')
         self.assertEqual(1, workflow.count(build))
         # A verified shared artifact remains the first choice; never build it again.
         self.assertNotIn('run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest',

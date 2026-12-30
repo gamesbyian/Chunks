@@ -9,14 +9,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -60,7 +58,6 @@ internal fun DetailsCollections(
         val canEdit: () -> Boolean = {
             mounted.get() && (latestOwner?.current() ?: (!requireEditOwner && noteCopyOwner == null))
         }
-        val coroutines = rememberCoroutineScope()
         val suggestions: CollectionSuggestionSlot? =
             if (originalName == null || editOwner == null || outcome?.current != true) null else ({ listed, shown, add ->
                 CollectionSuggestionControls(scope, originalName, registry, revision,
@@ -71,13 +68,8 @@ internal fun DetailsCollections(
             else ({ EarlierLocalMemberships(infoHash, localRegistration, store, canEdit) })
         TransferCollectionEditor(infoHash, displayName, scope, store, known, title = null,
             suggestions = suggestions, more = earlier, canEdit = canEdit) {
-            coroutines.launch {
-                withContext(Dispatchers.IO) {
-                    // Register names only after an explicit, verified membership save.
-                    store.forTransfer(scope, infoHash).forEach { registry.create(scope, it) }
-                }
-                revision++
-            }
+            registry.registerConfirmedNames(scope, it)
+            revision++
         }
     } }
     InSection(DetailsSection.NOTES) {

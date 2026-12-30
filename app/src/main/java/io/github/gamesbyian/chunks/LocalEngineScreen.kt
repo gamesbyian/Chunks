@@ -124,7 +124,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -306,7 +305,7 @@ internal fun LocalEngineScreen(
         mutableStateOf(nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE))
     }
     val inventory = remember { LocalDeviceInventory() }
-    LaunchedEffect(inventory, context) { inventory.observe(context) }
+    ObserveDeviceInventory(inventory)
     val transfers = inventory.frame.entries
     val inventoryStale = inventory.frame.stale || LocalMutationFence.revision.blocksMutations()
     LocalArchiveAutomaticObservation(transfers, inventory.acceptedAt, inventoryStale)
@@ -349,21 +348,13 @@ internal fun LocalEngineScreen(
         ManualCollectionPager.slice(displayedTransfers, transferPage, size = 20)
     }
     var collectionRevision by remember { mutableStateOf(0) }
-    var knownLocalCollections by remember { mutableStateOf<List<String>>(emptyList()) }
     val observedAdd = remember(lastAdded, transfers, inventoryStale) {
         if (inventoryStale) null else lastAdded?.observed(transfers)
     }
     val localHashes = remember(transfers) { transfers.mapNotNull { localTransferKey(it)?.storedIdentity() } }
-    LaunchedEffect(localHashes, collectionRevision, registeredNames) {
-        TransferCollectionStore.membershipRevision.collectLatest {
-            knownLocalCollections = withContext(Dispatchers.IO) {
-                CollectionNameRegistryRules.ordered(registeredNames + localHashes.asSequence()
-                    .flatMap {
-                        collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, it).asSequence()
-                    }.toList())
-            }
-        }
-    }
+    val knownLocalCollections = rememberDeviceCollectionNames(
+        localHashes, collectionStore, registeredNames, collectionRevision
+    )
     val localReviewHolder = pendingAddState ?: remember { mutableStateOf<PendingLocalAdd?>(null) }
     var pending by localReviewHolder
     var snapshotRestoreDraft by remember { mutableStateOf<LocalSnapshotStoppedRestoreDraft?>(null) }
@@ -2627,6 +2618,7 @@ internal fun LocalEngineScreen(
                 }
             }
             LocalTransferCard(transfer, busy || inventoryStale, dhtEnabled = dht,
+                requestTrackers = { inventory.RequestTrackers(transfer) },
                 definitionReview = {
                     if (!busy && !inventoryStale && LocalDefinitionBinding.eligible(transfer)) {
                         LocalDefinitionBindingPanel(transfer) { review ->
@@ -2941,10 +2933,8 @@ internal fun LocalEngineScreen(
                 scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                 store = collectionStore,
                 availableCollections = knownLocalCollections,
-                onMembershipChanged = {
-                    collectionStore.forTransfer(TransferCollectionStore.LOCAL_ENGINE_SCOPE, record)
-                        .forEach { nameRegistry.create(TransferCollectionStore.LOCAL_ENGINE_SCOPE, it) }
-                    registeredNames = nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+                onMembershipChanged = { confirmed ->
+                    registeredNames = nameRegistry.registerConfirmedNames(TransferCollectionStore.LOCAL_ENGINE_SCOPE, confirmed)
                     collectionRevision++
                 }
             )

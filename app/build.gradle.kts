@@ -1,7 +1,12 @@
-import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.HexFormat
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
@@ -151,99 +156,119 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
-/**
- * Dependency assurance #2660 (O123): download the native libtorrent4j libraries named in
- * app/native/libtorrent4j-native.properties from this repository's pinned release and
- * refuse any byte whose SHA-256 differs from the pin. `-Pchunks.pinnedNativeDir=<dir>`
- * reads the same three assets from a local directory instead; they are verified identically.
- */
+enum class PinnedNativeTarget { ANDROID, LINUX }
+
+/** Stream the pinned native libraries required by one build target into their existing output layout. */
 abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
     @get:InputFile abstract val lock: RegularFileProperty
     @get:Optional @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val localAssets: DirectoryProperty
-    @get:OutputDirectory abstract val jniLibs: DirectoryProperty
-    @get:OutputDirectory abstract val desktop: DirectoryProperty
+    @get:Input abstract val nativeTarget: Property<PinnedNativeTarget>
+    @get:OutputDirectory abstract val output: DirectoryProperty
 
     @TaskAction fun fetch() {
         val pins = lock.get().asFile.readLines().filter { '=' in it && !it.startsWith("#") }
             .associate { it.substringBefore('=') to it.substringAfter('=') }
         val tag = requireNotNull(pins["release_tag"]?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) }) { "release_tag" }
-        val assets = listOf(
-            Triple("libtorrent4j-android-arm64.so", "android_arm64_v8a_sha256", jniLibs.get().dir("arm64-v8a")),
-            Triple("libtorrent4j-android-x86_64.so", "android_x86_64_sha256", jniLibs.get().dir("x86_64")),
-            Triple("libtorrent4j-linux-x86_64.so", "linux_x86_64_sha256", desktop.get().dir("lib/x86_64")))
-        for ((asset, key, target) in assets) {
-            val pinned = requireNotNull(pins[key]?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }) { "missing pin $key" }
-            val bytes = localAssets.orNull?.file(asset)?.asFile?.readBytes() ?: download(
-                "https://github.com/gamesbyian/Chunks/releases/download/$tag/$asset")
-            val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            if (actual != pinned) throw GradleException("$asset sha256 $actual does not match pinned $pinned; refusing it")
-            val out = target.file("libtorrent4j.so").asFile
-            out.parentFile.mkdirs()
-            val partial = File(out.parentFile, "libtorrent4j.so.partial")
-            partial.writeBytes(bytes)
-            if (!partial.renameTo(out)) { out.delete(); check(partial.renameTo(out)) { "cannot place $out" } }
+        val assets = when (nativeTarget.get()) {
+            PinnedNativeTarget.ANDROID -> listOf(
+                Triple("libtorrent4j-android-arm64.so", "android_arm64_v8a_sha256", "arm64-v8a"),
+                Triple("libtorrent4j-android-x86_64.so", "android_x86_64_sha256", "x86_64")
+            )
+            PinnedNativeTarget.LINUX -> listOf(
+                Triple("libtorrent4j-linux-x86_64.so", "linux_x86_64_sha256", "lib/x86_64")
+            )
+        }
+        for ((asset, key, directory) in assets) {
+            val pin = requireNotNull(pins[key]?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }) { "missing pin $key" }
+            val target = output.file("$directory/libtorrent4j.so").get().asFile.toPath()
+            Files.createDirectories(target.parent)
+            val partial = Files.createTempFile(target.parent, "libtorrent4j-", ".partial")
+            try {
+                val local = localAssets.orNull?.file(asset)?.asFile
+                val actual = if (local != null) local.inputStream().use { stage(it, partial, asset) }
+                else download("https://github.com/gamesbyian/Chunks/releases/download/$tag/$asset") { input ->
+                    stage(input, partial, asset)
+                }
+                if (actual != pin) throw GradleException("$asset sha256 $actual does not match pinned $pin; refusing it")
+                try {
+                    Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING)
+                }
+            } finally {
+                Files.deleteIfExists(partial)
+            }
         }
     }
 
-    /** Transient network failures (timeouts, resets, 5xx, 429) are retried; the SHA-256 pin decides acceptance. */
-    private fun download(url: String): ByteArray {
+    private fun stage(input: InputStream, partial: Path, asset: String): String {
+        val limit = 64 * 1024 * 1024
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.newOutputStream(partial).use { staged ->
+            val chunk = ByteArray(64 * 1024)
+            var total = 0
+            while (true) {
+                val count = input.read(chunk)
+                if (count < 0) break
+                total += count
+                if (total > limit) throw GradleException("$asset exceeds $limit bytes")
+                digest.update(chunk, 0, count)
+                staged.write(chunk, 0, count)
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest())
+    }
+
+    /** Retry transient network failures. The digest still determines acceptance. */
+    private fun download(url: String, stage: (InputStream) -> String): String {
         var attempt = 0
         while (true) {
-            try { return downloadOnce(url) } catch (failure: Exception) {
-                val transient = failure is java.io.IOException ||
-                    (failure is RetryableDownload)
-                if (!transient || ++attempt >= 4) throw failure
+            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 30_000
+                connection.readTimeout = 60_000
+                connection.instanceFollowRedirects = true
+                val code = connection.responseCode
+                if (code == 429 || code in 500..599) throw RetryableDownload("$url returned HTTP $code")
+                if (code != 200) throw GradleException("$url returned HTTP $code")
+                return connection.inputStream.use(stage)
+            } catch (failure: Exception) {
+                val retryable = failure is java.io.IOException || failure is RetryableDownload
+                if (!retryable || ++attempt >= 4) throw failure
                 logger.warn("$url attempt $attempt failed (${failure.javaClass.simpleName}); retrying")
-                Thread.sleep(15_000L * attempt)
+            } finally {
+                connection.disconnect()
             }
+            Thread.sleep(15_000L * attempt)
         }
     }
 
     private class RetryableDownload(message: String) : GradleException(message)
+}
 
-    private fun downloadOnce(url: String): ByteArray {
-        val limit = 64 * 1024 * 1024
-        val connection = URI(url).toURL().openConnection() as HttpURLConnection
-        connection.connectTimeout = 30_000
-        connection.readTimeout = 60_000
-        connection.instanceFollowRedirects = true
-        try {
-            val code = connection.responseCode
-            if (code == 429 || code in 500..599) throw RetryableDownload("$url returned HTTP $code")
-            if (code != 200) throw GradleException("$url returned HTTP $code")
-            connection.inputStream.use { input ->
-                val buffer = ByteArrayOutputStream()
-                val chunk = ByteArray(1 shl 16)
-                while (true) {
-                    val n = input.read(chunk)
-                    if (n < 0) break
-                    buffer.write(chunk, 0, n)
-                    if (buffer.size() > limit) throw GradleException("$url exceeds $limit bytes")
-                }
-                return buffer.toByteArray()
-            }
-        } finally { connection.disconnect() }
+fun registerPinnedNative(name: String, target: PinnedNativeTarget, directory: String) =
+    tasks.register<FetchPinnedLibtorrent4jNative>(name) {
+        lock.set(layout.projectDirectory.file("native/libtorrent4j-native.properties"))
+        val projectRoot = rootProject.layout.projectDirectory
+        localAssets.set(providers.gradleProperty("chunks.pinnedNativeDir").map(projectRoot::dir))
+        nativeTarget.set(target)
+        output.set(layout.buildDirectory.dir("pinned-native/$directory"))
     }
-}
 
-val fetchPinnedLibtorrent4jNative = tasks.register<FetchPinnedLibtorrent4jNative>("fetchPinnedLibtorrent4jNative") {
-    lock.set(layout.projectDirectory.file("native/libtorrent4j-native.properties"))
-    val projectRoot = rootProject.layout.projectDirectory
-    localAssets.set(providers.gradleProperty("chunks.pinnedNativeDir").map(projectRoot::dir))
-    jniLibs.set(layout.buildDirectory.dir("pinned-native/jniLibs"))
-    desktop.set(layout.buildDirectory.dir("pinned-native/desktop"))
-}
+val fetchPinnedAndroid = registerPinnedNative("fetchPinnedLibtorrent4jAndroid", PinnedNativeTarget.ANDROID, "jniLibs")
+val fetchPinnedLinux = registerPinnedNative("fetchPinnedLibtorrent4jLinux", PinnedNativeTarget.LINUX, "desktop")
+tasks.register("fetchPinnedLibtorrent4jNative") { dependsOn(fetchPinnedAndroid, fetchPinnedLinux) }
+
 // The JVM tests select this jar by the "libtorrent4j-linux" name (DesktopLibtorrent).
 val pinnedLibtorrent4jLinuxJar = tasks.register<Jar>("pinnedLibtorrent4jLinuxJar") {
-    from(fetchPinnedLibtorrent4jNative.flatMap { it.desktop })
+    from(fetchPinnedLinux.flatMap { it.output })
     archiveFileName.set("libtorrent4j-linux-pinned.jar")
     destinationDirectory.set(layout.buildDirectory.dir("pinned-native/jar"))
 }
 androidComponents {
     onVariants { variant ->
-        variant.sources.jniLibs?.addGeneratedSourceDirectory(fetchPinnedLibtorrent4jNative,
-            FetchPinnedLibtorrent4jNative::jniLibs)
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(fetchPinnedAndroid, FetchPinnedLibtorrent4jNative::output)
     }
 }
 
@@ -271,7 +296,7 @@ dependencies {
     implementation("net.lingala.zip4j:zip4j:2.11.6")
     // Local engine: Arvid Norberg libtorrent via libtorrent4j (not rTorrent's libTorrent).
     // Java API from Maven; the native libraries are the pinned Chunks rebuild (OpenSSL 3.5.10),
-    // fetched and digest-verified by fetchPinnedLibtorrent4jNative, never the upstream
+    // fetched and digest-verified for the relevant build target, never the upstream
     // libtorrent4j-android-*/-linux jars (#2660). The upstream jars carry only libtorrent4j.so.
     val libtorrent4j = "2.1.0-39"
     implementation("org.libtorrent4j:libtorrent4j:$libtorrent4j")

@@ -39,7 +39,9 @@ on:
           - artwork-details
           - artwork-disabled
           - artwork-cohort
+          - artwork-assignment-storage
           - discovery-open
+          - scheduled-read-cohort
           - discovery-comparison-viewport
           - discovery-viewport-predecessors
           - external-source-refusal
@@ -52,10 +54,12 @@ on:
           - create-share-review
           - create-share-cohort
           - lan-seed-tracker
+          - saved-profile-edit-owner
           - completion-webhook-review
           - local-add-recent-owner
           - local-place-resolver-owner
           - local-capacity
+          - local-capacity-pure-v2
           - clipboard-uri-fixture
           - clipboard-focus-owner
           - watched-picker-add-review

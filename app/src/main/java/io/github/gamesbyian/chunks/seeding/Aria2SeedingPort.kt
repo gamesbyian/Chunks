@@ -11,7 +11,6 @@ import io.github.gamesbyian.chunks.rpc.Aria2TransferLimits
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /** One authenticated inventory. A resolved magnet binds both reciprocal GIDs. */
@@ -52,34 +51,34 @@ internal class Aria2SeedingPort(
     }
 
     override fun mayMutate() = !stopAttempted && current()
-    override fun withPolicyAccess(infoHash: String, work: () -> Unit) {
+    override suspend fun withPolicyAccess(infoHash: String, work: suspend () -> Unit) {
         reserve(infoHash)?.use { work() }
     }
 
-    override fun transfers() = read.snapshot.torrents.map { row ->
+    override suspend fun transfers() = read.snapshot.torrents.map { row ->
         SeedingController.Facts(row.infoHash, nowMs, row.ruleHosts?.let(::hostOnlyTrackers), null)
     }
 
-    override fun uploadLimit(infoHash: String): Int? {
+    override suspend fun uploadLimit(infoHash: String): Int? {
         reviewed = null
         val row = read.snapshot.torrents.singleOrNull { it.infoHash == infoHash } ?: return null
         if (!mayMutate() || row.ruleHosts.isNullOrEmpty() || row.metadataPending ||
             row.state !in setOf(Aria2Rpc.State.ACTIVE, Aria2Rpc.State.PAUSED, Aria2Rpc.State.WAITING)) return null
-        val limits = runBlocking(RemoteWriteOwnerFence(current)) { read.transferLimits(row) }
+        val limits = withContext(RemoteWriteOwnerFence(current)) { read.transferLimits(row) }
         reviewed = row to limits
         return limits[upload].toInt()
     }
 
-    override fun readyForCapWrite(infoHash: String) = mayMutate() && reviewed?.first?.infoHash == infoHash
+    override suspend fun readyForCapWrite(infoHash: String) = mayMutate() && reviewed?.first?.infoHash == infoHash
 
-    override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
+    override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
         val (row, limits) = reviewed ?: return false
         reviewed = null
         if (!mayMutate() || row.infoHash != infoHash || bytesPerSecond == null || bytesPerSecond !in 1..upload.maximum)
             return false
         // The controller has durably marked capPending. End this poll after one possible change.
         stopAttempted = true
-        return runBlocking(RemoteWriteOwnerFence(current) + TransferActionRule(TransferActionOrigin.SEEDING)) {
+        return withContext(RemoteWriteOwnerFence(current) + TransferActionRule(TransferActionOrigin.SEEDING)) {
             TransferActionLog.remote(environment, infoHash, TransferActionKind.LIMIT,
                 { if (it) TransferActionResult.VERIFIED else TransferActionResult.UNCERTAIN }) { beforeWrite ->
                 withContext(ClientOperationWriteBoundary { check(current()); beforeWrite() }) {
@@ -89,6 +88,6 @@ internal class Aria2SeedingPort(
         }
     }
 
-    override fun observe(infoHash: String): SeedingObservation? = null
-    override fun pause(infoHash: String) = false
+    override suspend fun observe(infoHash: String): SeedingObservation? = null
+    override suspend fun pause(infoHash: String) = false
 }

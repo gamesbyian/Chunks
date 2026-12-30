@@ -9,6 +9,7 @@ import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -550,7 +551,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertFalse(original.exists())
                 val row = requireNotNull(cold.exactStatus(fixture.identity))
                 assertTrue(row.stopped && row.metadataKnown)
-                assertEquals(order, cold.confirmedOrderId(row))
+                assertEquals(order, cold.orderCheckpoint(row)?.confirmedId)
                 assertEquals(listOf(0), requireNotNull(cold.files(key)).filter { it.wanted }.map { it.index })
                 assertEquals(LocalCommandOutcome.VERIFIED, cold.recheckRegistration(row).outcome)
                 assertEquals(0L, requireNotNull(cold.exactStatus(fixture.identity)).payloadDownloadedBytes)
@@ -720,31 +721,33 @@ class LocalVerifiedRegistrationInstrumentedTest {
 
     @Test fun policyCapAndPauseBelongToVerifiedRegistrationAcrossColdOpen() {
         for (hybrid in listOf(false, true)) withFixture(hybrid) { fixture ->
-            val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
-            val owner = if (hybrid) fixture.identity.encode() else requireNotNull(fixture.identity.v2)
-            lateinit var old: io.github.gamesbyian.chunks.seeding.LocalSeedingPort
-            LocalTorrentEngine(config).use { engine ->
-                engine.start()
-                assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.AddedStopped)
-                old = io.github.gamesbyian.chunks.seeding.LocalSeedingPort(engine)
-                assertEquals(owner, old.transfers().single().infoHash)
-                assertFalse(old.setUploadLimit(fixture.key, 1024))
-                assertNull(old.observe(fixture.key))
-                assertTrue(old.setUploadLimit(owner, 8192))
-                assertEquals(8192, old.uploadLimit(owner))
-            }
-            LocalTorrentEngine(config).use { engine ->
-                engine.start()
-                val port = io.github.gamesbyian.chunks.seeding.LocalSeedingPort(engine)
-                assertEquals(owner, port.transfers().single().infoHash)
-                assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(fixture.key).outcome)
-                awaitTransfer { engine.status(fixture.key)?.state == LocalTransferState.SEEDING }
-                assertFalse(old.setUploadLimit(owner, 512))
-                assertFalse(old.pause(owner))
-                assertFalse(port.pause(fixture.key))
-                awaitTransfer { port.observe(owner)?.seeding == true }
-                assertTrue(port.pause(owner))
-                assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
+            runBlocking {
+                val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = fixture.state)
+                val owner = if (hybrid) fixture.identity.encode() else requireNotNull(fixture.identity.v2)
+                lateinit var old: io.github.gamesbyian.chunks.seeding.LocalSeedingPort
+                LocalTorrentEngine(config).use { engine ->
+                    engine.start()
+                    assertTrue(engine.addStoppedChecked(fixture.metainfo, fixture.place, fixture.identity) is LocalAddResult.AddedStopped)
+                    old = io.github.gamesbyian.chunks.seeding.LocalSeedingPort(engine)
+                    assertEquals(owner, old.transfers().single().infoHash)
+                    assertFalse(old.setUploadLimit(fixture.key, 1024))
+                    assertNull(old.observe(fixture.key))
+                    assertTrue(old.setUploadLimit(owner, 8192))
+                    assertEquals(8192, old.uploadLimit(owner))
+                }
+                LocalTorrentEngine(config).use { engine ->
+                    engine.start()
+                    val port = io.github.gamesbyian.chunks.seeding.LocalSeedingPort(engine)
+                    assertEquals(owner, port.transfers().single().infoHash)
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(fixture.key).outcome)
+                    awaitTransfer { engine.status(fixture.key)?.state == LocalTransferState.SEEDING }
+                    assertFalse(old.setUploadLimit(owner, 512))
+                    assertFalse(old.pause(owner))
+                    assertFalse(port.pause(fixture.key))
+                    awaitTransfer { port.observe(owner)?.seeding == true }
+                    assertTrue(port.pause(owner))
+                    assertTrue(requireNotNull(engine.exactStatus(fixture.identity)).stopped)
+                }
             }
         }
     }
@@ -774,7 +777,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
         }
     }
 
-    private fun awaitTransfer(observe: () -> Boolean) {
+    private inline fun awaitTransfer(observe: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 30_000L
         while (SystemClock.elapsedRealtime() < deadline) {
             if (observe()) return
@@ -893,7 +896,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertFalse(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
             store.removeIntent(fixture.key)
             assertFalse(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
-            assertTrue(store.restorable().isEmpty())
+            assertTrue(store.restorableKeys().isEmpty())
             store.removeCommit(fixture.key)
             assertTrue(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
         }
@@ -917,7 +920,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
         fixture.database().use { db -> db.execSQL("DROP TRIGGER refuse_definition") }
         fixture.store().use { stale ->
             assertTrue(stale.canRegister(fixture.key))
-            assertTrue(stale.restorable().isEmpty())
+            assertTrue(stale.restorableKeys().isEmpty())
             assertNull(stale.boundIdentity(fixture.key))
             assertNull(stale.retainedMetainfo(fixture.key))
             fixture.store().use { current ->

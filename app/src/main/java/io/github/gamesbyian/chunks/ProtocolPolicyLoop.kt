@@ -89,8 +89,7 @@ internal suspend fun runProtocolPolicyLoop(
             // O027/O093/O114: feed intake and completion handoff for a saved aria2 or BiglyBT client.
             if ((aria != null || factory == null && bigly != null) && expected != null && intakeJobs[profile.id]?.isActive != true) {
                 intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
-                    val gate = AutomationGate.forProfile(profile.id)
-                    if (!gate.tryLock()) return@launch
+                    val lease = AutomationGate.tryAcquire(profile.id) ?: return@launch
                     try {
                         try {
                             AdditionalClientFeedIntake.tick(context, expected, ownerCurrent)
@@ -133,7 +132,7 @@ internal suspend fun runProtocolPolicyLoop(
                     } catch (_: Exception) {
                         // Unreachable client or receiver: the rule's next due time decides the retry.
                     } finally {
-                        gate.unlock()
+                        lease.close()
                     }
                 }
             }
@@ -179,8 +178,7 @@ internal suspend fun runProtocolPolicyLoop(
                     if (expected != null && intakeJobs[profile.id]?.isActive != true) {
                         intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
                             // A background check already running this client's automation finishes first.
-                            val gate = AutomationGate.forProfile(profile.id)
-                            if (!gate.tryLock()) return@launch
+                            val lease = AutomationGate.tryAcquire(profile.id) ?: return@launch
                             try {
                                 try {
                                     io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, ownerCurrent) {
@@ -240,7 +238,7 @@ internal suspend fun runProtocolPolicyLoop(
                                     // A permission that was not claimed waits; a claimed one is never used again.
                                 }
                             } finally {
-                                gate.unlock()
+                                lease.close()
                             }
                         }
                     }

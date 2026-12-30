@@ -150,7 +150,7 @@ internal class WebDavDelivery(
     /** 403 is about this request, not the password: asking to sign in again could never settle it. */
     private fun refuse(status: Int) {
         if (status == 401) throw SignInRefused()
-        if (status == 403) throw SftpFolderDelivery.Conflict("The account may not read or write there.")
+        if (status == 403) throw FolderDelivery.Conflict("The account may not read or write there.")
     }
 
     /** What is at [path] below the reviewed folder, or null when the server says nothing is. */
@@ -414,7 +414,7 @@ internal class WebDavDelivery(
      */
     private fun below(place: WebDavPlace, path: List<String>, folder: Boolean): URI {
         if (path.any { it.isEmpty() || it == "." || it == ".." || '/' in it || '\\' in it || it.any(Char::isISOControl) })
-            throw SftpFolderDelivery.Conflict("A file or folder name cannot be used on a WebDAV server.")
+            throw FolderDelivery.Conflict("A file or folder name cannot be used on a WebDAV server.")
         val encoded = path.joinToString("/", transform = ::encodedSegment)
         return URI(place.collection.toASCIIString() + encoded + if (folder && path.isNotEmpty()) "/" else "")
     }

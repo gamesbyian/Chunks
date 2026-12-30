@@ -12,6 +12,14 @@ CONSTANT_REF = re.compile(
     + APP_PREFIX + r'[^. ]+)\.([^:]+):([^\n ]+)'
 )
 DEX_FIELD = re.compile(r"^\s+(Class descriptor|name|type)\s*: '([^']*)'", re.MULTILINE)
+BYTECODE_ACCESS = re.compile(
+    r'^\s*\d+:\s+(invokestatic|invokevirtual|invokespecial|invokeinterface|getstatic|putstatic|getfield|putfield)'
+    r'\s+[^\n]+?//\s+(?:InterfaceMethod|Method|Field)\s+('
+    + APP_PREFIX + r'[^. ]+)\.([^:]+):([^\n ]+)', re.MULTILINE
+)
+DEX_ACCESS = re.compile(
+    r"^\s+type\s*: '[^']*'\s*\n\s+access\s*:\s*0x[\da-fA-F]+\s+\(([^)]*)\)", re.MULTILINE
+)
 WORKER_LINK = (APP_PREFIX + 'LocalRarWorkerService', 'decodeStage', '(ZJ[II[B)Ljava/lang/String;')
 
 
@@ -21,16 +29,18 @@ def app_links(bytecode: str, app_classes: Path) -> set[tuple[str, str, str]]:
             if (app_classes / (owner + '.class')).is_file()}
 
 
-def dex_links(dexdump: str) -> set[tuple[str, str, str]]:
-    links = set()
+def dex_links(dexdump: str) -> dict[tuple[str, str, str], bool | None]:
+    links = {}
     owner, member = None, None
-    for label, value in DEX_FIELD.findall(dexdump):
+    for row in DEX_FIELD.finditer(dexdump):
+        label, value = row.groups()
         if label == 'Class descriptor':
             owner, member = value.removeprefix('L').removesuffix(';'), None
         elif label == 'name':
             member = value
         elif owner and member and owner.startswith(APP_PREFIX):
-            links.add((owner, member, value))
+            access = DEX_ACCESS.match(dexdump, row.start())
+            links[(owner, member, value)] = None if access is None else 'STATIC' in access[1].split()
     return links
 
 
@@ -39,7 +49,13 @@ def missing_links(bytecode: str, dexdump: str, app_classes: Path) -> tuple[int, 
     if not expected:
         raise ValueError('No archive instrumentation links found')
     expected.add(WORKER_LINK)
-    return len(expected), sorted(expected - dex_links(dexdump))
+    available = dex_links(dexdump)
+    missing = expected - available.keys()
+    for opcode, owner, name, descriptor in BYTECODE_ACCESS.findall(bytecode):
+        key = owner, name.strip('"'), descriptor
+        if key in expected and available.get(key) is not opcode.endswith('static'):
+            missing.add(key)
+    return len(expected), sorted(missing)
 
 
 def main() -> int:
@@ -56,7 +72,7 @@ def main() -> int:
         if not found:
             parser.error(f'Missing compiled archive case: {pattern}')
         cases.extend(found)
-    bytecode = subprocess.check_output([args.javap, '-verbose', *cases], text=True)
+    bytecode = subprocess.check_output([args.javap, '-p', '-verbose', *cases], text=True)
     dump = subprocess.check_output([args.dexdump, args.apk], text=True, errors='replace')
     count, missing = missing_links(bytecode, dump, args.app_classes)
     print(f'CHUNKS_ARCHIVE_QA_LINKAGE: classes={len(cases)} links={count} missing={len(missing)}')

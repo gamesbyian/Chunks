@@ -190,9 +190,9 @@ internal class LocalResumeEventStore private constructor(
         states.entries.asSequence().filter { it.value.phase == Phase.REMOVE_INTENT }
             .map { it.key }.sorted().toList()
 
-    @Synchronized override fun restorable(): List<Pair<String, ByteArray>> =
+    @Synchronized override fun restorableKeys(): List<String> =
         states.entries.mapNotNull { (key, state) ->
-            if (state.phase == Phase.SAVED) state.payload?.let { key to it } else null
+            key.takeIf { state.phase == Phase.SAVED && state.payload != null }
         }
 
     @Synchronized override fun problems(): List<String> = failures.toList()

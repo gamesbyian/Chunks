@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.seeding
 import io.github.gamesbyian.chunks.seeding.SeedingController.Assignment
 import io.github.gamesbyian.chunks.seeding.SeedingController.Facts
 import java.math.BigDecimal
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -19,25 +20,25 @@ class SeedingControllerTest {
         val unknownCapRead = HashSet<String>()
         val throwOnObservation = HashSet<String>()
         val log = ArrayList<String>()
-        override fun transfers() = facts.values.toList()
-        override fun observe(infoHash: String): SeedingObservation? {
+        override suspend fun transfers() = facts.values.toList()
+        override suspend fun observe(infoHash: String): SeedingObservation? {
             if (infoHash in throwOnObservation)
                 throw IllegalStateException("native seeding counter is unavailable")
             return observed[infoHash]
         }
-        override fun uploadLimit(infoHash: String): Int? {
+        override suspend fun uploadLimit(infoHash: String): Int? {
             if (infoHash in throwOnCapRead)
                 throw IllegalStateException("native upload limit read failed")
             if (infoHash in unknownCapRead) return null
             return limits[infoHash] ?: 0
         }
-        override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
+        override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
             if (infoHash in throwOnCap) throw IllegalArgumentException("engine cannot apply this cap")
             log += "cap $infoHash=${bytesPerSecond ?: 0}"
             limits[infoHash] = (bytesPerSecond ?: 0).toInt()
             return true
         }
-        override fun pause(infoHash: String): Boolean {
+        override suspend fun pause(infoHash: String): Boolean {
             log += "pause $infoHash"
             if (infoHash in throwOnPause) throw IllegalStateException("lost readback")
             if (pauseConfirms) paused += infoHash
@@ -62,7 +63,7 @@ class SeedingControllerTest {
     private val rule = SeedingRule("r", "Example · Ratio 1.00", false, setOf("tracker.example"), policy = capped,
         environments = setOf("local"))
 
-    @Test fun onlyTransfersAddedAfterEnablingAreManagedAndRuleEditsNeverRewriteThem() {
+    @Test fun onlyTransfersAddedAfterEnablingAreManagedAndRuleEditsNeverRewriteThem(): Unit = runBlocking {
         val engine = FakeEngine(); val store = MemStore()
         engine.facts["old"] = Facts("old", 500, listOf("https://tracker.example/a"), false)
         engine.facts["new"] = Facts("new", 2_000, listOf("https://tracker.example/a"), false)
@@ -77,7 +78,7 @@ class SeedingControllerTest {
         assertEquals(capped, store.map.getValue("new").policy)
     }
 
-    @Test fun firstRunSetsTheEpochSoEverythingAlreadyThereIsLeftAlone() {
+    @Test fun firstRunSetsTheEpochSoEverythingAlreadyThereIsLeftAlone(): Unit = runBlocking {
         val engine = FakeEngine(); val store = MemStore()
         engine.facts["a"] = Facts("a", 9_000, listOf("https://tracker.example/a"), false)
         SeedingController(engine, store).tick("local", listOf(rule), SeedingPolicy(), nowMs = 10_000)
@@ -86,7 +87,7 @@ class SeedingControllerTest {
         assertTrue(engine.log.isEmpty())
     }
 
-    @Test fun ratioStopPausesOnceAndAManualResumeIsRespected() {
+    @Test fun ratioStopPausesOnceAndAManualResumeIsRespected(): Unit = runBlocking {
         val engine = FakeEngine(); val store = MemStore().apply { epochMs = 0 }
         engine.facts["t"] = Facts("t", 10, listOf("https://tracker.example/a"), false)
         engine.observed["t"] = SeedingObservation(uploadedBytes = 1_000, downloadedBytes = 1_000, seedingSeconds = 60, seeding = true)
@@ -100,7 +101,7 @@ class SeedingControllerTest {
         assertTrue(engine.log.none { it.startsWith("pause") })
     }
 
-    @Test fun trackerBeforePrivateFlagCannotPermanentlyFreezeWrongPolicy() {
+    @Test fun trackerBeforePrivateFlagCannotPermanentlyFreezeWrongPolicy(): Unit = runBlocking {
         val engine = FakeEngine()
         val store = MemStore().apply { epochMs = 0 }
         val controller = SeedingController(engine, store)
@@ -122,7 +123,7 @@ class SeedingControllerTest {
         assertEquals(capped, store.get(facts.infoHash)?.policy)
     }
 
-    @Test fun verifiedPublicFlagAllowsDefaultAfterPrivateRuleDoesNotMatch() {
+    @Test fun verifiedPublicFlagAllowsDefaultAfterPrivateRuleDoesNotMatch(): Unit = runBlocking {
         val engine = FakeEngine()
         val store = MemStore().apply { epochMs = 0 }
         val privateRule = rule.copy(privateOnly = true)
@@ -137,7 +138,7 @@ class SeedingControllerTest {
         assertEquals(capped, store.get(facts.infoHash)?.policy)
     }
 
-    @Test fun unconfirmedPauseIsNotedAndMagnetsWaitForMetadata() {
+    @Test fun unconfirmedPauseIsNotedAndMagnetsWaitForMetadata(): Unit = runBlocking {
         val engine = FakeEngine().apply { pauseConfirms = false }; val store = MemStore().apply { epochMs = 0 }
         engine.facts["m"] = Facts("m", 10, null, null)
         engine.facts["t"] = Facts("t", 10, listOf("https://tracker.example/a"), false)
@@ -147,7 +148,7 @@ class SeedingControllerTest {
         assertNull(store.map.getValue("t").stoppedByRule)
         assertTrue(store.map.getValue("t").note!!.contains("did not confirm"))
     }
-    @Test fun unconfirmedStopIsJournaledAndNeverReissuedAfterControllerRecreation() {
+    @Test fun unconfirmedStopIsJournaledAndNeverReissuedAfterControllerRecreation(): Unit = runBlocking {
         val engine = FakeEngine().apply { pauseConfirms = false }
         val store = MemStore().apply { epochMs = 0 }
         engine.facts["uncertain"] = Facts("uncertain", 10, emptyList(), false)
@@ -164,7 +165,7 @@ class SeedingControllerTest {
         assertEquals(1, engine.log.count { it == "pause uncertain" })
     }
 
-    @Test fun stopJournalFailureBlocksEngineMutationAndCanTryOnLaterPoll() {
+    @Test fun stopJournalFailureBlocksEngineMutationAndCanTryOnLaterPoll(): Unit = runBlocking {
         val engine = FakeEngine()
         val store = MemStore().apply {
             epochMs = 0
@@ -182,7 +183,7 @@ class SeedingControllerTest {
         assertNotNull(store.map.getValue("blocked").stoppedByRule)
     }
 
-    @Test fun exceptionDuringPauseIsUncertainAndDoesNotRepeatOrStopNextTransfer() {
+    @Test fun exceptionDuringPauseIsUncertainAndDoesNotRepeatOrStopNextTransfer(): Unit = runBlocking {
         val engine = FakeEngine().apply { throwOnPause.add("broken") }
         val store = MemStore().apply { epochMs = 0 }
         for (hash in listOf("broken", "healthy")) {
@@ -201,7 +202,7 @@ class SeedingControllerTest {
         assertEquals(1, engine.log.count { it == "pause healthy" })
     }
 
-    @Test fun uncappedRuleLeavesIndependentlyConfiguredTransferLimitUnchanged() {
+    @Test fun uncappedRuleLeavesIndependentlyConfiguredTransferLimitUnchanged(): Unit = runBlocking {
         val engine = FakeEngine()
         val store = MemStore().apply { epochMs = 0 }
         engine.facts["manual"] = Facts("manual", 10, emptyList(), false)
@@ -212,7 +213,7 @@ class SeedingControllerTest {
         assertTrue("absence of a policy cap must not clear a manual limit", engine.log.isEmpty())
     }
 
-    @Test fun overlargeSavedCapIsNeverNarrowedOrSentToNativeEngine() {
+    @Test fun overlargeSavedCapIsNeverNarrowedOrSentToNativeEngine(): Unit = runBlocking {
         val engine = FakeEngine()
         val store = MemStore().apply { epochMs = 0 }
         engine.facts["large"] = Facts("large", 10, emptyList(), false)
@@ -227,7 +228,7 @@ class SeedingControllerTest {
         assertEquals(0, engine.uploadLimit("large"))
     }
 
-    @Test fun failingEngineCapSetterDoesNotAbortEnforcementOfOtherTransfers() {
+    @Test fun failingEngineCapSetterDoesNotAbortEnforcementOfOtherTransfers(): Unit = runBlocking {
         val engine = FakeEngine().apply { throwOnCap.add("failed") }
         val store = MemStore().apply { epochMs = 0 }
         engine.facts["failed"] = Facts("failed", 10, emptyList(), false)
@@ -240,7 +241,7 @@ class SeedingControllerTest {
     }
 
 
-    @Test fun failedLimitReadSkipsThatSetterAndDoesNotAbortOtherTransfers() {
+    @Test fun failedLimitReadSkipsThatSetterAndDoesNotAbortOtherTransfers(): Unit = runBlocking {
         val engine = FakeEngine().apply { throwOnCapRead.add("unreadable") }
         val store = MemStore().apply { epochMs = 0 }
         val policy = SeedingPolicy(uploadLimit = RateLimit.parse("24 KiB/s").getOrThrow())
@@ -262,7 +263,7 @@ class SeedingControllerTest {
             store.map["unreadable"]?.note)
     }
 
-    @Test fun failedObservationNeverStopsThatTransferOrBlocksOtherStops() {
+    @Test fun failedObservationNeverStopsThatTransferOrBlocksOtherStops(): Unit = runBlocking {
         val engine = FakeEngine().apply { throwOnObservation.add("unreadable") }
         val store = MemStore().apply { epochMs = 0 }
         val policy = SeedingPolicy(ratioGoal = BigDecimal("1.00"))
@@ -284,7 +285,7 @@ class SeedingControllerTest {
         assertNotNull(store.map["unreadable"]?.stopAttemptedReason)
     }
 
-    @Test fun failedLimitReadPreservesAnEarlierUncertainPauseWarning() {
+    @Test fun failedLimitReadPreservesAnEarlierUncertainPauseWarning(): Unit = runBlocking {
         val engine = FakeEngine().apply { throwOnCapRead.add("uncertain") }
         val store = MemStore().apply { epochMs = 0 }
         val policy = SeedingPolicy(
@@ -301,7 +302,7 @@ class SeedingControllerTest {
         assertTrue("No cap setter or replayed Pause after a failed read", engine.log.isEmpty())
     }
 
-    @Test fun failedCapWriteCannotEraseUncertainPauseWarningOrReplayPause() {
+    @Test fun failedCapWriteCannotEraseUncertainPauseWarningOrReplayPause(): Unit = runBlocking {
         val engine = FakeEngine().apply { throwOnCap.add("uncertain") }
         val store = MemStore().apply { epochMs = 0 }
         val warning = "The engine did not confirm the pause. It may have happened; Chunks will not retry automatically."
@@ -317,7 +318,7 @@ class SeedingControllerTest {
         assertTrue("A cap failure never authorizes a second Pause", engine.log.isEmpty())
     }
 
-    @Test fun unsupportedCapCannotEraseUncertainPauseWarning() {
+    @Test fun unsupportedCapCannotEraseUncertainPauseWarning(): Unit = runBlocking {
         val engine = FakeEngine()
         val store = MemStore().apply { epochMs = 0 }
         val policy = SeedingPolicy(
@@ -333,7 +334,7 @@ class SeedingControllerTest {
         assertTrue(engine.log.isEmpty())
     }
 
-    @Test fun failedCapSetterStillReportsFailureWhenNoPriorSafetyWarning() {
+    @Test fun failedCapSetterStillReportsFailureWhenNoPriorSafetyWarning(): Unit = runBlocking {
         val engine = FakeEngine().apply { throwOnCap.add("new") }
         val store = MemStore().apply { epochMs = 0 }
         engine.facts["new"] = Facts("new", 10, emptyList(), false)
@@ -342,7 +343,7 @@ class SeedingControllerTest {
         assertTrue(store.map["new"]?.note.orEmpty().contains("did not confirm"))
     }
 
-    @Test fun nullNativeLimitReadAlsoCannotAuthorizeCapWrite() {
+    @Test fun nullNativeLimitReadAlsoCannotAuthorizeCapWrite(): Unit = runBlocking {
         // LocalTorrentEngine.uploadLimit returns null after catching native
         // getter errors, so exception-only protection is insufficient.
         val engine = FakeEngine().apply { unknownCapRead.add("unreadable") }
@@ -363,7 +364,7 @@ class SeedingControllerTest {
         assertNull(store.map["unreadable"]?.note)
     }
 
-    @Test fun aSavedOrderTieIsFrozenWithTheAssignmentSoDetailsCanExplainIt() {
+    @Test fun aSavedOrderTieIsFrozenWithTheAssignmentSoDetailsCanExplainIt(): Unit = runBlocking {
         val engine = FakeEngine(); val store = MemStore()
         engine.facts["new"] = Facts("new", 2_000, listOf("https://tracker.example/a"), false)
         store.epochMs = 1_000
@@ -376,20 +377,20 @@ class SeedingControllerTest {
         assertEquals(listOf("Also example"), saved.conflicts)
     }
 
-    @Test fun unconfirmedLimitSurvivesPauseAndRecreationUntilMatchingRead() {
+    @Test fun unconfirmedLimitSurvivesPauseAndRecreationUntilMatchingRead(): Unit = runBlocking {
         val engine = FakeEngine()
         val store = MemStore().apply { epochMs = 0 }
         engine.facts["t"] = Facts("t", 10, emptyList(), false)
         engine.observed["t"] = SeedingObservation(2_000, 1_000, 60, true)
         var attempts = 0
         val port = object : SeedingController.EnginePort by engine {
-            override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
+            override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
                 assertTrue(store.get(infoHash)!!.capPending)
                 attempts++
                 throw IllegalStateException("lost reply")
             }
         }
-        fun tick() = SeedingController(port, store).tick("local", emptyList(), capped, 100)
+        suspend fun tick() = SeedingController(port, store).tick("local", emptyList(), capped, 100)
         tick()
         assertTrue(store.get("t")!!.capPending)
         assertNotNull(store.get("t")!!.stoppedByRule)
@@ -403,7 +404,7 @@ class SeedingControllerTest {
         assertEquals(listOf("pause t"), engine.log)
     }
 
-    @Test fun failedLimitJournalPreventsSetterButAllowsIndependentPause() {
+    @Test fun failedLimitJournalPreventsSetterButAllowsIndependentPause(): Unit = runBlocking {
         val engine = FakeEngine()
         val store = MemStore().apply { epochMs = 0 }
         val journal = object : SeedingController.AssignmentStore by store {

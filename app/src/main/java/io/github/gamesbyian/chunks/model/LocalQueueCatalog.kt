@@ -34,7 +34,15 @@ internal object LocalQueueCatalog {
         displayName: (LocalTransferStatus) -> String = { it.name }
     ): List<LocalTransferStatus> {
         val matcher = LocalSearchQuery(search, LocalSearchQuery.Domain.TRANSFERS)
-        val filtered = items.asSequence().filter { item ->
+        // Metadata-less jobs have unknown size and progress. Project the sort value once per match.
+        fun known(item: LocalTransferStatus): Long? = when (order) {
+            LocalQueueOrder.NAME -> null
+            LocalQueueOrder.PROGRESS -> item.progressPpm.toLong().takeIf { item.metadataKnown }
+            LocalQueueOrder.SIZE -> item.wantedBytes.takeIf { item.metadataKnown && it >= 0 }
+            LocalQueueOrder.PEERS -> item.peers.toLong().takeIf { it >= 0 }
+            LocalQueueOrder.ADDED -> item.addedAtEpochMillis
+        }
+        val matching = items.asSequence().filter { item ->
             checkActive()
             when (filter) {
                 LocalQueueFilter.ALL -> true
@@ -50,33 +58,14 @@ internal object LocalQueueCatalog {
                 LocalQueueFilter.NEEDS_ATTENTION -> !item.error.isNullOrBlank() ||
                     (!item.metadataKnown && item.stopped)
             }
-        }.map { item -> item to displayName(item) }.filter { (item, label) ->
-            matcher.matchesTransfer(item.verifiedV2Identity?.let { it.v1 ?: requireNotNull(it.v2) } ?: item.infoHash,
-                label, item.name, item.savePath, item.verifiedV2Identity?.v2) { mediaTitle(item) }
-        }.toList()
-
-        // Cached display labels are resolved once per candidate, never in a
-        // comparator's O(N log N) calls or via a native engine read. A
-        // metadata-less magnet has UNKNOWN size/progress, not zero: it stays
-        // last in both directions instead of jumping to the top when reversed.
-        fun known(item: LocalTransferStatus): Long? = when (order) {
-            LocalQueueOrder.NAME -> null
-            LocalQueueOrder.PROGRESS -> item.progressPpm.toLong().takeIf { item.metadataKnown }
-            LocalQueueOrder.SIZE -> item.wantedBytes.takeIf { item.metadataKnown && it >= 0 }
-            LocalQueueOrder.PEERS -> item.peers.toLong().takeIf { it >= 0 }
-            LocalQueueOrder.ADDED -> item.addedAtEpochMillis
+        }.mapNotNull { item ->
+            val label = displayName(item)
+            val matches = matcher.matchesTransfer(
+                item.verifiedV2Identity?.let { it.v1 ?: requireNotNull(it.v2) } ?: item.infoHash,
+                label, item.name, item.savePath, item.verifiedV2Identity?.v2
+            ) { mediaTitle(item) }
+            if (matches) TransferSortOrdering.QueueRow(item, label, known(item), item.infoHash) else null
         }
-        val ordered = filtered.sortedWith(Comparator { x, y ->
-            checkActive()
-            val primary = if (order == LocalQueueOrder.NAME)
-                TransferSortOrdering.compareNames(x.second, y.second, direction)
-            else TransferSortOrdering.compareKnown(known(x.first), known(y.first), direction)
-            if (primary != 0) primary
-            // Fixed A–Z then infohash tie-break: equal values never reshuffle
-            // between refreshes or flip order with the direction toggle.
-            else String.CASE_INSENSITIVE_ORDER.compare(x.second, y.second).takeIf { it != 0 }
-                ?: x.first.infoHash.compareTo(y.first.infoHash)
-        })
-        return ordered.map { it.first }
+        return TransferSortOrdering.singleQueue(matching, order.kind, direction, checkActive)
     }
 }

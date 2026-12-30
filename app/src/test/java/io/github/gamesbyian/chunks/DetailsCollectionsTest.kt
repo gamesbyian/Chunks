@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
@@ -56,6 +59,67 @@ class DetailsCollectionsTest {
 
     private fun waitText(text: String) {
         rule.waitUntil(10_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun inventoryCollectionNamesFollowTheExactScopeAndEditRevision() {
+        val store = TransferCollectionStore(context)
+        val otherScope = "https://seed.example/RPC2\u0000another-user"
+        val scope = mutableStateOf(serverScope)
+        val revision = mutableStateOf(0)
+        try {
+            assertTrue(store.add(serverScope, hash, "First account"))
+            assertTrue(store.add(otherScope, hash, "Other account"))
+            rule.setContent {
+                val inventory = rememberCollectionMemberships(store, scope.value, setOf(hash), revision.value)
+                Text(inventory?.get(hash)?.joinToString().orEmpty())
+            }
+            waitText("First account")
+            rule.runOnIdle { scope.value = otherScope }
+            waitText("Other account")
+            rule.onNodeWithText("First account").assertDoesNotExist()
+
+            assertTrue(store.remove(otherScope, hash, "Other account"))
+            assertTrue(store.add(otherScope, hash, "Changed membership"))
+            rule.runOnIdle { revision.value++ }
+            waitText("Changed membership")
+            rule.onNodeWithText("Other account").assertDoesNotExist()
+        } finally {
+            store.remove(serverScope, hash, "First account")
+            store.remove(otherScope, hash, "Other account")
+            store.remove(otherScope, hash, "Changed membership")
+        }
+    }
+
+    @Test fun organizeSearchAndRowsShareTheCurrentAccountsDisplayName() {
+        val aliases = TransferAliasStore(context)
+        val secondScope = "$serverScope "
+        val scope = mutableStateOf(serverScope)
+        val transfer = io.github.gamesbyian.chunks.rpc.RemoteTransfer(hash, "Original fixture", 100L, 0L, false, "/fixture")
+        val oneResult = "Found 1 matching transfers in the loaded client view and selected collection. Page 1 of 1."
+        try {
+            assertTrue(aliases.save(serverScope, hash, "QuartzZephyr"))
+            assertTrue(aliases.save(secondScope, hash, "VelvetOak"))
+            rule.setContent { ChunksTheme { OrganizeScreen(listOf(transfer), scope.value, aliases, 0) } }
+            waitText(oneResult)
+            val search = hasText("Find a transfer to organize") and hasSetTextAction()
+            LazyComposeActions.replaceText(rule, search, "zzzkxqvww")
+            waitText("Found 0 matching transfers in the loaded client view and selected collection. Page 1 of 1.")
+            LazyComposeActions.replaceText(rule, search, "QuartzZephyr")
+            waitText(oneResult)
+            rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("QuartzZephyr"))
+            rule.onNodeWithText("Original torrent title: Original fixture").assertExists()
+
+            rule.runOnIdle { scope.value = secondScope }
+            rule.waitUntil(10_000) {
+                runCatching {
+                    rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("VelvetOak"))
+                }.isSuccess
+            }
+            rule.onNodeWithText("QuartzZephyr").assertDoesNotExist()
+        } finally {
+            aliases.save(serverScope, hash, null)
+            aliases.save(secondScope, hash, null)
+        }
     }
 
     @Test fun membershipIsSavedUnderTheExactScopeOnly() {
@@ -181,8 +245,10 @@ class DetailsCollectionsTest {
     fun oneSaveRemovesAndAddsTogetherAndCancelChangesNothing() {
         val store = TransferCollectionStore(context)
         assertTrue(store.add(serverScope, hash, "Old") && store.add(serverScope, hash, "Kept"))
+        val confirmed = mutableListOf<List<String>>()
         rule.setContent { ChunksTheme { Surface {
-            TransferCollectionEditor(hash, "Show S01", serverScope, store, availableCollections = listOf("Old", "Kept", "New"), title = null) {}
+            TransferCollectionEditor(hash, "Show S01", serverScope, store,
+                availableCollections = listOf("Old", "Kept", "New"), title = null) { confirmed.add(it) }
         } } }
         fun change() {
             rule.onNodeWithTag(ChunksSemantics.DETAILS_COLLECTIONS).performClick()
@@ -194,10 +260,12 @@ class DetailsCollectionsTest {
         rule.onNodeWithText("Cancel").performClick()
         rule.waitForIdle()
         assertEquals(listOf("Kept", "Old"), store.readForEdit(serverScope, hash))
+        assertTrue(confirmed.isEmpty())
         change()
         rule.onNodeWithText("Save").performClick()
         waitText("Collections: Kept, New")
         assertEquals(listOf("Kept", "New"), store.readForEdit(serverScope, hash))
+        assertEquals(listOf(listOf("Kept", "New")), confirmed)
     }
 
     @Test

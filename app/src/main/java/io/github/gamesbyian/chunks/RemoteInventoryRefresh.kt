@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.padding
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,7 +48,7 @@ internal enum class RemoteInventoryRefresh(val persisted: String, val label: Str
             signInRefused: Boolean = false): Boolean {
         val wait = delayAfter(failures) ?: return false
         if (loading || signInRefused) return false
-        if (!hasListing || lastAttempt == null || now < lastAttempt) return true
+        if (lastAttempt == null || now < lastAttempt || !hasListing && failures == 0) return true
         return now - lastAttempt >= wait
     }
 
@@ -66,6 +70,18 @@ internal enum class RemoteInventoryRefresh(val persisted: String, val label: Str
         fun read(value: String?): RemoteInventoryRefresh = when (value) {
             null -> ADAPTIVE
             else -> entries.singleOrNull { it.persisted == value } ?: MANUAL
+        }
+    }
+}
+
+internal const val REMOTE_INVENTORY_TICK_MS = 5_000L
+
+/** Runs the owners' due checks on one monotonic tick while their screen is started. */
+internal suspend fun Lifecycle.pollRemoteInventory(readDue: (Long) -> Unit) {
+    repeatOnLifecycle(Lifecycle.State.STARTED) {
+        while (true) {
+            readDue(SystemClock.elapsedRealtime())
+            delay(REMOTE_INVENTORY_TICK_MS)
         }
     }
 }

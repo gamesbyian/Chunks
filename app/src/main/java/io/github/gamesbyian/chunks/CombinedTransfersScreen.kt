@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -65,6 +66,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
 import io.github.gamesbyian.chunks.model.LocalInventoryFrame
 import io.github.gamesbyian.chunks.model.TransferSortOrdering
+import io.github.gamesbyian.chunks.model.TransferRowField
 import io.github.gamesbyian.chunks.model.UnifiedSortKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferCatalog
@@ -122,13 +124,6 @@ internal fun connectedServerFriendlyLabel(
 
 /** The connected server's latest accepted list, as the server screen holds it. */
 /** Ephemeral selection owner. Never save credentials, sessions or selections to instance state. */
-/** A completed off-main-thread read, valid only for this exact privacy/session view. */
-private data class CombinedAliasLoad(
-    val witness: CombinedBatchViewIdentity,
-    val requests: Set<CombinedAliasRequest>,
-    val revision: Int,
-    val values: Map<CombinedAliasRequest, String>
-)
 
 private data class CombinedBatchViewIdentity(
     val signedInServer: EnvironmentId?,
@@ -405,7 +400,6 @@ internal const val SAVED_LISTING_FRESH_MS = EnvironmentSnapshots.SERVER_INVENTOR
  */
 internal object SavedProfileAutoRead {
     const val HEALTHY_REFRESH_MS = 60_000L
-    const val TICK_MS = 5_000L
 
     data class Key(val environment: EnvironmentId, val aliasScope: String)
 
@@ -419,16 +413,6 @@ internal object SavedProfileAutoRead {
 internal fun savedListingIsStale(listing: SavedServerListing, now: Long): Boolean =
     listing.loading || listing.error != null ||
         EnvironmentSnapshots.serverInventoryIsOutOfDate(listing.observedAtEpochMillis, now)
-
-/** A separate single-flight reader so this view never blocks or shares the local device screen's slot. */
-private object CombinedLocalReader {
-    /** The list (null if no engine) and the fence revision sampled before the read. */
-    val pump = LocalScreenObservationPump<Pair<List<LocalTransferStatus>?, Long>>(
-        java.util.concurrent.Executors.newSingleThreadExecutor { task ->
-            Thread(task, "chunks-combined-local-status").apply { isDaemon = true }
-        }
-    )
-}
 
 private fun Context.findActivity(): Activity? {
     var here: Context? = this
@@ -813,7 +797,17 @@ internal fun CombinedTransfersScreen(
                 TransferPrivacyPolicyStore.revision) == true &&
             privacySession.mayAct(localPrivacyScope)
     }
-    ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTargetState)
+    val localInCatalog = localPrivacy.mayShow && environmentVisible(query.scope, EnvironmentSnapshots.LOCAL)
+    val trackerFilterNeedsLocal = localInCatalog && query.filter == UnifiedTransferFilter.TRACKER_ERROR
+    val availabilitySortNeedsLocal = localInCatalog && query.sortKey == UnifiedSortKey.AVAILABILITY
+    val localDetailDemand = rememberUpdatedState(LocalInventoryDetailDemand(
+        allTrackers = trackerFilterNeedsLocal || localInCatalog && TransferRowField.TRACKERS in query.rowPresentation.fields,
+        allAvailability = availabilitySortNeedsLocal || localInCatalog && TransferRowField.AVAILABILITY in query.rowPresentation.fields,
+        availabilityLocators = setOfNotNull(detailKey?.takeIf {
+            localPrivacy.mayShow && it.environment == EnvironmentSnapshots.LOCAL
+        }?.identity?.legacyLocator())
+    ))
+    ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTargetState, localDetailDemand)
     val serverPrivacy = serverPrivacyScope?.let {
         privacyEvidence?.decision(it, privacySession, deviceSecure) ?: CombinedPrivacyEvidence.LOCKED
     }
@@ -944,20 +938,21 @@ internal fun CombinedTransfersScreen(
         loadSavedServers(it)
     }
     val inventoryLifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(inventoryLifecycle, refreshMode) {
+    val protocolReadIdentities = protocolProfiles.mapNotNull { profile ->
+        profile.identityWitness.takeIf { profile.environment in protocolAllowed }?.let { profile.environment to it }
+    }.toMap()
+    // A newly verified identity is due immediately. Existing accounts keep their attempt deadlines.
+    LaunchedEffect(inventoryLifecycle, refreshMode, activeSavedScopes, protocolReadIdentities) {
         if (refreshMode?.periodMillis == null) return@LaunchedEffect
-        inventoryLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                val nowMs = SystemClock.elapsedRealtime()
-                val due = currentLoadable.value.filter { profile ->
-                    val scope = profile.aliasScope ?: return@filter false
-                    val key = SavedProfileAutoRead.Key(EnvironmentId(profile.id), scope)
-                    val listing = listings[key.environment]?.takeIf { it.sourceAliasScope == scope }
-                    SavedProfileAutoRead.due(listing, autoReadAttempts[key], nowMs, refreshMode)
-                }
-                if (due.isNotEmpty()) currentLoader.value(due)
-                delay(SavedProfileAutoRead.TICK_MS)
+        inventoryLifecycle.pollRemoteInventory { nowMs ->
+            protocolSources.refreshDue(nowMs)
+            val due = currentLoadable.value.filter { profile ->
+                val scope = profile.aliasScope ?: return@filter false
+                val key = SavedProfileAutoRead.Key(EnvironmentId(profile.id), scope)
+                val listing = listings[key.environment]?.takeIf { it.sourceAliasScope == scope }
+                SavedProfileAutoRead.due(listing, autoReadAttempts[key], nowMs, refreshMode)
             }
+            if (due.isNotEmpty()) currentLoader.value(due)
         }
     }
 
@@ -1109,6 +1104,9 @@ internal fun CombinedTransfersScreen(
     val mediaTitles = io.github.gamesbyian.chunks.media.rememberMediaSearchTitles().value
     val collectionMemberships = rememberCombinedCollections(context, sources, aliasScopes)
     val mediaTypes = rememberCombinedMediaTypes(sources)
+    val localFactsPending = inventory.localFrame.entries.isNotEmpty() &&
+        (trackerFilterNeedsLocal && !inventory.detailsRequested.allTrackers ||
+            availabilitySortNeedsLocal && !inventory.detailsRequested.allAvailability)
     val searched = rememberCombinedTransferSearch(sources, query, mediaTitles, collectionMemberships, sessionView.collection,
         mediaTypes, sessionView.type, sessionView.label)
     val result = searched ?: remember(sources, query.scope) {
@@ -2403,7 +2401,7 @@ internal fun CombinedTransfersScreen(
         // Even when a saved subset or a filter hides every row, the way back
         // remains visible without finding an offscreen chip or opening Settings.
         // This changes presentation only, never an Add destination or command target.
-        if (searched != null && result.transfers.isEmpty() &&
+        if (searched != null && !localFactsPending && result.transfers.isEmpty() &&
             (CombinedViewPreferences.narrowingActive(query) || sessionView.narrowing)) {
             item(key = "recover-empty-combined-view") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2424,6 +2422,9 @@ internal fun CombinedTransfersScreen(
                     ) { Text("Show all transfers") }
                 }
             }
+        }
+        if (localFactsPending) item(key = "reading-local-row-facts") {
+            Text("Reading transfer details on this device…", style = MaterialTheme.typography.bodySmall)
         }
         combinedGroupedTransferRows(query, result, labels, hueFor, { row ->
             RevealedCard(row.key, highlight) { showTransferRow(row) }
@@ -2839,26 +2840,7 @@ private fun rememberCombinedObservedInventory(
     val aliasRequests = remember(rawSources, aliasScopes) {
         CombinedAliasProjection.requests(rawSources, aliasScopes)
     }
-    val aliasRevision = TransferAliasStore.revision
-    var loadedAliases by remember { mutableStateOf<CombinedAliasLoad?>(null) }
-    LaunchedEffect(context, aliasRequests, aliasRevision, batchIdentity) {
-        loadedAliases = null
-        if (aliasRequests.isEmpty()) return@LaunchedEffect
-        try {
-            val found = withContext(Dispatchers.IO) {
-                TransferAliasStore(context).getBatch(aliasRequests)
-            }
-            loadedAliases = CombinedAliasLoad(batchIdentity, aliasRequests, aliasRevision, found)
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // Raw observed torrent titles remain readable; never use stale
-            // aliases or accidentally import a different account's labels.
-        }
-    }
-    val currentAliases = loadedAliases?.takeIf {
-        it.witness == batchIdentity && it.requests == aliasRequests && it.revision == aliasRevision
-    }?.values.orEmpty()
+    val currentAliases = rememberCombinedInventoryAliases(context, aliasRequests, batchIdentity)
     val sources = remember(rawSources, aliasScopes, currentAliases) {
         CombinedAliasProjection.apply(rawSources, aliasScopes, currentAliases)
     }
@@ -3221,7 +3203,40 @@ private class CombinedLocalInventory {
     var localConfirmed by mutableStateOf(false)
     var localRunning by mutableStateOf(LocalEngineHolder.current() != null)
     var localObservedAt by mutableStateOf<Long?>(null)
+    var detailsRequested by mutableStateOf(LocalInventoryDetailDemand())
+        private set
     val untouched get() = !localRunning && !localConfirmed
+
+    fun accept(
+        update: LocalInventoryUpdate,
+        mayRestoreLocal: () -> Boolean,
+        target: androidx.compose.runtime.MutableState<ArrayList<String>?>
+    ) {
+        val observation = update as? LocalInventoryUpdate.Observed
+        val list = observation?.inventory?.transfers
+        if (observation == null || list == null) {
+            localFrame = localFrame.copy(stale = true)
+            return
+        }
+        val fence = LocalMutationFence.revision
+        if (!fence.isCurrent(observation.revision)) return
+        localRunning = observation.inventory.enginePresent
+        if (!localRunning) {
+            // The engine went away: nothing here is live any more.
+            localConfirmed = false
+            localFrame = LocalInventoryFrame(emptyList(), stale = false)
+            localObservedAt = null
+            return
+        }
+        if (!fence.acceptObservation(observation.revision, list)) return
+        if (target.value != null && localConfirmed && !localFrame.stale && mayRestoreLocal()) {
+            boundLocalDetailTarget(target.value, localFrame.entries, list)?.let { target.value = it }
+        }
+        localFrame = LocalInventoryFrame(list, stale = false)
+        detailsRequested = observation.inventory.detailsRequested
+        localConfirmed = true
+        localObservedAt = observation.observedAt
+    }
 }
 
 @Composable
@@ -3229,47 +3244,18 @@ private fun ObserveLocalInventory(
     inventory: CombinedLocalInventory,
     context: android.content.Context,
     mayRestoreLocal: androidx.compose.runtime.State<() -> Boolean>,
-    target: androidx.compose.runtime.MutableState<ArrayList<String>?>
+    target: androidx.compose.runtime.MutableState<ArrayList<String>?>,
+    details: androidx.compose.runtime.State<LocalInventoryDetailDemand>
 ) {
-    LaunchedEffect(inventory) {
-        with(inventory) {
-            CombinedLocalReader.pump.observe(
-                consume = { outcome ->
-                    when (outcome) {
-                        is LocalScreenPollOutcome.Fresh -> {
-                            val (list, sample) = outcome.value
-                            localRunning = list != null
-                            if (list == null) {
-                                // The engine went away: nothing here is live any more.
-                                localConfirmed = false
-                                localFrame = LocalInventoryFrame(emptyList(), stale = false)
-                                localObservedAt = null
-                            }
-                            // A read sampled before or during a local command cannot clear its readback latch.
-                            if (list != null && LocalMutationFence.revision.acceptObservation(sample, list)) {
-                                if (target.value != null && localConfirmed && !localFrame.stale && mayRestoreLocal.value()) {
-                                    boundLocalDetailTarget(target.value, localFrame.entries, list)?.let { target.value = it }
-                                }
-                                localFrame = LocalInventoryFrame(list, stale = false)
-                                localConfirmed = true
-                                localObservedAt = System.currentTimeMillis()
-                            }
-                        }
-                        LocalScreenPollOutcome.Unavailable -> localFrame = localFrame.copy(stale = true)
-                    }
-                },
-                overdue = { localFrame = localFrame.copy(stale = true) },
-                prepareRead = {
-                    val sample = LocalMutationFence.revision.snapshot()
-                    val read = {
-                        // Unknown/locked privacy cannot initiate the existing stopped-only restore.
-                        val engine = LocalEngineHolder.current() ?: if (mayRestoreLocal.value())
-                            LocalEngineHolder.restoreIfSaved(context) else null
-                        engine?.list() to sample
-                    }
-                    read
-                }
-            )
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(inventory, context, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            inventory.localFrame = inventory.localFrame.copy(stale = true)
+            LocalScreenInventoryReader.producer.observe(context, {
+                lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && mayRestoreLocal.value()
+            }, details = { if (mayRestoreLocal.value()) details.value else LocalInventoryDetailDemand() }) { update ->
+                inventory.accept(update, mayRestoreLocal.value, target)
+            }
         }
     }
 }

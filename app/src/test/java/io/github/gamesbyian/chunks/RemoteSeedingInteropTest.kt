@@ -83,7 +83,7 @@ class RemoteSeedingInteropTest {
         val store = InteropAssignmentStore()
         val default = SeedingPolicy(ratioGoal = BigDecimal("0.5"))
         // Exactly what RemoteSeeding.tick does once its per-server switch is on.
-        fun tick(): RemoteSeeding.Tick {
+        suspend fun tick(): RemoteSeeding.Tick {
             val port = RTorrentSeedingPort(remote, store.epoch() == null)
             SeedingController(port, store).tick(environment, emptyList(), default, System.currentTimeMillis())
             return if (port.stopAttempted) RemoteSeeding.Tick.STOP_ATTEMPTED else RemoteSeeding.Tick.NO_WRITE

@@ -27,7 +27,7 @@ class LocalSevenZipWorkerInstrumentedTest {
         assertEquals(listOf(1024, 1024), bytes.take(2).map { it.size })
         assertEquals(3, bytes.size)
         withVolumes(bytes) { volumes ->
-            fun verify(supplied: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: String): LocalArchiveOutputManifest.Member? {
+            fun verify(supplied: List<ArchiveReadOnlyVolume>, password: String): LocalArchiveOutputManifest.Member? {
                 val secret = password.toCharArray()
                 return try { LocalSevenZipAndroidWorker.verify(context, supplied, secret) { false }?.singleOrNull() }
                 finally { secret.fill('\u0000') }
@@ -126,10 +126,10 @@ class LocalSevenZipWorkerInstrumentedTest {
     }
 
     private fun withVolumes(
-        bytes: List<ByteArray>, inspect: (List<LocalArchiveDiskStage.ReadOnlyVolume>) -> Unit
+        bytes: List<ByteArray>, inspect: (List<ArchiveReadOnlyVolume>) -> Unit
     ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val volumes = mutableListOf<LocalArchiveDiskStage.ReadOnlyVolume>()
+        val volumes = mutableListOf<ArchiveReadOnlyVolume>()
         try {
             for (data in bytes) {
                 val writable = openAnonymousDiskFile(context.cacheDir)
@@ -138,7 +138,7 @@ class LocalSevenZipWorkerInstrumentedTest {
                     assertEquals(data.size, Os.pwrite(owned.fileDescriptor, data, 0, data.size, 0))
                     ParcelFileDescriptor.open(File("/proc/self/fd/${owned.fd}"), ParcelFileDescriptor.MODE_READ_ONLY)
                 }
-                volumes += LocalArchiveDiskStage.ReadOnlyVolume(view, data.size.toLong(), "")
+                volumes += ArchiveReadOnlyVolume(view, data.size.toLong(), "")
             }
             inspect(volumes)
         } finally {

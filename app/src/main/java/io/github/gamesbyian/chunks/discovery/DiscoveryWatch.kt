@@ -11,8 +11,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
+import io.github.gamesbyian.chunks.ScheduledJobRun
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -639,32 +638,16 @@ internal object DiscoveryWatch {
 
 /** Android-scheduled background feed check; does nothing unless both switches are on. */
 class DiscoveryWatchJobService : JobService() {
-    @Volatile private var current: Any? = null
+    private val job = ScheduledJobRun(this)
 
-    override fun onStartJob(params: JobParameters): Boolean {
-        val run = Any()
-        current = run
-        val main = Handler(Looper.getMainLooper())
-        Thread({
-            try {
-                DiscoveryWatch.runOnce(applicationContext, cancelled = { current !== run },
-                    publishRows = { apply -> main.post { apply() } })
-            } catch (_: Exception) {
-                // An unavailable provider must not terminate the app process.
-            } finally {
-                main.post {
-                    if (current === run) {
-                        current = null
-                        jobFinished(params, false)
-                    }
-                }
-            }
-        }, "chunks-discovery-watch").start()
-        return true
+    override fun onStartJob(params: JobParameters): Boolean = job.start(params) { active, publish ->
+        DiscoveryWatch.runOnce(applicationContext, cancelled = { !active() }, publishRows = publish)
     }
 
-    override fun onStopJob(params: JobParameters): Boolean {
-        current = null
-        return false
+    override fun onStopJob(params: JobParameters): Boolean = job.stop(params)
+
+    override fun onDestroy() {
+        job.close()
+        super.onDestroy()
     }
 }

@@ -254,6 +254,18 @@ class RemoteBackgroundMonitorTest {
         assertTrue(history.samples(profile.id, binding).isEmpty())
     }
 
+    @Test fun trafficWindowsCountOnlyCompleteIntervalsAndIgnoreFutureSamples() {
+        val session = io.github.gamesbyian.chunks.rpc.ClientTrafficTotals.Scope.SESSION
+        fun sample(at: Long, bytes: Long, run: Int = 0) =
+            RemoteTrafficHistory.Sample(at, bytes, bytes, session, run)
+        val samples = listOf(
+            sample(10, 20), sample(35, 180), sample(30, 100), sample(40, 200, 1), sample(51, 999, 1)
+        )
+        val (short, long) = RemoteTrafficHistory.reports(samples, now = 50, periodsMillis = listOf(20, 40))
+        assertEquals(RemoteTrafficHistory.Report(80, 80, 5, 20, 1, session), short)
+        assertEquals(RemoteTrafficHistory.Report(160, 160, 25, 40, 1, session), long)
+    }
+
     /** Live qBittorrent (CHUNKS_INTEROP_QBITTORRENT_*) and Deluge (CHUNKS_INTEROP_DELUGE_URL/PASS) counters through the production clients. */
     @Test fun liveClientsReportTheirOwnSessionCounters() = runBlocking {
         val qb = System.getenv("CHUNKS_INTEROP_QBITTORRENT_URL").orEmpty()
@@ -344,10 +356,7 @@ class RemoteBackgroundMonitorTest {
         assertTrue(RemoteBackgroundMonitor.Store(context).setAutomation(profile.id, true))
         revokeDuring = false
         // The foreground pass for this client holds the gate: the background never overlaps it.
-        val gate = AutomationGate.forProfile(profile.id)
-        assertTrue(gate.tryLock())
-        go()
-        gate.unlock()
+        requireNotNull(AutomationGate.tryAcquire(profile.id)).use { go() }
         assertEquals(3, calls.size)
         // A saved client edited during the pass is not automated with the old reading.
         runBlocking {

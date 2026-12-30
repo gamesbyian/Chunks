@@ -1867,41 +1867,38 @@ internal fun OrganizeScreen(
     val context = LocalContext.current
     val membershipStore = remember(context) { TransferCollectionStore(context) }
     val nameRegistry = remember(context) { CollectionNameRegistry(context) }
-    var registeredNames by remember(scope) {
-        mutableStateOf(if (scope.isBlank()) emptyList() else nameRegistry.names(scope))
+    var registeredNames by remember(nameRegistry, scope) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(nameRegistry, scope) {
+        val loaded = if (scope.isBlank()) emptyList() else withContext(Dispatchers.IO) { nameRegistry.names(scope) }
+        if (registeredNames == null) registeredNames = loaded
     }
     var manualQuery by remember(scope) { mutableStateOf("") }
     var membershipRevision by remember(scope) { mutableStateOf(0) }
     var selectedCollection by remember(scope) { mutableStateOf<String?>(null) }
     var collectionPage by remember(scope) { mutableStateOf(0) }
-    // One device-local lookup per transfer and membership revision, reused for
-    // counts and filtering; no remote calls or backing-file mutations.
-    val membershipsByHash = remember(list, scope, membershipRevision) {
-        if (scope.isBlank()) emptyMap()
-        else list.associate { it.hash to membershipStore.forTransfer(scope, it.hash) }
+    val identities = remember(list) { list.mapTo(linkedSetOf()) { it.hash } }
+    val membershipsByHash = rememberCollectionMemberships(membershipStore, scope, identities, membershipRevision)
+    val aliases = rememberRemoteTransferAliases(aliasStore, scope, identities, aliasRevision)
+    // Counts apply only to this rTorrent view, including the parents of nested memberships.
+    val manualCounts = remember(identities, membershipsByHash) {
+        CollectionMembershipFilter.choices(identities.map { membershipsByHash?.get(it).orEmpty() })
     }
-    // Counts apply only to the currently loaded rTorrent view. A transfer
-    // in another view is not silently interpreted as removed or unassigned.
-    val manualCounts = remember(membershipsByHash) {
-        // A nested member ("Movies / Sci-fi") also counts toward its parent, matching the filter.
-        CollectionMembershipFilter.choices(membershipsByHash.values)
-    }
-    // Search still covers the original title, Chunks alias and path. Apply
-    // collection membership before paging; never hide later eligible matches.
-    val manualMatches = rememberTransferInventorySearch(manualQuery, list.size,
-        list, scope, aliasRevision, selectedCollection, membershipsByHash) { checkActive ->
-        TransferCatalog.visible(list, manualQuery, TransferFilter.ALL, TransferOrder.NAME, checkActive = checkActive) {
-            if (scope.isBlank()) it.name else aliasStore.get(scope, it.hash) ?: it.name
-        }.asSequence().filter { transfer ->
-            CollectionMembershipFilter.matches(selectedCollection,
-                membershipsByHash[transfer.hash].orEmpty())
-        }.toList()
+    // Apply collection membership before paging; never hide later eligible matches.
+    val manualMatches = if (membershipsByHash == null || aliases == null) null else {
+        rememberTransferInventorySearch(manualQuery, list.size,
+            list, scope, aliases, selectedCollection, membershipsByHash) { checkActive ->
+            TransferCatalog.visible(list, manualQuery, TransferFilter.ALL, TransferOrder.NAME, checkActive = checkActive) {
+                aliases[it.hash] ?: it.name
+            }.filter { transfer ->
+                CollectionMembershipFilter.matches(selectedCollection, membershipsByHash[transfer.hash].orEmpty())
+            }
+        }
     }
     val pagedMatches = remember(manualMatches, collectionPage) {
         ManualCollectionPager.slice(manualMatches.orEmpty(), collectionPage)
     }
     val knownRemoteCollections = remember(manualCounts, registeredNames) {
-        CollectionNameRegistryRules.ordered(registeredNames + manualCounts.map { it.first })
+        CollectionNameRegistryRules.ordered(registeredNames.orEmpty() + manualCounts.map { it.first })
     }
     val visibleCollectionCounts = remember(knownRemoteCollections, manualCounts) {
         knownRemoteCollections.map { name ->
@@ -1928,12 +1925,11 @@ internal fun OrganizeScreen(
             Text("Manual, device-local memberships. A transfer may belong to several collections; no filenames, folders, rTorrent categories or sharing change.",
                 style = MaterialTheme.typography.bodySmall)
         }
-        if (scope.isNotBlank()) item {
-            CollectionNameManager(scope, nameRegistry, registeredNames) {
-                registeredNames = it
-            }
+        val names = registeredNames
+        if (scope.isNotBlank() && names != null) item {
+            CollectionNameManager(scope, nameRegistry, names) { registeredNames = it }
         }
-        if (visibleCollectionCounts.isEmpty()) item {
+        if (names != null && membershipsByHash != null && visibleCollectionCounts.isEmpty()) item {
             Text("No collections yet. Save an empty name, or assign a transfer to a Collection.")
         }
         items(visibleCollectionCounts, key = { "manual-count-" + it.first }) { (name, count) ->
@@ -1983,7 +1979,7 @@ internal fun OrganizeScreen(
         }
         if (scope.isNotBlank()) {
             items(pagedMatches.items, key = { "manual-edit-" + it.hash }) { transfer ->
-                val alias = aliasStore.get(scope, transfer.hash)
+                val alias = aliases?.get(transfer.hash)
                 if (alias != null && alias != transfer.name) {
                     Text("Original torrent title: " + transfer.name,
                         style = MaterialTheme.typography.bodySmall)
@@ -1991,13 +1987,8 @@ internal fun OrganizeScreen(
                 TransferCollectionEditor(
                     transfer.copy(name = alias ?: transfer.name), scope, membershipStore,
                     availableCollections = knownRemoteCollections
-                ) {
-                    // Persist only names explicitly saved via manual membership;
-                    // classifier hints never become Collection assignments.
-                    membershipStore.forTransfer(scope, transfer.hash).forEach {
-                        nameRegistry.create(scope, it)
-                    }
-                    registeredNames = nameRegistry.names(scope)
+                ) { confirmed ->
+                    registeredNames = nameRegistry.registerConfirmedNames(scope, confirmed)
                     membershipRevision++
                 }
             }

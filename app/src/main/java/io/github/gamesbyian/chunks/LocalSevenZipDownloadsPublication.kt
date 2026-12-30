@@ -147,7 +147,7 @@ internal object LocalSevenZipDownloadsPublication {
                 return@use AllOutcome(0, previously)
             }
             // An automatic save that also opened the archives inside, and completed, is not decoded again.
-            if (reviewed == null) LocalRarGroupOutputs.read(context, LocalRarDownloadsExtraction.automaticId(
+            if (reviewed == null) ArchiveGroupPublicationReceipts.read(context, ArchiveGroupPublicationReceipts.automaticSubsetId(
                 groupId(context, review, candidate, input.sha256)))?.let { return@use AllOutcome(0, it.size) }
             var result: AllOutcome? = refused
             var decodeRan = false
@@ -190,13 +190,15 @@ internal object LocalSevenZipDownloadsPublication {
     ): AllOutcome {
         var saved = 0
         var previously = 0
+        val selected = chosen.toHashSet()
+        val stream = LocalArchiveMemberStream(bytes)
         for (member in members) {
             val id = key(member)
             val journal = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$id.log")
-            if (member !in chosen || Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
-                if (!LocalRarDownloadsExtraction.skip(bytes, member.size, cancelled))
+            if (member !in selected || Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
+                if (!stream.discard(member.size, cancelled))
                     return AllOutcome(saved, previously, Outcome.Refused, member.path)
-                if (member in chosen) when (val prior = check(context, id)) {
+                if (member in selected) when (val prior = check(context, id)) {
                     is Outcome.PreviouslyPublished -> previously++
                     else -> return AllOutcome(saved, previously, prior, member.path)
                 }
@@ -209,7 +211,7 @@ internal object LocalSevenZipDownloadsPublication {
                 ?: return AllOutcome(saved, previously, Outcome.Refused, member.path)
             try {
                 OwnedMediaStoreDocumentPublication.publishVerified(context, name, mime,
-                    LocalRarDownloadsExtraction.bounded(bytes, member.size), member.size, member.sha256,
+                    stream.member(member.size), member.size, member.sha256,
                     exactOperationId = id, cancelled = cancelled, maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
             } catch (_: Exception) {
                 // The stream position and the row are both uncertain: stop, keeping earlier files.
@@ -234,7 +236,7 @@ internal object LocalSevenZipDownloadsPublication {
         val keys = members.map { operationId(context, reviewed, candidate, it, hashes) }
         return keys.all { OwnedMediaStorePublicationJournal.assess(context, it).verdict ==
                 OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED } &&
-            LocalRarGroupOutputs.record(context, groupId(context, reviewed, candidate, hashes), keys)
+            ArchiveGroupPublicationReceipts.record(context, groupId(context, reviewed, candidate, hashes), keys)
     }
 
     /**
@@ -253,7 +255,7 @@ internal object LocalSevenZipDownloadsPublication {
             reviewed.place, reviewed.full, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return false
         return staged.use { input ->
             if (input.sha256.size != candidate.files.size) return@use false
-            if (LocalRarGroupOutputs.read(context, groupId(context, reviewed, candidate, input.sha256)) != null) return@use true
+            if (ArchiveGroupPublicationReceipts.read(context, groupId(context, reviewed, candidate, input.sha256)) != null) return@use true
             val members = input.withReadOnlyVolumes { volumes ->
                 LocalSevenZipAndroidWorker.verify(context, volumes, password, ::cancelled)
             } ?: return@use false

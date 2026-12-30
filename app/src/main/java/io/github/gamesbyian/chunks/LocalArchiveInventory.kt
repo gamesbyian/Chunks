@@ -69,9 +69,9 @@ internal object LocalArchiveInventory {
 
     fun captureExactDiskStage(engine: LocalTorrentEngine, reviewed: Review,
                               candidate: RarVolumeCandidates.Candidate, privateCache: File,
-                              cancelled: () -> Boolean = ::interrupted): LocalArchiveDiskStage? =
+                              cancelled: () -> Boolean = ::interrupted): LocalArchiveInputStage? =
         capture(engine, reviewed, candidate, LocalArchivePiecePlan.CaptureBudget.DISK,
-            LocalArchiveDiskStage::close, cancelled) { plan, source ->
+            LocalArchiveInputStage::close, cancelled) { plan, source ->
             LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled)
         }
 
@@ -102,7 +102,7 @@ internal object LocalArchiveInventory {
         val total = files.sumOf { it.sizeBytes }
         if (files.isEmpty() || files.size > LocalArchivePiecePlan.MAX_SELECTED || files.any { it.sizeBytes <= 0 }) return null
         if (total <= disk.selectedBytes) {
-            captureVerifiedGroup(engine, infoHash, nativeToken, savePath, files, disk, LocalArchiveDiskStage::close,
+            captureVerifiedGroup(engine, infoHash, nativeToken, savePath, files, disk, LocalArchiveInputStage::close,
                 cancelled, full, current) { plan, source -> LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled) }
                 ?.let { return it }
         }
@@ -141,8 +141,8 @@ internal object LocalArchiveInventory {
     fun stageVerifiedSmallGroup(
         engine: LocalTorrentEngine, infoHash: String, nativeToken: String, savePath: String,
         selected: List<LocalTransferFile>, privateCache: File, full: TorrentIdentity?, cancelled: () -> Boolean, current: () -> Boolean
-    ): LocalArchiveDiskStage? = captureVerifiedGroup(engine, infoHash, nativeToken, savePath, selected,
-        LocalArchivePiecePlan.CaptureBudget.MEMORY, LocalArchiveDiskStage::close, cancelled, full, current) { plan, source ->
+    ): LocalArchiveInputStage? = captureVerifiedGroup(engine, infoHash, nativeToken, savePath, selected,
+        LocalArchivePiecePlan.CaptureBudget.MEMORY, LocalArchiveInputStage::close, cancelled, full, current) { plan, source ->
         LocalArchiveDiskStage.stage(privateCache, plan, source, cancelled)
     }
 

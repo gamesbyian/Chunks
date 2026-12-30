@@ -9,7 +9,16 @@ import io.github.gamesbyian.chunks.media.providers.TvMazeProvider
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -47,15 +56,79 @@ class TransferMediaControllerTest {
 
     private fun controller(httpOverride: MediaHttp = http,
                            artDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Unconfined,
-                           assignmentStore: (() -> TransferMediaAssignmentStore)? = null): TransferMediaController {
+                           assignmentStore: (() -> TransferMediaAssignmentStore)? = null,
+                           owner: CoroutineScope = CoroutineScope(Dispatchers.Unconfined)): TransferMediaController {
         val tv = TvMazeProvider()
         val service = MediaEnrichmentService(listOf(tv), httpOverride, FileMediaQueryCache(File(dir, "q.json")), { clock.now }, clock::sleep)
         return TransferMediaController(service,
             ArtworkRepository(httpOverride, ArtworkDiskCache(File(dir, "art")), hostPolicyFor = { tv.info.artworkHostPolicy }, memoryBytes = 4_000_000),
             assignmentStore ?: { FileTransferMediaAssignmentStore(File(dir, "assign.json")) },
             { settings }, { MediaNetworkState(true, false) },
-            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, artDispatcher, { clock.now },
+            owner, Dispatchers.Unconfined, artDispatcher, { clock.now },
             automationStoreFactory = { FileMediaAutomationPreferences(File(dir, "automation.json")) })
+    }
+
+    @Test fun assignmentViewsShareAReadAndReleaseTheLastProjection() = runBlocking {
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val backing = InMemoryTransferMediaAssignmentStore().apply {
+            put(TransferMediaAssignment(local, MediaAssignmentState.CATEGORY_ART_BY_USER, categoryOverride = MediaKind.MOVIE))
+        }
+        val counted = object : TransferMediaAssignmentStore by backing {
+            override fun all(): List<TransferMediaAssignment> {
+                reads.incrementAndGet()
+                return backing.all()
+            }
+        }
+        val owner = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val view = controller(assignmentStore = { counted }, owner = owner).chosenKindView
+            assertEquals(0, reads.get())
+            val reader = launch(start = CoroutineStart.UNDISPATCHED) { view.collect {} }
+            try {
+                val expected = mapOf(local to MediaKind.MOVIE)
+                assertEquals(expected, withTimeout(5_000) { view.first { it.isNotEmpty() } })
+                assertEquals(expected, withTimeout(5_000) { view.first() })
+                assertEquals(1, reads.get())
+            } finally {
+                reader.cancelAndJoin()
+            }
+            withTimeout(5_000) {
+                while (view.value.isNotEmpty()) delay(5)
+            }
+        } finally {
+            owner.cancel()
+        }
+        assertTrue(http.requests.isEmpty())
+    }
+
+    @Test fun failedResetKeepsTheImportedArtworkAndCanBeRetried() {
+        val file = File(dir, "assign.json")
+        val c = controller()
+        val displayed = c.observe(local, name)
+        c.importUserImage(local, jpeg())
+        val before = requireNotNull(displayed.value.assignment)
+        assertNotNull(before.userArtwork)
+        val good = File(dir, "last-good.json")
+        assertTrue(file.renameTo(good))
+        assertTrue(file.mkdir())
+        File(file, "occupied").writeText("keep")
+
+        c.reset(local)
+        assertEquals(before, displayed.value.assignment)
+        assertEquals(before, FileTransferMediaAssignmentStore(good).get(local))
+        assertFalse(displayed.value.busy)
+        assertNotNull(displayed.value.message)
+        assertTrue(c.canUndo(local))
+
+        assertTrue(file.deleteRecursively())
+        assertTrue(good.renameTo(file))
+        val reopened = controller()
+        val reopenedState = reopened.observe(local, name)
+        assertEquals(before.userArtwork, reopenedState.value.userArtwork)
+        assertNotNull(reopenedState.value.artwork)
+        c.reset(local)
+        assertNull(displayed.value.assignment)
+        assertNull(FileTransferMediaAssignmentStore(file).get(local))
     }
 
     @Test fun offlineCollectionHintsRespectExclusionAfterReopenWithoutProviderAccess() {

@@ -249,8 +249,9 @@ internal object LocalZipTransferExtraction {
     private fun holdWhile(stage: InnerStage, contents: List<LocalArchiveOutputManifest.Member>, bytes: InputStream, wanted: Set<String>,
                           into: MutableMap<String, Held>, cancelled: () -> Boolean,
                           visit: (LocalArchiveOutputManifest.Member, InputStream) -> Boolean = { _, _ -> true }): Boolean {
+        val stream = LocalArchiveMemberStream(bytes)
         for (member in contents) {
-            val slice = LocalRarDownloadsExtraction.Slice(bytes, member.size)
+            val slice = stream.member(member.size)
             if (member.path in wanted) {
                 val held = stage.hold(member.size) { slice }
                 into[member.path] = held
@@ -659,7 +660,7 @@ internal object LocalZipTransferExtraction {
             val keys = kept.map { operationId(context, reviewed, verified, it) }
             val group = root?.groupId(context, verified.hashes) ?: groupId(context, reviewed, verified.file, verified.zipSha256)
             // A RAR's only file can hold the receipt cleanup looks for itself.
-            val whole = root?.provesWhole != false && keys.size in 1..LocalRarGroupOutputs.MAX_RECORDED && inside[emptyList()].orEmpty().all(::covered) &&
+            val whole = root?.provesWhole != false && keys.size in 1..ArchiveGroupPublicationReceipts.MAX_RECORDED && inside[emptyList()].orEmpty().all(::covered) &&
                 (keys.singleOrNull() == group || recordWhole(context, group, keys - group))
             outcome.copy(wholeArchive = whole)
         }
@@ -685,7 +686,7 @@ internal object LocalZipTransferExtraction {
         return save(context, engine, reviewed, verified, chosen, null, authorized).also { outcome ->
             // Every chosen file has a receipt and none is replayed, so a later pass need not decode this set again.
             if (reviewed.root != null && outcome is Outcome.Saved && outcome.saved + outcome.previously + outcome.unverified == chosen.size)
-                LocalRarGroupOutputs.record(context, LocalRarDownloadsExtraction.automaticId(reviewed.root.groupId(context, verified.hashes)),
+                ArchiveGroupPublicationReceipts.record(context, ArchiveGroupPublicationReceipts.automaticSubsetId(reviewed.root.groupId(context, verified.hashes)),
                     verified.members.filter { it.key in chosen }.map { operationId(context, reviewed, verified, it) })
         }
     }
@@ -849,8 +850,8 @@ internal object LocalZipTransferExtraction {
      * Whether cleanup can prove this whole ZIP saved. The record is written once, so saving the ZIP completely again in
      * another form, such as with an inner ZIP kept as a file, relies on the first record while its files still verify.
      */
-    private fun recordWhole(context: Context, group: String, keys: List<String>) = LocalRarGroupOutputs.record(context, group, keys) ||
-        LocalRarGroupOutputs.read(context, group)?.all { verifiedPublished(context, it) } == true
+    private fun recordWhole(context: Context, group: String, keys: List<String>) = ArchiveGroupPublicationReceipts.record(context, group, keys) ||
+        ArchiveGroupPublicationReceipts.read(context, group)?.all { verifiedPublished(context, it) } == true
 
     private fun journal(context: Context, key: String) =
         OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")

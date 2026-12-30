@@ -287,8 +287,9 @@ private fun RemoteTrafficSummary(profileId: String, binding: String, checkedAt: 
             val samples = RemoteTrafficHistory.Store(context).samples(profileId, binding)
             val now = System.currentTimeMillis()
             val day = 24L * 60 * 60_000
-            listOf("Last 24 hours" to day, "Last 7 days" to 7 * day).map { (label, period) ->
-                RemoteTrafficHistory.report(samples, now, period).let { RemoteTrafficHistory.describe(label, it) to it }
+            val reports = RemoteTrafficHistory.reports(samples, now, listOf(day, 7 * day))
+            listOf("Last 24 hours", "Last 7 days").zip(reports) { label, report ->
+                RemoteTrafficHistory.describe(label, report) to report
             }
         }
     }

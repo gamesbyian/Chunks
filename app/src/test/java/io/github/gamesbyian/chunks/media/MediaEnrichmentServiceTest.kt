@@ -6,6 +6,8 @@ import io.github.gamesbyian.chunks.media.providers.TmdbProvider
 import io.github.gamesbyian.chunks.media.providers.TvMazeProvider
 import io.github.gamesbyian.chunks.model.MediaLookupOrigin
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.model.MediaMetadataCacheReceipt
+import io.github.gamesbyian.chunks.model.MediaMetadataReceiptState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,6 +34,41 @@ class MediaEnrichmentServiceTest {
         assertNull(MediaQuerySanitizer.movieAlternative(query("Rocky III 1982 m1080p")))
         assertNull(MediaQuerySanitizer.movieAlternative(query("1984 1984 m1080p")))
         assertNull(MediaQuerySanitizer.movieAlternative(query("Ocean's 8 2018 m1080p")))
+    }
+
+    @Test fun exactFallbackDiscardsNonexactTitleBeforeDeduplicatingProviderReferences() {
+        val original = (MediaQuerySanitizer.fromRecognition(rec("Star Trek 8 - First Contact 1996 m1080p"))
+            as MediaQueryDecision.Allowed).query
+        val fallback = requireNotNull(MediaQuerySanitizer.movieAlternative(original))
+        val exact = MediaCandidate(MediaMetadataCacheKey("tmdb", "movie", "1996"), MediaKind.MOVIE,
+            "Star Trek: First Contact", 1996, attribution = MediaAttribution("TMDB", "test", null))
+        val candidates = listOf(exact.copy(title = "Star Trek: Generations"), exact,
+            exact.copy(ref = MediaMetadataCacheKey("tmdb", "movie", "1997"), year = 1997))
+
+        val result = MediaCandidateMatcher.match(fallback, candidates, exactTitleOnly = true)
+            as MediaMatchDecision.Confident
+        assertEquals(exact, result.best.candidate)
+        assertEquals(listOf(true, false), result.ranked.map { it.eligible })
+    }
+
+    @Test fun artworkPickerHonorsAStoredProviderRetryDeadlineAfterRecreation() {
+        val query = (MediaQuerySanitizer.manual(MediaKind.TV_SERIES, "Babylon 5") as MediaQueryDecision.Allowed).query
+        val key = MediaQueryKeys.of("tvmaze", query)
+        val cache = InMemoryMediaQueryCache()
+        val retry = clock.now + 60_000
+        cache.put(CachedLookup(MediaMetadataCacheReceipt(key, 1, MediaEnrichmentService.SCHEMA_VERSION,
+            clock.now, retry, MediaMetadataReceiptState.RATE_LIMITED, retry), emptyList()))
+        val http = FakeMediaHttp()
+        val service = service(http, TvMazeProvider(), cache = cache)
+        val result = service.artworkFrom("tvmaze", null, query, consent, online) { true }
+
+        assertEquals("is busy", result.problem)
+        assertTrue(result.images.isEmpty())
+        val offline = service.artworkFrom("tvmaze", null, query, consent, online.copy(online = false)) { true }
+        assertEquals("is offline", offline.problem)
+        val revoked = service.artworkFrom("tvmaze", null, query, consent, online) { false }
+        assertEquals("needs online lookup", revoked.problem)
+        assertTrue(http.requests.isEmpty())
     }
 
     @Test fun explicitlyDisabledOnlineLookupNeverSendsRequests() {

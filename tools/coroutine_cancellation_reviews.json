@@ -234,14 +234,6 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "57bf2d35868619134040ec86",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RememberedRemoteProfileRoster.rename is a synchronized plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "broad-catch",
   "fingerprint": "7565651528bc818008b8c8a3",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
@@ -254,30 +246,6 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "RemoteCredentialLock.saveVerifiedPairIfCurrent and RemoteRememberChoice.declineIfCurrent are plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "broad-catch",
-  "fingerprint": "2a50a2ddacea5dd42a5b89f6",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "Body calls vault.rememberingEnabled/setRememberingEnabled, profileRoster.clearAll and RemoteProfileForget.all, all plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "broad-catch",
-  "fingerprint": "2aff5142021780197ecdf0ad",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RemoteProfileForget.forget and keepNothing, aliasScopeOf and serverIdOfAliasScope are plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "broad-catch",
-  "fingerprint": "ed8200a255ca3c694dcfebbf",
-  "count": 2,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RemoteProfileForget.all is a plain fun."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
@@ -294,22 +262,6 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "SmartRoutingPolicyStore.read() is a plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "runCatching",
-  "fingerprint": "7a1bb65e176bdb410fa0db54",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RememberedRemoteProtocolProfiles.rename is a synchronized plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "runCatching",
-  "fingerprint": "b3a7161e1f3d6bdef5a302ec",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RememberedRemoteProtocolProfiles.forget is a synchronized plain fun."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolAddScreen.kt",
@@ -330,7 +282,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "c83a123db1fafb07a9e13ddc",
+  "fingerprint": "356a1f66c862175477c5d51b",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. The stall watch tick rethrows cancellation and saves each run before sending, so skipping cannot repeat one. Saved late job copies run in the supervised intake job, rethrow cancellation and are claimed on disk before sending. Automatic feed intake runs in its own supervised job under the profile's write-owner fence; it rethrows cancellation and drops other failures until the rule is next due. Completion handoff follows in the same job with its own catch that also rethrows cancellation. A process-wide per-client gate skips the pass while a background check runs the same automation. The timed speed-mode switch-back in the same job also rethrows cancellation and keeps its override for a later try on other failures; aria2 handoffs run in their own job with the same handling. Standing copies run in the supervised intake job; their own catch also rethrows cancellation, and other failures wait for the rule's next due check."
@@ -382,22 +334,6 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "onVerifiedAlias is declared (String, String) -> Boolean, not suspend, so no cancellation point is inside runCatching."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/ChunksMedia.kt",
-  "kind": "runCatching",
-  "fingerprint": "6d6431e51a18a9997769a648",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "TransferMediaController.confirmedAssignments is a plain fun (store.all().filter)."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/ChunksMedia.kt",
-  "kind": "runCatching",
-  "fingerprint": "e243ca5ccd379f251330ae8d",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "TransferMediaController.searchableTitles is a plain fun (store.all().mapNotNull)."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/media/TransferMediaController.kt",

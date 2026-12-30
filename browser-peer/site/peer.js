@@ -1,4 +1,4 @@
-import { readQr, renderQr } from './qr.mjs'
+import { readQr, renderQr, scanQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
 import { PeerSession } from './session.mjs'
@@ -24,6 +24,7 @@ function stop(message) {
   ui.comparison.hidden = true
   ui.digest.textContent = ui.otherDigest.value = ui.compared.textContent = ''
   ui.inputs.disabled = false
+  ui.camera.hidden = true
   ui.qrExport.hidden = ui.showQr.hidden = ui.displayQr.hidden = ui.saveQr.hidden = true
   ui.displayQr.width = 0
   ui.saveQr.removeAttribute('href')
@@ -83,7 +84,7 @@ ui.role.onchange = () => {
 }
 ui.role.onchange()
 
-ui.cancelScan.onclick = () => session?.cancelScan?.('Scan cancelled.')
+ui.cancelScan.onclick = () => session?.cancelScan?.()
 
 ui.scan.onclick = async () => {
   if (session || document.hidden || ui.sources.hidden) return
@@ -96,64 +97,24 @@ ui.scan.onclick = async () => {
   ui.camera.hidden = false
   ui.cancelScan.focus()
   report('Waiting for camera permission…')
-  const video = ui.preview
-  const canvas = document.createElement('canvas')
-  let stream, next
-  const deadline = setTimeout(() => finish('Scan expired. Try again or select a PNG.'), 30000)
-  function finish(message, code) {
-    clearTimeout(deadline)
-    clearTimeout(next)
-    stream?.getTracks().forEach(track => track.stop())
-    canvas.width = 0
-    if (s.cancelScan !== finish) return
-    s.cancelScan = null
-    video.pause()
-    video.srcObject = null
-    ui.camera.hidden = true
-    if (session !== s) return
-    session = null
-    ui.inputs.disabled = false
-    if (code && !document.hidden) ui.code.value = code
-    report(message)
-    ui.scan.focus()
-  }
-  s.cancelScan = finish
-  async function frame() {
-    if (session !== s || document.hidden) return
-    try {
-      if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
-        const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight))
-        canvas.width = Math.round(video.videoWidth * scale)
-        canvas.height = Math.round(video.videoHeight * scale)
-        const ctx = canvas.getContext('2d', { willReadFrequently: true })
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
-        const result = window.jsQR(pixels.data, pixels.width, pixels.height)
-        if (result) {
-          if (result.data.length > 1024) throw new Error()
-          await parse(fromCode(result.data))
-          if (session !== s || document.hidden) return
-          return finish('Browser code ready. Check locally and compare the hash before connecting.', result.data)
-        }
-      }
-      next = setTimeout(frame, 250)
-    } catch {
-      finish('Not a supported public browser code. Choose a PNG or paste the code.')
-    }
-  }
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
-    })
-    if (session !== s || document.hidden) return finish('Scan cancelled.')
-    video.srcObject = stream
-    await video.play()
-    if (session !== s || document.hidden) return
-    report('Fit one browser QR code in the frame.')
-    frame()
-  } catch {
-    finish('Camera unavailable. Choose a PNG or paste the browser code.')
-  }
+  const scan = scanQr(ui.preview, () => report('Fit one browser QR code in the frame.'))
+  s.cancelScan = scan.cancel
+  const { code, reason } = await scan.result
+  if (session !== s) return
+  s.cancelScan = null
+  session = null
+  ui.camera.hidden = true
+  ui.inputs.disabled = false
+  if (code && !document.hidden) ui.code.value = code
+  report(code
+    ? 'Browser code ready. Check locally and compare the hash before connecting.'
+    : {
+        cancelled: 'Scan cancelled.',
+        expired: 'Scan expired. Try again or select a PNG.',
+        unavailable: 'Camera unavailable. Choose a PNG or paste the code.',
+        unsupported: 'Not a supported public browser code. Choose a PNG or paste the code.',
+      }[reason])
+  ui.scan.focus()
 }
 
 function showDigest(digest) {
@@ -334,16 +295,19 @@ ui.review.onclick = async () => {
       s.partial = partial
     }
     let recovered = ''
+    let recoveredData
     if (repairing) {
       const result = await recoverPieces(s.plan, [original, ...ui.secondCopy.files], () => session === s && !document.hidden)
       if (session !== s) return
       recovered = 'Pieces used per copy in selection order: ' + result.used.join(', ') + '. '
-      original = new Blob([result.data], { type: 'application/octet-stream' })
+      recoveredData = result.data
+      original = new Blob([recoveredData], { type: 'application/octet-stream' })
     }
     if (offline || ui.role.value === 'seed') {
       if (original?.size !== length) throw new Error()
-      s.data = new Uint8Array(await original.arrayBuffer())
-      s.digest = await verify(s.plan, s.data)
+      const data = recoveredData ?? new Uint8Array(await original.arrayBuffer())
+      s.digest = await verify(s.plan, data)
+      if (!offline) s.data = data
       if (session !== s) return
       if (expected && expected !== s.digest)
         return stop('File SHA-256 mismatch. Nothing exported or connected.')
@@ -351,7 +315,6 @@ ui.review.onclick = async () => {
     if (session !== s) return
     if (offline) {
       showDigest(s.digest)
-      s.data = null
       offerSharing(s, original, toCode(s.plan))
       if (repairing) {
         ui.save.href = s.offerDownload('payload', original)

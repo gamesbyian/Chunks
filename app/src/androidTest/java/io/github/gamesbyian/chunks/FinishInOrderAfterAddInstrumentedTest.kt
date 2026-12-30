@@ -3,7 +3,9 @@ package io.github.gamesbyian.chunks
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
+import io.github.gamesbyian.chunks.engine.LocalPendingDefinition
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
@@ -76,21 +78,36 @@ class FinishInOrderAfterAddInstrumentedTest {
         val shared = LocalEngineHolder.get(context)
         val identity = TorrentMetainfoReader.inspectV2(bytes).identity
         val store = FinishInOrderStore(context)
-        val added = shared.addStoppedChecked(bytes, target, identity) as LocalAddResult.AddedStopped
+        val locator = requireNotNull(identity.v1)
+        val fullV2 = requireNotNull(identity.v2)
+        val orderId = "1".repeat(32)
+        val magnet = "magnet:?xt=urn:btih:$locator&xt=urn:btmh:1220$fullV2"
+        assertTrue(shared.addMagnet(magnet, target, orderId = orderId) is LocalAddResult.FetchingMetadata)
+        val request = "$orderId|${identity.encode()}"
         owner = identity.encode()
         try {
-            assertEquals(identity, added.status.verifiedV2Identity)
-            assertTrue(store.requestAfterMetadata(added.status.infoHash))
-            FinishInOrderController.tick(context, shared.list())
+            assertTrue(store.requestAfterMetadata(locator, fullV2, orderId))
+            assertEquals(LocalCommandOutcome.VERIFIED, shared.pause(locator).outcome)
+            FinishInOrderController.tick(context, shared, shared.policyInventory())
+            assertNull(store.get(identity.encode()))
+            assertTrue(locator in store.afterMetadataRequests())
+
+            val pending = requireNotNull(shared.status(locator))
+            val definition = requireNotNull(
+                LocalPendingDefinition.review(shared, locator, pending.nativeReviewToken, pending.savePath, bytes)
+            )
+            assertEquals(LocalCommandOutcome.VERIFIED, shared.supplyPendingDocument(definition) { true })
+            assertEquals(orderId, shared.orderCheckpoint(requireNotNull(shared.exactStatus(identity)))?.confirmedId)
+            FinishInOrderController.tick(context, shared, shared.policyInventory())
             assertNotNull("policy created once metadata is known", store.get(identity.encode()))
-            assertNull(store.get(added.status.infoHash))
+            assertNull(store.get(locator))
             assertTrue(store.afterMetadataRequests().isEmpty())
-            val first = requireNotNull(shared.files(added.status.infoHash))
+            val first = requireNotNull(shared.files(locator))
                 .single { it.path.endsWith("Public S02E01.mkv") }
             assertEquals(7, first.priority)
         } finally {
-            store.clearAfterMetadata(added.status.infoHash)
-            shared.removeKeepingData(added.status.infoHash)
+            store.clearAfterMetadata(request)
+            shared.removeKeepingData(locator)
         }
     }
 }

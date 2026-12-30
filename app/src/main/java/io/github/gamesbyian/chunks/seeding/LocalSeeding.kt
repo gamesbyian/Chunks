@@ -13,22 +13,22 @@ import org.json.JSONObject
 class LocalSeedingPort(private val engine: LocalTorrentEngine) : SeedingController.EnginePort {
     private val registrations = mutableMapOf<String, LocalTransferStatus>()
 
-    override fun transfers(): List<SeedingController.Facts> {
+    override suspend fun transfers(): List<SeedingController.Facts> {
         registrations.clear()
         return engine.seedingFacts { owner, row -> registrations[owner] = row }
             .filter { it.infoHash in registrations }
     }
 
-    override fun observe(infoHash: String) =
+    override suspend fun observe(infoHash: String) =
         registrations[infoHash]?.let { engine.withSeedingRegistration(it, engine::seedingObservation) }
-    override fun uploadLimit(infoHash: String) =
+    override suspend fun uploadLimit(infoHash: String) =
         registrations[infoHash]?.let { engine.withSeedingRegistration(it, engine::uploadLimit) }
-    override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?) =
+    override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?) =
         registrations[infoHash]?.let { row ->
             engine.withSeedingRegistration(row) { engine.setUploadLimit(it, bytesPerSecond) }
         } == true
 
-    override fun pause(infoHash: String): Boolean {
+    override suspend fun pause(infoHash: String): Boolean {
         val row = registrations[infoHash] ?: return false
         if (!engine.registrationCurrent(row)) return false
         val result = engine.pauseIfMatching(row) { current ->
@@ -213,7 +213,7 @@ class PreferencesAssignmentStore(
 object LocalSeeding {
     const val ENVIRONMENT = "local"
 
-    fun tick(context: Context, engine: LocalTorrentEngine, nowMs: Long = System.currentTimeMillis()) {
+    suspend fun tick(context: Context, engine: LocalTorrentEngine, nowMs: Long = System.currentTimeMillis()) {
         val snapshot = SeedingRuleStore(context).load()
         if (snapshot.unreadable) return
         SeedingController(LocalSeedingPort(engine), PreferencesAssignmentStore(context))

@@ -4,13 +4,9 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
-import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import android.provider.OpenableColumns
-import android.system.ErrnoException
-import android.system.Os
-import android.system.OsConstants
+import io.github.gamesbyian.chunks.storage.PinnedReadOnlyShare
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -165,71 +161,24 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
         if (file.parentFile != root ||
             !Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS))
             throw FileNotFoundException()
-        // Do not classify a mutable leaf pathname here. pinShare() opens the
-        // actual file NONBLOCKING before deciding what can be disclosed.
+        // The shared reader validates the actual opened descriptor.
         return file
-    }
-
-    private data class PinnedExport(
-        val name: String,
-        val sizeBytes: Long,
-        val descriptor: ParcelFileDescriptor
-    )
-
-    /**
-     * No filename preflight followed by a blocking open: a same-UID process
-     * can substitute a FIFO after the survey, freezing the provider thread.
-     * Pin O_NONBLOCK and O_NOFOLLOW first, then validate the actual FD as
-     * a uniquely linked regular file. Every caller closes its duplicate.
-     *
-     * This proves safe read-side file type and identity at observation,
-     * not the durable owner of an adversarial single-link regular replacement.
-     */
-    private fun pinShare(uri: Uri): PinnedExport {
-        val file = ownedFile(uri)
-        val fd = try {
-            Os.open(file.absolutePath,
-                OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or
-                    OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)
-        } catch (e: ErrnoException) {
-            throw FileNotFoundException("Export is unavailable").apply { initCause(e) }
-        }
-        try {
-            val st = Os.fstat(fd)
-            if (!OsConstants.S_ISREG(st.st_mode) || st.st_nlink != 1L ||
-                st.st_size < 0L)
-                throw FileNotFoundException("Export is not an isolated regular file")
-            return PinnedExport(file.name, st.st_size, ParcelFileDescriptor.dup(fd))
-        } catch (e: ErrnoException) {
-            throw FileNotFoundException("Export type cannot be verified").apply { initCause(e) }
-        } finally {
-            Os.close(fd)
-        }
     }
 
     override fun onCreate() = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Export documents are read-only")
-        return pinShare(uri).descriptor
+        return PinnedReadOnlyShare.open(ownedFile(uri)).descriptor
     }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                        selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
-        val pinned = pinShare(uri)
-        return pinned.descriptor.use {
-            val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-            val fields: Map<String, Any?> = mapOf(
-                OpenableColumns.DISPLAY_NAME to pinned.name,
-                OpenableColumns.SIZE to pinned.sizeBytes
-            )
-            MatrixCursor(cols).apply { addRow(cols.map { fields[it] }.toTypedArray()) }
-        }
+        return PinnedReadOnlyShare.open(ownedFile(uri)).query(projection)
     }
 
     override fun getType(uri: Uri): String {
-        val pinned = pinShare(uri)
-        return pinned.descriptor.use {
+        return PinnedReadOnlyShare.open(ownedFile(uri)).use { pinned ->
             mime(pinned.name) ?: throw FileNotFoundException()
         }
     }

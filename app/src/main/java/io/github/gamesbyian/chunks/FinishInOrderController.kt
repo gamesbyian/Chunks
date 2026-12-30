@@ -396,8 +396,8 @@ internal object FinishInOrderController {
     }
 
     /** Called off the main thread. Never starts an engine. */
-    fun tick(context: Context, transfers: List<io.github.gamesbyian.chunks.engine.LocalTransferStatus>) {
-        val engine = LocalEngineHolder.current() ?: return
+    fun tick(context: Context, engine: LocalTorrentEngine, transfers: List<LocalTransferStatus>) {
+        if (LocalEngineHolder.current() !== engine) return
         val store = FinishInOrderStore(context)
         // Magnet Adds that asked for Finish in Order: set it up once the file list exists.
         val requested = store.afterMetadataRequests()
@@ -406,8 +406,9 @@ internal object FinishInOrderController {
             if (t.selectionHeld || hash !in requested || localTransferKey(t) == null) continue
             // A request without this registration's own ID (older requests, or a re-add) can never
             // apply; it must not keep blocking snapshot priorities or a new ordered Add.
-            engine.settledOrderId(t)?.let { store.clearUnmatchable(hash, it) }
-            val orderId = engine.confirmedOrderId(t) ?: continue
+            val checkpoint = engine.orderCheckpoint(t) ?: continue
+            store.clearUnmatchable(hash, checkpoint.orderId.orEmpty())
+            val orderId = checkpoint.confirmedId ?: continue
             val request = store.matchingRequest(hash, t.verifiedV2Identity, orderId) ?: continue
             if (!engine.registrationCurrent(t)) continue
             val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }

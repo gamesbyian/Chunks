@@ -354,7 +354,7 @@ private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
         val stored = UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, current).storedIdentity()
         if (hybrid) {
             val identity = requireNotNull(current.verifiedV2Identity)
-            assertEquals(identity.encode(), stored)
+            assertEquals(if (topics == Topics.V2) requireNotNull(identity.v2) else identity.encode(), stored)
             assertEquals(identity, stale.owner)
             val wrong = identity.copy(v2 = "d".repeat(64))
             assertTrue(engine.queueDeletionScope(current.copy(verifiedV2Identity = null)) is LocalQueueDeletion.Blocked)
@@ -383,7 +383,7 @@ private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
         assertEquals(LocalCommandOutcome.REFUSED, review.start {
             LocalCapacityStartReview.Approval(choices, setOf(jobs[2]), false)
         })
-        assertTrue(receipts.any { "Could not save the pending action" in it })
+        assertTrue(receipts.toString(), receipts.any { "Could not save the pending action" in it })
         writable = true
         assertTrue(jobs.take(5).all { engine.status(it)?.stopped == false })
         assertTrue(requireNotNull(engine.status(jobs.last())).stopped)
@@ -427,7 +427,8 @@ private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
         assertEquals(6, pending.size)
         assertEquals(jobs.toSet() - jobs[2] + stored, pending.map { it.hash }.toSet())
         assertEquals("START", pending.last().kind)
-        assertEquals("REMOVE_DATA", pending.single { it.hash == stored }.kind)
+        assertEquals(if (topics == Topics.V2) "FULL_REMOVE_DATA" else "REMOVE_DATA",
+            pending.single { it.hash == stored }.kind)
         assertEquals("REMOVE", pending.single { it.hash == jobs[1] }.kind)
         assertEquals("RETURN_TO_QUEUE", pending.single { it.hash == jobs[4] }.kind)
         assertEquals(2, pending.count { it.kind == "STOP" })
@@ -438,7 +439,10 @@ private fun mixedQueue(temp: TemporaryFolder, topics: Topics) = runBlocking {
         history += listOf(pending.single { it.hash == stored })
         val restored = ProtocolOperationReceiptOwner().apply { attach(journal) }
         val receipt = restored.checkable(EnvironmentSnapshots.LOCAL.value).single()
-        assertNull(restored.begin(receipt.ticket.key, "replacement", receipt.ticket.kind))
+        assertTrue(restored.blocksWrite(receipt.ticket.key))
+        if (topics == Topics.V2) {
+            assertNull(restored.beginReviewedLocalQueueDelete(receipt.ticket.key, current.nativeReviewToken, stale))
+        } else assertNull(restored.begin(receipt.ticket.key, "replacement", receipt.ticket.kind))
         assertTrue(restored.reconcile(receipt.ticket, present = false))
         val result = requireNotNull(restored.receipt(receipt.ticket.key)).description()
         assertTrue(result.contains("still not independently verified"))

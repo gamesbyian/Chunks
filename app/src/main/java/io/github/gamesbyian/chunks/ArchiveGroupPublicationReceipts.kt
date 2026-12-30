@@ -5,15 +5,15 @@ import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.security.MessageDigest
 
 /**
- * App-private record that one exact RAR group (its whole-volume operation ID) was extracted
- * as every member of its verified manifest, each under its own publication operation ID.
- * Written once, only after every member reads back VERIFIED_PUBLISHED. It is not proof by
- * itself: cleanup re-derives the group ID from freshly hashed volumes and re-assesses each
- * member publication before any volume becomes eligible.
+ * App-private receipt lists for a whole archive or a completed automatic subset.
+ * Only a whole-group ID can support source cleanup. Cleanup re-derives that ID from freshly
+ * verified volumes and rechecks every listed publication before admitting any removal.
  */
-internal object LocalRarGroupOutputs {
+internal object ArchiveGroupPublicationReceipts {
+    // Preserve the existing on-disk names for all archive formats.
     private const val DIRECTORY = "rar-group-outputs"
     private const val HEADER = "rar-group-outputs-v1"
     private const val COMPLETE = "complete"
@@ -25,14 +25,20 @@ internal object LocalRarGroupOutputs {
     /** The most files any reviewed archive holds. */
     const val MAX_RECORDED = 1_000
 
-    /** A torn record (process death mid-write) is never rewritten or deleted; a later slot replaces it. */
-    private fun slots(groupId: String): List<String> = listOf(groupId) + (1 until SLOTS).map { slot ->
-        java.security.MessageDigest.getInstance("SHA-256").digest("$HEADER:$groupId:$slot".toByteArray())
-            .take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
+    /** The completed automatic subset is stored separately from the full archive. */
+    fun automaticSubsetId(groupId: String): String = receiptId("rar-automatic-subset-v1:$groupId")
+
+    private fun receiptId(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8)).toHexString(0, 16)
+
+    /** A torn record is never rewritten or deleted. Derive alternate names only when needed. */
+    private fun slots(groupId: String): Sequence<String> = sequence {
+        yield(groupId)
+        for (slot in 1 until SLOTS) yield(receiptId("$HEADER:$groupId:$slot"))
     }
 
-    private fun readSlot(context: Context, groupId: String, slot: String): List<String>? {
-        val lines = ExclusiveFsyncJournal.readCompleteLines(root(context).resolve("$slot.log")) ?: return null
+    private fun readSlot(directory: Path, groupId: String, slot: String): List<String>? {
+        val lines = ExclusiveFsyncJournal.readCompleteLines(directory.resolve("$slot.log")) ?: return null
         if (lines.size < 4 || lines[0] != HEADER || lines[1] != groupId || lines.last() != COMPLETE) return null
         val members = lines.subList(2, lines.size - 1)
         return members.takeIf { list -> list.all { ID.matches(it) && it != groupId } && list.toSet().size == list.size }
@@ -40,15 +46,19 @@ internal object LocalRarGroupOutputs {
 
     fun read(context: Context, groupId: String): List<String>? {
         if (!ID.matches(groupId)) return null
-        return slots(groupId).firstNotNullOfOrNull { readSlot(context, groupId, it) }
+        return read(root(context), groupId)
     }
+
+    private fun read(directory: Path, groupId: String): List<String>? =
+        slots(groupId).firstNotNullOfOrNull { readSlot(directory, groupId, it) }
 
     /** True when the same exact record exists afterwards. Never rewrites or deletes a record. */
     fun record(context: Context, groupId: String, members: List<String>): Boolean {
         if (!ID.matches(groupId) || members.isEmpty() || members.size > MAX_RECORDED ||
             members.any { !ID.matches(it) || it == groupId } || members.toSet().size != members.size) return false
-        if (read(context, groupId) == null) {
-            val directory = root(context)
+        val directory = root(context)
+        val existing = read(directory, groupId)
+        if (existing == null) {
             val free = slots(groupId).firstOrNull { !Files.exists(directory.resolve("$it.log"), LinkOption.NOFOLLOW_LINKS) }
             if (free != null) try {
                 Files.createDirectories(directory)
@@ -60,6 +70,6 @@ internal object LocalRarGroupOutputs {
                 }
             } catch (_: Exception) { /* Reread below decides. */ }
         }
-        return read(context, groupId) == members
+        return (existing ?: read(directory, groupId)) == members
     }
 }

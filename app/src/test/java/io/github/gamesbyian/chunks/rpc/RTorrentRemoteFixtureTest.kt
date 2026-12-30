@@ -254,6 +254,55 @@ class RTorrentRemoteFixtureTest {
         }
     }
 
+    @Test fun exactClientReadUsesOnlyTheReviewedJobAndRejectsMismatchedRows() = runBlocking<Unit> {
+        val hash = "a".repeat(40)
+        var observedHash = hash
+        var faultCode: Int? = null
+        Fixture { request, _ ->
+            when {
+                request.contains("<methodName>download_list</methodName>") ->
+                    Reply(200, result("<array><data><value><string>$hash</string></value></data></array>"))
+                request.contains("<methodName>d.hash</methodName>") ->
+                    Reply(200, result("<string>$hash</string>"))
+                request.contains("<methodName>d.is_multi_file</methodName>") ->
+                    Reply(200, result("<int>1</int>"))
+                request.contains("<methodName>system.multicall</methodName>") -> {
+                    val failed = faultCode
+                    if (failed != null) {
+                        Reply(200, fault(failed, "Method not allowed for this account"))
+                    } else {
+                        val fields = listOf("<string>$observedHash</string>", "<string>Selected job</string>",
+                            "<i8>100</i8>", "<i8>70</i8>", "<int>0</int>", "<string>/data/Selected job</string>",
+                            "<i8>0</i8>", "<i8>0</i8>", "<i8>0</i8>")
+                        val reply = fields.joinToString("") { "<value><array><data><value>$it</value></data></array></value>" }
+                        Reply(200, result("<array><data>$reply</data></array>"))
+                    }
+                }
+                else -> Reply(200, fault(404, "Unexpected RPC method"))
+            }
+        }.use { fixture ->
+            val remote = RTorrentRemote(RemoteCredentials(fixture.endpoint, "", ""))
+            assertEquals(hash, remote.listTransfersPaged("main").single().hash)
+            fixture.methods.clear()
+            val client = RTorrentClientAdapter(remote)
+            val loaded = requireNotNull(client.torrent(hash))
+            assertEquals(hash, loaded.hash)
+            assertEquals("/data", loaded.downloadDirectory)
+            assertEquals(5, fixture.methods.size)
+            assertTrue(fixture.methods.all { "<string>$hash</string>" in it })
+
+            fixture.methods.clear()
+            observedHash = "b".repeat(40)
+            assertThrows(IllegalStateException::class.java) { runBlocking { client.torrent(hash) } }
+            assertEquals(2, fixture.methods.size)
+
+            fixture.methods.clear()
+            faultCode = -507
+            assertThrows(RpcFault::class.java) { runBlocking { client.torrent(hash) } }
+            assertEquals(2, fixture.methods.size)
+        }
+    }
+
     @Test fun exactClientReadFindsHiddenJobAndRejectsIncompleteSession() = runBlocking<Unit> {
         val hash = "a".repeat(40)
         var filteredDefault = false

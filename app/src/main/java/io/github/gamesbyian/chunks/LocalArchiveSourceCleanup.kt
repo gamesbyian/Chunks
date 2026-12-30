@@ -261,31 +261,27 @@ internal object LocalArchiveSourceCleanup {
         return Volume(file.index, file.path, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, before.identity, parent)
     }
 
-    private fun assess(context: Context, key: String, cancelled: () -> Boolean): OwnedMediaStorePublicationJournal.Verdict {
+    private fun verifiedOutput(context: Context, key: String, cancelled: () -> Boolean):
+        OwnedMediaStorePublicationJournal.Evidence? {
         val result = OwnedMediaStorePublicationJournal.assess(context, key, cancelled)
         if (cancelled()) fail("Check stopped")
-        return result.verdict
+        return result.publishedEvidence
     }
 
     /** One extracted file, or every file of an Extract all, still verified in Downloads. */
     private fun outputs(context: Context, key: String, cancelled: () -> Boolean): Pair<String, Long> =
-        if (assess(context, key, cancelled) == OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED) {
-            val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, key)
-                ?: fail("The extraction receipt could not be read")
-            evidence.requestedName to evidence.expectedSize
-        } else groupOutputs(context, key, cancelled)
+        verifiedOutput(context, key, cancelled)?.let { it.requestedName to it.expectedSize }
+            ?: groupOutputs(context, key, cancelled)
 
     /** Extract all: every member of the verified manifest, each under its own receipt. */
     private fun groupOutputs(context: Context, key: String, cancelled: () -> Boolean): Pair<String, Long> {
-        val members = LocalRarGroupOutputs.read(context, key)
+        val members = ArchiveGroupPublicationReceipts.read(context, key)
             ?: fail("No verified extraction of exactly these bytes was found in Downloads/Chunks Exports")
         var total = 0L
         for (member in members) {
             if (cancelled()) fail("Check stopped")
-            if (assess(context, member, cancelled) != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED)
-                fail("A file extracted from this archive is no longer verified in Downloads/Chunks Exports")
-            total += OwnedMediaStorePublicationJournal.readEvidence(context, member)?.expectedSize
-                ?: fail("An extraction receipt could not be read")
+            total += verifiedOutput(context, member, cancelled)?.expectedSize
+                ?: fail("A file extracted from this archive is no longer verified in Downloads/Chunks Exports")
         }
         return (if (members.size == 1) "1 extracted file" else "${members.size} extracted files") to total
     }

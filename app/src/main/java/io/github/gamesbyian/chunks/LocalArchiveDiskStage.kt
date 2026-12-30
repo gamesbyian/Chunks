@@ -19,54 +19,18 @@ import java.util.concurrent.Semaphore
 /** Owns one private, independently re-read roster of anonymous read-only files. */
 internal class LocalArchiveDiskStage private constructor(
     private val volumes: List<Volume>, override val sha256: List<String>
-) : LocalArchiveInputStage {
+) : LocalArchiveInputStage() {
     private data class Volume(val descriptor: ParcelFileDescriptor, val size: Long)
-    internal data class ReadOnlyVolume(val descriptor: ParcelFileDescriptor, val size: Long, val sha256: String)
     private data class Writer(val descriptor: ParcelFileDescriptor, val digest: MessageDigest)
 
-    private val lifecycle = Any()
-    private var closed = false
-    private var lending = false
-    val sizeBytes: Long get() = volumes.sumOf { it.size }
-
-    override fun close() {
-        synchronized(lifecycle) {
-            if (closed) return
-            closed = true
-            if (!lending) closeStage()
-        }
+    override fun openVolume(index: Int): ArchiveReadOnlyVolume? {
+        val volume = volumes[index]
+        val descriptor = reopenForHandoff(volume) ?: return null
+        return ArchiveReadOnlyVolume(descriptor, volume.size, sha256[index])
     }
 
-    /**
-     * Lend one exact ordered roster for a synchronous consumer. Each view
-     * opens a new file description so seeking cannot change a retained offset.
-     * The consumer must finish descriptor use before returning.
-     */
-    override fun <T> withReadOnlyVolumes(consume: (List<ReadOnlyVolume>) -> T): T? {
-        synchronized(lifecycle) {
-            if (closed || lending || Thread.currentThread().isInterrupted) return null
-            lending = true
-        }
-        val borrowed = mutableListOf<ReadOnlyVolume>()
-        try {
-            for ((index, volume) in volumes.withIndex()) {
-                if (Thread.currentThread().isInterrupted) return null
-                val descriptor = reopenForHandoff(volume) ?: return null
-                borrowed += ReadOnlyVolume(descriptor, volume.size, sha256[index])
-            }
-            if (Thread.currentThread().isInterrupted) return null
-            return consume(borrowed.toList())
-        } finally {
-            closeAll(borrowed.map { it.descriptor })
-            synchronized(lifecycle) {
-                lending = false
-                if (closed) closeStage()
-            }
-        }
-    }
-
-    private fun closeStage() {
-        closeAll(volumes.map { it.descriptor })
+    override fun release() {
+        volumes.forEach { volume -> runCatching { volume.descriptor.close() } }
         active.release()
     }
 
@@ -102,7 +66,7 @@ internal class LocalArchiveDiskStage private constructor(
         fun stage(privateCache: File, plan: LocalArchivePiecePlan,
                   open: (LocalTransferFile) -> MediaByteSource?,
                   cancelled: () -> Boolean,
-                  writeChunk: (FileDescriptor, ByteArray, Int, Int, Long) -> Int = Os::pwrite): LocalArchiveDiskStage? {
+                  writeChunk: (FileDescriptor, ByteArray, Int, Int, Long) -> Int = Os::pwrite): LocalArchiveInputStage? {
             val bytes = plan.selected.sumOf { it.sizeBytes }
             if (bytes !in 1..LocalArchivePiecePlan.CaptureBudget.DISK.selectedBytes ||
                 !active.tryAcquire()) return null

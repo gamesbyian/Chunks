@@ -80,7 +80,13 @@ class LocalScreenCadenceMeasurementTest {
                         .flags(TorrentBuilder.V1_ONLY).addTracker("http://127.0.0.1:1/announce").generate().entry().bencode()
                     (engine.addStopped(torrent, root) as LocalAddResult.AddedStopped).status.infoHash
                 }
-                assertEquals(hashes.size, engine.list().size)
+                val fullInventory = engine.list()
+                val policyInventory = engine.policyInventory()
+                assertEquals(hashes.size, fullInventory.size)
+                assertTrue(fullInventory.all { it.trackers?.total == 1 })
+                assertTrue(policyInventory.all { it.trackers == null })
+                assertEquals(fullInventory.map { it.copy(trackers = null, swarm = null) },
+                    policyInventory.map { it.copy(swarm = null) })
                 fun sameAnswer(expected: Boolean) {
                     assertEquals(expected, engine.list().any { !it.stopped })
                     assertEquals(expected, engine.hasRunningOrQueuedTransfers())

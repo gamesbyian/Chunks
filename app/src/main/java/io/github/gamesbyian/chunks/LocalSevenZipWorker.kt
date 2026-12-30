@@ -260,7 +260,7 @@ class LocalSevenZipWorkerService : Service() {
 
 internal object LocalSevenZipAndroidWorker {
     fun verify(
-        context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray,
+        context: Context, volumes: List<ArchiveReadOnlyVolume>, password: CharArray,
         cancelled: () -> Boolean
     ): List<LocalArchiveOutputManifest.Member>? {
         // Review writes nothing; the whole archive may declare up to the large limit.
@@ -274,7 +274,7 @@ internal object LocalSevenZipAndroidWorker {
     }
 
     fun decodeAndRetire(
-        context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
+        context: Context, volumes: List<ArchiveReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
         output: ParcelFileDescriptor, budget: Long, selected: LocalArchiveOutputManifest.Member,
         archiveBytes: Long = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES,
         wholeManifest: (String) -> Unit = {}
@@ -282,12 +282,12 @@ internal object LocalSevenZipAndroidWorker {
 
     /** Every member of the archive in order; the reply is the whole manifest of what was written. */
     fun decodeAllAndRetire(
-        context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
+        context: Context, volumes: List<ArchiveReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
         output: ParcelFileDescriptor, budget: Long
     ): String? = request(context, volumes, password, cancelled, output, budget)
 
     private fun request(
-        context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
+        context: Context, volumes: List<ArchiveReadOnlyVolume>, password: CharArray, cancelled: () -> Boolean,
         output: ParcelFileDescriptor? = null, budget: Long = LocalArchiveOutputManifest.MAX_OUTPUT_BYTES,
         selected: LocalArchiveOutputManifest.Member? = null,
         archiveBytes: Long = budget,

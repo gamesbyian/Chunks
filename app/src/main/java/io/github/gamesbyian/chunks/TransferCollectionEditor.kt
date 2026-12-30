@@ -51,7 +51,7 @@ internal fun TransferCollectionEditor(
     scope: String,
     store: TransferCollectionStore,
     availableCollections: List<String> = emptyList(),
-    onMembershipChanged: () -> Unit
+    onMembershipChanged: suspend (List<String>) -> Unit
 ) {
     TransferCollectionEditor(transfer.hash, transfer.name, scope, store,
         availableCollections, onMembershipChanged = onMembershipChanged)
@@ -79,7 +79,7 @@ internal fun TransferCollectionEditor(
     /** Less common membership tools for this exact transfer. */
     more: (@Composable () -> Unit)? = null,
     canEdit: () -> Boolean = { true },
-    onMembershipChanged: () -> Unit
+    onMembershipChanged: suspend (List<String>) -> Unit
 ) {
     // Both editor state and its coroutine lifetime belong to this exact transfer.
     // Changing profiles with the same hash must not display the previous result.
@@ -122,14 +122,15 @@ private class CollectionRead(private val store: TransferCollectionStore, private
         }
     }
 
-    /** True only when the saved memberships read back exactly as asked. A refused step stops the rest. */
-    suspend fun save(remove: Set<String>, add: Set<String>, allowed: () -> Boolean): Boolean {
-        val before = names ?: return false
-        if (saving || unverified || !allowed()) return false
+    /** Returns the exact confirmed memberships. A refused step stops the rest. */
+    suspend fun save(remove: Set<String>, add: Set<String>, allowed: () -> Boolean): List<String>? {
+        val before = names ?: return null
+        if (saving || unverified || !allowed()) return null
         val wanted = (before.map { it.folded() }.toSet() - remove.map { it.folded() }.toSet()) + add.map { it.folded() }
-        return write("Some changes could not be confirmed. The list shows what is saved now.", {
+        val confirmed = write("Some changes could not be confirmed. The list shows what is saved now.", {
             remove.all { store.remove(scope, infoHash, it, allowed) } && add.all { store.add(scope, infoHash, it, allowed) }
         }) { now -> now.map { it.folded() }.toSet() == wanted }
+        return if (confirmed) names else null
     }
 
     /** Accepts what is stored now as the saved truth after a write whose result was unclear. */
@@ -215,7 +216,7 @@ private fun CollectionsButton(read: CollectionRead, onOpen: () -> Unit) {
 @Composable
 private fun CollectionsDialog(read: CollectionRead, draft: CollectionDraft, available: List<String>,
                               suggestions: CollectionSuggestionSlot?,
-                              more: (@Composable () -> Unit)?, canEdit: () -> Boolean, onMembershipChanged: () -> Unit) {
+                              more: (@Composable () -> Unit)?, canEdit: () -> Boolean, onMembershipChanged: suspend (List<String>) -> Unit) {
     val coroutines = rememberCoroutineScope()
     val saved = read.names.orEmpty()
     val editable = canEdit()
@@ -234,9 +235,10 @@ private fun CollectionsDialog(read: CollectionRead, draft: CollectionDraft, avai
             if (typed != null && typedIsNew) { draft.change(typed, true, saved); draft.name = "" }
             // Leaving the screen must not lose the result of a write that already happened.
             coroutines.launch { withContext(kotlinx.coroutines.NonCancellable) {
-                if (read.save(draft.removes.toSet(), draft.adds.toSet(), canEdit)) {
+                val confirmed = read.save(draft.removes.toSet(), draft.adds.toSet(), canEdit)
+                if (confirmed != null) {
                     draft.close()
-                    onMembershipChanged()
+                    onMembershipChanged(confirmed)
                 } else {
                     // Keep only what is still to do against the memberships just read.
                     val now = read.names.orEmpty()

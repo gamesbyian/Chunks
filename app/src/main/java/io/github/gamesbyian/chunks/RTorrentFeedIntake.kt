@@ -28,11 +28,10 @@ internal object RTorrentFeedIntake {
             val id = RTorrentStallClient.idOf(remote) ?: return
             if (FeedAutoIntake.Store(context).rules().values.none { it.profileId == id && !it.paused }) return
             if (saved(remote, clients) == null) return
-            val gate = AutomationGate.forProfile(id)
-            if (!gate.tryLock()) return
+            val lease = AutomationGate.tryAcquire(id) ?: return
             try {
                 runner().tick(id, ownerCurrent, exclusive) { ClientOperations(RTorrentClientAdapter(remote)) }
-            } finally { gate.unlock() }
+            } finally { lease.close() }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -56,18 +55,12 @@ internal object RTorrentFeedIntake {
                 var admitted = false
                 try {
                     withContext(ui) {
-                        if (ownerCurrent() && !host.isLoading && !host.isStale) admitted = host.mutationGate.tryStart()
+                        admitted = host.tryBeginPolicyWrite(ownerCurrent)
                     }
                     return if (admitted) write() else null
                 } finally {
                     if (admitted) withContext(NonCancellable + ui) {
-                        // The gate is shared with any later session: only this exact session's admission may be settled.
-                        if (host.currentServer === remote) {
-                            host.mutationGate.settled()
-                            host.requestReadback()
-                            host.isStale = true
-                            host.refresh()
-                        }
+                        host.finishPolicyWrite(remote)
                     }
                 }
             }

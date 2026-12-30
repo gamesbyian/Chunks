@@ -211,6 +211,21 @@ class LocalPeerProxy(
 
 enum class LocalTransferState { CHECKING, DOWNLOADING_METADATA, DOWNLOADING, FINISHED, SEEDING, UNKNOWN }
 
+/** Optional work requested by the mounted Local inventory views. */
+internal data class LocalInventoryDetailDemand(
+    val allTrackers: Boolean = false,
+    val allAvailability: Boolean = false,
+    val trackerRegistrations: Set<Pair<String, String>> = emptySet(),
+    val availabilityLocators: Set<String> = emptySet()
+) {
+    fun merge(other: LocalInventoryDetailDemand) = LocalInventoryDetailDemand(
+        allTrackers = allTrackers || other.allTrackers,
+        allAvailability = allAvailability || other.allAvailability,
+        trackerRegistrations = trackerRegistrations + other.trackerRegistrations,
+        availabilityLocators = availabilityLocators + other.availabilityLocators
+    )
+}
+
 data class LocalTransferStatus(
     /**
      * 40 hex lower-case Local locator: the v1 hash, or for a v2-only torrent libtorrent's
@@ -1780,26 +1795,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         else -> settings_pack.proxy_type_t.socks5
     }
 
-    /** Every proxy setting reads back, DHT and uTP are off and no incoming peer is accepted. */
+    /** The proxy and its constrained peer transports must agree in the same fresh native settings snapshot. */
     private fun proxyReadsBack(proxy: LocalPeerProxy): Boolean {
+        val expectedType = proxyType(proxy).swigValue()
+        val expectedTransports = config.transports.constrained(proxy = true)
         val deadline = System.nanoTime() + 3_000_000_000L
         while (true) {
             val s = session.settings()
             val type = s.getInteger(settings_pack.int_types.proxy_type.swigValue())
-            val ok = type == proxyType(proxy).swigValue() &&
+            val ok = type == expectedType &&
                 s.getString(settings_pack.string_types.proxy_hostname.swigValue()) == proxy.host &&
                 s.getInteger(settings_pack.int_types.proxy_port.swigValue()) == proxy.port &&
                 s.getString(settings_pack.string_types.proxy_username.swigValue()) == (proxy.username ?: "") &&
                 s.getBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue()) == proxy.carries.peers &&
                 s.getBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue()) == proxy.carries.trackers &&
-                !s.getBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue()) &&
-                !s.getBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
-                // With direct peers libtorrent keeps its listen socket; [constrained] transports still accept nobody.
-                !session.isDhtRunning && if (proxy.carries.peers) listenPort() == 0 && sslListenPort() == 0
-                    else !s.getBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue())
+                LocalPeerTransports.read(s) == expectedTransports &&
+                !session.isDhtRunning &&
+                // With direct peers libtorrent keeps its listen socket but cannot accept incoming peers.
+                (!proxy.carries.peers || listenPort() == 0 && sslListenPort() == 0)
             if (ok) return true
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
@@ -1813,7 +1829,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     fun setPeerProxy(proxy: LocalPeerProxy?): Boolean {
         check(started) { "Engine not started" }
-        if (proxy != null && list().any { !it.stopped }) return false
+        if (proxy != null && hasRunningOrQueuedTransfers()) return false
         // O074: a VPN-required route and a peer proxy are not composed; refuse rather than guess.
         if (proxy != null && appliedRoute != null) return false
         // O108: WebRTC does not use the proxy; a later Start must not resume browser signaling.
@@ -1821,14 +1837,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         peerReview.invalidate()
         session.applySettings(proxyPack(SettingsPack(), proxy))
         if (proxy == null) {
-            val type = session.settings().getInteger(settings_pack.int_types.proxy_type.swigValue())
-            val cleared = type == settings_pack.proxy_type_t.none.swigValue()
-            if (cleared) appliedPeerProxy = null
-            return cleared && transportStatus()?.verified == true
+            val settings = session.settings()
+            val type = settings.getInteger(settings_pack.int_types.proxy_type.swigValue())
+            if (type != settings_pack.proxy_type_t.none.swigValue()) return false
+            appliedPeerProxy = null
+            return LocalPeerTransports.read(settings) == config.transports
         }
         // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
         appliedPeerProxy = proxy
-        return proxyReadsBack(proxy) && transportStatus()?.verified == true
+        return proxyReadsBack(proxy)
     }
 
     /** O074: the VPN-required route the session is bound to now, as read back; null when none is required. */
@@ -2499,27 +2516,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         admitMagnet(magnet, saveDirectory, peers, autoStartAfterMetadata, restoring = false, orderId = orderId)
     }
 
-    /** Only a promoted, checkpointed registration can consume a deferred order. */
-    @Synchronized
-    /**
-     * The order ID this promoted registration carries ("" for none), once its checkpoint is readable;
-     * null while it is still unsettled. A saved request with any other ID can never apply to it.
-     */
-    internal fun settledOrderId(row: LocalTransferStatus): String? {
-        val key = row.infoHash
-        if (!registrationCurrent(row) || row.selectionHeld || !row.metadataKnown ||
-            pendingMagnets.present(key) || magnetSelectOnly.containsKey(key)) return null
-        try { resumeEvents?.current(key) } catch (_: Exception) { null } ?: return null
-        return magnetOrderIds[key].orEmpty()
+    internal class OrderCheckpoint(val orderId: String?, verified: Boolean) {
+        val confirmedId = orderId.takeIf { verified }
     }
 
-    internal fun confirmedOrderId(row: LocalTransferStatus): String? {
+    /** The current promoted registration and its durable order proof, from one resume read. */
+    @Synchronized
+    internal fun orderCheckpoint(row: LocalTransferStatus): OrderCheckpoint? {
         val key = row.infoHash
-        val id = magnetOrderIds[key] ?: return null
         if (!registrationCurrent(row) || row.selectionHeld || !row.metadataKnown ||
             pendingMagnets.present(key) || magnetSelectOnly.containsKey(key)) return null
         val saved = try { resumeEvents?.current(key) } catch (_: Exception) { null } ?: return null
-        return id.takeIf { LocalRetainedFileMap.orderId(saved) == it }
+        val orderId = magnetOrderIds[key]
+        return OrderCheckpoint(orderId, orderId != null && LocalRetainedFileMap.orderId(saved) == orderId)
     }
 
     /**
@@ -6966,8 +6975,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // monitor has already been released, avoiding nested lock order.
             seedingFactsBestEffort(snapshot) { (key, handle) ->
                 if (!handle.isValid) null else {
-                    val status = handle.status()
-                    val row = snapshot(key, handle) ?: return@seedingFactsBestEffort null
+                    val status = handle.status(TorrentHandle.QUERY_NAME)
+                    val row = projectTransferStatus(key, handle, status, readTrackers = false, readAvailability = false)
                     val owner = row.seedingIdentity()?.takeIf { handles[key] === handle && registrationCurrent(row) }
                     if (owner != null) onVerified(owner, row)
                     // Include pending rows in the dry run without looking up a legacy assignment.
@@ -8261,11 +8270,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
-    @Synchronized
     fun list(): List<LocalTransferStatus> =
-        synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) -> snapshot(hash, handle) }
+        readInventory(LocalInventoryDetailDemand(allTrackers = true, allAvailability = true))
 
-    /** A fresh post-policy proof for the foreground service. No row or tracker projections. */
+    internal fun screenInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> = readInventory(details)
+
+    /** The service policies consume exact registration, activity and progress fields. */
+    internal fun policyInventory(): List<LocalTransferStatus> = readInventory(LocalInventoryDetailDemand())
+
+    @Synchronized
+    private fun readInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> =
+        synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) ->
+            val trackers = details.allTrackers ||
+                (details.trackerRegistrations.isNotEmpty() &&
+                    (hash to nativeReviewTokens[hash].orEmpty()) in details.trackerRegistrations)
+            snapshot(hash, handle, trackers, details.allAvailability || hash in details.availabilityLocators)
+        }
+
+    /** A fresh native activity proof for service keep-alive and peer proxy admission. */
     @Synchronized
     internal fun hasRunningOrQueuedTransfers(): Boolean {
         val current = synchronized(handles) { handles.values.toList() }
@@ -9064,7 +9086,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun restore(store: LocalResumeStore) {
         val problems = ArrayList<String>(store.problems())
         if (store is LocalResumeDatabase) unresolvedVerifiedRestores.addAll(store.savedV2Keys())
-        for ((key, bytes) in store.restorable()) admitStoredRecord(store, key, bytes)?.let { problems += it }
+        // The engine owns the store while starting. Each owned payload can
+        // be released after its admission.
+        for (key in store.restorableKeys()) {
+            val bytes = store.current(key)
+            val problem = if (bytes == null) store.savedSourceName(key) else admitStoredRecord(store, key, bytes)
+            if (problem != null) problems += problem
+        }
         restoreProblems = problems
     }
 
@@ -9431,10 +9459,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     } catch (_: Exception) { null }
 
-    private fun snapshot(hash: String, handle: TorrentHandle): LocalTransferStatus? {
+    private fun snapshot(
+        hash: String,
+        handle: TorrentHandle,
+        readTrackers: Boolean = true,
+        readAvailability: Boolean = true
+    ): LocalTransferStatus? {
         if (!handle.isValid) return null
-        // F08.11: distributed copies are computed only when asked for (as qBittorrent's refresh does).
-        val status = handle.status(TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES))
+        val status = if (!readAvailability) handle.status(TorrentHandle.QUERY_NAME) else {
+            val fields = TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES)
+            try { handle.status(fields) } finally { fields.delete() }
+        }
+        return projectTransferStatus(hash, handle, status, readTrackers, readAvailability)
+    }
+
+    private fun projectTransferStatus(
+        hash: String,
+        handle: TorrentHandle,
+        status: TorrentStatus,
+        readTrackers: Boolean,
+        readAvailability: Boolean
+    ): LocalTransferStatus {
         val flags = status.flags()
         val paused = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
         val automaticallyManaged = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
@@ -9472,10 +9517,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
                 (error != null || storageFileErrors[hash]?.first == handle),
             uploadOnlyChosen = observed != null && uploadOnlyIntents.chosen(observed) == true,
-            trackers = trackerSummary(handle),
+            trackers = if (readTrackers) trackerSummary(handle) else null,
             swarm = try {
                 io.github.gamesbyian.chunks.model.SwarmHealthFacts.libtorrent(status.numPeers(), status.numSeeds(),
-                    status.numComplete(), status.numIncomplete(), status.listPeers(), status.distributedCopies())
+                    status.numComplete(), status.numIncomplete(), status.listPeers(),
+                    if (readAvailability) status.distributedCopies() else -1f)
             } catch (_: RuntimeException) { null },
             downloadPayloadRateBytesPerSecond = status.downloadPayloadRate().coerceAtLeast(0),
             uploadPayloadRateBytesPerSecond = status.uploadPayloadRate().coerceAtLeast(0),

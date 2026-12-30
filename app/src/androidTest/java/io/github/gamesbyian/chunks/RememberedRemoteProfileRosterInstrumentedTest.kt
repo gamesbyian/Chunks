@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.After
@@ -80,6 +81,28 @@ class RememberedRemoteProfileRosterInstrumentedTest {
                 Context.MODE_PRIVATE).getString("roster", "").orEmpty()
             assertFalse(encrypted.contains("Wood"))
         } finally { vault.clearAll() }
+    }
+
+    @Test fun savedProfileOwnerRenamesAndForgetsOnlyTheReviewedAccount() = runBlocking {
+        val roster = RememberedRemoteProfileRoster(context)
+        assertTrue(roster.clearAll())
+        assertTrue(roster.saveVerified(alice))
+        assertTrue(roster.saveVerified(bob))
+        val edits = RemoteCredentialActionQueue()
+        val owner = SavedRemoteProfiles.load(context, edits)
+        val selected = owner.rTorrent.value.single { it.credentials == alice }
+
+        assertTrue(owner.renameRTorrent(selected.id, "Studio"))
+        assertFalse(owner.renameRTorrent("0".repeat(64), "Unknown"))
+        assertEquals("Studio", owner.rTorrent.value.single { it.id == selected.id }.label)
+        var removalConfirmed = false
+        owner.forgetRTorrent(this, selected) { removalConfirmed = true }
+        edits.awaitSettled()
+
+        assertTrue(removalConfirmed)
+        assertTrue(owner.hasSaved.value)
+        assertEquals(listOf(bob), owner.rTorrent.value.map { it.credentials })
+        assertEquals(listOf(bob), roster.list().map { it.credentials })
     }
 
     @Test fun initialNamesFollowOnlyTheCurrentVerifiedAccountAndAllowDuplicates() {

@@ -85,8 +85,15 @@ class RTorrentDisposableMutationTest {
         assertEquals(fast.map { it.hash }, paged.map { it.hash })
         assertEquals(fast.map { Triple(it.name, it.directory, it.sizeBytes) },
             paged.map { Triple(it.name, it.directory, it.sizeBytes) })
-        assertNotNull("Real rTorrent should answer extended getters",
-            paged.single { it.hash.equals(hash, true) }.ratioThousandths)
+        val pagedRow = paged.single { it.hash.equals(hash, true) }
+        assertNotNull("Real rTorrent should answer extended getters", pagedRow.ratioThousandths)
+        // The same transport has now observed the complete exact getter set on this engine.
+        val exactRow = requireNotNull(rtorrent.readClientTransfer(hash))
+        assertEquals(pagedRow.hash, exactRow.hash)
+        assertEquals(pagedRow.name, exactRow.name)
+        assertEquals(pagedRow.directory, exactRow.directory)
+        assertEquals(pagedRow.sizeBytes, exactRow.sizeBytes)
+        assertEquals(pagedRow.started, exactRow.started)
 
         val second = rtorrent.loadStoppedTorrentBytes(bytes, target)
         assertEquals("Duplicate Add must be refused without mutation",
@@ -456,7 +463,7 @@ class RTorrentDisposableMutationTest {
             "$principal:$password".toByteArray(Charsets.UTF_8))
         val allowed = setOf(
             "system.client_version", "d.multicall2", "d.name", "d.hash",
-            "d.directory", "d.is_multi_file", "d.state", "d.is_active",
+            "d.directory", "d.is_multi_file", "d.state", "d.is_active", "dht.statistics",
             "load.raw_verbose", "d.erase"
         )
         val methods = Collections.synchronizedList(mutableListOf<String>())
@@ -542,6 +549,7 @@ class RTorrentDisposableMutationTest {
             assertEquals(root, job.directory)
             assertFalse(job.started)
             assertEquals(1, accepted.count { it == "load.raw_verbose" })
+            assertEquals(job.name, RTorrentClientAdapter(authenticated).torrent(infoHash)?.name)
 
             val removed = authenticated.eraseFromSession(infoHash, job.name, job.directory)
             assertTrue("Real session-only Remove must not be an ambiguous write: $removed",

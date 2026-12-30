@@ -25,8 +25,19 @@ import java.security.MessageDigest
  */
 internal class LocalResumeDatabase private constructor(
     private val database: SQLiteDatabase,
-    private val states: MutableMap<String, LocalResumeSnapshot>
+    private val states: MutableMap<String, State>
 ) : LocalResumeStore {
+    /** Hot identity and removal state. SQLite retains the payload itself. */
+    private data class State(
+        val key: String,
+        val phase: String,
+        val checksum: String?,
+        val sourceName: String,
+        val problem: String? = null,
+        val revision: Long = 0L,
+        val identity: TorrentIdentity? = null
+    )
+
     private var uncertain = false
 
     companion object {
@@ -42,7 +53,7 @@ internal class LocalResumeDatabase private constructor(
         private val AUTHORITY = "CHUNKS-RESUME-SQLITE-AUTHORITY-1\n".toByteArray(Charsets.US_ASCII)
 
         private fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-            .digest(bytes).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+            .digest(bytes).toHexString()
 
         private fun syncDirectory(directory: File) {
             val fd = Os.open(directory.absolutePath,
@@ -147,7 +158,12 @@ internal class LocalResumeDatabase private constructor(
                         database.execSQL("CREATE TABLE resumes (" +
                             "hash TEXT PRIMARY KEY NOT NULL, phase TEXT NOT NULL, payload BLOB, " +
                             "digest TEXT, source TEXT NOT NULL, problem TEXT, revision INTEGER NOT NULL, identity TEXT)")
-                        for (record in migrated) write(database, record)
+                        for (record in migrated) {
+                            val checksum = record.payload?.let(::digest)
+                            val state = State(record.key, record.phase, checksum, record.sourceName,
+                                record.problem, record.revision, record.identity)
+                            write(database, state, record.payload)
+                        }
                         database.execSQL("PRAGMA application_id=$APPLICATION_ID")
                         createMetainfoTable(database)
                         database.version = METAINFO_SCHEMA_VERSION
@@ -197,8 +213,8 @@ internal class LocalResumeDatabase private constructor(
                 "definition BLOB NOT NULL, digest TEXT NOT NULL)"
         )
 
-        private fun readStates(database: SQLiteDatabase, legacySchema: Boolean): MutableMap<String, LocalResumeSnapshot> {
-            val states = LinkedHashMap<String, LocalResumeSnapshot>()
+        private fun readStates(database: SQLiteDatabase, legacySchema: Boolean): MutableMap<String, State> {
+            val states = LinkedHashMap<String, State>()
             // Legacy locator length cannot distinguish SHA-1 from truncated SHA-256.
             val identityColumn = if (legacySchema) "NULL" else "identity"
             database.rawQuery("SELECT hash, phase, payload, digest, source, problem, revision, " +
@@ -228,18 +244,18 @@ internal class LocalResumeDatabase private constructor(
                             encodedIdentity != null && (identity == null || identity.legacyLocator() != key) ||
                             source !in setOf("$key.resume", "$key.resume-event", "$key.resume-database"))
                             throw IOException("Invalid resume database record; restoration refused")
-                        states[key] = LocalResumeSnapshot(key, phase, payload, source, problem, revision, identity)
+                        states[key] = State(key, phase, sha, source, problem, revision, identity)
                     }
                 }
             return states
         }
 
-        private fun write(database: SQLiteDatabase, record: LocalResumeSnapshot) {
+        private fun write(database: SQLiteDatabase, record: State, payload: ByteArray?) {
             // Bind values without insertWithOnConflict's error logging of
             // ContentValues (which can contain private transfer identity).
             database.execSQL("INSERT OR REPLACE INTO resumes " +
                 "(hash,phase,payload,digest,source,problem,revision,identity) VALUES (?,?,?,?,?,?,?,?)",
-                arrayOf(record.key, record.phase, record.payload, record.payload?.let(::digest),
+                arrayOf(record.key, record.phase, payload, record.checksum,
                     record.sourceName, record.problem, record.revision, record.identity?.encode()))
         }
     }
@@ -259,13 +275,35 @@ internal class LocalResumeDatabase private constructor(
             .map { it.key }.sorted().toList()
     }
 
-    @Synchronized override fun restorable(): List<Pair<String, ByteArray>> {
+    @Synchronized override fun restorableKeys(): List<String> {
         healthy()
-        return states.values.mapNotNull { record -> record.payload?.let { record.key to it.copyOf() } }
+        return states.values.mapNotNull { record -> record.key.takeIf { record.phase == "SAVED" } }
     }
 
     @Synchronized override fun problems(): List<String> { healthy(); return states.values.mapNotNull { it.problem } }
-    @Synchronized override fun current(key: String): ByteArray? { healthy(); return states[key]?.payload?.copyOf() }
+
+    @Synchronized override fun current(key: String): ByteArray? {
+        healthy()
+        val state = states[key] ?: return null
+        if (state.phase != "SAVED") return null
+        return try {
+            database.rawQuery("SELECT payload, length(payload) FROM resumes " +
+                "WHERE hash=? AND revision=? AND phase='SAVED' AND digest=?",
+                arrayOf(key, state.revision.toString(), checkNotNull(state.checksum))).use { cursor ->
+                (cursor as SQLiteCursor).window = CursorWindow("Chunks resume", MAX_PAYLOAD_BYTES + 64 * 1024L)
+                if (!cursor.moveToFirst() || cursor.getLong(1) !in 1L..MAX_PAYLOAD_BYTES.toLong())
+                    throw IOException("Saved resume row changed; reopen to reconcile")
+                val payload = cursor.getBlob(0)
+                if (digest(payload) != state.checksum)
+                    throw IOException("Saved resume checksum differs; reopen to reconcile")
+                payload
+            }
+        } catch (failure: Exception) {
+            uncertain = true
+            throw IOException("Resume read requires reopening", failure)
+        }
+    }
+
     @Synchronized override fun savedSourceName(key: String): String {
         healthy(); return states[key]?.sourceName ?: "$key.resume-database"
     }
@@ -292,10 +330,10 @@ internal class LocalResumeDatabase private constructor(
 
         val previous = states[key]?.revision
         if (previous == Long.MAX_VALUE) throw IOException("Resume revision exhausted")
-        val record = LocalResumeSnapshot(key, "SAVED", resume, "$key.resume-database",
+        val record = State(key, "SAVED", digest(resume), "$key.resume-database",
             revision = (previous ?: 0L) + 1, identity = identity)
         transact(key, previous) {
-            write(database, record)
+            write(database, record, resume)
             insertMetainfo(key, identity, original)
         }
         verifyCommittedDefinition(key, record.revision, identity, resume, original)
@@ -359,7 +397,7 @@ internal class LocalResumeDatabase private constructor(
         val previous = states[key] ?: return false
         if (identity.legacyLocator() != key || previous.phase != "SAVED" ||
             previous.identity != null && previous.identity != identity ||
-            previous.payload?.contentEquals(bytes) != true) return false
+            current(key)?.contentEquals(bytes) != true) return false
         val verifiedMetainfo = if (metainfo == null) null else {
             if (identity.v2 == null || metainfo.size !in 1..TorrentMetainfoReader.MAX_BYTES) return false
             metainfo.copyOf()
@@ -407,17 +445,30 @@ internal class LocalResumeDatabase private constructor(
         if (phase == "SAVED" && (bytes == null || bytes.size !in 1..MAX_PAYLOAD_BYTES))
             throw IOException("Invalid resume snapshot size")
         val identity = previousState?.identity?.takeUnless { phase == "SAVED" && previous == "REMOVED" }
-        val unchanged = phase == "SAVED" && previousState?.payload?.contentEquals(bytes) == true
         val previousRevision = previousState?.revision
         if (previousRevision == Long.MAX_VALUE) throw IOException("Resume revision exhausted")
-        val record = LocalResumeSnapshot(key, phase, bytes?.copyOf(), "$key.resume-database",
+        val payload = bytes?.copyOf()
+        val checksum = payload?.let(::digest)
+        val record = State(key, phase, checksum, "$key.resume-database",
             revision = (previousRevision ?: 0L) + 1, identity = identity)
+        var changed = false
         transact(key, previousRevision) {
-            if (!unchanged) write(database, record)
+            if (payload == null || checksum != previousState?.checksum || !matchesPayload(key, payload)) {
+                write(database, record, payload)
+                changed = true
+            }
             if (phase == "REMOVED") database.execSQL("DELETE FROM resume_metainfo WHERE hash=?", arrayOf(key))
         }
-        if (!unchanged) states[key] = record
+        if (changed) states[key] = record
     }
+
+    /** Called within the revision-checked write transaction. SQLite compares exact bytes. */
+    private fun matchesPayload(key: String, payload: ByteArray): Boolean =
+        database.compileStatement("SELECT count(*) FROM resumes WHERE hash=? AND payload=?").use { statement ->
+            statement.bindString(1, key)
+            statement.bindBlob(2, payload)
+            statement.simpleQueryForLong() == 1L
+        }
 
     private fun transact(key: String, previousRevision: Long?, update: () -> Unit) {
         try {
