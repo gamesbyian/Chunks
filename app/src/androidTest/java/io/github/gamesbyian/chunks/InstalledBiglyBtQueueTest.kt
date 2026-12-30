@@ -85,6 +85,7 @@ class InstalledBiglyBtQueueTest {
         press("Close BiglyBT queue")
         assertEquals(before, profiles.list().map { it.id })
 
+        device.pressBack() // Leave Other clients before entering the saved-connection roster.
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_ADD))
         LazyComposeActions.activateOnce(rule, hasTestTag("connection-backend-biglybt"))
         LazyComposeActions.replaceText(rule, hasText("BiglyBT XMWebUI RPC URL"), "http://127.0.0.1:19096")
