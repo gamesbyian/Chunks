@@ -23,6 +23,18 @@ class TorrentMetainfoReaderTest {
         assertEquals(16384L, result.pieceLength)
     }
 
+    @Test fun oneV1ObservationKeepsPreviewAndShareAdmissionDistinct() {
+        val original = torrent(singleInfo)
+        val preview = TorrentMetainfoReader.preview(original)
+        val (observed, addresses) = TorrentMetainfoReader.previewWithShareAddresses(original)
+        assertEquals(preview, observed)
+        assertEquals(listOf("http://ignored"), addresses?.trackers)
+        val ambiguous = ("d9:httpseedsl14:http://ignorede4:info" + singleInfo + "e").toByteArray()
+        val (stillValid, refusedAddresses) = TorrentMetainfoReader.previewWithShareAddresses(ambiguous)
+        assertEquals(preview.infoHashV1, stillValid.infoHashV1)
+        assertNull(refusedAddresses)
+    }
+
     /** 20,000 files in folders, and a 4 TB payload in 8 MiB pieces, are both ordinary large packs. */
     @Test fun readsLargePacks() {
         val files = 20_000

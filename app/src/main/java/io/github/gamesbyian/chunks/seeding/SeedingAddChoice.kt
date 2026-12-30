@@ -15,9 +15,11 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 internal object SeedingAddChoice {
     /** The saved rules a person may pick for one exact environment. Unreadable rules: none. */
     fun rulesFor(context: Context, environment: String): List<SeedingRule> {
-        val snapshot = SeedingRuleStore(context).load()
-        return if (snapshot.unreadable) emptyList() else snapshot.rules.filter { it.appliesTo(environment) }
+        return SeedingRuleStore(context).load().rulesFor(environment)
     }
+
+    private fun SeedingRuleStore.Snapshot.rulesFor(environment: String): List<SeedingRule> =
+        if (unreadable) emptyList() else rules.filter { it.appliesTo(environment) }
 
     /** One choice on the Add form, with the limits it would apply. */
     data class Option(val id: String?, val name: String, val limits: String, val refusal: String? = null)
@@ -62,9 +64,10 @@ internal object SeedingAddChoice {
      * without one it can name only this client's saved default.
      */
     fun options(context: Context, environment: String, torrent: ByteArray? = null): List<Option> {
-        val rules = rulesFor(context, environment)
+        val snapshot = SeedingRuleStore(context).load()
+        val rules = snapshot.rulesFor(environment)
         if (rules.isEmpty()) return emptyList()
-        val fallback = SeedingRuleStore(context).load().defaults[environment] ?: SeedingPolicy()
+        val fallback = snapshot.defaults[environment] ?: SeedingPolicy()
         val resolved = torrent?.let { automatic(it, environment, rules, fallback) }
         val automatic = if (resolved == null) Option(null, "Automatic (saved rules and default)",
             "A rule matching the trackers wins; otherwise ${fallback.describe()}")
@@ -77,9 +80,9 @@ internal object SeedingAddChoice {
     /** Null when the file's trackers cannot be read exactly; Automatic then stays general. */
     private fun automatic(torrent: ByteArray, environment: String, rules: List<SeedingRule>,
         fallback: SeedingPolicy): SeedingResolution? {
-        val addresses = TorrentMetainfoReader.shareAddresses(torrent) ?: return null
-        val private = runCatching { TorrentMetainfoReader.preview(torrent).isPrivate }.getOrNull() ?: return null
-        return SeedingRuleEngine.resolve(TransferFacts(environment, addresses.trackers, private), rules, fallback)
+        val (preview, addresses) = runCatching { TorrentMetainfoReader.previewWithShareAddresses(torrent) }.getOrNull()
+            ?: return null
+        return SeedingRuleEngine.resolve(TransferFacts(environment, addresses?.trackers ?: return null, preview.isPrivate), rules, fallback)
     }
 
     /** The policy this exact transfer follows now; null when it has none, is unmanaged or its record is unreadable. */
