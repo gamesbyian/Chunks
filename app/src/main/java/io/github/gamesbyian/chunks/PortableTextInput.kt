@@ -13,7 +13,7 @@ internal sealed interface PortableTextInput {
     data object InvalidUtf8 : PortableTextInput
 }
 
-/** Owns the selected stream through EOF or refusal. Formats still apply their own exact schema. */
+/** Reads the caller’s stream through EOF or refusal. Formats still apply their own exact schema. */
 internal fun readPortableUtf8(input: InputStream, maxChars: Int, checkActive: () -> Unit): PortableTextInput {
     val maxBytes = maxChars * 4
     val bytes = ByteArrayOutputStream()
