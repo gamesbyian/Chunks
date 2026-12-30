@@ -10,9 +10,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,64 +26,44 @@ import io.github.gamesbyian.chunks.rpc.NativeSchedule
 import io.github.gamesbyian.chunks.rpc.ScheduleField
 import io.github.gamesbyian.chunks.rpc.ScheduleTarget
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** The client's alternative-speed schedule, with separate review for each changed field. */
 @Composable
 internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientScheduleEditor,
     ownerCurrent: () -> Boolean = { true }, refreshBandwidth: () -> Unit = {},
     load: suspend () -> NativeSchedule?) {
-    var refresh by remember(editor) { mutableIntStateOf(0) }
-    var loading by remember(editor) { mutableStateOf(true) }
-    var schedule by remember(editor) { mutableStateOf<NativeSchedule?>(null) }
     var editing by remember(editor) { mutableStateOf<Pair<ScheduleField, ScheduleTarget?>?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
-    var reviewedAuthority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
-    LaunchedEffect(editor, refresh) {
-        loading = true
-        schedule = null
+    val read = rememberReviewedSettingRead(guard, resetReview = {
         editing = null
-        reviewedAuthority = null
-        try {
-            val witness = guard.capture()
-            schedule = withTimeoutOrNull(45_000) { load() }
-            reviewedAuthority = witness
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            schedule = null // The reply may contain private account information.
-        } finally {
-            loading = false
-        }
-    }
+    }, load = load)
     // A client without a schedule shows nothing beyond the read itself.
-    if (!loading && schedule == null && result == null) return
+    if (!read.loading && read.current == null && result == null) return
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("$kind · Speed schedule", style = MaterialTheme.typography.titleMedium)
         Text(when {
             applying -> "Changing this client's speed schedule…"
-            loading -> "Reading this client's speed schedule…"
-            schedule != null && reviewedAuthority?.current() == true -> "Speed schedule confirmed by this client."
+            read.loading -> "Reading this client's speed schedule…"
+            read.current != null -> "Speed schedule confirmed by this client."
             else -> "Could not confirm this client's speed schedule."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (schedule != null) Text("While on, the client itself switches to its alternative limits when the window " +
+        if (read.current != null) Text("While on, the client itself switches to its alternative limits when the window " +
             "starts and back when it ends. Turning the schedule off does not switch back: use Switch to normal limits " +
             "now under Speed & bandwidth. That panel refreshes with this schedule. The client can take time " +
             "to switch, and a manual switch can stay in effect within the window.", style = MaterialTheme.typography.bodySmall)
-        val current = schedule?.takeIf { reviewedAuthority?.current() == true }
+        val current = read.current
         current?.let {
             CopyableClientSettingValues(editor, scheduleLines(it), "Copy schedule settings") {
-                reviewedAuthority?.current() == true && schedule === current && !loading && !applying
+                read.current === current && !read.loading && !applying
             }
         }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val review = editing
-        if (current != null && !loading && !applying) {
+        if (current != null && !read.loading && !applying) {
             if (review == null) {
                 PortableScheduleSettings.client(kind)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableScheduleSettings.capture(client, current),
@@ -95,7 +73,7 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
                         onReview = { saved ->
                             result = null
                             editing = PortableScheduleSettings.review(client, current, saved.key, saved.value)
-                        }) { reviewedAuthority?.current() == true && schedule === current && editing == null && !loading && !applying }
+                        }) { read.current === current && editing == null && !read.loading && !applying }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { result = null; editing = ScheduleField.ENABLED to null }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -115,7 +93,7 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
                 val field = review.first
                 ScheduleEditReview(label, current, field, editor.supportsCustomDaySets, review.second,
                     onCancel = { editing = null }) { target ->
-                    guard.start(scope, reviewedAuthority, stillReviewed = { editing === review && schedule === current && !loading },
+                    guard.start(scope, read.witness, stillReviewed = { editing === review && read.current === current && !read.loading },
                         begin = { applying = true }, edit = { editor.apply(current, field, target) },
                         settle = { outcome ->
                             result = when (outcome) {
@@ -130,14 +108,14 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
                                     "Not confirmed: the client may have changed its schedule. Check the current values before trying again."
                             }
                             editing = null
-                            refresh++
+                            read.refresh()
                             refreshBandwidth()
                         },
                         release = { applying = false })
                 }
             }
         }
-        OutlinedButton(onClick = { loading = true; refresh++; refreshBandwidth() }, enabled = !loading && !applying,
+        OutlinedButton(onClick = { read.refresh(); refreshBandwidth() }, enabled = !read.loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh speed schedule") }
     }
 }
