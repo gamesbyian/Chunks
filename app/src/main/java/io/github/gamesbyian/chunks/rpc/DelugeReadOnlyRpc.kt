@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
 import java.net.URI
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -369,7 +370,7 @@ internal class DelugeReadOnlyRpc(
                             }
                             reply.resumeWith(result)
                         }
-                    } catch (failure: Exception) {
+                    } catch (failure: RejectedExecutionException) {
                         retired.complete(Unit)
                         reply.resumeWithException(failure)
                     }
