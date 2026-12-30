@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.media.artwork.ArtworkRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -209,6 +210,20 @@ class ArtworkRepositoryTest {
             1, wire.requests.size)
     }
 
+
+    @Test fun artworkPublicationRefusesToDeleteAnUnexpectedDestination() {
+        val root = Files.createTempDirectory("artwork-publication").toFile()
+        try {
+            val key = "c".repeat(40)
+            val existing = root.resolve("$key.img").apply { check(mkdir()) }
+            val store = ArtworkDiskCache(root)
+            assertThrows(java.io.IOException::class.java) { store.put(key, image(384, 384)) }
+            assertTrue(existing.isDirectory)
+            assertEquals(listOf(existing.name), root.list()?.toList())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     @Test fun importedImageSurvivesAndroidCacheCleanupAndNewRepositoryInstance() {
         val cache = Files.createTempDirectory("reclaimable-provider-art").toFile()

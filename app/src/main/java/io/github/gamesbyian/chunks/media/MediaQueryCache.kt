@@ -106,23 +106,25 @@ class FileMediaQueryCache(private val file: File, maxEntries: Int = 600) : InMem
 internal object MediaFiles {
     class UnconfirmedReplacement(cause: IOException) : IOException(cause)
 
-    fun atomicWrite(file: File, text: String) = atomicWrite(file, text.toByteArray(Charsets.UTF_8))
+    fun atomicWrite(file: File, text: String, durable: Boolean = true) =
+        atomicWrite(file, text.toByteArray(Charsets.UTF_8), durable)
 
-    /** Sync staged bytes, replace within the same directory, then sync the directory entry. */
-    fun atomicWrite(file: File, bytes: ByteArray) {
+    /** Replace within the same directory. Sync both staged bytes and the entry for retained decisions. */
+    fun atomicWrite(file: File, bytes: ByteArray, durable: Boolean = true) {
         val target = file.absoluteFile.toPath()
         val parent = target.parent
         Files.createDirectories(parent)
         val staged = Files.createTempFile(parent, ".media-", ".tmp")
         try {
-            FileChannel.open(parent, READ).use { directory ->
+            val directory = if (durable) FileChannel.open(parent, READ) else null
+            directory.use {
                 FileOutputStream(staged.toFile()).use { output ->
                     output.write(bytes)
-                    output.fd.sync()
+                    if (durable) output.fd.sync()
                 }
                 Files.move(staged, target, ATOMIC_MOVE, REPLACE_EXISTING)
                 try {
-                    directory.force(true)
+                    directory?.force(true)
                 } catch (failure: IOException) {
                     throw UnconfirmedReplacement(failure)
                 }
