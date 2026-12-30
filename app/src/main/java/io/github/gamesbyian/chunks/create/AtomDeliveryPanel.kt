@@ -45,7 +45,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
     var account by remember { mutableStateOf("") }
     var password by remember(address, account) { mutableStateOf("") }
     var review by remember { mutableStateOf<AtomDelivery?>(null) }
-    var verifiedName by remember { mutableStateOf<String?>(null) }
+    var verified by remember { mutableStateOf<AtomDelivery.ReviewedRevision?>(null) }
     var busy by remember { mutableStateOf(false) }
     var attempted by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -80,7 +80,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                     message = when (result) {
                         AtomDelivery.Result.MATCH -> {
                             attempted = true
-                            verifiedName = plan.name
+                            verified = plan.revision
                             review = null
                             address = ""
                             account = ""
@@ -104,22 +104,19 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val plan = review
-                val filename = verifiedName
-                if (filename != null) {
+                val delivered = verified
+                if (delivered != null) {
+                    val filename = delivered.name
                     Text("Exact file verified with your account. Public access is still unverified.")
                     Text(filename)
                     val clipboard = rememberInformationClipboard(filename, sensitive = true) {
-                        open && authorized() && store.current(snapshot) && TransferPrivacyPolicyStore.revision == revision
+                        open && authorized() && delivered.current() && TransferPrivacyPolicyStore.revision == revision
                     }
                     OutlinedButton(onClick = { clipboard.copy(filename) }, modifier = button) {
                         Text("Copy snapshot filename")
                     }
-                    HostedAtomPanel(enabled && !busy, {
-                        store.reviewedBytes(snapshot, selected, PublicShareExportFormat.ATOM)?.takeIf {
-                            "chunks-${io.github.gamesbyian.chunks.storage.sha256(it)}.atom" == filename
-                        }
-                    }, filename) {
-                        open && verifiedName == filename && authorized() && store.current(snapshot) &&
+                    HostedAtomPanel(enabled && !busy, delivered::currentBytes, filename) {
+                        open && verified === delivered && authorized() && delivered.current() &&
                             TransferPrivacyPolicyStore.revision == revision
                     }
                 } else if (plan == null) {
@@ -150,7 +147,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                         }
                     }
                 }
-                if (filename == null && plan != null) AtomWithdrawalPanel(plan.destination, enabled && !busy) {
+                if (delivered == null && plan != null) AtomWithdrawalPanel(plan.destination, enabled && !busy) {
                     route.current() && open && authorized() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                         TransferPrivacyPolicyStore.revision == revision
                 }

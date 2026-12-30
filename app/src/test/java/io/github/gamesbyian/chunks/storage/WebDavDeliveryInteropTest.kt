@@ -23,6 +23,7 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -133,6 +134,8 @@ class WebDavDeliveryInteropTest {
         val journal = Files.createTempDirectory("atom-receipts")
         fun plan() = requireNotNull(AtomDelivery.review(store, snapshot, ids, review))
         val first = plan()
+        val staged = requireNotNull(first.revision.currentBytes())
+        assertSame(staged, first.revision.currentBytes())
         requests.clear()
         assertEquals(AtomDelivery.Result.STALE, first.run(journal, true) { false })
         assertTrue(requests.isEmpty())
@@ -147,6 +150,7 @@ class WebDavDeliveryInteropTest {
         assertEquals(PublicShareCollectionStore.Result.VERIFIED,
             store.revise(snapshot, entry.shareId, revised) { true })
         assertEquals(AtomDelivery.Result.STALE, first.run(journal, true) { true })
+        assertNull(first.revision.currentBytes())
         val next = requireNotNull(AtomDelivery.review(store, requireNotNull(store.observe()), ids, review))
         assertFalse(first.name == next.name)
         assertEquals(AtomDelivery.Result.MATCH, next.run(journal, true) { true })

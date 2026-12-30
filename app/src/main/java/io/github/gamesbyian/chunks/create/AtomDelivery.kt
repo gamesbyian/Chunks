@@ -8,23 +8,37 @@ import java.nio.file.Path
 
 /** One immutable Atom revision. The name can be recovered from the same selection after restart. */
 internal class AtomDelivery private constructor(
-    private val store: PublicShareCollectionStore,
-    private val snapshot: PublicShareCollectionStore.Snapshot,
-    private val ids: Set<String>,
-    val destination: WebDavDelivery.ReviewedPlace,
-    private val digest: String
+    val revision: ReviewedRevision,
+    val destination: WebDavDelivery.ReviewedPlace
 ) {
-    val name = "chunks-$digest.atom"
+    val name get() = revision.name
     val url = destination.place.objectUri(name).toASCIIString()
-    val count = ids.size
+    val count get() = revision.count
+
+    /** A bounded payload and its source, with no destination or credentials. */
+    class ReviewedRevision internal constructor(
+        private val store: PublicShareCollectionStore,
+        private val snapshot: PublicShareCollectionStore.Snapshot,
+        private val bytes: ByteArray,
+        val count: Int
+    ) {
+        val digest = sha256(bytes)
+        val name = "chunks-$digest.atom"
+
+        fun current() = store.current(snapshot)
+
+        /** Reopen the exact source before using the bytes selected during review. */
+        fun currentBytes(): ByteArray? = if (store.reviewStillCurrent(snapshot)) bytes else null
+    }
 
     enum class Result { MATCH, UNCONFIRMED, STALE }
 
     fun run(directory: Path, upload: Boolean, current: () -> Boolean): Result {
-        fun active() = current() && store.current(snapshot)
+        fun active() = current() && revision.current()
         if (!active()) return Result.STALE
-        val bytes = store.reviewedBytes(snapshot, ids, PublicShareExportFormat.ATOM) ?: return Result.STALE
-        if (sha256(bytes) != digest || !active()) return Result.STALE
+        val bytes = revision.currentBytes() ?: return Result.STALE
+        if (!active()) return Result.STALE
+        val digest = revision.digest
         val dav = destination.owner
         fun checkRemote(tag: String?): Result =
             if (dav.verify(destination, name, bytes.size.toLong(), digest, tag, current = ::active)) Result.MATCH
@@ -49,7 +63,7 @@ internal class AtomDelivery private constructor(
                    selected: Set<String>, place: WebDavDelivery.ReviewedPlace): AtomDelivery? {
             val ids = selected.toSet()
             val bytes = store.reviewedBytes(snapshot, ids, PublicShareExportFormat.ATOM) ?: return null
-            return AtomDelivery(store, snapshot, ids, place, sha256(bytes))
+            return AtomDelivery(ReviewedRevision(store, snapshot, bytes, ids.size), place)
         }
     }
 }
