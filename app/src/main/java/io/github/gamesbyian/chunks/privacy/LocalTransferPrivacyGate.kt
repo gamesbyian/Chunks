@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.CancellationSignal
 import io.github.gamesbyian.chunks.LocalEngineService
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -158,7 +159,7 @@ private fun ScopedTransferPrivacyGate(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = remember(context) { context.activityOrNull() }
+    val activity = LocalActivity.current
     val store = remember(context) { TransferPrivacyPolicyStore(context) }
     val session = TransferPrivacyRuntime.session
 
@@ -186,11 +187,7 @@ private fun ScopedTransferPrivacyGate(
     val deviceStillSecure = activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
     val sessionMayView = policyCurrent && saved != TransferLockMode.NEVER && deviceStillSecure && session.mayView(scope)
     val visibility = TransferPrivacyVisibility.decide(saved, policyCurrent, deviceStillSecure, sessionMayView)
-    val secureWindow = visibility.needsSecureWindow
-    DisposableEffect(activity, secureWindow) {
-        if (secureWindow) SecureWindowFlag.acquire(activity)
-        onDispose { if (secureWindow) SecureWindowFlag.release(activity) }
-    }
+    SecureWindowFlag.Protect(activity, visibility.needsSecureWindow)
     DisposableEffect(scope, activity) {
         onDispose {
             currentSignal?.cancel()

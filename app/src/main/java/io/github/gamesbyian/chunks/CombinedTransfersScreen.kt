@@ -1,16 +1,15 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.LocalActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 
-import android.app.Activity
 import android.os.SystemClock
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import android.content.Context
-import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -414,15 +413,6 @@ internal fun savedListingIsStale(listing: SavedServerListing, now: Long): Boolea
     listing.loading || listing.error != null ||
         EnvironmentSnapshots.serverInventoryIsOutOfDate(listing.observedAtEpochMillis, now)
 
-private fun Context.findActivity(): Activity? {
-    var here: Context? = this
-    repeat(8) {
-        if (here is Activity) return here as Activity
-        here = (here as? ContextWrapper)?.baseContext
-    }
-    return null
-}
-
 /** Shared sort keys. A row whose client does not report the value sorts last in both directions. */
 internal val CombinedSortChoices = listOf(
     UnifiedSortKey.NAME to "Name", UnifiedSortKey.ADDED_AT to "Date added",
@@ -607,7 +597,7 @@ internal fun CombinedTransfersScreen(
     protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean = { true }
 ) {
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
+    val activity = LocalActivity.current
     // Persistent preference reads run off the composition thread. A saved
     // snapshot cannot replace a scope/filter/search chosen while it loads.
     var query by remember {
@@ -1157,7 +1147,7 @@ internal fun CombinedTransfersScreen(
 
     // Hide this window from screenshots/recents whenever a protected scope is shown.
     // Typed protocol clients count too: their rows are shown here once allowed.
-    ProtectCombinedWindow(activity, CombinedSecureWindow.required(
+    io.github.gamesbyian.chunks.privacy.SecureWindowFlag.Protect(activity, CombinedSecureWindow.required(
         local = localPrivacy,
         server = serverPrivacy,
         savedShown = savedPrivacy.filter { (id, _) -> listings[id]?.observedAtEpochMillis != null }.values,
@@ -3107,13 +3097,6 @@ private fun protocolReceiptSources(
         return@mapNotNull null
     ProtocolReceiptCheckSource(profile.id, profile.label, listedHashes(snapshot.transfers),
         profile.operations, { ownerCurrent(profile) }, aria, bigly)
-}
-
-/** Hides this window from screenshots and recents while a protected scope is shown. */
-@Composable
-private fun ProtectCombinedWindow(activity: android.app.Activity?, secure: Boolean) = DisposableEffect(activity, secure) {
-    if (secure) io.github.gamesbyian.chunks.privacy.SecureWindowFlag.acquire(activity)
-    onDispose { if (secure) io.github.gamesbyian.chunks.privacy.SecureWindowFlag.release(activity) }
 }
 
 /** A removed profile's outcomes are dropped rather than kept hidden forever. */

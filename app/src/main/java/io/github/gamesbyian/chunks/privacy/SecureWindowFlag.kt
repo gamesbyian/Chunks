@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks.privacy
 
 import android.app.Activity
 import android.view.WindowManager
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import java.util.WeakHashMap
 
 /**
@@ -28,6 +30,16 @@ internal object SecureWindowFlag {
             holders.remove(activity)
             activity.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else holders[activity] = count - 1
+    }
+
+    @Composable
+    fun Protect(activity: Activity?, enabled: Boolean = true) {
+        if (enabled && activity != null) {
+            DisposableEffect(activity) {
+                acquire(activity)
+                onDispose { release(activity) }
+            }
+        }
     }
 
     internal fun holdersFor(activity: Activity): Int = holders[activity] ?: 0

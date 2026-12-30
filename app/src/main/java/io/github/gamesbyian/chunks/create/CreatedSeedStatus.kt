@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
-import android.app.Activity
-import android.content.ContextWrapper
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.heightIn
 import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.Text
@@ -74,18 +73,10 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val visibility = TransferPrivacyRuntime.visibilityRevision
     val current by rememberUpdatedState(isCurrent)
-    val activity = remember(context) {
-        generateSequence(context) {
-            (it as? ContextWrapper)?.baseContext?.takeIf { base -> base !== it }
-        }.filterIsInstance<Activity>().firstOrNull()
-    }
+    val activity = LocalActivity.current
     key(seed, lifecycle, policy, foreground, visibility, activity) {
         var secure by remember { mutableStateOf(false) }
-        val protect = secure
-        DisposableEffect(activity, protect) {
-            if (protect) SecureWindowFlag.acquire(activity)
-            onDispose { if (protect) SecureWindowFlag.release(activity) }
-        }
+        SecureWindowFlag.Protect(activity, secure)
         val scope = rememberCoroutineScope()
         var reading by remember { mutableStateOf(false) }
         var report by remember { mutableStateOf<String?>(null) }

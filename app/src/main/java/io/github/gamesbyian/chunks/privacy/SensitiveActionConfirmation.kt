@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -138,7 +139,7 @@ internal fun rememberSensitiveActionGate(scope: String? = LocalPrivacyScope.curr
 @Composable
 internal fun FirstRunLockOffer() {
     val context = LocalContext.current
-    val activity = remember(context) { context.activityOrNull() } ?: return
+    val activity = LocalActivity.current ?: return
     val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
     val on = remember(TransferPrivacyPolicyStore.revision) { TransferPrivacyPolicyStore(context).mode(scope) != TransferLockMode.NEVER }
     var asking by remember { mutableStateOf(false) }
