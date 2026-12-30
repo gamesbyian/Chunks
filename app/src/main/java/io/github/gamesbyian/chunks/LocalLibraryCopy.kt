@@ -35,6 +35,15 @@ internal object LocalLibraryCopySelection {
     const val MAX_FILES = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.MAX_FILES
     const val PROBE_LIMIT = MAX_FILES + 1
 
+    /** The torrent folder is omitted only when it is shared by every wanted file. */
+    fun topFolderPrefix(files: List<io.github.gamesbyian.chunks.engine.LocalTransferFile>): String {
+        val first = files.firstOrNull { it.wanted }?.path ?: return ""
+        val separator = first.indexOf('/')
+        if (separator <= 0) return ""
+        val prefix = first.substring(0, separator + 1)
+        return prefix.takeIf { files.all { !it.wanted || it.path.startsWith(prefix) } }.orEmpty()
+    }
+
     fun completeWanted(files: List<io.github.gamesbyian.chunks.engine.LocalTransferFile>):
         List<io.github.gamesbyian.chunks.engine.LocalTransferFile>? {
         if (files.size > MAX_FILES) return null
@@ -72,27 +81,27 @@ internal class LocalLibraryCopySource private constructor(
          * Null unless every wanted file is complete. A multi-file torrent's own top
          * folder becomes the new folder, so its contents are not nested twice.
          */
-        fun of(engine: LocalTorrentEngine, transfer: LocalTransferStatus): LocalLibraryCopySource? =
-            inventory(engine, transfer, downloads = false)
+        fun of(engine: LocalTorrentEngine, transfer: LocalTransferStatus,
+            outputNames: ((List<String>) -> Map<String, String>)? = null): LocalLibraryCopySource? =
+            inventory(engine, transfer, downloads = false, outputNames)
 
         fun forDownloads(engine: LocalTorrentEngine, transfer: LocalTransferStatus): LocalLibraryCopySource? =
             inventory(engine, transfer, downloads = true)
 
         private fun inventory(engine: LocalTorrentEngine, transfer: LocalTransferStatus,
-                              downloads: Boolean): LocalLibraryCopySource? {
+                              downloads: Boolean, outputNames: ((List<String>) -> Map<String, String>)? = null): LocalLibraryCopySource? {
             // A 10,000-row response is ambiguous unless the 10,001st row is
             // probed. Fail closed if an extra row exists; never publish a
             // possibly incomplete multi-file collection.
             val scanned = engine.files(transfer.infoHash, LocalLibraryCopySelection.PROBE_LIMIT) ?: return null
             val wanted = LocalLibraryCopySelection.completeWanted(scanned) ?: return null
             val save = File(transfer.savePath)
-            val top = wanted.first().path.substringBefore('/', "")
-            val prefix = "$top/"
-            val nested = top.isNotEmpty() && wanted.all { it.path.startsWith(prefix) }
-            val root = if (nested) File(save, top) else save
+            val prefix = LocalLibraryCopySelection.topFolderPrefix(scanned)
+            val root = if (prefix.isNotEmpty()) File(save, prefix.dropLast(1)) else save
+            val names = outputNames?.invoke(scanned.map { it.path.removePrefix(prefix) }).orEmpty()
             val selected = wanted.map {
-                val relative = if (nested) it.path.substringAfter('/') else it.path
-                LibraryCopyFile(File(root, relative), relative, it.sizeBytes)
+                val relative = it.path.removePrefix(prefix)
+                LibraryCopyFile(File(root, relative), names[relative] ?: relative, it.sizeBytes)
             }
             val bytes = selected.checkedByteTotal(LibraryCopyFile::sizeBytes) ?: return null
             val proof = transfer.verifiedV2Identity?.let { identity ->

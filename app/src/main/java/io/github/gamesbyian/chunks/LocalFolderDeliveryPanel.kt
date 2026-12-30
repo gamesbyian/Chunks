@@ -258,7 +258,7 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     var conditions by remember { mutableStateOf(FolderRequirements()) }
     var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
     var plex by remember { mutableStateOf(false) }
-    val roster = remember(owner) { { LocalEngineHolder.current()?.let { LocalFolderDeliveryRunner.plexRoster(it, transfer.infoHash) } } }
+    val roster = rememberPlexRoster(transfer, owner)
     var message by remember { mutableStateOf<String?>(null) }
     Text("Deliver to a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("When every wanted file is complete, Chunks sends them to a new folder over SFTP and reads every byte back. It " +
@@ -308,6 +308,25 @@ private fun WebDavFolderSetup(transfer: LocalTransferStatus, owner: String) {
 }
 
 @Composable
+private fun rememberPlexRoster(transfer: LocalTransferStatus, owner: String): () -> List<String>? {
+    val engine = LocalEngineHolder.current()
+    val fence = LocalMutationFence.revision
+    val blocked by fence.blockingState
+    val revision = fence.snapshot()
+    return remember(owner, engine, transfer.nativeReviewToken, transfer.metadataKnown, transfer.savePath, revision, blocked) {
+        {
+            fun current() = !blocked && engine != null && LocalEngineHolder.current() === engine && fence.isCurrent(revision)
+            try {
+                engine?.takeIf { current() && it.registrationCurrent(transfer) }
+                    ?.let { LocalFolderDeliveryRunner.plexRoster(it, transfer.infoHash) }?.takeIf { current() }
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
+    }
+}
+
+@Composable
 private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close: () -> Unit) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -321,7 +340,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     var conditions by remember { mutableStateOf(FolderRequirements()) }
     var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
     var plex by remember { mutableStateOf(false) }
-    val roster = remember(owner) { { LocalEngineHolder.current()?.let { LocalFolderDeliveryRunner.plexRoster(it, transfer.infoHash) } } }
+    val roster = rememberPlexRoster(transfer, owner)
     var message by remember { mutableStateOf<String?>(null) }
     Text("Deliver to WebDAV or FTPS", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("When every wanted file is complete, Chunks sends them to a new folder over an encrypted connection and reads every byte back. It " +
@@ -401,7 +420,7 @@ private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
     var conditions by remember { mutableStateOf(FolderRequirements()) }
     var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
     var plex by remember { mutableStateOf(false) }
-    val roster = remember(owner) { { LocalEngineHolder.current()?.let { LocalFolderDeliveryRunner.plexRoster(it, transfer.infoHash) } } }
+    val roster = rememberPlexRoster(transfer, owner)
     var message by remember { mutableStateOf<String?>(null) }
     Text("Deliver to a folder or storage app", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("Choose a folder on an SD card, a USB drive or in a storage app such as a cloud drive. When every wanted file is complete, " +

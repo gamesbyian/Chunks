@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalTransferState
@@ -56,6 +57,24 @@ class LocalFolderDeliveryPanelTest {
 
     private fun type(tag: String, value: String) =
         compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.$tag").performScrollTo().performTextReplacement(value)
+
+    @Test fun editingTheDestinationReplansNamesWithoutReadingTheTransferAgain() {
+        val folder = mutableStateOf("Season 02")
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val source = {
+            reads.incrementAndGet()
+            listOf("x.1x05.mkv")
+        }
+        compose.setContent { ChunksTheme { DeliveryNames(true, "plex-preview", folder.value, source) {} } }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("No file here needs another name.").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle { folder.value = "Season 01" }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("x.1x05.mkv → x.s01e05.mkv").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, reads.get())
+    }
 
     @Test fun theMostSpecificStandingRuleSetsUpOneDeliveryAndRemovalEndsIt() {
         StandingFolderDeliveries.restart()
