@@ -569,10 +569,32 @@ class ProtocolClientInstalledJourneyTest {
             activate("Review Make room and start")
             assertTrue("No Stops before the final confirmation", matches(active))
             activate("Apply stops and start")
-            waitFor("daemon confirms two stopped bystanders and an active target") { matches(setOf(exact)) }
-            mappingStage("reviewed-queue-admission-daemon-verified")
-            waitFor("app confirms admission after both stops") {
-                visible("Download admitted on qBittorrent after 2 confirmed stops")
+            try {
+                waitFor("daemon confirms two stopped bystanders and an active target") { matches(setOf(exact)) }
+                mappingStage("reviewed-queue-admission-daemon-verified")
+                waitFor("app confirms admission after both stops") {
+                    visible("Download admitted on qBittorrent after 2 confirmed stops")
+                }
+            } catch (failure: AssertionError) {
+                val states = runCatching { runBlocking {
+                    withTimeout(4_000L) { queue.torrents().associate { it.hash to it.runState } }
+                } }.getOrNull()
+                val stopped = states?.let { roster -> active.count { roster[it] == ClientRunState.STOPPED } }
+                val target = states?.get(exact)?.name ?: "UNAVAILABLE"
+                val receipt = runCatching {
+                    when {
+                        visible("Download admitted on qBittorrent") -> "confirmed"
+                        visible("Review cancelled") -> "cancelled"
+                        visible("Start withheld") || visible("Start: refused") -> "refused"
+                        visible("not yet confirmed") -> "pending"
+                        visible("Command interrupted") -> "interrupted"
+                        visible("Apply stops and start") -> "approval-visible"
+                        else -> "unobserved"
+                    }
+                }.getOrDefault("unobserved")
+                android.util.Log.i("ChunksQueueWitness", "CHUNKS_SAFE_DIAG qbit-admission " +
+                    "bystandersStopped=${stopped ?: "unavailable"} target=$target receipt=$receipt")
+                throw failure
             }
             assertTrue("The daemon admission still holds after the app reports confirmation", matches(setOf(exact)))
             mappingStage("reviewed-queue-admission-verified")
