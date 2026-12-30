@@ -3,6 +3,9 @@ package io.github.gamesbyian.chunks.snapshots
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.TransferAliasStore
+import io.github.gamesbyian.chunks.TransferCollectionStore
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import org.junit.After
 import org.junit.Assert.*
@@ -63,5 +66,20 @@ class SnapshotRemoteAliasApplyTest {
                 .contains("No alias was applied"))
         }
         assertTrue(prefs.all.isEmpty())
+    }
+
+    @Test fun localRestoreUsesTheSameSaveAndReadbackButRequiresItsOwnVerifiedIdentity() {
+        val store = TransferAliasStore(context)
+        val local = LocalTransferStatus(hash, "Original", LocalTransferState.FINISHED, true,
+            1_000_000, 9, 9, 0, 0, 0, "/safe", null)
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        assertTrue(applyLocalSnapshotAlias(store, entry, local.copy(identityUnresolved = true)).contains("No alias was applied"))
+        assertNull(store.get(scope, hash))
+        assertEquals("Saved alias verified on this device.", applyLocalSnapshotAlias(store, entry, local))
+        assertEquals("Saved title", store.get(scope, hash))
+        assertNull(store.get(alice, hash))
+        assertTrue(store.save(scope, hash, "Manual"))
+        assertEquals("An existing alias was kept. No alias was replaced.", applyLocalSnapshotAlias(store, entry, local))
+        assertEquals("Manual", store.get(scope, hash))
     }
 }
