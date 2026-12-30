@@ -69,6 +69,20 @@ jobs:
               print("selected=" + ("true" if filters else "false"), file=out)
           print("Selected focused test filters:", len(filters))
           PY
+      - name: Start the disposable real aria2 tracker
+        run: |
+          set -euo pipefail
+          bash tools/apt_install_retry.sh --ubuntu-only aria2
+          /usr/bin/aria2c --version | sed -n '1p'
+          python3 tools/interop/loopback_tracker.py 18242 > "$RUNNER_TEMP/aria2-tracker.log" 2>&1 &
+          for delay in {1..20}; do
+            if curl --fail --silent --max-time 1 http://127.0.0.1:18242/announce > /dev/null; then
+              printf 'CHUNKS_INTEROP_ARIA2C=/usr/bin/aria2c\nCHUNKS_INTEROP_TRACKER=http://127.0.0.1:18242/announce\n' >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
       - name: Retain lightweight safety and build invariants
         run: |
           python3 tools/check_network_traffic_census.py
