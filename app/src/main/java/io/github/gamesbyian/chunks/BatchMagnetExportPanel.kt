@@ -16,13 +16,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.BatchMagnetHandoff
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.shareReviewedPrivateDocument
+import io.github.gamesbyian.chunks.privacy.LocalPrivacyScope
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -31,6 +38,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val magnetExportTimestamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
 
 /**
  * Explicitly selected and reviewed identity-only handoff for both engines.
@@ -46,21 +55,26 @@ internal fun BatchMagnetExportPanel(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val privacy = LocalPrivacyScope.current
+    val latestRows by rememberUpdatedState(rows)
+    val latestStale by rememberUpdatedState(stale)
+    val latestPrivacy by rememberUpdatedState(privacy)
+    val latestLocalRead by rememberUpdatedState(currentLocal)
     var expanded by remember { mutableStateOf(false) }
-    var selected by remember(rows, stale) { mutableStateOf<Set<String>>(emptySet()) }
-    var includeTitles by remember { mutableStateOf(false) }
-    var reviewed by remember(rows, stale) { mutableStateOf(false) }
+    var selected by remember(rows, stale, privacy) { mutableStateOf<Set<String>>(emptySet()) }
+    var includeTitles by remember(privacy) { mutableStateOf(false) }
+    var reviewed by remember(rows, stale, privacy) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var verified by remember { mutableStateOf(false) }
 
-    val ids = remember(rows) { rows.map { it.infoHash.lowercase(Locale.ROOT) }.sorted() }
-    LaunchedEffect(ids, stale) {
-        selected = emptySet()
-        reviewed = false
-        if (stale) expanded = false
+    LaunchedEffect(stale) {
+        if (stale) {
+            expanded = false
+            includeTitles = false
+        }
     }
-
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(14.dp),
@@ -68,6 +82,7 @@ internal fun BatchMagnetExportPanel(
             OutlinedButton(onClick = {
                 expanded = !expanded
                 selected = emptySet()
+                includeTitles = false
                 reviewed = false
                 feedback = null
             }, enabled = !saving && !stale && rows.isNotEmpty(),
@@ -146,40 +161,53 @@ internal fun BatchMagnetExportPanel(
                         reviewed = true
                         feedback = null
                     } else {
-                        val local = rows.filter { it.localIdentity != null && it.infoHash in selected }
-                        val report = BatchMagnetHandoff.prepare(rows, selected, includeTitles)
-                        if (report == null) {
-                            feedback = "No supported selected magnet identities, or " +
-                                "source selection changed. Nothing was saved."
-                            reviewed = false
-                        } else {
-                            saving = true
-                            verified = false
-                            feedback = null
-                            val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-                                .withZone(ZoneOffset.UTC).format(Instant.now())
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        check(local.all { currentLocal?.invoke(it) == true }) {
-                                            "A Local registration changed or a v2 definition is private or unavailable"
-                                        }
-                                    }
-                                    OwnedDiagnosticShare.shareReviewed(context, "chunks-magnet-handoff-$stamp.txt",
-                                        report.bytes, "text/plain", "magnet identity handoff") { true }
+                        val picked = selected
+                        val titles = includeTitles
+                        val foreground = TransferPrivacyRuntime.lifecycleRevision
+                        val policy = TransferPrivacyPolicyStore.revision
+                        fun current(): Boolean = expanded && reviewed && !latestStale &&
+                            latestRows == rows && latestPrivacy == privacy && selected == picked &&
+                            lifecycle.currentState == Lifecycle.State.RESUMED &&
+                            foreground == TransferPrivacyRuntime.lifecycleRevision && policy == TransferPrivacyPolicyStore.revision &&
+                            (privacy == null || TransferPrivacyRuntime.session.mayAct(privacy))
+                        if (!current()) return@Button
+                        saving = true
+                        verified = false
+                        feedback = null
+                        scope.launch {
+                            try {
+                                val report = withContext(Dispatchers.Default) {
+                                    BatchMagnetHandoff.prepare(rows, picked, titles)
+                                }
+                                if (report == null) {
+                                    feedback = "No supported selected magnet identities, or source selection changed. Nothing was saved."
+                                    return@launch
+                                }
+                                if (!current()) return@launch
+                                val name = "chunks-magnet-handoff-${magnetExportTimestamp.format(Instant.now())}.txt"
+                                val handedOff = shareReviewedPrivateDocument(
+                                    context, name, { report.bytes },
+                                    reviewStillCurrent = { report.localRows.all { latestLocalRead?.invoke(it) == true } },
+                                    mayHandoff = ::current
+                                ) { uri -> OwnedDiagnosticShare.openChooser(context, uri, "text/plain", "magnet identity handoff") }
+                                if (handedOff) {
                                     verified = true
                                     feedback = "Prepared ${report.exported} trackerless magnets from " +
                                         sourceLabel + " for sharing. ${report.unsupported} unsupported " +
-                                        "entries omitted. No receiving app has saved them yet; " +
-                                        "source torrents and payloads are unchanged."
-                                } catch (cancel: CancellationException) {
-                                    feedback = "Export interrupted; no external file was written by Chunks."
-                                    throw cancel
-                                } catch (error: Exception) {
-                                    feedback = "Cannot prepare safe magnet handoff: " +
-                                        (error.message ?: "Private export unavailable") +
-                                        ". No existing document was changed."
-                                } finally { saving = false }
+                                        "entries omitted. No receiving app has saved them yet."
+                                } else {
+                                    feedback = "The reviewed transfers or session changed. Nothing was shared."
+                                }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (error: Exception) {
+                                feedback = "Cannot prepare safe magnet handoff: " +
+                                    (error.message ?: "Private export unavailable") +
+                                    ". No existing document was changed."
+                            } finally {
+                                reviewed = false
+                                includeTitles = false
+                                saving = false
                             }
                         }
                     }
