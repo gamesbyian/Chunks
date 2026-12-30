@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -49,7 +50,6 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UniversalAddDisplayStage
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
-import io.github.gamesbyian.chunks.privacy.activityOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -380,7 +380,7 @@ internal fun RootTransferActivity(
     val context = androidx.compose.ui.platform.LocalContext.current
     val revision = io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
     val visibility = TransferPrivacyRuntime.visibilityRevision
-    val activity = context.activityOrNull()
+    val activity = LocalActivity.current
     val admission = androidx.compose.runtime.key(context, revision, visibility, remote, aliasScope, profiles) {
         val admitted by produceState(FooterTransferAdmission()) {
             value = withContext(Dispatchers.IO) {

@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks.exports
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
-import android.content.ContextWrapper
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -20,6 +19,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.gamesbyian.chunks.rpc.readAtMost
+import io.github.gamesbyian.chunks.privacy.activityOrNull
 import java.io.IOException
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +55,7 @@ internal object SaveFile {
      * file it was opened for, and another request is refused until it is answered.
      */
     fun start(context: Context, name: String, mime: String, bytes: ByteArray) {
-        val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.firstNotNullOfOrNull { it as? ComponentActivity }
+        val activity = context.activityOrNull() as? ComponentActivity
         if (activity == null) { outcome = Outcome(name, "This file cannot be saved from here.", true, false); return }
         val existing = active
         val busy = when (existing) {

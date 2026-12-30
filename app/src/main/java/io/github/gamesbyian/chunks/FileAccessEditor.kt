@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,7 +41,6 @@ import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
-import io.github.gamesbyian.chunks.privacy.activityOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -555,7 +555,7 @@ internal class FileAccessClient(
 internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> Unit,
                                saved: (Context, String) -> FileAccessClient? = FileAccessClient::of,
                                treeFactory: (Context, String) -> MappedTree = ::mappedTree) {
-    val ownerActivity = LocalContext.current.activityOrNull()
+    val ownerActivity = LocalActivity.current
     val context = LocalContext.current.applicationContext
     val store = remember(context) { RemotePathRuleStore(context) }
     val access = remember(profileId) { FileAccessState() }

@@ -1,10 +1,9 @@
 package io.github.gamesbyian.chunks.create
 
 import io.github.gamesbyian.chunks.ResponsiveActionGroup
-import android.app.Activity
-import android.content.ContextWrapper
 import android.util.AtomicFile
 import io.github.gamesbyian.chunks.OutlinedButton
+import androidx.activity.compose.LocalActivity
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -73,10 +72,7 @@ private enum class ReceiptAction { SHOW, SAVE, DELETE, IDLE }
 internal fun TrackerHistory(sample: TrackerReceipt?, current: () -> Boolean) {
     val context = LocalContext.current
     val app = context.applicationContext
-    val activity = remember(context) {
-        generateSequence(context) { (it as? ContextWrapper)?.baseContext?.takeIf { base -> base !== it } }
-            .filterIsInstance<Activity>().firstOrNull()
-    }
+    val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
@@ -96,10 +92,7 @@ internal fun TrackerHistory(sample: TrackerReceipt?, current: () -> Boolean) {
                 if (allowed()) { opened = true; action = ReceiptAction.SHOW } else error = true
             }) { Text(if (sample == null) "Last saved LAN tracker receipt" else "Review LAN tracker receipt") }
         } else {
-            DisposableEffect(activity) {
-                SecureWindowFlag.acquire(activity)
-                onDispose { SecureWindowFlag.release(activity) }
-            }
+            SecureWindowFlag.Protect(activity)
             LaunchedEffect(action) {
                 val op = action
                 if (op == ReceiptAction.IDLE) return@LaunchedEffect

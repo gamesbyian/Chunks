@@ -2,9 +2,7 @@ package io.github.gamesbyian.chunks.create
 
 import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import android.Manifest
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -12,6 +10,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.SystemClock
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -114,10 +113,7 @@ private fun reviewTracker(app: Context, seed: CreateSeedCopy.Outcome.Seeding): T
 internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: () -> Boolean) {
     val context = LocalContext.current
     val app = context.applicationContext
-    val activity = remember(context) {
-        generateSequence(context) { (it as? ContextWrapper)?.baseContext?.takeIf { base -> base !== it } }
-            .filterIsInstance<Activity>().firstOrNull()
-    }
+    val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     var review by remember { mutableStateOf<TrackerReview?>(null) }

@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.media.ui
 
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -149,10 +150,11 @@ internal fun TransferArtworkDialog(key: MediaTransferKey, originalName: String, 
     val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
     LaunchedEffect(key, files, openLocalFile != null) { if (openLocalFile != null) controller.inspectLocalAudio(key, files, openLocalFile) }
     // Asked for after this screen may show the transfer, so the picker's first read is already authorized.
+    val activity = LocalActivity.current
     var picker by remember(controller, key) { mutableStateOf<io.github.gamesbyian.chunks.media.ArtworkPicker?>(null) }
     androidx.compose.runtime.DisposableEffect(controller, key) {
         picker = controller.openArtworkPicker(key)
-        onDispose { if (context.activity()?.isChangingConfigurations != true) picker?.let(controller::closeArtworkPicker) }
+        onDispose { if (activity?.isChangingConfigurations != true) picker?.let(controller::closeArtworkPicker) }
     }
     val open = picker ?: return
     val shown by open.state.collectAsState()
@@ -177,12 +179,6 @@ internal fun TransferArtworkDialog(key: MediaTransferKey, originalName: String, 
     }
     ArtworkPickerDialog(shown, state.assignment, open::choose, own, onImageLink = { controller.addLinkToPicker(open, it) },
         onDismiss = onDismiss, onApply = { scope.launch { if (controller.applyPicker(open)) onDismiss() } })
-}
-
-private tailrec fun Context.activity(): android.app.Activity? = when (this) {
-    is android.app.Activity -> this
-    is android.content.ContextWrapper -> baseContext.activity()
-    else -> null
 }
 
 private val VIDEO_FRAME_EXTENSIONS = setOf("mkv", "mp4", "m4v", "webm", "mov")

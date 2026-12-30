@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
-import android.app.Activity
-import android.content.ContextWrapper
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -19,10 +18,7 @@ internal fun CollectionListExport(scope: String, registry: CollectionNameRegistr
                                   matches: List<String>) {
     if (scope.isBlank() || matches.isEmpty()) return
     val context = LocalContext.current
-    val activity = remember(context) {
-        generateSequence(context) { (it as? ContextWrapper)?.baseContext?.takeIf { base -> base !== it } }
-            .filterIsInstance<Activity>().firstOrNull()
-    }
+    val activity = LocalActivity.current
     val policy = TransferPrivacyPolicyStore.revision
     val foreground = TransferPrivacyRuntime.lifecycleRevision
     val generation = remember(scope, names, matches, policy, TransferPrivacyRuntime.visibilityRevision) { Any() }
