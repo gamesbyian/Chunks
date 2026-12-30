@@ -42,12 +42,12 @@ internal fun addressedMagnet(identity: String, addresses: TorrentMetainfoReader.
  * The review is read once, on request; it shares, saves and changes nothing.
  */
 sealed interface MetainfoReview {
-    class Reviewed internal constructor(val preview: TorrentMetainfoPreview, bytes: ByteArray) : MetainfoReview,
-        AddressedShare {
+    class Reviewed internal constructor(
+        val preview: TorrentMetainfoPreview, bytes: ByteArray, override val disclosure: String?
+    ) : MetainfoReview, AddressedShare {
         private val fingerprint = digest(bytes)
         private fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
         override fun matches(bytes: ByteArray) = fingerprint.contentEquals(digest(bytes))
-        override val disclosure = TorrentMetainfoReader.shareAddresses(bytes)?.let(::addressDisclosure)
         override val filename get() = "chunks-${preview.infoHashV1.lowercase()}.torrent"
         override val isPrivate get() = preview.isPrivate
         override val hasTrackers get() = preview.trackerCount > 0
@@ -70,9 +70,11 @@ sealed interface MetainfoReview {
 
         fun of(bytes: ByteArray?, expectedInfoHash: String): MetainfoReview {
             if (bytes == null) return NotAvailable
-            val preview = try { TorrentMetainfoReader.preview(bytes) } catch (_: Exception) { return Unsupported }
-            return if (preview.infoHashV1.equals(expectedInfoHash, ignoreCase = true)) Reviewed(preview, bytes)
-                else IdentityMismatch
+            val (preview, addresses) = try {
+                TorrentMetainfoReader.previewWithShareAddresses(bytes)
+            } catch (_: Exception) { return Unsupported }
+            return if (preview.infoHashV1.equals(expectedInfoHash, ignoreCase = true))
+                Reviewed(preview, bytes, addresses?.let(::addressDisclosure)) else IdentityMismatch
         }
     }
 }
