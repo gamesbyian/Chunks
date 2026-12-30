@@ -136,7 +136,7 @@ class TransferDetailsSectionsTest {
         assertEquals(8.dp, right.left - left.right)
         assertEquals(10.dp, separator.top - maxOf(left.bottom, right.bottom))
         assertEquals(10.dp, single.top - separator.bottom)
-        assertEquals(separator.width, single.width)
+        assertEquals(separator.right - separator.left, single.right - single.left)
     }
 
     @Test fun theDashboardHasTheEverydayActionsAndReadsNothingMore() {
