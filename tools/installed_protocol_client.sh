@@ -115,6 +115,9 @@ run_one() {
   if [[ "$lane" == deluge-positive ]]; then
     raw="$RUNNER_TEMP/deluge-positive-instrumentation.txt"
     stage_arguments=(-e chunks_protocol_diagnostic_stages authorized)
+  elif [[ "$lane" == transmission-fault ]]; then
+    # Custom status=0 milestones otherwise look like anonymous passes to the exact runner parser.
+    stage_arguments=(-e chunks_protocol_diagnostic_stages quiet)
   fi
   local phase_started=$SECONDS
   echo "CHUNKS_INSTALLED_PROTOCOL: $kind $mode started (12m instrumentation deadline)"
