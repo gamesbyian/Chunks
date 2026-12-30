@@ -59,7 +59,8 @@
 -keep class io.github.gamesbyian.chunks.LocalArchiveByteSnapshot { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveDiskStage { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveDiskStage$Companion { public *; }
--keep class io.github.gamesbyian.chunks.LocalArchiveDiskStage$ReadOnlyVolume { public *; }
+-keep class io.github.gamesbyian.chunks.LocalArchiveInputStage { public *; }
+-keep class io.github.gamesbyian.chunks.ArchiveReadOnlyVolume { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Manifest { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputManifest$Member { public *; }
 -keep class io.github.gamesbyian.chunks.LocalArchiveOutputStage { public *; }
