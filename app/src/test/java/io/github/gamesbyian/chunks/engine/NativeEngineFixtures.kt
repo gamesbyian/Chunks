@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.runners.model.MultipleFailureException
@@ -34,3 +35,7 @@ internal class NativeEngineFixtures : AutoCloseable {
         MultipleFailureException.assertEmpty(failures)
     }
 }
+
+/** Refresh the exact review the interactive selection action requires. */
+internal fun LocalTorrentEngine.reviewFile(hash: String, index: Int): LocalTransferFile =
+    requireNotNull(readFilePriorities(hash, TorrentMetainfoReader.MAX_FILES)).single { it.index == index }

@@ -190,7 +190,7 @@ class LocalLargeV2ResumeTest {
         val leecher = engine(state)
         val key = added(leecher.addStopped(fixture.torrent, destination, peer))
         // Only a.bin first: a partially verified job with leaf hashes for one file.
-        assertEquals(LocalCommandOutcome.VERIFIED, leecher.setFileWanted(key, 1, false))
+        assertEquals(LocalCommandOutcome.VERIFIED, leecher.setFileWanted(key, leecher.reviewFile(key, 1), false))
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(key).outcome)
         waitFor(90_000) { leecher.files(key)?.firstOrNull()?.let { it.doneBytes == it.sizeBytes } == true }
         assertTrue(leecher.saveResumeData() >= 1)
@@ -201,7 +201,7 @@ class LocalLargeV2ResumeTest {
 
         val restarted = engine(state)
         assertTrue(restarted.restoreProblems.toString(), restarted.restoreProblems.isEmpty())
-        assertEquals(LocalCommandOutcome.VERIFIED, restarted.setFileWanted(key, 1, true))
+        assertEquals(LocalCommandOutcome.VERIFIED, restarted.setFileWanted(key, restarted.reviewFile(key, 1), true))
         assertEquals(LocalCommandOutcome.VERIFIED, restarted.resume(key).outcome)
         restarted.connectPeer(key, peer.single())
         waitFor(90_000) { restarted.status(key)?.progressPpm == 1_000_000 }

@@ -387,7 +387,7 @@ class LocalPendingMagnetRestartEngineTest {
         })
         assertEquals(LocalCommandOutcome.REFUSED, start.start {
             prompts++
-            assertEquals(LocalCommandOutcome.VERIFIED, cold.setFileWanted(hash, 0, true))
+            assertEquals(LocalCommandOutcome.VERIFIED, cold.setFileWanted(hash, cold.reviewFile(hash, 0), true))
             confirm
         })
         assertTrue(requireNotNull(cold.status(hash)).stopped)

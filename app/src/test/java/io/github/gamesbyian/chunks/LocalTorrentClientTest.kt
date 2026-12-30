@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
+import io.github.gamesbyian.chunks.engine.reviewFile
 import io.github.gamesbyian.chunks.rpc.LateRoute
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
@@ -453,7 +454,7 @@ class LocalTorrentClientTest {
             val layout = exported.preview.files
             assertTrue(source.client.stoppedRouteOwner(hash, owner, layout))
             assertFalse(source.client.stoppedRouteOwner(hash, owner, layout.reversed()))
-            source.engine.setFileWanted(hash, 1, false)
+            source.engine.setFileWanted(hash, source.engine.reviewFile(hash, 1), false)
             waitFor { source.engine.readFilePriorities(hash, 32)?.last()?.wanted == false }
             assertFalse(source.client.stoppedRouteOwner(hash, owner, layout))
         }
