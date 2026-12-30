@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 import unittest
+from tools.check_docs_dispatch_contract import event_filters
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools/ci_jvm_two_forks.init.gradle"
@@ -51,8 +52,10 @@ class CiJvmTwoForkTest(unittest.TestCase):
 
     def test_docs_checks_it_on_pr_and_historical_push(self):
         source = DOCS.read_text(encoding="utf-8")
-        self.assertEqual(2, source.count("      - 'tools/ci_jvm_two_forks.init.gradle'"))
-        self.assertEqual(2, source.count("      - 'tests/test_ci_jvm_parallelism.py'"))
+        for event in ("push", "pull_request"):
+            self.assertIn("tools/ci_jvm_two_forks.init.gradle", event_filters(source, event))
+        for event in ("push", "pull_request"):
+            self.assertIn("tests/test_ci_jvm_parallelism.py", event_filters(source, event))
         self.assertIn("python3 -m unittest discover -s tests -p test_ci_jvm_parallelism.py",
                       source)
 

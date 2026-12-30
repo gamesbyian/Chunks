@@ -4,6 +4,7 @@ import re
 import unittest
 
 from test_ci_trigger_contract import dispatches_for_changed_paths, shared_route_source
+from tools.check_docs_dispatch_contract import event_filters
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = "tools/local_intake_journey.sh"
@@ -27,7 +28,8 @@ class LocalIntakeDispatchTest(unittest.TestCase):
     def test_offline_harness_edits_also_run_cheap_negative_controls(self):
         text = (ROOT / ".github/workflows/documentation-validation.yml").read_text()
         for path in (HARNESS, MOCK, "tests/test_ci_local_intake.py"):
-            self.assertEqual(2, text.count("      - '" + path + "'"))
+            for event in ("push", "pull_request"):
+                self.assertIn(path, event_filters(text, event))
         self.assertIn(f"bash {MOCK}", text)
         self.assertIn("python3 -m unittest discover -s tests -p test_ci_local_intake.py", text)
 

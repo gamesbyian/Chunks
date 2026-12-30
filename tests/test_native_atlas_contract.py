@@ -2,6 +2,7 @@
 import sys
 from pathlib import Path
 import unittest
+from tools.check_docs_dispatch_contract import event_filters
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -95,8 +96,10 @@ class NativeAtlasContractTest(unittest.TestCase):
                     ).read_text(encoding="utf-8")
         # Push and PR filters both include validator changes, without making
         # this new tool a reason to run the heavyweight emulator by itself.
-        self.assertEqual(2, workflow.count("- 'tools/check_native_atlas_contract.py'"))
-        self.assertEqual(2, workflow.count("- 'tests/test_native_atlas_contract.py'"))
+        for event in ("push", "pull_request"):
+            paths = event_filters(workflow, event)
+            self.assertIn('tools/check_native_atlas_contract.py', paths)
+            self.assertIn('tests/test_native_atlas_contract.py', paths)
         self.assertIn("python3 tools/check_native_atlas_contract.py", workflow)
         self.assertIn("python3 -m unittest discover -s tests -p test_native_atlas_contract.py",
                       workflow)
