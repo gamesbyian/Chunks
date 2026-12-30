@@ -79,7 +79,7 @@ class OrphanMoveRecoveryTest {
         val recovered = requireNotNull(TransferMove.decode(requested.encode()))
         assertEquals(Stage.SOURCE_REMOVAL_UNCERTAIN, recovered.stage)
         assertEquals(listOf(recovered), OrphanMoveRecovery.candidates(
-            listOf(recovered), Direction.LOCAL_TO_SERVER, accountA, emptyList()
+            listOf(recovered), Direction.LOCAL_TO_SERVER, accountA
         ))
         assertFalse(TransferMove.mayClearUncertainReminder(
             recovered, recovered, accountA, Observation.Unknown
