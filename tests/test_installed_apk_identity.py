@@ -62,6 +62,47 @@ class InstalledApkIdentityTests(unittest.TestCase):
         self.assertFalse(self.pulled.exists(), "pulled candidate must be removed")
         return result
 
+    def test_retry_bounds_pull_and_reconnect_then_cleans_its_own_directory(self):
+        timeout = self.bin / "timeout"
+        timeout.write_text(
+            "#!/usr/bin/env bash\n"
+            'printf "%s %s\n" "$2" "$4" >>"$CHUNKS_COUNTER"\n'
+            "exit 124\n",
+            encoding="utf-8",
+        )
+        timeout.chmod(0o755)
+
+        result = self.invoke()
+
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("CHUNKS_INSTALLED_APK: adb-pull-failed\n", result.stderr)
+        self.assertEqual(
+            ["30s pull", "5s wait-for-device"] * 3 + ["30s pull"],
+            (self.root / "pull-count").read_text().splitlines(),
+        )
+        self.assertEqual([], list(self.root.glob("pulled.apk.*")))
+
+    def test_staging_preserves_an_unrelated_file_at_the_requested_path(self):
+        existing = self.root / "other.apk"
+        existing.write_bytes(b"other caller output")
+
+        result = self.invoke(pulled=existing)
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(b"other caller output", existing.read_bytes())
+        self.assertEqual([], list(self.root.glob("other.apk.*")))
+
+    def test_expected_apk_alias_is_rejected_without_changing_either_path(self):
+        alias = self.root / "alias.apk"
+        alias.symlink_to(self.expected)
+
+        result = self.invoke(pulled=alias)
+
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("CHUNKS_INSTALLED_APK: missing-or-invalid-input\n", result.stderr)
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(b"controlled-candidate-apk", self.expected.read_bytes())
+
     def test_matching_installed_bytes_emits_path_free_hash_and_size(self):
         result = self.invoke()
         self.assertEqual(0, result.returncode, result.stderr)
