@@ -99,6 +99,24 @@ class LocalPreviewReaderTest {
         assertEquals("b's last byte lies in piece 3 alone", listOf(3), port.asked[3].first)
     }
 
+    @Test fun seekingNearTheEndVisitsOnlyTheLocalPieceSpans() {
+        val layout = List(4096) { index ->
+            LocalArchivePiecePlan.Span(file(index, "file-$index", pieceLength), index.toLong() * pieceLength)
+        }
+        var visits = 0
+        val spans = object : AbstractList<LocalArchivePiecePlan.Span>() {
+            override val size = layout.size
+            override fun get(index: Int) = layout[index].also { visits++ }
+        }
+        val target = layout.last().file
+        val source = LocalPreviewSource("token", target, layout.size.toLong() * pieceLength,
+            pieceLength, layout.size, spans, { null })
+        visits = 0
+        assertFalse(source.sharesSkippedFile(target.index))
+        assertEquals(LocalArchivePiecePlan.Slice(target, 0, pieceLength), source.slices(target.index)?.single())
+        assertTrue("Each lookup should visit only a logarithmic search and the matching span: $visits", visits <= 28)
+    }
+
     @Test fun missingPiecesAreBufferingAndNeverServed() {
         val port = Port(source(), missing = mutableSetOf(2))
         val r = reader(port)
