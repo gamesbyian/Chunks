@@ -116,28 +116,19 @@ internal class FtpsFolderDelivery(
         return usable
     }
 
-    /** Reads the first [length] bytes from both sides, leaving [input] at that position. */
+    /** FTPS appends at EOF, so both the prefix and its exact length must match. */
     private fun same(server: FtpsClient, path: String, input: InputStream, length: Long, progress: (Long) -> Unit): Boolean {
-        var equal = true
+        var equal = false
         server.read(path) { remote ->
-            val theirs = ByteArray(BLOCK)
-            val ours = ByteArray(BLOCK)
-            var at = 0L
-            while (equal && at < length) {
-                active()
-                val count = remote.read(theirs, 0, minOf(length - at, BLOCK.toLong()).toInt())
-                if (count <= 0) throw IOException("The unfinished file was not read completely")
-                var filled = 0
-                while (filled < count) {
-                    val read = input.read(ours, filled, count - filled)
-                    if (read <= 0) throw IOException("The file on this device changed")
-                    filled += read
+            equal = when (FolderDelivery.comparePrefix(input, remote, length, BLOCK, ::active, progress)) {
+                FolderDelivery.Prefix.MATCHED -> {
+                    active()
+                    remote.read() < 0
                 }
-                for (index in 0 until count) if (theirs[index] != ours[index]) equal = false
-                at += count
-                progress(at)
+                FolderDelivery.Prefix.MISMATCH -> false
+                FolderDelivery.Prefix.INCOMPLETE -> throw IOException("The unfinished file was not read completely")
             }
-            equal && remote.read() < 0
+            equal
         }
         return equal
     }

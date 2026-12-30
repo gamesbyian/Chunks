@@ -52,10 +52,16 @@ internal fun MultiJobTasksPanel(
     }
     Text("Keep a private goal on this device. Select up to 500 jobs below. Opening a job takes you to Details for review.")
     Text("Saving or linking jobs records when each client listed them and any verified data reported. A listing alone cannot confirm downloaded files.")
-    val jobs = if (selected.isEmpty()) emptyList() else visible.mapNotNull { item ->
-        val k = item.privateRecordKey?.takeIf { it in selected } ?: return@mapNotNull null
-        val job = TaskJob(k, owners[k.environment] ?: return@mapNotNull null)
-        job.takeIf { it.live(sources) != null }?.refresh(sources)
+    val jobs = remember(selected, visible, sources, owners) {
+        if (selected.isEmpty()) emptyList() else {
+            val observed = observeTaskJobs(sources, selected)
+            visible.mapNotNull { item ->
+                val k = item.privateRecordKey?.takeIf { it in selected } ?: return@mapNotNull null
+                val owner = owners[k.environment] ?: return@mapNotNull null
+                val observation = observed[k] ?: return@mapNotNull null
+                TaskJob(k, owner).refresh(observation)
+            }
+        }
     }
     if (selected.isNotEmpty()) key(selected, before.size) {
         if (jobs.size != selected.size || jobs.size > 500) Text("Select only visible jobs with current, complete inventories.")
@@ -131,6 +137,10 @@ private fun TaskReadout(
         Text("Progress comparisons and edits are paused. Resuming keeps your saved position. Transfers continue independently.")
         return
     }
+    val observed = remember(sources, task.jobs, proposed?.jobs) {
+        val keys = (proposed?.jobs ?: task.jobs).mapTo(HashSet()) { it.key }
+        observeTaskJobs(sources, keys)
+    }
     if (proposed != null) {
         val additions = proposed.jobs.drop(task.jobs.size)
         var linking by remember(task, additions.map { it.key }) { mutableStateOf(false) }
@@ -140,7 +150,7 @@ private fun TaskReadout(
         if (linking) {
             Text("Only these jobs will be linked. Existing receipts and steps stay with their original jobs. No files or transfers will move.")
             additions.forEach { job ->
-                Text("${labels[job.key.environment].orEmpty()} · ${job.live(sources)?.displayName} · ${job.key.storedIdentity()}")
+                Text("${labels[job.key.environment].orEmpty()} · ${observed[job.key]?.row?.displayName} · ${job.key.storedIdentity()}")
             }
             OutlinedButton({ replace(proposed) }, enabled = enabled) { Text("Link these jobs and reopen goal") }
         }
@@ -151,7 +161,7 @@ private fun TaskReadout(
         onClick = { replace(task.copy(title = title, marked = false)) }) { Text("Rename goal and reopen") }
     task.checkpoint?.let { point ->
         val job = task.jobs[point.job]
-        val now = task.observe(point.job, sources)
+        val now = task.observe(point.job, observed[job.key])
         Text("Saved at job ${point.job + 1} · ${labels[job.key.environment].orEmpty()} · ${Date(point.observedAt)}")
         Text("Then · ${point.summary()}")
         Text(point.change(now))
@@ -205,7 +215,7 @@ private fun TaskReadout(
     }
     for (index in indices.drop(shown * 10).take(10)) {
         val job = task.jobs[index]
-        val row = job.live(sources)
+        val row = observed[job.key]?.row
         Text("${index + 1}. ${labels[job.key.environment].orEmpty()} • " +
             (row?.displayName ?: "Unavailable here. Reconnect or show all environments."))
         key(job.key) {
@@ -245,7 +255,7 @@ private fun TaskReadout(
                 row.checkingExistingData == true -> "Checking data"
                 else -> row.progressPpm?.let { "Current progress ${it / 10000}%" } ?: "Progress unknown"
             })
-            val here = task.observe(index, sources)
+            val here = task.observe(index, observed[job.key])
             ResponsiveActionGroup(maxColumns = 2) { place ->
                 if (here != null) OutlinedButton(enabled = enabled && (here != task.checkpoint || next != task.next) &&
                     here.observedAt >= (task.checkpoint?.takeIf { it.job == index }?.observedAt ?: 0L) && TransferOutcome.validGoal(next),
@@ -256,7 +266,9 @@ private fun TaskReadout(
             }
         }
     }
-    val updated = task.jobs.map { it.refresh(sources).record(actions[it.key].orEmpty()) }
+    val updated = remember(task.jobs, observed, actions) {
+        task.jobs.map { it.refresh(observed[it.key]).record(actions[it.key].orEmpty()) }
+    }
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(enabled = enabled && updated != task.jobs, onClick = { replace(task.copy(jobs = updated)) }, modifier = place) {
             Text("Record new receipts across all pages")

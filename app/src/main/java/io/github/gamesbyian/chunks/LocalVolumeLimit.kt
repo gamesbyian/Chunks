@@ -97,10 +97,10 @@ private fun readVolumeLimit(context: Context, selected: File, checkCurrent: () -
             assessment.estimatedHeadroomBytes?.let { add("Estimated headroom · $it bytes") }
         }
         LocalCapInput.warningStatus(cap, used, percent)?.let { add(it) }
-        when (assessment.warning) {
-            StorageWarning.SEVENTY -> add("At least 70% of the volume limit used")
-            StorageWarning.EIGHTY_FIVE -> add("At least 85% of the volume limit used")
-            StorageWarning.NINETY_FIVE -> add("At least 95% of the volume limit used")
+        val warning = assessment.warning
+        when (warning) {
+            StorageWarning.SEVENTY, StorageWarning.EIGHTY_FIVE, StorageWarning.NINETY_FIVE ->
+                add("At least ${warning.thresholdPercent}% of the volume limit used")
             StorageWarning.OVER_CAP -> add("Volume limit reached")
             else -> Unit
         }

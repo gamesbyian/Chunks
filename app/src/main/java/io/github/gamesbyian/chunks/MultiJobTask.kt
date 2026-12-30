@@ -25,6 +25,28 @@ internal data class TaskResult(val required: Boolean = false, val at: Long? = nu
     init { require((required || at != null) && (at == null || at >= 0)) }
 }
 
+internal data class TaskLiveJob(val row: UnifiedTransferObservation, val observedAt: Long?)
+
+/** Read complete rosters once for the jobs an open task can reference. An ambiguous key has no observation. */
+internal fun observeTaskJobs(
+    sources: Map<EnvironmentId, EnvironmentTransferSnapshot>, keys: Set<UnifiedTransferKey>
+): Map<UnifiedTransferKey, TaskLiveJob> {
+    if (keys.isEmpty()) return emptyMap()
+    val ids = keys.mapTo(HashSet()) { it.environment }
+    val observed = HashMap<UnifiedTransferKey, TaskLiveJob>()
+    val ambiguous = HashSet<UnifiedTransferKey>()
+    for (id in ids) {
+        val source = sources[id]?.takeIf { it.environment == id && it.canClaimCompleteLiveInventory } ?: continue
+        val time = source.observedAtEpochMillis?.takeIf { it >= 0 }
+        for (row in source.transfers) {
+            val key = row.privateRecordKey?.takeIf { it in keys } ?: continue
+            if (key in observed) ambiguous += key else observed[key] = TaskLiveJob(row, time)
+        }
+    }
+    observed.keys.removeAll(ambiguous)
+    return observed
+}
+
 internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val verifiedAt: Long? = null,
                             val requireData: Boolean = false, val listedAt: Long? = null,
                             val requireListing: Boolean = false,
@@ -56,14 +78,11 @@ internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val 
         require(owner.matches(Regex("[0-9a-f]{64}")) && (verifiedAt == null || verifiedAt >= 0))
     }
 
-    fun live(sources: Map<EnvironmentId, EnvironmentTransferSnapshot>): UnifiedTransferObservation? =
-        sources[key.environment]?.takeIf { it.canClaimCompleteLiveInventory }
-            ?.transfers?.singleOrNull { it.privateRecordKey == key }
-
-    fun refresh(sources: Map<EnvironmentId, EnvironmentTransferSnapshot>): TaskJob {
+    fun refresh(observation: TaskLiveJob?): TaskJob {
         if (listedAt != null && verifiedAt != null) return this
-        val row = live(sources) ?: return this
-        val at = sources.getValue(key.environment).observedAtEpochMillis?.takeIf { it >= 0 } ?: return this
+        val live = observation?.takeIf { it.row.privateRecordKey == key } ?: return this
+        val at = live.observedAt ?: return this
+        val row = live.row
         val verified = verifiedAt ?: at.takeIf {
             OutcomeObservation.of(row, true, key.environment == EnvironmentSnapshots.LOCAL).verifiesData
         }
@@ -282,11 +301,12 @@ internal data class MultiJobTask(
             marked = marked && (!change.required || change.done))
     }
 
-    fun observe(index: Int, sources: Map<EnvironmentId, EnvironmentTransferSnapshot>): TaskCheckpoint? {
+    fun observe(index: Int, observation: TaskLiveJob?): TaskCheckpoint? {
         if (paused) return null
         val job = jobs.getOrNull(index) ?: return null
-        val row = job.live(sources) ?: return null
-        val time = sources[job.key.environment]?.observedAtEpochMillis?.takeIf { it >= 0 } ?: return null
+        val live = observation?.takeIf { it.row.privateRecordKey == job.key } ?: return null
+        val time = live.observedAt ?: return null
+        val row = live.row
         val phase = when {
             row.hasError -> TaskCheckpoint.Phase.ERROR
             row.metadataPending == true -> TaskCheckpoint.Phase.METADATA

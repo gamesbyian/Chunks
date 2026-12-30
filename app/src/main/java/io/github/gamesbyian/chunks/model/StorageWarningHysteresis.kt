@@ -20,33 +20,14 @@ object StorageWarningHysteresis {
             ?: return StorageWarningDecision(previousLatch, null)
 
         val current = StorageBudgetAdvisor.warning(cap, used)
-        val oldRank = rank(previousLatch)
-        val currentRank = rank(current)
-        if (currentRank > oldRank) {
+        if (current.thresholdPercent > previousLatch.thresholdPercent) {
             return StorageWarningDecision(current, current)
         }
-        if (currentRank < oldRank) {
-            // A 5 percentage-point gap below the previously warned band prevents
-            // warning storms on oscillating allocations or external writes.
-            val lowerThreshold = when (previousLatch) {
-                StorageWarning.SEVENTY -> 65
-                StorageWarning.EIGHTY_FIVE -> 80
-                StorageWarning.NINETY_FIVE -> 90
-                StorageWarning.OVER_CAP -> 95
-                else -> 0
-            }
-            if (used < StorageBudgetAdvisor.percentageCeiling(cap, lowerThreshold)) {
-                return StorageWarningDecision(current, null)
-            }
+        // A 5 percentage-point gap below the previously warned band prevents repeat alerts.
+        if (current.thresholdPercent < previousLatch.thresholdPercent &&
+            used < StorageBudgetAdvisor.percentageCeiling(cap, previousLatch.thresholdPercent - 5)) {
+            return StorageWarningDecision(current, null)
         }
         return StorageWarningDecision(previousLatch, null)
-    }
-
-    private fun rank(warning: StorageWarning): Int = when (warning) {
-        StorageWarning.NONE, StorageWarning.UNKNOWN -> 0
-        StorageWarning.SEVENTY -> 1
-        StorageWarning.EIGHTY_FIVE -> 2
-        StorageWarning.NINETY_FIVE -> 3
-        StorageWarning.OVER_CAP -> 4
     }
 }

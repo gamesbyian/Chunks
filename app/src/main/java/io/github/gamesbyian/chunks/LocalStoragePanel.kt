@@ -369,14 +369,11 @@ private fun LocalStorageReadings(
                 val warning = assessment.warning
                 when (warning) {
                     StorageWarning.NONE ->
-                        Text("The complete logical download-folder survey is below 70% of this advisory limit.")
+                        Text("The complete logical download-folder survey is below ${StorageWarning.SEVENTY.thresholdPercent}% of this advisory limit.")
                     StorageWarning.SEVENTY ->
-                        Text("Heads up: download-folder logical sizes reached 70% of the advisory limit.")
-                    StorageWarning.EIGHTY_FIVE ->
-                        ChunksBanner("Folder limit", "Warning: download-folder logical sizes reached 85% of the advisory limit.",
-                            ChunksTone.PAUSED)
-                    StorageWarning.NINETY_FIVE ->
-                        ChunksBanner("Folder limit", "Warning: download-folder logical sizes reached 95% of the advisory limit.",
+                        Text("Heads up: download-folder logical sizes reached ${warning.thresholdPercent}% of the advisory limit.")
+                    StorageWarning.EIGHTY_FIVE, StorageWarning.NINETY_FIVE ->
+                        ChunksBanner("Folder limit", "Warning: download-folder logical sizes reached ${warning.thresholdPercent}% of the advisory limit.",
                             ChunksTone.PAUSED)
                     StorageWarning.OVER_CAP ->
                         ChunksBanner("Folder limit", "Your download folder has reached its warning limit. Chunks hasn't stopped or deleted anything.",

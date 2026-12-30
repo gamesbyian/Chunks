@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -208,7 +210,7 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
         var scenario: ActivityScenario<MainActivity>? = null
         val launchIntent = sourceIntent(first).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         assertEquals(ExternalAddSource.TorrentDocument(first), ExternalAddSource.fromIntent(launchIntent))
-        val selectedSource = hasText("Selected .torrent: $name")
+        val selectedSource = hasText(name) and hasAnyAncestor(hasTestTag(ADD_CHOSEN_SOURCE))
         fun captureFailure(failure: Throwable) {
             // A disposable fixture-only display, with a fixed stage and error
             // class in the filename. No incoming URI or exception message is logged.
@@ -256,8 +258,14 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
                     rule.onAllNodes(selectedSource).fetchSemanticsNodes().size == 1
             }
             rule.onNode(selectedSource).assertExists()
+            opened.onActivity {
+                val review = ViewModelProvider(it)[LocalAddAttemptOwner::class.java].reviewedTorrent.value
+                assertTrue("Refusal must keep the exact reviewed bytes",
+                    review?.stillMatchesReviewedSource(bytes) == true)
+                assertEquals(first, review?.originalDocument)
+            }
             stage = "combined"
-            rule.onNodeWithText("Options").performClick()
+            rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
             stage = "return"
             rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
             rule.waitUntil(20_000) {

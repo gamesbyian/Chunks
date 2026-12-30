@@ -318,7 +318,7 @@ class AndroidCiTriggerContract(unittest.TestCase):
         for name in (
             "installedApplicationExposesNativeAdaptiveVectorIcon",
             "largeAccessibilityTypeStillExposesTheWholeHeader",
-            "brandAndTaglineAreOneAccessibleHeading",
+            "compactBrandIsOneAccessibleHeading",
         ):
             self.assertIn(name, source)
         self.assertIn("Missing or duplicated native atlas Android test method", source)
