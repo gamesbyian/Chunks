@@ -36,6 +36,25 @@ class LocalCompletionWatchesTest {
             watches.outcomes.value[LocalCompletionWatches.key(complete)])
     }
 
+    @Test fun sparseWatchesStillRequireOneExactRowBeforeIndependentVerification() {
+        val watches = LocalCompletionWatches()
+        assertTrue(watches.watch(downloading, selected))
+        val key = LocalCompletionWatches.key(complete)
+        val others = (1..4_096).map { index -> complete.copy(infoHash = index.toString(16).padStart(40, '0')) }
+        val originalCentre = watches.centre.value
+        watches.observe(others + listOf(complete, complete), {
+            error("An ambiguous watched row must not be verified")
+        }) {
+            error("An ambiguous watched row must not deliver")
+        }
+        assertSame(originalCentre, watches.centre.value)
+        assertEquals(LocalCompletionWatches.Outcome.WATCHING, watches.outcomes.value[key])
+        var reads = 0
+        watches.observe(others + complete, { request -> reads++; readCompletion(request) }) { it == 1 }
+        assertEquals(1, reads)
+        assertEquals(LocalCompletionWatches.Outcome.DELIVERED, watches.outcomes.value[key])
+    }
+
     @Test fun cancellationAndReplacementNeverDeliver() {
         val watches = LocalCompletionWatches()
         assertTrue(watches.watch(downloading, selected))

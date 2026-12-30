@@ -260,20 +260,22 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         if (current != null) cancel(current.key)
     }
 
-    @Synchronized fun reviewRule(id: Long): ActiveReview? = watches.values
-        .firstOrNull { it.id == id && it.outcome == Outcome.WATCHING }
-        ?.let { ActiveReview(it.id, it.rule, it.files.size, it.wantedBytes, it.collection, it.webhook) }
+    private fun Watch.activeReview(): ActiveReview? =
+        if (outcome == Outcome.WATCHING) ActiveReview(id, rule, files.size, wantedBytes, collection, webhook) else null
+
+    @Synchronized fun reviewRule(id: Long): ActiveReview? =
+        watches.values.firstOrNull { it.id == id }?.activeReview()
 
     @Synchronized fun selectionFor(review: ActiveReview): LocalCompletionTemplates.Selection? {
-        if (reviewRule(review.id) != review) return null
         val (key, watch) = watches.entries.singleOrNull { it.value.id == review.id } ?: return null
+        if (watch.activeReview() != review) return null
         return LocalCompletionTemplates.Selection(key, watch.wantedBytes, watch.files)
     }
 
     /** Keep the exact native session and file selection. Retire callbacks and evidence for the old revision. */
     @Synchronized fun revise(expected: ActiveReview, draft: Rule): Boolean {
         val entry = watches.entries.singleOrNull { it.value.id == expected.id } ?: return false
-        if (expected.rule.onError != draft.onError || reviewRule(expected.id) != expected) return false
+        if (expected.rule.onError != draft.onError || entry.value.activeReview() != expected) return false
         if (expected.collection != null || expected.webhook != null) return false
         val replacement = draft.copy(name = expected.rule.name)
         if (replacement == expected.rule) return false
@@ -293,7 +295,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     @Synchronized fun copyTargets(source: ActiveReview): List<ActiveReview> {
         if (source.collection != null || source.webhook != null || reviewRule(source.id) != source) return emptyList()
-        return watches.values.mapNotNull { reviewRule(it.id) }.filter {
+        return watches.values.mapNotNull { it.activeReview() }.filter {
             it.id != source.id && it.collection == null && it.webhook == null && it.rule.onError == source.rule.onError && it.rule != source.rule.copy(name = it.rule.name)
         }
     }
@@ -341,16 +343,29 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     ) {
         val candidates = synchronized(this) {
             if (watches.isEmpty()) return
-            val rowsByKey = rows.groupBy(::key)
-            val missing = watches.entries.filter { (key, _) -> key !in rowsByKey }.map { it.key }
-            missing.forEach { key ->
-                val removed = watches.remove(key)
-                if (removed?.outcome == Outcome.WATCHING) rememberOutcome(removed.copy(outcome = Outcome.TARGET_LOST, webhook = null))
+            val locators = watches.keys.mapTo(HashSet()) { it.hash }
+            val rowsByKey = HashMap<Key, LocalTransferStatus?>()
+            for (row in rows) {
+                if (row.infoHash !in locators) continue
+                val key = key(row)
+                if (key !in watches) continue
+                // Duplicate exact rows are still present, but cannot establish one observation.
+                rowsByKey[key] = if (rowsByKey.containsKey(key)) null else row
+            }
+            var changed = false
+            val entries = watches.entries.iterator()
+            while (entries.hasNext()) {
+                val (key, watch) = entries.next()
+                if (rowsByKey.containsKey(key)) continue
+                entries.remove()
+                if (watch.outcome == Outcome.WATCHING) rememberOutcome(watch.copy(outcome = Outcome.TARGET_LOST, webhook = null))
+                changed = true
             }
             val pending = LinkedHashMap<Key, Watch>()
-            for ((key, watch) in watches) {
+            for (entry in watches.entries) {
+                val (key, watch) = entry
                 if (watch.outcome != Outcome.WATCHING) continue
-                val row = rowsByKey.getValue(key).singleOrNull() ?: continue
+                val row = rowsByKey[key] ?: continue
                 val outcome = when {
                     !identified(row) -> Outcome.TARGET_LOST
                     row.wantedBytes != watch.wantedBytes -> Outcome.FILES_CHANGED
@@ -363,10 +378,11 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                     else -> continue
                 }
                 val stoppedWatch = watch.copy(outcome = outcome, webhook = null)
-                watches[key] = stoppedWatch
+                entry.setValue(stoppedWatch)
                 rememberOutcome(stoppedWatch)
+                changed = true
             }
-            publish()
+            if (changed) publish()
             pending
         }
         if (candidates.isEmpty()) return
@@ -375,6 +391,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
             try { if (watch.rule.onError) readFailure(key) else readCompletion(key) } catch (_: Exception) { null }
         }
         synchronized(this) {
+            var changed = false
             val ready = LinkedHashMap<Key, Watch>()
             for ((key, watch) in candidates) {
                 if (watches[key] !== watch) continue
@@ -399,6 +416,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 val finished = watch.copy(outcome = outcome, webhook = null)
                 watches[key] = finished
                 rememberOutcome(finished)
+                changed = true
             }
             val errors = ready.values.count { it.rule.onError }
             val sent = ready.size > errors && deliver(ready.size - errors)
@@ -422,7 +440,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 watches[key] = finished
                 rememberOutcome(finished)
             }
-            publish()
+            if (changed || ready.isNotEmpty()) publish()
         }
     }
 
