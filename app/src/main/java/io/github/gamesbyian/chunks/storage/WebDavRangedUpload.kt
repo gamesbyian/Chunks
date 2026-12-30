@@ -58,14 +58,9 @@ internal class WebDavRangedUpload(
 
     private fun digest(input: InputStream, length: Long): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        val block = ByteArray(64 * 1024)
-        var left = length
-        while (left > 0) {
+        if (!digest.updatePrefix(input, length, current)) {
             active()
-            val count = input.read(block, 0, minOf(left, block.size.toLong()).toInt())
-            if (count <= 0) throw IOException("The file on this device changed")
-            digest.update(block, 0, count)
-            left -= count
+            throw IOException("The file on this device changed")
         }
         return digest.digest().toHexString()
     }

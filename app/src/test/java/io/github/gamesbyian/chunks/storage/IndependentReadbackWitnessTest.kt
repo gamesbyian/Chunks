@@ -2,8 +2,10 @@ package io.github.gamesbyian.chunks.storage
 
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IndependentReadbackWitnessTest {
@@ -11,6 +13,14 @@ class IndependentReadbackWitnessTest {
         val result = IndependentReadbackWitness.read(3, { ByteArrayInputStream("abc".toByteArray()) })
         assertEquals(3L, result?.size)
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", result?.sha256)
+    }
+
+    @Test fun hashingARetainedPrefixLeavesTheStreamAtTheFirstRemainingByte() {
+        val input = ByteArrayInputStream("abc remaining".encodeToByteArray())
+        val digest = MessageDigest.getInstance("SHA-256")
+        assertTrue(digest.updatePrefix(input, 3) { true })
+        assertEquals(sha256("abc".encodeToByteArray()), digest.digest().toHexString())
+        assertEquals(" remaining", input.readBytes().decodeToString())
     }
 
     @Test fun absenceShortReadGrowthAndCancellationCannotWitness() {
