@@ -65,14 +65,17 @@ class RecoveryFileTest {
 
     private class Keys : SealingKeys {
         private var key: SecretKey? = null
+        var opens = 0
+            private set
         override fun encryptionKey() = key ?: SecretKeySpec(ByteArray(32) { 7 }, "AES").also { key = it }
-        override fun decryptionKey() = key
+        override fun decryptionKey() = key.also { opens++ }
         override fun erase() { key = null }
     }
 
     /** One device's stores. A new one after [forgetDevice] is another phone. */
     private inner class Device {
-        val clients = RememberedRemoteProfileRoster(context, Keys())
+        val clientKeys = Keys()
+        val clients = RememberedRemoteProfileRoster(context, clientKeys)
         val others = RememberedRemoteProtocolProfiles(context, Keys())
         val restored = RestoredServerSignIns(context, Keys())
         private val feedKeys = HashMap<String, Keys>()
@@ -94,6 +97,20 @@ class RecoveryFileTest {
     private fun client(kind: RemoteBackendKind = RemoteBackendKind.TRANSMISSION, address: String = "https://box.example/transmission/rpc",
                        user: String = "alice", certificate: String? = null) =
         RecoveryFile.Client(kind, "Home box", RemoteCredentials(address, user, "p\u00e4ss\tword"), null, certificate)
+
+    @Test fun reviewOpensTheSavedRosterOnceForEveryImportedConnection() {
+        val device = Device()
+        val saved = client(RemoteBackendKind.RTORRENT, "https://saved.example/RPC2", "alice")
+        val other = client(RemoteBackendKind.RTORRENT, "https://saved.example/RPC2/", "bob")
+        val absent = client(RemoteBackendKind.RTORRENT, "https://other.example/RPC2", "alice")
+        assertTrue(device.clients.saveVerified(saved.credentials, saved.label))
+        val before = device.clientKeys.opens
+
+        val compared = device.signIns.compare(RecoveryFile.Contents(listOf(other, absent, saved), emptyList(), emptyList()))
+        assertEquals(setOf(saved), compared.saved)
+        assertEquals(setOf(other), compared.otherClientAtAddress)
+        assertEquals(1, device.clientKeys.opens - before)
+    }
 
     private fun contents() = RecoveryFile.Contents(
         listOf(client(), RecoveryFile.Client(RemoteBackendKind.DELUGE, "Deluge", RemoteCredentials("https://box.example/json", "", "x"), "a".repeat(32), null)),

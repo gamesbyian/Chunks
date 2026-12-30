@@ -231,20 +231,14 @@ internal fun RecoveryReview(contents: RecoveryFile.Contents, enabled: Boolean, o
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(contents) {
-        val saved = HashSet<Any>()
-        val found = HashMap<Any, String>()
-        withContext(Dispatchers.IO) {
-            contents.clients.forEach { when (signIns.conflict(it)) {
-                RecoverySignIns.Conflict.SAVED -> saved += it
-                RecoverySignIns.Conflict.SAME_ADDRESS -> found[it] = "Another sign-in for this address is saved here. Restoring adds this one beside it."
-                RecoverySignIns.Conflict.NONE -> Unit
-            } }
-            saved.addAll(contents.servers.filter(signIns::saved))
-            saved.addAll(contents.sources.filter(signIns::saved))
+        val comparison = withContext(Dispatchers.IO) { signIns.compare(contents) }
+        notes = buildMap {
+            for (client in comparison.otherClientAtAddress) {
+                put(client, "Another sign-in for this address is saved here. Restoring adds this one beside it.")
+            }
+            for (saved in comparison.saved) put(saved, RecoverySignIns.ALREADY)
         }
-        saved.forEach { found[it] = RecoverySignIns.ALREADY }
-        notes = found
-        here = saved
+        here = comparison.saved
     }
     val done = here ?: return Text("Comparing with this device…")
     val extra: @Composable (Any) -> Unit = { key ->
