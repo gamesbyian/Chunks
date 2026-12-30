@@ -43,6 +43,8 @@ import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -206,32 +208,44 @@ internal fun AdditionalClientInspectionDialog(
     }
 
     fun dismiss() {
-        job?.cancel()
+        val previous = job
+        job = null
+        previous?.cancel()
         secret = ""
         clearReview()
         close()
     }
 
+    fun runInspection(timeout: String, failure: (Exception) -> String,
+                      work: suspend (current: () -> Boolean) -> Unit) {
+        if (job != null) return
+        error = null
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            coroutineContext.ensureActive()
+            val owner = coroutineContext.job
+            job = owner
+            fun current() = job === owner && owner.isActive
+            try {
+                work(::current)
+            } catch (_: TimeoutCancellationException) {
+                if (current()) error = ClientInspectionFailure(timeout)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (cause: Exception) {
+                if (current()) error = ClientInspectionFailure(failure(cause), cause)
+            } finally {
+                if (job === owner) job = null
+            }
+        }
+    }
+
     fun inspectJob(review: ClientInventoryReview, read: suspend () -> InspectedJobReport, failed: String) {
         if (job != null || result !== review) return
         jobReport = null
-        error = null
-        val request = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val found = withTimeout(40_000L) { read() }
-                if (result === review) jobReport = found
-            } catch (_: TimeoutCancellationException) {
-                error = ClientInspectionFailure("The client did not answer before the selected job inspection timed out.")
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                error = ClientInspectionFailure(failed, failure)
-            } finally {
-                job = null
-            }
+        runInspection("The client did not answer before the selected job inspection timed out.", { failed }) { current ->
+            val found = withTimeout(40_000L) { read() }
+            if (current() && result === review) jobReport = found
         }
-        job = request
-        request.start()
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dismiss() }
@@ -261,20 +275,9 @@ internal fun AdditionalClientInspectionDialog(
                         OutlinedButton(enabled = !busy && jobReport == null, modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 if (job != null || result !== initial) return@OutlinedButton
-                                error = null
-                                val request = scope.launch(start = CoroutineStart.LAZY) {
-                                    try {
-                                        openTransfers(allowAdd)
-                                    } catch (_: TimeoutCancellationException) {
-                                        error = ClientInspectionFailure("The BiglyBT transfer read timed out.")
-                                    } catch (cancel: CancellationException) {
-                                        throw cancel
-                                    } catch (failure: Exception) {
-                                        error = ClientInspectionFailure("Cannot verify the whole BiglyBT list. Check for pending metadata, private, v2 or hybrid jobs, or changes to the queue.", failure)
-                                    } finally { job = null }
-                                }
-                                job = request
-                                request.start()
+                                runInspection("The BiglyBT transfer read timed out.", {
+                                    "Cannot verify the whole BiglyBT list. Check for pending metadata, private, v2 or hybrid jobs, or changes to the queue."
+                                }) { openTransfers(allowAdd) }
                             }) { Text("View in Transfers") }
                         Text("For this session only. Every job needs complete public v1 metadata. Chunks compares the reported magnet topics without saving links. Eligible downloads have a separate Start and Stop review in Details.")
                     }
@@ -374,26 +377,19 @@ internal fun AdditionalClientInspectionDialog(
                 val credentials = RemoteCredentials(endpoint.trim(), username, secret)
                 secret = ""
                 clearReview()
-                val read = scope.launch(start = CoroutineStart.LAZY) {
-                    try {
-                        result = load(selected, credentials)
-                    } catch (_: TimeoutCancellationException) {
-                        error = ClientInspectionFailure("The client did not answer before the inspection timed out.")
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (failure: Exception) {
-                        error = ClientInspectionFailure(
-                            if (failure is Aria2Rpc.MetadataReport) failure.explanation
-                            else if (failure is Aria2Rpc.MetadataUnavailable) "Torrent metadata or its handoff could not be verified. Check the jobs in aria2."
-                            else if (selected == InspectableRemoteClient.BITCOMET)
-                                "Could not verify the complete XML list. Check the WebUI root and login. Only bounded lists with supported v1 tasks can be displayed."
-                            else "Could not confirm this client. Check the HTTPS address, credentials and supported version.", failure)
-                    } finally {
-                        job = null
+                runInspection("The client did not answer before the inspection timed out.", { failure ->
+                    when {
+                        failure is Aria2Rpc.MetadataReport -> failure.explanation
+                        failure is Aria2Rpc.MetadataUnavailable ->
+                            "Torrent metadata or its handoff could not be verified. Check the jobs in aria2."
+                        selected == InspectableRemoteClient.BITCOMET ->
+                            "Could not verify the complete XML list. Check the WebUI root and login. Only bounded lists with supported v1 tasks can be displayed."
+                        else -> "Could not confirm this client. Check the HTTPS address, credentials and supported version."
                     }
+                }) { current ->
+                    val found = load(selected, credentials)
+                    if (current()) result = found
                 }
-                job = read
-                read.start()
             }, enabled = !busy && endpoint.isNotBlank() && secret.isNotEmpty() &&
                 (client == InspectableRemoteClient.ARIA2 || username.isNotBlank()),
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(if (queueMode) "Read aria2 queue" else "Read inventory") }
@@ -412,16 +408,18 @@ private fun ClientInspectionResults(
     readPieces: ((ClientInventoryReview.Row) -> Unit)?
 ) {
     val pageSize = 12
+    val positionContext = remember(review) { review.positionContext?.takeIf { review.rows.any { it.position != null } } }
     SelectableInformation(clipboard) {
         Column {
             Text(review.version, style = MaterialTheme.typography.titleMedium)
             Text("${review.rows.size} BitTorrent jobs")
             if (review.otherJobs > 0) Text("${review.otherJobs} other download jobs")
-            if (review.rows.any { it.position != null }) review.positionContext?.let { Text(it) }
+            positionContext?.let { Text(it) }
         }
     }
     val matches = remember(review, search) {
-        review.rows.filter { it.name.contains(search, true) || it.reportedHash.contains(search, true) }
+        if (search.isEmpty()) review.rows
+        else review.rows.filter { it.name.contains(search, true) || it.reportedHash.contains(search, true) }
     }
     if (review.rows.size > 1) {
         OutlinedTextField(search, { onSearch(it.take(2048)) }, singleLine = true,
@@ -433,7 +431,9 @@ private fun ClientInspectionResults(
             "Showing ${page * pageSize + 1}–${minOf(matches.size, (page + 1) * pageSize)} of ${matches.size}",
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
-    matches.drop(page * pageSize).take(pageSize).forEach { row ->
+    val start = (page * pageSize).coerceAtMost(matches.size)
+    val end = (start + pageSize).coerceAtMost(matches.size)
+    for (row in matches.subList(start, end)) {
         SelectableInformation(clipboard) {
             Column(Modifier.testTag(ChunksSemantics.CONNECTION_INSPECTION_ROW)) {
                 Text(row.name, style = MaterialTheme.typography.titleSmall)
@@ -479,7 +479,8 @@ private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: (
     var query by remember(review) { mutableStateOf("") }
     var filter by remember(review) { mutableStateOf(ReportFiles.ALL) }
     val matches = remember(review, query, filter) {
-        review.files.filter { file ->
+        if (query.isEmpty() && filter == ReportFiles.ALL) review.files
+        else review.files.filter { file ->
             file.path.contains(query, ignoreCase = true) && when (filter) {
                 ReportFiles.ALL -> true
                 ReportFiles.WANTED -> file.wanted
@@ -488,15 +489,19 @@ private fun InspectedFileResults(review: InspectedJobReport.Files, authorized: (
             }
         }
     }
-    val displayed = matches.drop(start).take(pageSize)
+    val first = start.coerceAtMost(matches.size)
+    val end = (first + pageSize).coerceAtMost(matches.size)
+    val displayed = matches.subList(first, end)
     val report = displayed.joinToString("\n\n") {
         "${it.path}\n${it.completedBytes} of ${it.sizeBytes} bytes reported · " +
             if (!it.wanted) "Skipped" else "Wanted" + (it.priority?.let { level ->
                 " · ${AddFileChoices.priorityLabel(level)} priority"
             } ?: "")
     }
+    val reviewedQuery = query
+    val reviewedFilter = filter
     val clipboard = rememberInformationClipboard(review to displayed, sensitive = true) {
-        page * pageSize == start && authorized()
+        page * pageSize == start && query == reviewedQuery && filter == reviewedFilter && authorized()
     }
     Text("Files for ${review.row.name}", style = MaterialTheme.typography.titleSmall)
     if (review.files.size > pageSize) {
