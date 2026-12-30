@@ -176,8 +176,9 @@ internal fun TransferSpeedHistorySection(
     val saved = durable.takeIf { active && authorized() }
     val liveSamples = remember(detail.key, revision) { TransferSpeedHistories.of(detail.key).snapshot() }
     val samples = saved?.samples ?: liveSamples
-    val summary = TransferSpeedHistory.summarize(samples)
-    val lines = speedHistoryLines(summary)
+    val presentation = remember(samples) { TransferSpeedHistory.project(samples) }
+    val summary = presentation.summary
+    val lines = remember(summary) { speedHistoryLines(summary) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Speed history", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
@@ -191,7 +192,7 @@ internal fun TransferSpeedHistorySection(
                 val gap = MaterialTheme.colorScheme.surfaceVariant
                 Canvas(Modifier.fillMaxWidth().height(96.dp).testTag("transfer-speed-history-chart")
                     .semantics { contentDescription = "Speed history chart. " + lines.joinToString(" ") }) {
-                    drawSpeedHistory(samples, down, up, gap)
+                    drawSpeedHistory(samples, presentation.gapStarts, down, up, gap)
                 }
                 Text("Solid line: download. Dashed line: upload. Shaded: gap.", style = MaterialTheme.typography.bodySmall)
             }
@@ -280,13 +281,14 @@ private fun ReviewedSpeedSamples(samples: List<SpeedSample>, authorized: () -> B
     }
 }
 
-private fun DrawScope.drawSpeedHistory(samples: List<SpeedSample>, down: Color, up: Color, gapColor: Color) {
+private fun DrawScope.drawSpeedHistory(
+    samples: List<SpeedSample>, gaps: Set<Int>, down: Color, up: Color, gapColor: Color
+) {
     val start = samples.first().atEpochMillis
     val span = (samples.last().atEpochMillis - start).coerceAtLeast(1)
     val peak = samples.maxOf { maxOf(it.downloadBytesPerSecond ?: 0, it.uploadBytesPerSecond ?: 0) }.coerceAtLeast(1)
     fun x(sample: SpeedSample) = (sample.atEpochMillis - start).toFloat() / span * size.width
     fun y(value: Long) = size.height - value.toFloat() / peak * (size.height - 4f) - 2f
-    val gaps = TransferSpeedHistory.gapStarts(samples).toSet()
     gaps.forEach { i ->
         val left = x(samples[i - 1])
         drawRect(gapColor, Offset(left, 0f), Size(x(samples[i]) - left, size.height))

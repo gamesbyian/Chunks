@@ -57,9 +57,10 @@ class TransferSpeedHistoryTest {
 
     @Test fun widerSpacingIsAGapAndUnreportedRatesAreNotZero() {
         val samples = listOf(s(0, 100), s(2_000, null), s(4_000, 300), s(6_000, 500), s(60_000, 700))
-        assertEquals(2_000L, TransferSpeedHistory.typicalInterval(samples))
-        assertEquals(listOf(4), TransferSpeedHistory.gapStarts(samples))
-        val summary = TransferSpeedHistory.summarize(samples)
+        val projection = TransferSpeedHistory.project(samples)
+        val summary = projection.summary
+        assertEquals(2_000L, summary.typicalIntervalMillis)
+        assertEquals(setOf(4), projection.gapStarts)
         assertEquals(1, summary.gaps)
         assertEquals("the unreported sample is excluded, not averaged as zero", 400L, summary.downloadAverage)
         assertEquals(700L, summary.downloadPeak)
@@ -68,7 +69,7 @@ class TransferSpeedHistoryTest {
         assertEquals("5 samples over 1 min, about every 2s.", lines[0])
         assertTrue(lines.contains("1 gap without a current read. Nothing is drawn there, and it is not counted as zero."))
         assertTrue(lines.contains("1 samples had a rate the client did not report; they are left out."))
-        assertNull(TransferSpeedHistory.summarize(listOf(s(0, null, null))).downloadAverage)
+        assertNull(TransferSpeedHistory.project(listOf(s(0, null, null))).summary.downloadAverage)
     }
 
     private val key = UnifiedTransferKey.of(EnvironmentId("speed-history-test"), "ab".repeat(20))

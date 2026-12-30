@@ -35,6 +35,8 @@ data class SpeedSummary(
     val unreportedUpload: Int
 )
 
+internal data class SpeedHistoryProjection(val summary: SpeedSummary, val gapStarts: Set<Int>)
+
 class TransferSpeedHistory(
     private val maxSamples: Int = MAX_SAMPLES,
     private val windowMillis: Long = WINDOW_MILLIS
@@ -60,19 +62,23 @@ class TransferSpeedHistory(
         const val GAP_FACTOR = 3L
         const val MIN_GAP_MILLIS = 10_000L
 
-        fun typicalInterval(samples: List<SpeedSample>): Long? {
+        private fun typicalInterval(samples: List<SpeedSample>): Long? {
             if (samples.size < 2) return null
-            val deltas = samples.zipWithNext { a, b ->
-                (b.atEpochMillis - a.atEpochMillis).takeUnless { b.startsAfterGap }
-            }.filterNotNull().sorted()
-            return deltas.getOrNull(deltas.size / 2)
+            val deltas = LongArray(samples.size - 1)
+            var count = 0
+            for (i in 1 until samples.size) {
+                if (!samples[i].startsAfterGap) deltas[count++] = samples[i].atEpochMillis - samples[i - 1].atEpochMillis
+            }
+            if (count == 0) return null
+            deltas.sort(0, count)
+            return deltas[count / 2]
         }
 
         /** Indices i where the spacing between samples i-1 and i is a gap. */
-        fun gapStarts(samples: List<SpeedSample>): List<Int> {
-            val typical = typicalInterval(samples) ?: Long.MAX_VALUE
+        private fun gapStarts(samples: List<SpeedSample>, typicalInterval: Long?): Set<Int> {
+            val typical = typicalInterval ?: Long.MAX_VALUE
             val threshold = maxOf(typical.coerceAtMost(Long.MAX_VALUE / GAP_FACTOR) * GAP_FACTOR, MIN_GAP_MILLIS)
-            return (1 until samples.size).filter {
+            return (1 until samples.size).filterTo(mutableSetOf()) {
                 samples[it].startsAfterGap || samples[it].atEpochMillis - samples[it - 1].atEpochMillis > threshold
             }
         }
@@ -83,20 +89,23 @@ class TransferSpeedHistory(
             return if (count == 0) null else values.sumOf { it / count } + values.sumOf { it % count } / count
         }
 
-        fun summarize(samples: List<SpeedSample>): SpeedSummary {
+        internal fun project(samples: List<SpeedSample>): SpeedHistoryProjection {
+            val interval = typicalInterval(samples)
+            val gaps = gapStarts(samples, interval)
             val down = samples.mapNotNull { it.downloadBytesPerSecond }
             val up = samples.mapNotNull { it.uploadBytesPerSecond }
-            return SpeedSummary(
+            val summary = SpeedSummary(
                 samples = samples.size,
                 spanMillis = if (samples.isEmpty()) 0 else samples.last().atEpochMillis - samples.first().atEpochMillis,
-                typicalIntervalMillis = typicalInterval(samples),
-                gaps = gapStarts(samples).size,
+                typicalIntervalMillis = interval,
+                gaps = gaps.size,
                 downloadAverage = average(down),
                 downloadPeak = down.maxOrNull(),
                 uploadAverage = average(up),
                 uploadPeak = up.maxOrNull(),
                 unreportedDownload = samples.size - down.size,
                 unreportedUpload = samples.size - up.size)
+            return SpeedHistoryProjection(summary, gaps)
         }
     }
 }
