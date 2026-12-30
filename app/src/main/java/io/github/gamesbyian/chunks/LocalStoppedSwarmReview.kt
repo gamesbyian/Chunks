@@ -305,7 +305,7 @@ internal object LocalStoppedSwarmReview {
             return summarize(checked, samples)
         }
         val rows = if (sourceHash == null) {
-            engine.list().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }
+            engine.baseInventory().filter { it.doneBytes > 0 }.mapNotNull { candidate(it, true, limit) }
                 .filter { it.key != key }
                 .let { eligible ->
                     if (preferred.isEmpty() || eligible.size <= 32) eligible else {
@@ -355,7 +355,7 @@ internal object LocalStoppedSwarmReview {
 
     private fun sourceAtLimit(engine: LocalTorrentEngine, digest: String, limit: Long, allowSeed: Boolean = false): Job? {
         val expected = sourceTopics(digest) ?: return null
-        val rows = engine.list().filter { row ->
+        val rows = engine.baseInventory().filter { row ->
             if (row.identityUnresolved || !row.metadataKnown) return@filter false
             val id = row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null)
             (expected.v1 == null || id.v1 == expected.v1) && (expected.v2 == null || id.v2 == expected.v2)

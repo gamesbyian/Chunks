@@ -287,7 +287,7 @@ private fun StandingRuleControls(context: Context, notices: StandingDownloadRule
         StandingDownloadRule.Reading.Off -> {
             val failure = "Could not turn this on. Allow Chunks notifications and unlock this device's transfers, then try again."
             // One about to finish must not slip past before the next check.
-            fun running() = try { LocalEngineHolder.current()?.list().orEmpty() } catch (_: RuntimeException) { emptyList() }
+            fun running() = try { LocalEngineHolder.current()?.baseInventory().orEmpty() } catch (_: RuntimeException) { emptyList() }
             OutlinedButton({ change(failure) { notices.enable(context, plain, running()) } },
                 button, enabled = !busy) { Text(start) }
             templates.forEach { rule ->

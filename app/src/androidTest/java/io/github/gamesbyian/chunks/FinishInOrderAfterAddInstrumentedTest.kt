@@ -88,7 +88,7 @@ class FinishInOrderAfterAddInstrumentedTest {
         try {
             assertTrue(store.requestAfterMetadata(locator, fullV2, orderId))
             assertEquals(LocalCommandOutcome.VERIFIED, shared.pause(locator).outcome)
-            FinishInOrderController.tick(context, shared, shared.policyInventory())
+            FinishInOrderController.tick(context, shared, shared.baseInventory())
             assertNull(store.get(identity.encode()))
             assertTrue(locator in store.afterMetadataRequests())
 
@@ -98,7 +98,7 @@ class FinishInOrderAfterAddInstrumentedTest {
             )
             assertEquals(LocalCommandOutcome.VERIFIED, shared.supplyPendingDocument(definition) { true })
             assertEquals(orderId, shared.orderCheckpoint(requireNotNull(shared.exactStatus(identity)))?.confirmedId)
-            FinishInOrderController.tick(context, shared, shared.policyInventory())
+            FinishInOrderController.tick(context, shared, shared.baseInventory())
             assertNotNull("policy created once metadata is known", store.get(identity.encode()))
             assertNull(store.get(locator))
             assertTrue(store.afterMetadataRequests().isEmpty())

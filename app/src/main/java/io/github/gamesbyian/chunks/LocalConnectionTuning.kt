@@ -185,7 +185,7 @@ internal class EngineLocalConnectionPort(private val context: Context) : LocalCo
     private val store get() = LocalConnectionPresetStore(context)
     override fun read() = store.read()
     override fun limits() = LocalEngineHolder.current()?.connectionLimits()
-    override fun observed() = LocalEngineHolder.current()?.list()
+    override fun observed() = LocalEngineHolder.current()?.baseInventory()
     override fun choose(preset: LocalConnectionPreset) =
         LocalConnectionTuning.choose(LocalEngineHolder.current()?.connectionAccess(), store, preset, observed())
 }

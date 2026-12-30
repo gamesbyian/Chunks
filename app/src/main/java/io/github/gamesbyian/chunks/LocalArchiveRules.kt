@@ -52,7 +52,7 @@ internal class LocalArchiveRuleChoices(val saved: List<LocalArchiveRule>, val av
             val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
             val memberships = TransferCollectionStore(context)
             val names = CollectionNameRegistry(context).names(scope) +
-                LocalEngineHolder.current()?.list().orEmpty().mapNotNull { it.seedingIdentity() }
+                LocalEngineHolder.current()?.baseInventory().orEmpty().mapNotNull { it.seedingIdentity() }
                     .flatMap { memberships.forTransfer(scope, it) }
             val collections = CollectionMembershipRules.ordered(names.toSet()).distinctBy { it.lowercase() }
                 .map(LocalArchiveRule::Collection)

@@ -137,7 +137,7 @@ internal class LocalFeedTarget(
                                 else synchronized(engine) {
                                     // The native Add methods and Stop All inventory take this same monitor.
                                     // A queued write must recheck authority after waiting for it.
-                                    if ((minimized && engine.list().none { !it.stopped }) || !eligible() ||
+                                    if ((minimized && !engine.hasRunningOrQueuedTransfers()) || !eligible() ||
                                             LocalEngineHolder.current() !== engine) {
                                         LocalAddResult.Refused("Local intake stopped")
                                     } else if (document != null) {
@@ -152,7 +152,7 @@ internal class LocalFeedTarget(
                                             engine.setRegisteredStarted(added.status, true) {
                                                 LocalAddExecution.addCapacityHold(engine, added.status)
                                                     ?: if (LocalEngineHolder.current() === engine &&
-                                                        (!minimized || engine.list().any { !it.stopped }) &&
+                                                        (!minimized || engine.hasRunningOrQueuedTransfers()) &&
                                                         downloads() == place && eligible()) null else "Local intake stopped"
                                             }
                                         }

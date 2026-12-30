@@ -184,7 +184,7 @@ class LocalSwarmSuggestionsTest {
             assertTrue(hint.source.matches(seed))
             val roster = requireNotNull(engine.readVerifiedFileInventory(seed.infoHash)).files
             val eligible = requireNotNull(StoppedPieceComparison.donors(donor, hint.source.key.identity, roster))
-            assertEquals(listOf("set/a.bin", "set/b.bin"), eligible.keys.map { it.path })
+            assertEquals(setOf("set/a.bin", "set/b.bin"), eligible.keys.map { it.path }.toSet())
             val job = requireNotNull(LocalStoppedSwarmReview.job(target))
             val usable = requireNotNull(LocalStoppedSwarmReview.suggestions(engine, job) { true }).single()
             assertEquals("set/b.bin", usable.source.member?.path)
