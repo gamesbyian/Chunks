@@ -50,8 +50,7 @@ internal fun readPublicCollection(input: InputStream, current: () -> Boolean): P
         val count = input.read(buffer, 0, minOf(buffer.size, PublicShareManifest.MAX_INPUT - bytes.size() + 1))
         if (count == -1) {
             if (!current()) return null
-            val text = bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
-            return PublicShareManifest.previews(text)?.takeIf { current() }
+            return PublicShareManifest.previews(bytes.toByteArray())?.takeIf { current() }
         }
         if (count <= 0 || count > PublicShareManifest.MAX_INPUT - bytes.size()) return null
         bytes.write(buffer, 0, count)

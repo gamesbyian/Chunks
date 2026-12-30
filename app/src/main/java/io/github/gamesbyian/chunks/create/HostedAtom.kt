@@ -47,6 +47,8 @@ internal class HostedAtom(
         if (expected.isEmpty() || !current()) return Check.Unconfirmed
         val actual = download(address, current) ?: return Check.Unconfirmed
         if (!current()) return Check.Unconfirmed
+        // A different, well-formed export cannot replace an immutable snapshot.
+        if (snapshotDigest(address)?.let { sha256(actual) != it } == true || !current()) return Check.Unconfirmed
         val result = if (actual.contentEquals(expected)) Check.Exact else changes(expected, actual)
         return if (current()) result else Check.Unconfirmed
     }
@@ -77,10 +79,8 @@ internal class HostedAtom(
     /** Recipient preview only. A hosted JSON file or a generic Atom feed is not a Chunks snapshot. */
     fun receive(address: String, current: () -> Boolean): PublicShareManifest.CollectionPreview? {
         val bytes = download(address, current, PublicShareManifest.MAX_INPUT) ?: return null
-        if (!current() || bytes.size > PublicShareManifest.MAX_INPUT) return null
-        val xml = bytes.decodeToString(throwOnInvalidSequence = true)
-        if (!xml.startsWith("<?xml")) return null
-        return PublicShareManifest.previews(xml)?.takeIf { current() }
+        if (!current()) return null
+        return PublicShareManifest.previews(bytes, snapshotDigest(address), atomOnly = true)?.takeIf { current() }
     }
 
     private fun download(address: String, current: () -> Boolean, limit: Int = 512 * 1024): ByteArray? {
@@ -93,10 +93,7 @@ internal class HostedAtom(
             "Cache-Control" to "no-cache")
         route.transport.getSigned(uri, pins, 10_000, headers, current).use { response ->
             if (response.status != 200) return null
-            val bytes = response.readCompleteBody(limit, current) ?: return null
-            // A different, well-formed export still cannot replace this immutable snapshot.
-            val digest = snapshotDigest(address)
-            return bytes.takeIf { (digest == null || sha256(it) == digest) && current() }
+            return response.readCompleteBody(limit, current)
         }
     }
 }
