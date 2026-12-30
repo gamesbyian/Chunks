@@ -177,7 +177,7 @@ internal class DelugeReadOnlyRpc(
                 uploadedBytes = io.github.gamesbyian.chunks.model.ReportedTransferFacts.counter(entry.opt("total_uploaded")),
                 lastActiveAtEpochMillis = io.github.gamesbyian.chunks.model.ReportedTransferFacts.momentsAgo(entry.opt("time_since_transfer"), System.currentTimeMillis()),
                 queuePlace = io.github.gamesbyian.chunks.model.ReportedTransferFacts.queuePlace(entry.opt("queue"), first = 0),
-                remainingWantedBytes = (entry.opt("total_remaining") as? Number)?.toString()?.toLongOrNull()?.takeIf { it >= 0 },
+                remainingWantedBytes = io.github.gamesbyian.chunks.model.ReportedTransferFacts.counter(entry.opt("total_remaining")),
                 labels = io.github.gamesbyian.chunks.model.ReportedTransferFacts.labels(entry.opt("label"))
             )
         }

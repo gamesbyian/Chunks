@@ -22,7 +22,18 @@ internal object ReportedTransferFacts {
     }
 
     /** A whole byte count or other counter that cannot be negative. */
-    fun counter(raw: Any?): Long? = (raw as? Number)?.toString()?.toLongOrNull()?.takeIf { it >= 0 }
+    fun counter(raw: Any?): Long? {
+        val value = when (raw) {
+            is Long -> raw
+            is Int -> raw.toLong()
+            is Short -> raw.toLong()
+            is Byte -> raw.toLong()
+            is Double, is Float -> return null
+            is Number -> raw.toString().toLongOrNull() ?: return null
+            else -> return null
+        }
+        return value.takeIf { it >= 0 }
+    }
 
     /** One-based place in the client's queue, from its own number and the number that it gives the first place. */
     fun queuePlace(raw: Any?, first: Int): Int? = counter(raw)?.let { it - first + 1 }?.takeIf { it in 1..10_000_000 }?.toInt()
@@ -43,12 +54,25 @@ internal object ReportedTransferFacts {
      * null means that it did not say, or said something else.
      */
     fun labels(raw: Any?): List<String>? {
-        val values = when (raw) {
-            is String -> listOf(raw)
-            is org.json.JSONArray -> List(raw.length()) { raw.opt(it) as? String ?: return null }
-            else -> return null
+        fun label(value: String): String =
+            if (value.any(Char::isISOControl)) value.filterNot(Char::isISOControl).trim() else value.trim()
+        return when (raw) {
+            is String -> {
+                if (raw.length > MAX_LABEL_LENGTH) return null
+                listOfNotNull(label(raw).takeIf { it.isNotEmpty() })
+            }
+            is org.json.JSONArray -> {
+                if (raw.length() > MAX_LABELS) return null
+                val labels = linkedSetOf<String>()
+                for (i in 0 until raw.length()) {
+                    val value = raw.opt(i) as? String ?: return null
+                    if (value.length > MAX_LABEL_LENGTH) return null
+                    val clean = label(value)
+                    if (clean.isNotEmpty()) labels.add(clean)
+                }
+                labels.toList()
+            }
+            else -> null
         }
-        if (values.size > MAX_LABELS || values.any { it.length > MAX_LABEL_LENGTH }) return null
-        return values.map { value -> value.filterNot(Char::isISOControl).trim() }.filter(String::isNotEmpty).distinct()
     }
 }
