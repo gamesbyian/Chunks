@@ -46,6 +46,8 @@ import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import java.util.Random
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -293,6 +295,37 @@ class FileActionsTest {
         assertEquals("Wood", shortClientName("Wood"))
         assertEquals("box.example", shortClientName("Remote · me @ https://box.example/RPC2"))
         assertEquals("box.example", shortClientName("https://box.example/RPC2"))
+    }
+
+    @Test fun changingTheFileOwnerCancelsItsInFlightRead() {
+        val owner = mutableStateOf("first")
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val old = FileSource("first client", remote = true, read = {
+            started.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+            }
+        })
+        val current = FileSource("second client", remote = true, read = {
+            FileReading.Refused("Second client was read.")
+        })
+        val file = ListedFile(0, "Film.mkv", 100, 100)
+        rule.setContent {
+            ChunksTheme {
+                FileActionsHost(if (owner.value == "first") old else current, owner.value) {
+                    FileActionsButton(file)
+                }
+            }
+        }
+        use(0, FileUse.OPEN)
+        rule.waitUntil(10_000) { started.isCompleted }
+        rule.runOnIdle { owner.value = "second" }
+        rule.waitUntil(10_000) { cancelled.isCompleted }
+        use(0, FileUse.OPEN)
+        await("Second client was read.")
     }
 
     @Test fun anotherAppsIconKeepsItsColoursAndProportionsInsideOneSteadyOutline() {
