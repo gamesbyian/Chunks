@@ -145,7 +145,7 @@ internal fun TransferArtworkDialog(key: MediaTransferKey, originalName: String, 
     val context = LocalContext.current
     val controller = LocalTransferMediaController.current ?: remember(context) { ChunksMedia.get(context).controller }
     val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
-    LaunchedEffect(key, files, openLocalFile != null) { if (openLocalFile != null) controller.inspectLocalAudio(key, files, openLocalFile) }
+    LaunchedEffect(key, files, openLocalFile != null) { if (openLocalFile != null) controller.inspectLocalEmbeddedMedia(key, files, openLocalFile) }
     // Asked for after this screen may show the transfer, so the picker's first read is already authorized.
     val activity = LocalActivity.current
     var picker by remember(controller, key) { mutableStateOf<io.github.gamesbyian.chunks.media.ArtworkPicker?>(null) }

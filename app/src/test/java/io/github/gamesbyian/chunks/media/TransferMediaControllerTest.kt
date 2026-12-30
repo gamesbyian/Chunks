@@ -1623,9 +1623,17 @@ class TransferMediaControllerTest {
         val c = TransferMediaController(service, ArtworkRepository(mbHttp, ArtworkDiskCache(File(dir, "art2")), hostPolicyFor = { null }, memoryBytes = 1_000_000),
             { InMemoryTransferMediaAssignmentStore() }, { settings }, { MediaNetworkState(true, false) },
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, Dispatchers.Unconfined, { clock.now })
-        val files = listOf(MediaFileHint("rip/01.flac", 30_000_000), MediaFileHint("rip/02.flac", 30_000_000))
+        val files = listOf(
+            MediaFileHint("cover.cbz"), MediaFileHint("rip/disc/00.flac", 30_000_000),
+            MediaFileHint("rip/02.flac", 30_000_000), MediaFileHint("rip/01.FLAC", 30_000_000)
+        )
         val flow = c.observe(local, "rip", files)
-        c.inspectLocalAudio(local, files) { io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource(tagged) }
+        val opened = mutableListOf<String>()
+        c.inspectLocalEmbeddedMedia(local, files) {
+            opened += it.path
+            io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource(tagged)
+        }
+        assertEquals(listOf("rip/01.FLAC"), opened)
         assertEquals("OK Computer", flow.value.recognition.title); assertTrue(flow.value.embeddedTags!!.picture != null)
         c.lookup(local)
         assertEquals(MediaAssignmentState.AUTOMATIC, flow.value.state)
@@ -1641,7 +1649,7 @@ class TransferMediaControllerTest {
         val files = listOf(MediaFileHint("Some.Movie.2008/Some.Movie.2008.m4v", 2_000_000_000))
         val flow = c.observe(local, "Some.Movie.2008", files)
         val before = flow.value.recognition
-        c.inspectLocalAudio(local, files) { io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource(bytes) }
+        c.inspectLocalEmbeddedMedia(local, files) { io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource(bytes) }
         val tags = flow.value.embeddedTags!!
         assertTrue(tags.video); assertFalse(tags.hasIdentity)
         assertEquals("image/png", tags.pictureMime)

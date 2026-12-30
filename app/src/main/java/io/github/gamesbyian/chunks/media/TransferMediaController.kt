@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import io.github.gamesbyian.chunks.media.artwork.ArtworkLoadResult
 import io.github.gamesbyian.chunks.media.artwork.ArtworkRepository
 import io.github.gamesbyian.chunks.model.MediaLookupOrigin
+import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.mediaObservation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -102,7 +103,6 @@ class TransferMediaController(
     private val ruleStoreLazy = lazy(ruleStoreFactory)
     private val ruleStore by ruleStoreLazy
     companion object {
-        val AUDIO_TAG_EXTENSIONS = setOf("mp3", "flac", "m4a", "m4b", "mp4", "aac", "ogg", "opus", "oga")
         const val MAX_STATES = 96
         private const val MAX_UNDO = 256
         const val MAX_PENDING_AUTOMATIC = 6
@@ -1450,31 +1450,17 @@ class TransferMediaController(
         return true
     }
 
-    /**
-     * Read embedded tags/cover from the first audio file of a *completed local* transfer (host opens
-     * the bounded byte source). Refines recognition for later lookups; never changes files.
-     */
-    fun inspectLocalAudio(key: MediaTransferKey, files: List<MediaFileHint>, open: (MediaFileHint) -> io.github.gamesbyian.chunks.media.inspection.MediaByteSource?) {
+    /** Read artwork and tags from one completed local file on the inspection dispatcher. */
+    fun inspectLocalEmbeddedMedia(
+        key: MediaTransferKey,
+        files: List<MediaFileHint>,
+        open: (MediaFileHint) -> MediaByteSource?
+    ) {
         val f = flow(key) ?: return
-        val shallowFirst = compareBy<MediaFileHint> { it.path.count { c -> c == '/' } }.thenBy { it.path }
-        val audio = files.filter { it.path.substringAfterLast('.').lowercase() in AUDIO_TAG_EXTENSIONS }.minWithOrNull(shallowFirst)
-        // A comic archive, then an EPUB, then a video's attached cover (Matroska, then M4V), only when there is no audio to read.
-        val candidate = audio ?: listOf("cbz", "epub", "mkv", "m4v").firstNotNullOfOrNull { ext ->
-            files.filter { it.path.substringAfterLast('.').lowercase() == ext }.minWithOrNull(shallowFirst) } ?: return
-        val ext = candidate.path.substringAfterLast('.').lowercase()
         scope.launch(lookupDispatcher) {
-            val tags = mediaObservation { open(candidate)?.let {
-                when {
-                    audio != null -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)
-                    ext == "cbz" -> io.github.gamesbyian.chunks.media.inspection.ComicArchiveReader.read(it)
-                    ext == "epub" -> io.github.gamesbyian.chunks.media.inspection.EpubReader.read(it)
-                    // A video's tags are not an album identity: keep only its title and cover.
-                    ext == "m4v" -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)?.takeIf { t -> t.picture != null }
-                        ?.let { t -> io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags(t.format, title = t.title,
-                            picture = t.picture, pictureMime = t.pictureMime, video = true) }
-                    else -> io.github.gamesbyian.chunks.media.inspection.MatroskaAttachmentReader.read(it)
-                } } }
-                ?: return@launch
+            val (file, format) = pickEmbeddedMediaFile(files) ?: return@launch
+            ensureActive()
+            val tags = mediaObservation { open(file)?.let(format::read) } ?: return@launch
             ensureActive()
             synchronized(this@TransferMediaController) { embedded[key] = tags }
             val input = synchronized(this@TransferMediaController) { inputs[key] } ?: return@launch
