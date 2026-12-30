@@ -114,6 +114,18 @@ class DependencySbomTest(unittest.TestCase):
             with self.subTest(entries=[n for n, _ in entries]), self.assertRaisesRegex(ValueError, "exactly"):
                 tool.sbom(TREE, apk(self.dir / "e.apk", entries=entries), SHA, LOCK)
 
+    def test_duplicate_engine_is_rejected_even_when_both_copies_match_the_pin(self):
+        entries = [
+            ("lib/arm64-v8a/libtorrent4j.so", ARM),
+            ("lib/x86_64/libtorrent4j.so", X86),
+            ("lib/x86_64/libtorrent4j.so", X86),
+        ]
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Duplicate name:")
+            archive = apk(self.dir / "duplicate-engine.apk", entries=entries)
+        with self.assertRaisesRegex(ValueError, "once each"):
+            tool.sbom(TREE, archive, SHA, LOCK)
+
     def test_duplicate_native_name_cannot_share_one_inventory_identity(self):
         native = "lib/x86_64/libworker.so"
         entries = [("lib/arm64-v8a/libtorrent4j.so", ARM), ("lib/x86_64/libtorrent4j.so", X86),
