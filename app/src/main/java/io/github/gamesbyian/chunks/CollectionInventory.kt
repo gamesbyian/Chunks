@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -53,7 +53,7 @@ internal fun rememberDeviceCollectionNames(
     LaunchedEffect(registeredNames, memberships, identities) {
         if (memberships != null) {
             names.value = withContext(Dispatchers.Default) {
-                CollectionNameRegistryRules.ordered(registeredNames + identities.flatMap { memberships[it].orEmpty() })
+                CollectionMembershipRules.ordered(registeredNames + identities.flatMap { memberships[it].orEmpty() })
             }
         }
     }

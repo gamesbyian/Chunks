@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks.model
 
-import java.util.Locale
-
 /**
  * Explicit semantic names, independent of loaded transfers and physical Places.
  * Adding a Collection name does not add members or contact any server.
@@ -11,10 +9,10 @@ object CollectionNameRegistryRules {
 
     fun add(existing: Collection<String>, proposed: String): List<String>? {
         val name = CollectionMembershipRules.cleanName(proposed) ?: return null
-        val names = ordered(existing)
+        val names = CollectionMembershipRules.ordered(existing)
         if (names.any { it.equals(name, ignoreCase = true) }) return names
         if (names.size >= MAX_NAMES) return null
-        return ordered(names + name)
+        return CollectionMembershipRules.ordered(names + name)
     }
 
     /** Validate the entire pasted list before offering any additions. */
@@ -28,11 +26,21 @@ object CollectionNameRegistryRules {
             if (existing.size + result.size >= MAX_NAMES) return null
             result += name
         }
-        return ordered(result)
+        return CollectionMembershipRules.ordered(result)
     }
 
-    fun ordered(names: Collection<String>): List<String> =
-        names.mapNotNull(CollectionMembershipRules::cleanName)
-            .distinctBy { it.lowercase(Locale.ROOT) }
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+    /** Keep valid confirmed names in arrival order up to capacity, then sort the combined registry once. */
+    fun registerConfirmed(existing: List<String>, confirmed: List<String>): List<String> {
+        if (existing.size >= MAX_NAMES) return existing
+        val added = mutableListOf<String>()
+        val keys = existing.mapTo(HashSet(), CollectionMembershipRules::nameKey)
+        for (proposed in confirmed) {
+            val name = CollectionMembershipRules.cleanName(proposed) ?: continue
+            if (existing.any { it.equals(name, ignoreCase = true) } ||
+                added.any { it.equals(name, ignoreCase = true) } || !keys.add(CollectionMembershipRules.nameKey(name))) continue
+            added += name
+            if (existing.size + added.size == MAX_NAMES) break
+        }
+        return if (added.isEmpty()) existing else (existing + added).sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
 }

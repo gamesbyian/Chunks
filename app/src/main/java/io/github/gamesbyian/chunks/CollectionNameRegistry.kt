@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import java.security.MessageDigest
 import java.util.UUID
@@ -31,7 +32,7 @@ internal class CollectionNameRegistry(context: Context) {
 
     data class NameRule(val id: UUID, val phrase: String, val collection: String) {
         init {
-            require(validPhrase(phrase) && CollectionNameRegistryRules.add(emptyList(), collection)?.singleOrNull() == collection)
+            require(validPhrase(phrase) && CollectionMembershipRules.cleanName(collection) == collection)
         }
 
         fun matches(originalName: String): Boolean = originalName.contains(phrase, ignoreCase = true)
@@ -97,9 +98,7 @@ internal class CollectionNameRegistry(context: Context) {
             synchronized(editLock) {
                 val key = key(scope)
                 val previous = readNames(key)
-                val updated = confirmedNames.fold(previous) { names, name ->
-                    CollectionNameRegistryRules.add(names, name) ?: names
-                }
+                val updated = CollectionNameRegistryRules.registerConfirmed(previous, confirmedNames)
                 if (updated == previous || writeNames(key, updated)) updated else previous
             }
         }
@@ -109,7 +108,7 @@ internal class CollectionNameRegistry(context: Context) {
     private fun readNames(key: String): List<String> {
         val stored = try { prefs.getStringSet(key, null).orEmpty() }
         catch (_: ClassCastException) { emptySet() }
-        return CollectionNameRegistryRules.ordered(stored)
+        return CollectionMembershipRules.ordered(stored)
     }
 
     fun importNames(scope: String, expected: List<String>, additions: List<String>,
