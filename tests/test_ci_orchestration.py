@@ -28,8 +28,8 @@ class DispatchTests(unittest.TestCase):
                      "tools/android_public_swarm_doze.sh",
                      "tools/test_android_public_swarm_doze_mock.sh"):
             self.assertIn(path, main)
-        self.assertEqual("", pr_block("android-doze-harness-qa.yml"))
-        self.assertEqual("", pr_block("android-interrupt-harness-qa.yml"))
+        self.assertFalse((ROOT / "android-doze-harness-qa.yml").exists())
+        self.assertFalse((ROOT / "android-interrupt-harness-qa.yml").exists())
 
     def test_harness_coverage_is_executed_in_combined_job(self):
         text = (ROOT / "android-radio-harness-qa.yml").read_text(encoding="utf-8")
@@ -37,9 +37,7 @@ class DispatchTests(unittest.TestCase):
                     "bash tools/test_android_public_swarm_interrupt_mock.sh",
                     "bash tools/test_android_public_swarm_netflap_mock.sh"):
             self.assertIn(cmd, text)
-        for name in ("android-doze-harness-qa.yml",
-                     "android-interrupt-harness-qa.yml"):
-            self.assertIn("  workflow_dispatch:", (ROOT / name).read_text())
+        self.assertIn("  workflow_dispatch:", text)
 
     def test_summary_script_runs_even_when_build_fails(self):
         for name in ("android-check.yml", "native-add-instrumentation.yml"):
