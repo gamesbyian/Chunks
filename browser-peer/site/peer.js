@@ -295,16 +295,19 @@ ui.review.onclick = async () => {
       s.partial = partial
     }
     let recovered = ''
+    let recoveredData
     if (repairing) {
       const result = await recoverPieces(s.plan, [original, ...ui.secondCopy.files], () => session === s && !document.hidden)
       if (session !== s) return
       recovered = 'Pieces used per copy in selection order: ' + result.used.join(', ') + '. '
-      original = new Blob([result.data], { type: 'application/octet-stream' })
+      recoveredData = result.data
+      original = new Blob([recoveredData], { type: 'application/octet-stream' })
     }
     if (offline || ui.role.value === 'seed') {
       if (original?.size !== length) throw new Error()
-      s.data = new Uint8Array(await original.arrayBuffer())
-      s.digest = await verify(s.plan, s.data)
+      const data = recoveredData ?? new Uint8Array(await original.arrayBuffer())
+      s.digest = await verify(s.plan, data)
+      if (!offline) s.data = data
       if (session !== s) return
       if (expected && expected !== s.digest)
         return stop('File SHA-256 mismatch. Nothing exported or connected.')
@@ -312,7 +315,6 @@ ui.review.onclick = async () => {
     if (session !== s) return
     if (offline) {
       showDigest(s.digest)
-      s.data = null
       offerSharing(s, original, toCode(s.plan))
       if (repairing) {
         ui.save.href = s.offerDownload('payload', original)

@@ -107,7 +107,6 @@ export class MissingPieces extends Error {
 // Only whole pieces at their original offsets may enter the peer's store.
 async function matchingPiece(plan, file, start, end, active) {
   requireValid(active())
-  if (file.size < end) return null
   const piece = new Uint8Array(await file.slice(start, end).arrayBuffer())
   return checkPiece(plan, start / plan.chunk, piece, active)
 }
@@ -122,38 +121,45 @@ export async function checkPiece(plan, index, piece, active) {
   return digest.every((b, j) => b === plan.pieces[offset + j]) ? piece : null
 }
 
-// Use one verified source per offset. Missing offsets remain absent from the peer store.
-async function scanCopies(plan, files, active, accept) {
-  requireValid(files.length >= 1 && files.length <= 4)
+// Use the retained piece or one verified donor at each offset. Missing pieces stay absent.
+async function scanCopies(plan, files, active, accept, retained) {
+  requireValid(active() && files.length >= 1 && files.length <= 4)
   requireValid(files.every(file => file?.size > 0 && file.size <= plan.length))
   const used = files.map(() => 0)
-  let missing = 0
+  let missingPieces = 0
+  let missingBytes = 0
   let firstGap
-  for (let start = 0; start < plan.length; start += plan.chunk) {
+  for (let index = 0, start = 0; start < plan.length; index++, start += plan.chunk) {
     const end = Math.min(plan.length, start + plan.chunk)
-    let found = false
-    for (const [index, file] of files.entries()) {
-      const piece = await matchingPiece(plan, file, start, end, active)
-      if (!piece) continue
-      accept(piece, start)
-      used[index]++
-      found = true
-      break
+    let piece = retained?.get(index)
+    if (piece) {
+      requireValid(piece.length === end - start)
+    } else {
+      for (const [donor, file] of files.entries()) {
+        if (file.size < end) continue
+        piece = await matchingPiece(plan, file, start, end, active)
+        if (!piece) continue
+        used[donor]++
+        break
+      }
     }
     requireValid(active())
-    if (!found) {
-      missing++
+    if (piece) {
+      accept(piece, index)
+    } else {
+      missingPieces++
+      missingBytes += end - start
       firstGap ??= [start, end - 1]
     }
   }
-  return { used, missing, firstGap }
+  return { used, missingPieces, missingBytes, firstGap }
 }
 
 export async function resumePieces(plan, file, active, additional = []) {
   const pieces = new Map()
   let reused = 0
-  const { used } = await scanCopies(plan, [file, ...additional], active, (piece, start) => {
-    pieces.set(start / plan.chunk, piece)
+  const { used } = await scanCopies(plan, [file, ...additional], active, (piece, index) => {
+    pieces.set(index, piece)
     reused += piece.length
   })
   return { pieces, reused, used }
@@ -161,29 +167,10 @@ export async function resumePieces(plan, file, active, additional = []) {
 
 // A disconnected snapshot is immutable. Never offer additional local bytes to the peer store.
 export async function completeFromCopy(plan, pieces, file, active, additional = []) {
-  const files = [file, ...additional]
-  requireValid(active() && files.length <= 4 && files.every(item => item?.size > 0 && item.size <= plan.length))
-  const offline = new Map(pieces)
-  let missing = 0
-  let firstGap
-  for (let start = 0; start < plan.length; start += plan.chunk) {
-    const end = Math.min(plan.length, start + plan.chunk)
-    const index = start / plan.chunk
-    let piece = pieces.get(index)
-    for (const candidate of files) {
-      if (piece) break
-      piece = await matchingPiece(plan, candidate, start, end, active)
-    }
-    requireValid(active())
-    if (!piece) {
-      firstGap ??= [start, end - 1]
-      missing += end - start
-    } else {
-      requireValid(piece.length === end - start)
-      offline.set(index, piece)
-    }
-  }
-  if (missing) return { missing, firstGap, offline }
+  const offline = new Map()
+  const { missingBytes, firstGap } = await scanCopies(plan, [file, ...additional], active,
+    (piece, index) => offline.set(index, piece), pieces)
+  if (missingBytes) return { missing: missingBytes, firstGap, offline }
   const data = new Uint8Array(plan.length)
   for (const [index, piece] of offline) data.set(piece, index * plan.chunk)
   const digest = await verify(plan, data)
@@ -194,8 +181,9 @@ export async function completeFromCopy(plan, pieces, file, active, additional = 
 export async function recoverPieces(plan, files, active) {
   requireValid(files.length >= 2)
   const data = new Uint8Array(plan.length)
-  const { used, missing, firstGap } = await scanCopies(plan, files, active, (piece, start) => data.set(piece, start))
-  if (missing) throw new MissingPieces(missing, ...firstGap)
+  const { used, missingPieces, firstGap } = await scanCopies(plan, files, active,
+    (piece, index) => data.set(piece, index * plan.chunk))
+  if (missingPieces) throw new MissingPieces(missingPieces, ...firstGap)
   return { data, used }
 }
 
