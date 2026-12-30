@@ -1689,11 +1689,11 @@
     {
       "id": "options-alias-keyed-to-wrong-destination",
       "invariant": "Options search aliases for Connections (endpoint, login, account) find the Connections destination",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-      "old": "        Section.SERVER -> \"connection connections endpoint",
-      "new": "        Section.SNAPSHOT -> \"connection connections endpoint",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/OptionsSettingIndex.kt",
+      "old": "\"clients client connections connection server remote local account accounts login endpoint profile profiles password authentication\"",
+      "new": "\"clients client connections connection server remote local\"",
       "tests": [
-        "io.github.gamesbyian.chunks.OptionsDestinationSearchTest"
+        "io.github.gamesbyian.chunks.OptionsSettingIndexTest"
       ]
     },
     {

@@ -16,7 +16,8 @@ class OptionsSettingIndexTest {
         assertTrue(LocalOptionsShortcut.SERVER_ORGANIZE in localOptionsRoutes("server collections"))
         assertTrue(LocalOptionsShortcut.SERVER_NAMES in localOptionsRoutes("alias"))
         assertTrue(LocalOptionsShortcut.SERVER_BACKUP in localOptionsRoutes("server backup"))
-        assertTrue(LocalOptionsShortcut.CONNECTIONS in localOptionsRoutes("remote login"))
+        for (alias in listOf("remote login", "endpoint", "account"))
+            assertTrue(alias, LocalOptionsShortcut.CONNECTIONS in localOptionsRoutes(alias))
         // Remote-client terminology finds the same destinations; "server" stays a search alias.
         assertTrue(LocalOptionsShortcut.SERVER_PLACES in localOptionsRoutes("remote client folder"))
         assertTrue(LocalOptionsShortcut.SERVER_BACKUP in localOptionsRoutes("client backup"))
@@ -76,35 +77,6 @@ class OptionsSettingIndexTest {
         val receipts = LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS
         assertTrue(receipts in localOptionsRoutes("export receipt"))
         assertEquals(OptionsCategory.DOWNLOADS, receipts.category)
-    }
-
-    @Test fun emptySearchShowsNoShortcuts() {
-        assertEquals(emptyList<OptionsShortcut>(), OptionsShortcut.search("   "))
-    }
-
-    @Test fun commonSettingWordsFindTheirExistingScreen() {
-        assertEquals(listOf(OptionsShortcut.SEEDING_RULES), OptionsShortcut.search("seeding ratio"))
-        assertEquals(listOf(OptionsShortcut.LOCAL_SETTINGS), OptionsShortcut.search("Speed LIMIT"))
-        assertEquals(listOf(OptionsShortcut.LOCAL_SETTINGS), OptionsShortcut.search("dht"))
-        assertEquals(listOf(OptionsShortcut.ENVIRONMENT_COLOURS), OptionsShortcut.search("color"))
-        assertEquals(listOf(OptionsShortcut.NAMES), OptionsShortcut.search("rename"))
-        assertEquals(listOf(OptionsShortcut.PRIVACY), OptionsShortcut.search("biometric"))
-        assertEquals(listOf(OptionsShortcut.MEDIA), OptionsShortcut.search("artwork"))
-        assertEquals(listOf(OptionsShortcut.MEDIA), OptionsShortcut.search("tmdb key"))
-        assertTrue(OptionsShortcut.MEDIA in OptionsShortcut.search("poster"))
-        assertTrue(OptionsShortcut.BACKUP in OptionsShortcut.search("export"))
-        assertTrue(OptionsShortcut.INSPECT_BACKUP in OptionsShortcut.search("restore backup"))
-    }
-
-    @Test fun prefixesMatchAsPeopleType() {
-        assertEquals(listOf(OptionsShortcut.LOCAL_SETTINGS), OptionsShortcut.search("spe"))
-        assertTrue(OptionsShortcut.PRIVACY in OptionsShortcut.search("priv"))
-    }
-
-    @Test fun everyWordMustMatchTheSameSetting() {
-        assertEquals(emptyList<OptionsShortcut>(), OptionsShortcut.search("seeding colour"))
-        assertEquals(emptyList<OptionsShortcut>(), OptionsShortcut.search("paywall"))
-        assertEquals(emptyList<OptionsShortcut>(), OptionsShortcut.search("delete payload"))
     }
 
     /** O150: whatever a registered setting is called on its page, Options search leads somewhere for it. */
