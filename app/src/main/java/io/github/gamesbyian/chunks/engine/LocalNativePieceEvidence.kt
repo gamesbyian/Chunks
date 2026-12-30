@@ -12,7 +12,7 @@ internal object LocalNativePieceEvidence {
         try {
             // libtorrent may free its picker when a job stops or seeds.
             if (native.state() != TorrentStatus.State.DOWNLOADING ||
-                native.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()) null
+                native.runFlags().paused) null
             else {
                 // The Java facade returns borrowed rows without retaining their native vector.
                 val queue = handle.swig().get_download_queue()
@@ -30,7 +30,7 @@ internal object LocalNativePieceEvidence {
 
     fun availability(handle: TorrentHandle, native: TorrentStatus): IntArray? = try {
         if (native.numPeers() > 0 &&
-            !native.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()) handle.pieceAvailability()
+            !native.runFlags().paused) handle.pieceAvailability()
         else null
     } catch (_: Exception) { null }
 

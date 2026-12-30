@@ -16,18 +16,20 @@ internal inline fun <T> TorrentHandle.withOwnedStatus(fields: status_flags_t, co
     }
 }
 
-/** A scalar copy of the current run flags. Tests verify these four masks fit libtorrent4j's integer view. */
+/** A scalar copy of the current run flags. Tests verify these masks fit libtorrent4j's integer view. */
 @JvmInline
 internal value class NativeObservedRunFlags(private val bits: Int) {
     val paused get() = bits and pausedMask != 0
     val automaticallyManaged get() = bits and managedMask != 0
     val stopped get() = paused && !automaticallyManaged
+    val shareMode get() = bits and shareModeMask != 0
     val uploadOnly get() = bits and uploadOnlyMask != 0
     val stopWhenReady get() = bits and stopWhenReadyMask != 0
 
     private companion object {
         val pausedMask = TorrentFlags.PAUSED.to_int()
         val managedMask = TorrentFlags.AUTO_MANAGED.to_int()
+        val shareModeMask = TorrentFlags.SHARE_MODE.to_int()
         val uploadOnlyMask = TorrentFlags.UPLOAD_MODE.to_int()
         val stopWhenReadyMask = TorrentFlags.STOP_WHEN_READY.to_int()
     }

@@ -1,12 +1,12 @@
 package io.github.gamesbyian.chunks.engine
 
-import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentStatus
 
 /** Snapshot presentation only. The current selection cannot recover a pre-share selection. */
 internal object LocalCompletionEvidence {
-    fun hold(status: TorrentStatus): String? = when {
-        status.flags().and_(TorrentFlags.SHARE_MODE).non_zero() ->
+    @JvmOverloads
+    fun hold(status: TorrentStatus, shareMode: Boolean = status.runFlags().shareMode): String? = when {
+        shareMode ->
             "Native share mode is active. Ordinary download completion is unavailable. Review saved file priorities."
         status.hasMetadata() && status.isFinished && !status.isSeeding &&
             status.totalWanted() == 0L && status.total() > 0L ->

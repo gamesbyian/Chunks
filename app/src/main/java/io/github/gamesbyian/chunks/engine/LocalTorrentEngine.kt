@@ -2877,7 +2877,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // status() caches metadata for 500 ms. Query the same fresh native
         // flags as snapshot(), including persisted upload-only on restart.
         val state = handle.status(TorrentHandle.QUERY_NAME)
-        if (state.shareModeEnabled()) {
+        if (state.runFlags().shareMode) {
             val record = currentShareRecord(key, state.addedTime())
             val owner = sourceRegistration(key, handle)?.native
             if (record == null || owner == null || record.identity != owner.identity || record.place != owner.place ||
@@ -3181,8 +3181,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Foreign partial adoption maps declared names; a reviewed per-file layout is excluded.
         if (effectiveMaps.containsKey(key)) return null
         val status = handle.status(TorrentHandle.QUERY_NAME)
-        if (status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
-            !status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
+        if (!status.runFlags().stopped || !status.hasMetadata()) return null
         val info = handle.torrentFile() ?: return null
         val paths = info.files().nativePayloadPaths() ?: return null
         return File(handle.savePath()) to paths
@@ -3281,8 +3280,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
         val status = handle.status(TorrentHandle.QUERY_NAME)
-        if (status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
-            !status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
+        if (!status.runFlags().stopped || !status.hasMetadata()) return null
         val info = handle.torrentFile() ?: return null
         val files = info.files()
         val entries = files.mapNativePayload { LocalMovedFolderFinder.Entry(backingPath(key, files, it), files.fileSize(it)) }
@@ -3801,8 +3799,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // Still stopped and complete since the check just made.
                 val unchanged = runCatching {
                     val status = handle.status(TorrentHandle.QUERY_NAME)
-                    !status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() &&
-                        status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() && status.progressPpm() == 1_000_000
+                    status.runFlags().stopped && status.progressPpm() == 1_000_000
                 }.getOrDefault(false)
                 if (!unchanged || checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key))
                     return LocalOriginalRemoval.Refused("The transfer changed during its check; nothing was removed")
@@ -6535,14 +6532,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         LocalShareModeRecords(File(it.parentFile ?: it, it.name + "-share-mode"))
     }
 
-    private fun TorrentStatus.shareModeEnabled(): Boolean =
-        flags().and_(org.libtorrent4j.TorrentFlags.SHARE_MODE).non_zero()
-
     /** O217: share mode is set or a pre-entry record exists; file priorities then stay unchanged. */
     private fun shareModeHeld(key: String, handle: TorrentHandle): Boolean = try {
-        val observed = handle.status(TorrentHandle.QUERY_NAME)
         val records = shareModeRecords
-        observed.shareModeEnabled() || records != null && shareRecordHolds(records, key, observed.addedTime())
+        handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { observed ->
+            observed.runFlags().shareMode || records != null && shareRecordHolds(records, key, observed.addedTime())
+        }
     } catch (_: Exception) { true }
 
     /** Unreadable current choices hold the job. A readable prior registration does not. */
@@ -6561,9 +6556,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         synchronized(this) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
-            val observed = handle.status(TorrentHandle.QUERY_NAME)
-            LocalShareModeStatus(observed.shareModeEnabled(),
-                currentShareRecord(key, observed.addedTime()) != null, shareModeRecords != null)
+            handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { observed ->
+                LocalShareModeStatus(observed.runFlags().shareMode,
+                    currentShareRecord(key, observed.addedTime()) != null, shareModeRecords != null)
+            }
         }
     } catch (_: Exception) { null }
 
@@ -6691,7 +6687,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun awaitShareFlag(key: String, handle: TorrentHandle, owner: SourceRegistration,
                                on: Boolean, timeoutMs: Long): Boolean =
         awaitSourceReadback(key, handle, owner, timeoutMs) {
-            it.status(TorrentHandle.QUERY_NAME).shareModeEnabled() == on
+            it.withOwnedStatus(TorrentHandle.QUERY_NAME) { observed -> observed.runFlags().shareMode == on }
         }
 
     internal fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean): LocalCommandOutcome =
@@ -8411,8 +8407,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             for ((hash, handle) in roster) {
                 if (!handle.isValid) continue
                 handle.withOwnedStatus(fields) { status ->
-                    if (status.runFlags().stopped) stopped++
-                    val hold = transferCompletionHold(hash, status)
+                    val flags = status.runFlags()
+                    if (flags.stopped) stopped++
+                    val hold = transferCompletionHold(hash, status, flags)
                     val state = if (hold == null) transferState(status.state()) else LocalTransferState.UNKNOWN
                     states[state.ordinal]++
                     if (transferError(hash, handle, status, nativeStatusError(status), hold) != null) errors++
@@ -9658,8 +9655,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun nativeStatusError(status: TorrentStatus): String? =
         status.errorCode()?.takeIf { it.isError }?.message
 
-    private fun transferCompletionHold(hash: String, status: TorrentStatus): String? =
-        LocalCompletionEvidence.hold(status) ?: if (shareRecoveryPending(hash, status))
+    private fun transferCompletionHold(
+        hash: String, status: TorrentStatus, flags: NativeObservedRunFlags = status.runFlags()
+    ): String? =
+        LocalCompletionEvidence.hold(status, flags.shareMode) ?: if (shareRecoveryPending(hash, status))
             "Share mode recovery is pending. Check the recorded file choices before starting." else null
 
     private fun transferError(
@@ -9682,7 +9681,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
         val observed = observedStatusIdentity(hash, status)
-        val completionHold = transferCompletionHold(hash, status)
+        val completionHold = transferCompletionHold(hash, status, flags)
         return LocalTransferStatus(
             infoHash = hash,
             verifiedV2Identity = observed?.takeIf { it.v2 != null },
