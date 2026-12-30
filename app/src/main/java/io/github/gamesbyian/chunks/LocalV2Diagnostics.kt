@@ -22,17 +22,21 @@ import kotlinx.coroutines.withContext
 internal class LocalV2Diagnostics(val row: LocalTransferStatus, val sections: List<Pair<String, List<String>>>,
     val counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters?)
 
-/** The native locator alone can alias a different v2 torrent. Discard the entire sample on replacement. */
-internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObservation): LocalV2Diagnostics? {
+/** A pure-v2 locator can alias a different torrent, even if the folder and registration match. */
+private fun LocalDetailsPort.pureV2Registration(expected: UnifiedTransferObservation): LocalTransferStatus? {
     val identity = expected.key.identity
     if (expected.key.environment != EnvironmentSnapshots.LOCAL || identity.v1 != null ||
         identity.v2 == null || expected.localRegistration.isNullOrBlank()) return null
-    val hash = identity.legacyLocator()
-    fun exact() = exactV2Status(identity)?.takeIf {
-        it.verifiedV2Identity == identity && !it.identityUnresolved && it.infoHash == hash &&
+    return exactV2Status(identity)?.takeIf {
+        it.verifiedV2Identity == identity && !it.identityUnresolved && it.infoHash == identity.legacyLocator() &&
             it.nativeReviewToken == expected.localRegistration && it.savePath == expected.reportedSaveFolder
     }
-    val row = exact() ?: return null
+}
+
+/** Discard the entire diagnostics sample if its registration changed between locator reads. */
+internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObservation): LocalV2Diagnostics? {
+    val row = pureV2Registration(expected) ?: return null
+    val hash = row.infoHash
     val trackers = trackerEntries(hash)
     val counters = transferCounters(hash)
     val sections = buildList {
@@ -48,7 +52,7 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
         })
         add("Web seeds" to localWebSeedLines(webSeedView(hash)))
     }
-    if (exact() == null) return null
+    if (pureV2Registration(expected) == null) return null
     return LocalV2Diagnostics(row, sections, counters)
 }
 
@@ -62,7 +66,7 @@ internal fun LocalV2Pieces(expected: UnifiedTransferObservation, engine: () -> L
         ReadWhenShown {
             scope.launch {
                 row = withContext(Dispatchers.IO) {
-                    try { engine()?.readV2Diagnostics(expected)?.row }
+                    try { engine()?.pureV2Registration(expected) }
                     catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { null }
                 }

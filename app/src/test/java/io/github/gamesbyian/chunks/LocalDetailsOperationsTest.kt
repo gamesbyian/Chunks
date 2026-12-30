@@ -334,6 +334,44 @@ class LocalDetailsOperationsTest {
         assertEquals(null, switched.verifiedWebSeeds(observed))
     }
 
+    @Test fun pureV2PiecesReadOnlyTheExactRegistrationAndThePieceMap() {
+        val row = status.copy(verifiedV2Identity = TorrentIdentity(null, hash + "cd".repeat(12)))
+        val observed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, row)
+        val native = FakePort(row)
+        val reads = CopyOnWriteArrayList<String>()
+        val port = object : LocalDetailsPort by native {
+            override fun exactV2Status(identity: TorrentIdentity): LocalTransferStatus? {
+                reads += "registration"
+                return native.exactV2Status(identity)
+            }
+
+            override fun verifiedPieceMap(reviewed: LocalTransferStatus): io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap? {
+                assertEquals(row, reviewed)
+                reads += "pieces"
+                return null
+            }
+        }
+        val nav = DetailsNav(androidx.compose.runtime.mutableStateOf(null))
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalDetailsNav provides nav) {
+                    Column {
+                        LocalV2Pieces(observed) { port }
+                        DetailsInlineSections(nav, "Local")
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertTrue(reads.isEmpty())
+
+        rule.runOnIdle { nav.show(DetailsSection.PIECES) }
+        waitText("Current verified-piece information is unavailable.")
+
+        assertEquals(listOf("registration", "pieces"), reads.toList())
+        assertEquals(0, native.counterReads)
+    }
+
     @Test fun pureV2DiagnosticsRequireFullDigestGenerationAndPlaceThroughout() {
         val row = status.copy(verifiedV2Identity = TorrentIdentity(null, hash + "cd".repeat(12)))
         val port = FakePort(row)
