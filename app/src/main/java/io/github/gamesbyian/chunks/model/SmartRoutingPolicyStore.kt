@@ -56,7 +56,6 @@ internal class SmartRoutingPolicyStore(context: Context) {
         private const val SCHEMA = 2
         private const val MAX_RULES = 500
         private const val MAX_STORED_CHARS = 250_000
-        private val opaqueServerId = Regex("[0-9a-f]{64}")
         private val safeRuleId = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
         /** Serializes revisions even when callers create separate store instances. */
         private val writeLock = Any()
@@ -64,16 +63,14 @@ internal class SmartRoutingPolicyStore(context: Context) {
         private fun valid(policy: Policy): Boolean =
             policy.rules.size <= MAX_RULES &&
                 policy.rules.map { it.id }.distinct().size == policy.rules.size &&
-                (policy.fallbackEnvironmentId?.let(::validEnvironment) != false) &&
+                (policy.fallbackEnvironmentId?.let { EnvironmentId.isStoredKey(it) } != false) &&
                 policy.rules.all { rule ->
                     safeRuleId.matches(rule.id) &&
-                        validEnvironment(rule.targetEnvironmentId) &&
+                        EnvironmentId.isStoredKey(rule.targetEnvironmentId) &&
                         rule.minimumConfidence in 0..100 && rule.conditions.all { condition ->
                             SmartRoutingConditionInput.from(condition)?.let { (type, value) -> type.parse(value) == condition } == true
                         }
                 }
-
-        private fun validEnvironment(id: String) = id == EnvironmentSnapshots.LOCAL.value || opaqueServerId.matches(id)
     }
 
     private fun JSONObject.strictInteger(name: String): Int {

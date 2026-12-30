@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDefinitionBinding
@@ -3937,7 +3938,7 @@ private class LocalTransferListSettings(
     fun chooseSort(choice: LocalQueueOrder, orderDirection: UnifiedSortDirection) {
         order = choice
         direction = orderDirection
-        sortStore.set(TransferListSortStore.LOCAL, choice, orderDirection)
+        sortStore.set(EnvironmentId.LOCAL_VALUE, choice, orderDirection)
     }
 }
 
@@ -3953,7 +3954,7 @@ private fun rememberLocalTransferListSettings(
     val filter = remember(filterStore) { mutableStateOf(filterStore.load()) }
     val sortStore = remember(context) { TransferListSortStore(context) }
     val savedSort = remember(sortStore) {
-        sortStore.get(TransferListSortStore.LOCAL, LocalQueueOrder.entries.toTypedArray())
+        sortStore.get(EnvironmentId.LOCAL_VALUE, LocalQueueOrder.entries.toTypedArray())
     }
     val order = remember { mutableStateOf(savedSort?.first ?: LocalQueueOrder.NAME) }
     val direction = remember { mutableStateOf(savedSort?.second ?: order.value.naturalDirection) }

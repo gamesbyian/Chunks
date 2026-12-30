@@ -12,7 +12,7 @@ import java.util.Locale
  * exact HTTP auth username, the same key remembered profiles and seeding rules use).
  */
 object EnvironmentSnapshots {
-    val LOCAL = EnvironmentId("local")
+    val LOCAL = EnvironmentId(EnvironmentId.LOCAL_VALUE)
 
     /** Read-on-demand server inventories are not live indefinitely after a successful fetch. */
     const val SERVER_INVENTORY_FRESH_MS = 120_000L

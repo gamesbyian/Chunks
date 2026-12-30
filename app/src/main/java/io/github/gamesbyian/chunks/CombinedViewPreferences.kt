@@ -221,7 +221,7 @@ internal class CombinedViewPreferences(context: Context) {
             else if (parts[0] == "-") EnvironmentViewScope.Only(emptySet()) else {
                 val raw = parts[0].split(',')
                 // One unreadable ID means the saved subset is not what was chosen: use the default.
-                if (raw.isEmpty() || raw.any { !TransferListSortStore.validEnvironment(it) } ||
+                if (raw.isEmpty() || raw.any { !EnvironmentId.isStoredKey(it) } ||
                     raw.toSet().size != raw.size) return null
                 val ids = raw.map(::EnvironmentId).toSet()
                 EnvironmentViewScope.Only(ids)

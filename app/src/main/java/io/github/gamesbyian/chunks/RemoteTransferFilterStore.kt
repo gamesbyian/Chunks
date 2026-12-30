@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.TransferFilter
 
 /**
@@ -15,16 +16,14 @@ internal class RemoteTransferFilterStore(context: Context) {
     )
 
     fun load(environment: String?): TransferFilter {
-        if (environment == null || !TransferListSortStore.validEnvironment(environment) ||
-            environment == TransferListSortStore.LOCAL) return TransferFilter.ALL
+        if (environment == null || !EnvironmentId.isRemoteProfileKey(environment)) return TransferFilter.ALL
         val raw = try { preferences.getString("filter_" + environment, null) }
             catch (_: ClassCastException) { null }
         return decode(raw)
     }
 
     fun save(environment: String?, filter: TransferFilter): Boolean {
-        if (environment == null || !TransferListSortStore.validEnvironment(environment) ||
-            environment == TransferListSortStore.LOCAL) return false
+        if (environment == null || !EnvironmentId.isRemoteProfileKey(environment)) return false
         return preferences.edit().putString("filter_" + environment, filter.name).commit()
     }
 

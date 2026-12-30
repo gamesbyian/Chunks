@@ -71,7 +71,7 @@ internal data class CombinedReadOnlyProtocolReceipt(
 )
 
 internal object CombinedReadOnlyProtocolAdmission {
-    private val ID = Regex("[0-9a-f]{64}")
+
 
     fun privacyScope(profile: CombinedReadOnlyProtocolProfile): String? =
         privacyScope(profile.backend, profile.id, profile.verifiedAtMillis)
@@ -81,7 +81,7 @@ internal object CombinedReadOnlyProtocolAdmission {
 
     /** Resolve the privacy lock before authentication. Never a LIVE or credential receipt. */
     fun accountPrivacyScope(backend: RemoteBackendKind, id: String): String? =
-        if (backend != RemoteBackendKind.RTORRENT && ID.matches(id))
+        if (backend != RemoteBackendKind.RTORRENT && EnvironmentId.isRemoteProfileKey(id))
             SCOPE_PREFIX + backend.name + ":" + id
         else null
 

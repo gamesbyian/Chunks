@@ -19,7 +19,7 @@ internal class TransferShortcuts(context: Context) {
 
     fun setPinned(key: UnifiedTransferKey, pinned: Boolean, authorized: () -> Boolean): Edit = edit { current ->
         when {
-            !TransferListSortStore.validEnvironment(key.environment.value) || !authorized() -> null
+            !EnvironmentId.isStoredKey(key.environment.value) || !authorized() -> null
             (key in current.pins) == pinned -> current
             pinned && current.pins.size == MAX_PINS -> null
             else -> current.copy(pins = if (pinned) current.pins + key else current.pins - key)
@@ -28,7 +28,7 @@ internal class TransferShortcuts(context: Context) {
 
     fun recordOpened(key: UnifiedTransferKey, authorized: () -> Boolean): Edit = edit { current ->
         when {
-            !TransferListSortStore.validEnvironment(key.environment.value) || !authorized() -> null
+            !EnvironmentId.isStoredKey(key.environment.value) || !authorized() -> null
             current.recent.firstOrNull() == key -> current
             else -> current.copy(recent = (listOf(key) + (current.recent - key)).take(MAX_RECENT))
         }
@@ -97,7 +97,7 @@ internal class TransferShortcuts(context: Context) {
             if (lines.size > limit) return null
             val keys = lines.map { line ->
                 val parts = line.split(' ')
-                if (parts.size != 2 || !TransferListSortStore.validEnvironment(parts[0])) return null
+                if (parts.size != 2 || !EnvironmentId.isStoredKey(parts[0])) return null
                 try {
                     val key = UnifiedTransferKey.restore(EnvironmentId(parts[0]), parts[1])
                     if (key.storedIdentity() != parts[1]) return null

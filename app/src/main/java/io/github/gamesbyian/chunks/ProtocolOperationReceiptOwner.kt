@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.engine.LocalQueueDeletion
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -159,18 +160,17 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     private var lastSaved: List<Persisted>? = null
     private val v1Hash = Regex("[0-9a-f]{40}")
 
-    private val remoteId = Regex("[0-9a-f]{64}")
     private fun Key.fullIdentity(): TorrentIdentity? {
-        if (profileId != EnvironmentSnapshots.LOCAL.value && !remoteId.matches(profileId)) return null
+        if (!EnvironmentId.isStoredKey(profileId)) return null
         if (hash.length == 64 && hash.all { it in '0'..'9' || it in 'a'..'f' }) return TorrentIdentity(null, hash)
         return TorrentIdentity.decode(hash)?.takeIf { it.v1 != null && it.v2 != null }
     }
 
     private fun valid(key: Key, kind: ProtocolOperationKind) = when {
         kind.reportedQBittorrent ->
-            remoteId.matches(key.profileId) && key.fullIdentity() != null
+            EnvironmentId.isRemoteProfileKey(key.profileId) && key.fullIdentity() != null
         kind == ProtocolOperationKind.FULL_REMOVE_DATA -> key.fullIdentity()?.let {
-            remoteId.matches(key.profileId) || key.profileId == EnvironmentSnapshots.LOCAL.value && it.v1 == null
+            EnvironmentId.isRemoteProfileKey(key.profileId) || key.profileId == EnvironmentSnapshots.LOCAL.value && it.v1 == null
         } == true
         kind.fullJob -> key.fullIdentity() != null
         v1Hash.matches(key.hash) -> true
@@ -183,7 +183,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     /** A shared locator can veto another write, never identify or settle its receipt. */
     @Synchronized fun blocksWrite(key: Key): Boolean {
         if (restoreBlocked || entries[key]?.blocksWrites == true) return true
-        if (key.profileId != EnvironmentSnapshots.LOCAL.value && !remoteId.matches(key.profileId)) return false
+        if (!EnvironmentId.isStoredKey(key.profileId)) return false
         fun Key.candidate() = fullIdentity() ?: hash.takeIf(v1Hash::matches)?.let { TorrentIdentity(it, null) }
         val identity = key.candidate() ?: return false
         return entries.any { (other, receipt) ->

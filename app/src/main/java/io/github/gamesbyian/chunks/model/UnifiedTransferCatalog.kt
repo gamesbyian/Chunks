@@ -13,6 +13,16 @@ data class EnvironmentId(val value: String) {
     init {
         require(value.isNotBlank() && value == value.trim()) { "Environment ID must be stable and nonblank" }
     }
+
+    companion object {
+        internal const val LOCAL_VALUE = "local"
+
+        /** Stored syntax only. A remote key still needs its exact authenticated client to authorize a read. */
+        internal fun isRemoteProfileKey(value: String): Boolean =
+            value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
+
+        internal fun isStoredKey(value: String): Boolean = value == LOCAL_VALUE || isRemoteProfileKey(value)
+    }
 }
 
 /** A native locator is never a substitute for the second half of a verified pair. */

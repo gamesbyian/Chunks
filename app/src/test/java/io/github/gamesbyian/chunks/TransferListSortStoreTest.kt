@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.LocalQueueOrder
 import io.github.gamesbyian.chunks.model.TransferOrder
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
@@ -19,10 +20,10 @@ class TransferListSortStoreTest {
     }
 
     @Test fun onlyStableEnvironmentIdentitiesAreAccepted() {
-        assertTrue(TransferListSortStore.validEnvironment("local"))
-        assertTrue(TransferListSortStore.validEnvironment(
+        assertTrue(EnvironmentId.isStoredKey("local"))
+        assertTrue(EnvironmentId.isStoredKey(
             RememberedRemoteProfileRoster.identityOf("https://example.org/RPC2", "user")))
-        assertFalse(TransferListSortStore.validEnvironment(""))
-        assertFalse(TransferListSortStore.validEnvironment("https://example.org/RPC2"))
+        assertFalse(EnvironmentId.isStoredKey(""))
+        assertFalse(EnvironmentId.isStoredKey("https://example.org/RPC2"))
     }
 }
