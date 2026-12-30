@@ -41,7 +41,7 @@ on:
           - artwork-cohort
           - artwork-assignment-storage
           - discovery-open
-          - discovery-watch-run
+          - scheduled-read-cohort
           - discovery-comparison-viewport
           - discovery-viewport-predecessors
           - external-source-refusal
