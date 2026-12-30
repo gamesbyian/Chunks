@@ -26,7 +26,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -128,16 +130,31 @@ internal object FileApps {
     /** Names a kind of file to Android without naming a file. */
     fun probe(context: Context, mime: String) = view(Uri.Builder().scheme("content").authority(LocalPayloadAccess.authority(context)).build(), mime)
 
-    /** The remembered app, if it is still here and still opens this kind. */
+    private fun rememberedComponent(context: Context, mime: String): ComponentName? =
+        prefs(context).getString(kind(mime), null)?.let(ComponentName::unflattenFromString)
+
+    /** Only resolve the remembered component when opening a file or labelling its menu. */
     fun remembered(context: Context, view: Intent): App? {
-        val saved = prefs(context).getString(kind(view.type.orEmpty()), null)?.let(ComponentName::unflattenFromString) ?: return null
-        return apps(context, view).firstOrNull { it.component == saved }
+        val saved = rememberedComponent(context, view.type.orEmpty()) ?: return null
+        val manager = context.packageManager
+        return handlers(context, view, saved.packageName)
+            .firstOrNull { it.activityInfo.packageName == saved.packageName && it.activityInfo.name == saved.className }
+            ?.let { App(saved, it.loadLabel(manager).toString()) }
     }
 
-    fun apps(context: Context, view: Intent): List<App> = context.packageManager.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY)
-        .filter { it.activityInfo.packageName != context.packageName && it.activityInfo.exported }
-        .map { App(ComponentName(it.activityInfo.packageName, it.activityInfo.name), it.loadLabel(context.packageManager).toString()) }
-        .sortedBy { it.label.lowercase(Locale.ROOT) }
+    class Choices(val apps: List<App>, val remembered: ComponentName?)
+
+    fun choices(context: Context, view: Intent): Choices {
+        val manager = context.packageManager
+        val apps = handlers(context, view).map {
+            App(ComponentName(it.activityInfo.packageName, it.activityInfo.name), it.loadLabel(manager).toString())
+        }.sortedBy { it.label.lowercase(Locale.ROOT) }.toList()
+        return Choices(apps, rememberedComponent(context, view.type.orEmpty()))
+    }
+
+    private fun handlers(context: Context, view: Intent, packageName: String? = null) =
+        context.packageManager.queryIntentActivities(Intent(view).setPackage(packageName), PackageManager.MATCH_DEFAULT_ONLY)
+            .asSequence().filter { it.activityInfo.packageName != context.packageName && it.activityInfo.exported }
 
     fun view(uri: Uri, mime: String): Intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).apply {
         if (uri.scheme == "content") {
@@ -151,8 +168,9 @@ internal object FileApps {
 
     /** Whether some app here (or exactly [app]) opens [view]. A web page viewer does not count for a file type it did not name. */
     fun opens(context: Context, view: Intent, app: ComponentName? = null) =
-        context.packageManager.queryIntentActivities(Intent(view).setPackage(app?.packageName), PackageManager.MATCH_DEFAULT_ONLY)
-            .any { it.activityInfo.packageName != context.packageName && (app == null || it.activityInfo.name == app.className) }
+        handlers(context, view, app?.packageName).any {
+            app == null || it.activityInfo.packageName == app.packageName && it.activityInfo.name == app.className
+        }
 }
 
 /** One file action at a time for a list of files. A row only says which file and what to do with it. */
@@ -170,8 +188,10 @@ internal fun FileActionsButton(file: ListedFile, modifier: Modifier = Modifier) 
     var open by remember(file.path) { mutableStateOf(false) }
     val context = LocalContext.current
     val stream = streams(actions.remote, file.name)
-    val always by produceState<FileApps.App?>(null, open, file.name) {
-        value = if (!open) value else withContext(Dispatchers.IO) { FileApps.remembered(context, FileApps.probe(context, LocalPayloadAccess.mimeOf(file.name))) }
+    val always = key(context, file.name, open) {
+        if (!open) null else produceState<FileApps.App?>(null) {
+            value = withContext(Dispatchers.IO) { FileApps.remembered(context, FileApps.probe(context, LocalPayloadAccess.mimeOf(file.name))) }
+        }.value
     }
     Box(modifier) {
         OutlinedButton(onClick = { open = true }, enabled = actions.enabled, contentPadding = PaddingValues(0.dp),
@@ -208,6 +228,7 @@ internal fun FileActionsHost(source: FileSource?, owner: Any, enabled: Boolean =
     var choosing by remember(owner) { mutableStateOf<Pair<Pending, ReadyFile>?>(null) }
     var downloading by remember(owner) { mutableStateOf<RemoteHandoffFile?>(null) }
     var properties by remember(owner) { mutableStateOf<ListedFile?>(null) }
+    DisposableEffect(owner) { onDispose { task?.cancel() } }
 
     val clipboard = rememberInformationClipboard(owner, sensitive = true) { true }
 
@@ -340,24 +361,27 @@ private fun AppChoice(file: ListedFile, mime: String, stream: Boolean, close: ()
     val context = LocalContext.current
     val view = remember(mime) { FileApps.probe(context, mime) }
     var always by remember { mutableStateOf(false) }
-    var forgotten by remember { mutableStateOf(false) }
-    val apps by produceState<List<FileApps.App>?>(null, view) { value = withContext(Dispatchers.IO) { FileApps.apps(context, view) } }
-    val kept by produceState<FileApps.App?>(null, view, forgotten) { value = withContext(Dispatchers.IO) { FileApps.remembered(context, view) } }
+    var forgotten by remember(context, mime) { mutableStateOf(false) }
+    val choices = key(context, view) {
+        produceState<FileApps.Choices?>(null) {
+            value = withContext(Dispatchers.IO) { FileApps.choices(context, view) }
+        }.value
+    }
     val kind = FileApps.kindLabel(file.name, mime)
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     FileDialog(if (stream) "Stream with" else "Open with", close) {
         Text(file.name, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary, maxLines = 2,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        val shown = apps
+        val shown = choices?.apps
         if (shown == null) Text("Looking for apps…")
         else if (shown.isEmpty()) Text("No app here says it opens this kind of file.")
         else {
-            kept?.let { app ->
+            shown.firstOrNull { !forgotten && it.component == choices?.remembered }?.let { app ->
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppMark(app.component, 28.dp)
                     Text("${app.label} always gets $kind.", style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onClick = { FileApps.forget(context, mime); forgotten = !forgotten }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop always using ${app.label}") }
+                TextButton(onClick = { FileApps.forget(context, mime); forgotten = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop always using ${app.label}") }
             }
             if (FileApps.rememberable(mime)) FilterChip(always, { always = !always }, { Text("Always use it for $kind") }, modifier = Modifier.testTag("$FILE_ACTIONS_TAG.always"))
             shown.forEach { app ->
