@@ -39,6 +39,22 @@ class ZipPayloadVerifierTest {
         assertEquals(1, temp.root.listFiles()?.size)
     }
 
+    @Test fun capturesExactMemberDigestsOnlyForACompleteVerifiedArchive() {
+        val first = "first member".toByteArray()
+        val second = byteArrayOf(7, 13, 29)
+        val file = zip("folder/first.txt" to first, "second.bin" to second)
+        fun digest(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+        val observed = ZipPayloadVerifier.observe(file, captureMemberDigests = true)
+        assertEquals(2, observed.inventory.fileCount)
+        assertEquals(ZipPayloadStatus.VERIFIED_READ_ONLY, observed.payload.status)
+        assertEquals(mapOf("folder/first.txt" to digest(first), "second.bin" to digest(second)), observed.memberDigests)
+        assertTrue(ZipPayloadVerifier.observe(file).memberDigests.isEmpty())
+        var reads = 0
+        val interrupted = ZipPayloadVerifier.observe(file, cancelled = { ++reads > 2 }, captureMemberDigests = true)
+        assertEquals(ZipPayloadStatus.BLOCKED, interrupted.payload.status)
+        assertTrue(interrupted.memberDigests.isEmpty())
+    }
+
     @Test fun actualStreamingByteBudgetRejectsExcessBeforeAnyExtraction() {
         val file = zip("file.bin" to ByteArray(200) { 1 })
         val bytes = file.readBytes()
