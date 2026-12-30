@@ -89,9 +89,7 @@ object TransferCatalog {
         val examples = ArrayList<Pair<RemoteTransfer, Suggestion>>(minOf(items.size, 60))
         for (transfer in items) {
             val collection = if (examples.size < 60) {
-                val idea = Classifier.suggest(transfer.name)
-                if (idea.category != "Unsorted") examples.add(transfer to idea)
-                idea.collection
+                Classifier.catalogHint(transfer.name) { example -> examples.add(transfer to example) }
             } else Classifier.collectionHint(transfer.name)
             if (collection != null) counts[collection] = counts.getOrDefault(collection, 0) + 1
         }
