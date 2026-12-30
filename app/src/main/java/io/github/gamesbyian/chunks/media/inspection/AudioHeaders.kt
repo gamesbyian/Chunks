@@ -40,22 +40,32 @@ internal object AudioHeaders {
         return null
     }
 
-    /** Uncompressed AIFF only. Read chunk headers, never metadata bodies or sample bytes. */
-    fun aiff(src: MediaByteSource, head: ByteArray): MediaTechnicalInfo? {
-        val end = (ByteBuffer.wrap(head).getInt(4).toLong() and 0xffffffffL) + 8
-        if (end != src.size) return null
+    /** Walk IFF/RIFF chunk envelopes without reading unknown chunks or sample payloads. */
+    private inline fun readPaddedChunks(src: MediaByteSource, head: ByteArray, sizeOrder: ByteOrder,
+                                        visit: (type: Int, offset: Long, length: Long) -> Unit): Boolean {
+        val end = (ByteBuffer.wrap(head).order(sizeOrder).getInt(4).toLong() and 0xffffffffL) + 8
+        if (end != src.size) return false
         var offset = 12L
-        var common: ByteBuffer? = null
-        var dataSize: Long? = null
         var chunks = 0
         while (offset < end) {
-            if (++chunks > 32 || end - offset < 8) return null
+            if (++chunks > 32 || end - offset < 8) return false
             val header = ByteBuffer.wrap(src.read(offset, 8))
-            val type = header.int
-            val length = header.int.toLong() and 0xffffffffL
+            val type = header.int // FourCC uses the same byte order in both containers.
+            val length = header.order(sizeOrder).int.toLong() and 0xffffffffL
             offset += 8
             val next = offset + length + length % 2
-            if (next > end) return null
+            if (next > end) return false
+            visit(type, offset, length)
+            offset = next
+        }
+        return true
+    }
+
+    /** Uncompressed AIFF only. Read chunk headers, never metadata bodies or sample bytes. */
+    fun aiff(src: MediaByteSource, head: ByteArray): MediaTechnicalInfo? {
+        var common: ByteBuffer? = null
+        var dataSize: Long? = null
+        val complete = readPaddedChunks(src, head, ByteOrder.BIG_ENDIAN) { type, offset, length ->
             when (type) {
                 0x434f4d4d -> { // COMM
                     if (common != null || length != 18L) return null
@@ -68,8 +78,8 @@ internal object AudioHeaders {
                     dataSize = length - 8
                 }
             }
-            offset = next
         }
+        if (!complete) return null
         val format = common ?: return null
         val channels = format.short.toInt()
         val frames = format.int.toLong() and 0xffffffffL
@@ -87,54 +97,45 @@ internal object AudioHeaders {
 
     fun wave(src: MediaByteSource, head: ByteArray): MediaTechnicalInfo? {
         fun little(bytes: ByteArray) = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val end = (little(head).getInt(4).toLong() and 0xffffffffL) + 8
-        if (end != src.size) return null
-        var offset = 12L
         var format: ByteBuffer? = null
-        repeat(32) {
-            if (offset + 8 > end) return null
-            val chunk = src.read(offset, 8)
-            val length = little(chunk).getInt(4).toLong() and 0xffffffffL
-            offset += 8
-            val next = offset + length + length % 2
-            if (next > end) return null
-            when (chunk.decodeToString(0, 4)) {
-                "fmt " -> {
+        readPaddedChunks(src, head, ByteOrder.LITTLE_ENDIAN) { type, offset, length ->
+            when (type) {
+                0x666d7420 -> { // fmt
                     if (format != null || length < 16) return null
                     format = little(src.read(offset, if (length >= 40) 40 else 16))
                 }
-                "data" -> {
-                    val fmt = format ?: return null
-                    var encoding = fmt.short.toInt() and 65535
-                    val channels = fmt.short.toInt()
-                    val rate = fmt.int
-                    val byteRate = fmt.int
-                    val stride = fmt.short.toInt()
-                    val bits = fmt.short.toInt()
-                    var precision = bits
-                    if (encoding == 0xfffe) {
-                        // WAVEFORMATEXTENSIBLE stores valid bits separately from the sample stride.
-                        if (fmt.remaining() < 24 || fmt.short.toInt() != 22) return null
-                        precision = fmt.short.toInt()
-                        val speakers = fmt.int
-                        if (speakers != 0 && Integer.bitCount(speakers) != channels) return null
-                        encoding = fmt.int
-                        // KSDATAFORMAT_SUBTYPE_{PCM,IEEE_FLOAT}: GUID suffix in RIFF byte order.
-                        if (fmt.int != 0x00100000 || fmt.long != 0x719b3800aa000080L) return null
-                        if (precision !in 1..bits || (encoding == 3 && precision != bits)) return null
-                    }
-                    val codec = when {
-                        encoding == 1 && bits in setOf(8, 16, 24, 32) -> "PCM"
-                        encoding == 3 && bits in setOf(32, 64) -> "IEEE float"
-                        else -> return null
-                    }
-                    if (channels !in 1..32 || rate !in 1..768000 || stride != channels * bits / 8 ||
-                        byteRate != rate * stride || length == 0L || length % stride != 0L) return null
-                    return audio("WAVE", codec, channels, rate, precision, length / stride)
-                }
+                0x64617461 -> return waveFormat(format ?: return null, length) // data
             }
-            offset = next
         }
         return null
+    }
+
+    private fun waveFormat(fmt: ByteBuffer, length: Long): MediaTechnicalInfo? {
+        var encoding = fmt.short.toInt() and 65535
+        val channels = fmt.short.toInt()
+        val rate = fmt.int
+        val byteRate = fmt.int
+        val stride = fmt.short.toInt()
+        val bits = fmt.short.toInt()
+        var precision = bits
+        if (encoding == 0xfffe) {
+            // WAVEFORMATEXTENSIBLE stores valid bits separately from the sample stride.
+            if (fmt.remaining() < 24 || fmt.short.toInt() != 22) return null
+            precision = fmt.short.toInt()
+            val speakers = fmt.int
+            if (speakers != 0 && Integer.bitCount(speakers) != channels) return null
+            encoding = fmt.int
+            // KSDATAFORMAT_SUBTYPE_{PCM,IEEE_FLOAT}: GUID suffix in RIFF byte order.
+            if (fmt.int != 0x00100000 || fmt.long != 0x719b3800aa000080L) return null
+            if (precision !in 1..bits || (encoding == 3 && precision != bits)) return null
+        }
+        val codec = when {
+            encoding == 1 && bits in setOf(8, 16, 24, 32) -> "PCM"
+            encoding == 3 && bits in setOf(32, 64) -> "IEEE float"
+            else -> return null
+        }
+        if (channels !in 1..32 || rate !in 1..768000 || stride != channels * bits / 8 ||
+            byteRate != rate * stride || length == 0L || length % stride != 0L) return null
+        return audio("WAVE", codec, channels, rate, precision, length / stride)
     }
 }
