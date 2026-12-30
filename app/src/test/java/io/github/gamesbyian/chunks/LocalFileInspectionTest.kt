@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalVerifiedFileInventory
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,6 +20,22 @@ class LocalFileInspectionTest {
         assertNull(original.compareDocument(original.copy(sha256 = changed), changed))
         assertNull(original.compareDocument(original.copy(file = row.copy(index = 2)), original.sha256))
         assertNull(original.compareDocument(LocalFileInspection.Outcome.Refused("revoked"), original.sha256))
+    }
+
+    @Test fun exactVerifiedFileLookupKeepsSparseNativeIndicesAndReviewedRows() {
+        val status = LocalTransferStatus("a".repeat(40), "Release", LocalTransferState.SEEDING, true,
+            1_000_000, 21, 21, 0, 0, 0, "/fixture", null, nativeReviewToken = "exact")
+        val first = file(0, "Release/first.bin")
+        val middle = file(3, "Release/middle.bin")
+        val last = file(20, "Release/last.bin")
+        val observed = LocalVerifiedFileInventory(status, listOf(first, middle, last))
+
+        assertEquals(middle, observed.file(3))
+        assertNull(observed.file(1))
+        assertNull(observed.file(21))
+        assertTrue(observed.containsReviewedFiles(listOf(last, first)))
+        assertFalse(observed.containsReviewedFiles(listOf(middle.copy(path = "Release/replaced.bin"))))
+        assertFalse(observed.containsReviewedFiles(listOf(middle.copy(index = 1))))
     }
 
     @Test fun onlyExactNamedSingleChecksumRowsAreCompared() {

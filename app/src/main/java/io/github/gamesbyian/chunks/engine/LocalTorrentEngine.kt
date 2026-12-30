@@ -417,11 +417,17 @@ data class LocalTransferFile(
     internal val registration: LocalFolderOwner? = null
 )
 
-/** Exact native observation; each doneBytes value counts only verified pieces. */
+/** Exact native observation in file-index order. Each doneBytes value counts only verified pieces. */
 internal data class LocalVerifiedFileInventory(
     val status: LocalTransferStatus,
     val files: List<LocalTransferFile>
-)
+) {
+    fun file(index: Int): LocalTransferFile? =
+        files.getOrNull(files.binarySearchBy(index, selector = LocalTransferFile::index))
+
+    fun containsReviewedFiles(reviewed: List<LocalTransferFile>): Boolean =
+        reviewed.all { file(it.index) == it }
+}
 
 /** F05.09: session-wide peer connections and upload (unchoke) slots, both bounded to sane values. */
 data class LocalConnectionLimits(val connections: Int, val unchokeSlots: Int, val rateBased: Boolean = false) {
@@ -2787,7 +2793,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!row.stopped || row.nativeReviewToken == review.token || row.savePath != review.place ||
                 row.payloadDownloadedBytes != 0L || proof.nativeRegistration != row.nativeReviewToken ||
                 proof.identity != review.identity || checkedStartProblems.containsKey(key) ||
-                handles[key]?.let { readNativeFilePriorities(key, it, LocalPayloadCollisionSurvey.MAX_NATIVE_PATHS) }
+                handles[key]?.let { readNativeFiles(key, it, LocalPayloadCollisionSurvey.MAX_NATIVE_PATHS) }
                     ?.files?.filter { it.wanted }?.map { it.index }?.toSet() != replacement.wanted ||
                 handles[key]?.let(replacement::confirms) != true ||
                 !pendingMagnets.clearMatching(key, review.identity, place, digest)) return unknown
@@ -3884,7 +3890,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (shareModeHeld(key, handle))
                     return LocalOriginalRemoval.Refused("Leave share mode first. Its file choices are temporary")
                 val native = try {
-                    readNativeFilePriorities(key, handle, LocalStoppedFilePriorityReview.MAX_FILES)
+                    readNativeFiles(key, handle, LocalStoppedFilePriorityReview.MAX_FILES)
                 } catch (_: Exception) { null } ?: return LocalOriginalRemoval.Refused("The transfer's files cannot be confirmed")
                 val review = try { stoppedPriorityReview(key, handle, native.files) } catch (_: Exception) { null }
                     ?: return LocalOriginalRemoval.Refused("Stop the transfer to delete these files")
@@ -6105,23 +6111,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         return synchronized(handles) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return@synchronized null
-            val layout = readNativeFilePriorities(key, handle, maxFiles, searchBudget = true)
-                ?: return@synchronized null
-            val progress = handle.fileProgress()
-            if (progress.size != layout.values.size) return@synchronized null
-            val rows = layout.files.map { file ->
-                val done = progress[file.index]
-                if (file.sizeBytes < 0 || done !in 0..file.sizeBytes || file.priority !in 0..7)
-                    return@synchronized null
-                file.copy(doneBytes = done)
-            }
+            val observed = readNativeFiles(key, handle, maxFiles, NativeFileRead.SEARCH) ?: return@synchronized null
             val after = handle.torrentFile()?.takeIf { it.isValid } ?: return@synchronized null
             if (handles[key] !== handle || !handle.isValid || identity(after) != key ||
-                after.files().numFiles() != layout.values.size) null else rows
+                after.files().numFiles() != observed.values.size) null else observed.files
         }
     }
 
-    private data class NativeFilePriorities(
+    private enum class NativeFileRead { PRIORITIES, SEARCH, VERIFIED }
+
+    private data class NativeFileReadback(
         val files: List<LocalTransferFile>,
         val values: Array<Priority>
     )
@@ -6151,23 +6150,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
                 val before = snapshot(key, handle, readTrackers = false, readAvailability = false)
                     ?.takeIf { it.usableVerifiedFileStatus(key) } ?: return null
-                // readNativeFilePriorities checks full metadata identity and
-                // bounds the vector before any priority/progress JNI retrieval.
-                val layout = readNativeFilePriorities(key, handle, maxFiles) ?: return null
-                val verified = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
-                if (verified.size != layout.values.size) return null
-                val rows = layout.files.map { file ->
-                    val count = verified[file.index]
-                    if (file.sizeBytes < 0L || count !in 0..file.sizeBytes ||
-                        file.priority !in 0..7) return null
-                    file.copy(doneBytes = count)
-                }
-                if (rows.map { it.path }.toSet().size != rows.size) return null
+                val observed = readNativeFiles(key, handle, maxFiles, NativeFileRead.VERIFIED) ?: return null
                 val after = snapshot(key, handle, readTrackers = false, readAvailability = false)
                     ?.takeIf { it.usableVerifiedFileStatus(key) } ?: return null
                 if (handles[key] !== handle || after.nativeReviewToken != before.nativeReviewToken ||
                     after.savePath != before.savePath) return null
-                LocalVerifiedFileInventory(after, rows)
+                LocalVerifiedFileInventory(after, observed.files)
             }
         } catch (_: Exception) { null }
     }
@@ -6186,7 +6174,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
                 val before = readVerifiedFileInventory(key) ?: return null
                 if (before.status.nativeReviewToken != token || before.status.savePath != place ||
-                    selected.any { file -> before.files.singleOrNull { it.index == file.index } != file })
+                    !before.containsReviewedFiles(selected))
                     return null
                 val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
                 val owner = before.status.verifiedV2Identity
@@ -6220,7 +6208,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val after = readVerifiedFileInventory(key) ?: return null
                 if (handles[key] !== handle || after.status.nativeReviewToken != token ||
                     after.status.savePath != place || after.status.verifiedV2Identity != owner ||
-                    selected.any { file -> after.files.singleOrNull { it.index == file.index } != file })
+                    !after.containsReviewedFiles(selected))
                     null else plan
             }
         } catch (_: Exception) { null }
@@ -6231,33 +6219,46 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun readFilePriorities(infoHash: String, maxFiles: Int): List<LocalTransferFile>? {
         val key = normal(infoHash)
         val handle = handles[key]?.takeIf { it.isValid } ?: return null
-        return readNativeFilePriorities(key, handle, maxFiles)?.files
+        return readNativeFiles(key, handle, maxFiles)?.files
     }
 
-    private fun readNativeFilePriorities(
-        key: String, handle: TorrentHandle, maxFiles: Int, searchBudget: Boolean = false
-    ): NativeFilePriorities? {
+    private fun readNativeFiles(
+        key: String, handle: TorrentHandle, maxFiles: Int, read: NativeFileRead = NativeFileRead.PRIORITIES
+    ): NativeFileReadback? {
         val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
         if (identity(info) != key) return null
         val storage = info.files()
         val count = storage.numFiles()
-        // Bound the native vector before retrieving it, including padding.
-        if (searchBudget && count > maxFiles * 2)
-            throw io.github.gamesbyian.chunks.rpc.FileSearchLimitReached()
-        if (count !in 1..(maxFiles * 2)) return null
+        // Bound even the padded native vectors before retrieving priorities or progress.
+        fun oversized(): NativeFileReadback? {
+            if (read == NativeFileRead.SEARCH) throw io.github.gamesbyian.chunks.rpc.FileSearchLimitReached()
+            return null
+        }
+        if (count > maxFiles * 2) return oversized()
+        if (count < 1) return null
         val content = (0 until count).filterNot(storage::padFileAt)
-        if (searchBudget && content.size > maxFiles)
-            throw io.github.gamesbyian.chunks.rpc.FileSearchLimitReached()
-        if (content.size !in 1..maxFiles) return null
+        if (content.size > maxFiles) return oversized()
+        if (content.isEmpty()) return null
         val priorities = handle.filePriorities()
         if (priorities.size != count || !handle.isValid) return null
         val registration = fileRegistration(key, handle)
+        val progress = when (read) {
+            NativeFileRead.PRIORITIES -> null
+            NativeFileRead.SEARCH -> handle.fileProgress()
+            NativeFileRead.VERIFIED -> handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
+        }
+        if (read != NativeFileRead.PRIORITIES && (progress == null || progress.size != count)) return null
+        val verifiedPaths = if (read == NativeFileRead.VERIFIED) HashSet<String>(content.size) else null
         val files = content.map { index ->
             val priority = priorities[index].swig().toInt()
-            LocalTransferFile(index, backingPath(key, storage, index), storage.fileSize(index),
-                doneBytes = 0L, wanted = priority != 0, priority = priority, registration = registration)
+            val path = backingPath(key, storage, index)
+            val bytes = storage.fileSize(index)
+            val done = progress?.get(index) ?: 0L
+            if (progress != null && (bytes < 0L || done !in 0..bytes || priority !in 0..7)) return null
+            if (verifiedPaths != null && !verifiedPaths.add(path)) return null
+            LocalTransferFile(index, path, bytes, done, priority != 0, priority, registration)
         }
-        return NativeFilePriorities(files, priorities)
+        return NativeFileReadback(files, priorities)
     }
 
     @Synchronized
@@ -6267,7 +6268,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(handles) {
             val key = normal(infoHash)
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
-            val priorities = readNativeFilePriorities(key, handle, LocalStoppedFilePriorityReview.MAX_FILES)
+            val priorities = readNativeFiles(key, handle, LocalStoppedFilePriorityReview.MAX_FILES)
                 ?: return null
             readStoppedPriorityReview(key, handle, priorities.files, verifiedV2Identity)
         }
@@ -6360,7 +6361,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(handles) {
                 val candidate = handles[key]?.takeIf { started && it.isValid }
                     ?: return LocalFileBatchOutcome.NOT_FOUND
-                val before = readNativeFilePriorities(key, candidate, LocalStoppedFilePriorityReview.MAX_FILES)
+                val before = readNativeFiles(key, candidate, LocalStoppedFilePriorityReview.MAX_FILES)
                     ?: return LocalFileBatchOutcome.STALE_REVIEW
                 if (before.files != review.files ||
                     readStoppedPriorityReview(key, candidate, before.files, review.verifiedV2Identity) != review)
@@ -6737,7 +6738,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             handle = handles[key]?.takeIf { it.isValid } ?: return LocalFileBatchOutcome.NOT_FOUND
             if (added != null && (!registrationStillStopped(added) ||
                 owner.token != added.nativeReviewToken || owner.place != added.savePath)) return stale
-            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES) ?: return stale
+            val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES) ?: return stale
             if (current.files != reviewed.map { it.copy(doneBytes = 0L) } ||
                 !current.files.map { it.index }.toSet().containsAll(changes.keys) ||
                 checkedPayloadReservations.isRebinding(key)) return stale
@@ -6797,7 +6798,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val handle = handles[key]?.takeIf { it.isValid }
                 ?: return LocalFileBatchOutcome.NOT_FOUND
             if (registration != null && (registration.infoHash != key || !registrationStillStopped(registration))) return LocalFileBatchOutcome.STALE_REVIEW
-            val actual = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES)
+            val actual = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES)
                 ?.files?.singleOrNull { it.index == reviewed.index }
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
             if (owner != actual.registration ||
@@ -6845,7 +6846,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         synchronized(this) {
             val handle = handles[key]?.takeIf { it.isValid } ?: return null
-            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES)?.files ?: return null
+            val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES)?.files ?: return null
             val info = handle.torrentFile() ?: return null
             val storage = info.files()
             val verified = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
@@ -6883,7 +6884,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!registrationCurrent(row) || row.selectionHeld || magnetSelectOnly.containsKey(key) ||
                 deferredStartNotices[key]?.selection == true) return false
             handle = handles[key] ?: return false
-            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES) ?: return false
+            val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES) ?: return false
             if (current.files != observed.map { it.copy(doneBytes = 0L) }) return false
             priorities = current.values
         }
@@ -6932,7 +6933,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return LocalFileBatchOutcome.STALE_REVIEW
             val handle = handles[key]?.takeIf { it.isValid }
                 ?: return LocalFileBatchOutcome.NOT_FOUND
-            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES)?.files
+            val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES)?.files
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
             val byIndex = current.associateBy { it.index }
             if (!matches(current) || changes.size > FinishInOrderPlanner.MAX_FILES ||
@@ -6972,7 +6973,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 synchronized(this) {
                     if (handles[key] !== submitted || !submitted.isValid ||
                         registration != null && !registrationCurrent(registration)) return LocalFileBatchOutcome.UNCERTAIN
-                    val observed = readNativeFilePriorities(key, submitted, TorrentMetainfoReader.MAX_FILES)
+                    val observed = readNativeFiles(key, submitted, TorrentMetainfoReader.MAX_FILES)
                         ?.takeIf { matches(it.files) } ?: return LocalFileBatchOutcome.UNCERTAIN
                     observed.values.takeIf { priorities ->
                         priorities.size == desired.size &&
@@ -7551,7 +7552,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(this) {
             val handle = handles[key] ?: return LocalFileBatchOutcome.NOT_FOUND
             if (registration != null && (registration.infoHash != key || !registrationStillStopped(registration))) return LocalFileBatchOutcome.STALE_REVIEW
-            val current = readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES)?.files
+            val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES)?.files
                 ?: return LocalFileBatchOutcome.NOT_FOUND
             owner = current.firstOrNull()?.registration ?: return LocalFileBatchOutcome.STALE_REVIEW
             val plan = LocalFileBatchPlanner.prepare(current, reviewed, wanted)
@@ -8572,7 +8573,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ?.takeIf { it.usableVerifiedFileStatus(key) && !it.stopped }
             val row = opening?.status ?: active() ?: return null
             if (row.stopped) return null
-            val files = opening?.files ?: readNativeFilePriorities(key, handle, TorrentMetainfoReader.MAX_FILES)
+            val files = opening?.files ?: readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES)
                 ?.files?.takeIf { observed -> observed.all { it.sizeBytes >= 0 && it.priority in 0..7 } &&
                     observed.mapTo(HashSet()) { it.path }.size == observed.size }
                 ?: return null
@@ -8972,10 +8973,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val inventory = readVerifiedFileInventory(key)
                 if (inventory == null || inventory.status.nativeReviewToken != expectedNativeToken ||
                     inventory.status.savePath != expectedSavePath) false
-                else {
-                    val current = inventory.files.associateBy { it.index }
-                    reviewed.all { current[it.index] == it }
-                }
+                else inventory.containsReviewedFiles(reviewed)
             },
             requireFresh = true,
             invokeNative = { it.flushCache() }

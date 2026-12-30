@@ -151,7 +151,7 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
                 localFilePriorityFeedback(engine.setFilePriority(row.infoHash, file, priority, registration = row, checkpoint = true))
             } },
             onFileWanted = { index, want ->
-                inventory.files.singleOrNull { it.index == index }?.let { wanted(listOf(it), want) }
+                inventory.file(index)?.let { wanted(listOf(it), want) }
             })
     }
     androidx.compose.runtime.key(revision, row.nativeReviewToken) {
