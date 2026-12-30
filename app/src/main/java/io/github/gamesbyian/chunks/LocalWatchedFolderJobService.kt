@@ -42,7 +42,7 @@ internal object LocalWatchedFolderBackground {
 
 /** A locally authorized folder is checked only when Android runs this job. */
 class LocalWatchedFolderJobService : JobService() {
-    private val job = ScheduledReadJob(this)
+    private val job = ScheduledJobRun(this)
 
     override fun onStartJob(params: JobParameters): Boolean = job.start(params) { active, _ ->
         val privacyRevision = TransferPrivacyPolicyStore.revision
