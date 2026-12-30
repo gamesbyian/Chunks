@@ -310,7 +310,7 @@ class ProtocolClientInstalledJourneyTest {
         recordStage: (String) -> Unit = ::stage
     ) {
         rule.waitForIdle()
-        rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
+        clickOnce(ChunksSemantics.FOOTER_CONNECTIONS, "Connections footer")
         waitFor("Connections") {
             runCatching { scrollToNode(hasTestTag(ChunksSemantics.CONNECTION_ADD)); true }.getOrDefault(false)
         }
@@ -2367,6 +2367,12 @@ class ProtocolClientInstalledJourneyTest {
             waitForDurableExactClientProfile(kind, appUrl, DurableProfileWaitWitness.Journey.ADD_FAULT)
             val profileId = profiles.list().single { it.backend == kind && it.credentials.endpoint == appUrl }.id
 
+            // The roster commit can finish before the connection owner publishes its UI route.
+            val exactEnvironment = hasTestTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES + ".$profileId")
+            waitFor("the exact connected client is visible in Transfers") {
+                runCatching { scrollToNode(exactEnvironment) }.isSuccess &&
+                    rule.onAllNodes(exactEnvironment).fetchSemanticsNodes().size == 1
+            }
             addJourney.activate(ChunksSemantics.FOOTER_ADD)
             clickOnce("chunks.add.target.protocol.$profileId", "Add target chip")
             for (fault in listOf("drop", "timeout")) {
