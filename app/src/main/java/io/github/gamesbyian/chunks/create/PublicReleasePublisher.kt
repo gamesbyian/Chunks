@@ -8,9 +8,8 @@ import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
 import io.github.gamesbyian.chunks.WebTraffic
-import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
-import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import io.github.gamesbyian.chunks.create.PublicReleaseListing.Result
+import io.github.gamesbyian.chunks.defaultTorrentLinkRoute
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import java.net.InetAddress
 import java.net.URI
@@ -23,10 +22,13 @@ import org.json.JSONObject
  * followed by an anonymous readback. A lost reply is reported as uncertain and is never replayed.
  */
 internal class PublicReleasePublisher(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.PUBLISHING),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.PUBLISHING),
-    private val listing: PublicReleaseListing = PublicReleaseListing(resolve, transport)
+    resolve: ((String) -> List<InetAddress>)? = null,
+    transport: TorrentLinkTransport? = null,
+    listing: PublicReleaseListing? = null
 ) {
+    private val route = defaultTorrentLinkRoute(WebTraffic.PUBLISHING, resolve = resolve, transport = transport)
+    private val listing = listing ?: PublicReleaseListing(route.resolve, route.transport)
+
     enum class Action { PUBLISH, REVISE, WITHDRAW }
 
     enum class Outcome(val description: String) {
@@ -131,10 +133,10 @@ internal class PublicReleasePublisher(
         if (bytes.size > 16 * 1024) return Report(Outcome.INVALID, before)
         val headers = signIn + ("Content-Type" to "application/json")
         val status = try {
-            val pins = resolve(target.host)
+            val pins = route.resolve(target.host)
             if (!current() || pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed)) return Report(Outcome.NOT_READY, before)
-            val hop = if (action == Action.PUBLISH) transport.postJsonSigned(target, pins, 15000, headers, bytes, current)
-                else transport.patchJsonSigned(target, pins, 15000, headers, bytes, current)
+            val hop = if (action == Action.PUBLISH) route.transport.postJsonSigned(target, pins, 15000, headers, bytes, current)
+                else route.transport.patchJsonSigned(target, pins, 15000, headers, bytes, current)
             hop.use { it.status }
         } catch (cancel: CancellationException) {
             throw cancel

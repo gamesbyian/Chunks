@@ -4,8 +4,7 @@ import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
-import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
-import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import io.github.gamesbyian.chunks.defaultTorrentLinkRoute
 import io.github.gamesbyian.chunks.readCompleteBody
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
@@ -16,9 +15,11 @@ import org.json.JSONObject
 
 /** Public releases on root-hosted Gitea or GitHub.com. No write token or authenticated fallback. */
 internal class PublicReleaseListing(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.PUBLISHING),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.PUBLISHING)
+    resolve: ((String) -> List<InetAddress>)? = null,
+    transport: TorrentLinkTransport? = null
 ) {
+    private val route = defaultTorrentLinkRoute(WebTraffic.PUBLISHING, resolve = resolve, transport = transport)
+
     enum class Result(val description: String) {
         INVALID("Check the public repository URL, login, tag and page."),
         ABSENT("This page has no such tag. Check other pages before publishing or retrying."),
@@ -95,10 +96,10 @@ internal class PublicReleaseListing(
     internal fun read(base: URI, suffix: String, current: () -> Boolean, signIn: Map<String, String> = emptyMap(),
                       onMissing: () -> Unit = {}): String? {
         if (!current()) return null
-        val pins = resolve(base.host)
+        val pins = route.resolve(base.host)
         if (!current() || pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed)) return null
         val headers = mapOf("Accept" to "application/json", "Cache-Control" to "no-cache") + signIn
-        transport.getSigned(URI("$base$suffix"), pins, 10000, headers, current).use { response ->
+        route.transport.getSigned(URI("$base$suffix"), pins, 10000, headers, current).use { response ->
             if (response.status == 404) onMissing()
             if (response.status != 200) return null
             return response.readCompleteBody(LIMIT, current)?.decodeToString(throwOnInvalidSequence = true)

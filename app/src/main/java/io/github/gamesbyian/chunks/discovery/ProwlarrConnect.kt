@@ -44,7 +44,7 @@ import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
 import io.github.gamesbyian.chunks.WebTraffic
-import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import io.github.gamesbyian.chunks.defaultTorrentLinkRoute
 import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
@@ -160,13 +160,13 @@ class ServiceRequestNotSent(message: String) : IOException(message)
 
 /** The production [ServiceHttp]: HTTPS only, public or allowed in [HomeServices], DNS pinned and checked per request, the pinned transport. */
 internal class PinnedServiceHttp(
-    private val resolve: (String) -> List<InetAddress> = WebTraffic.PROWLARR.lease().resolver { InetAddress.getAllByName(it).toList() },
+    resolve: ((String) -> List<InetAddress>)? = null,
     transport: TorrentLinkTransport? = null,
     private val timeoutMs: Int = 15_000,
     private val use: HomeServices.Use = HomeServices.Use.SOURCES,
     traffic: WebTraffic = WebTraffic.PROWLARR
 ) : ServiceHttp {
-    private val transport = transport ?: defaultTorrentLinkTransport(traffic, use)
+    private val route = defaultTorrentLinkRoute(traffic, use, resolve, transport)
 
     override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> = exchange(uri, headers, null)
 
@@ -188,13 +188,13 @@ internal class PinnedServiceHttp(
         val check = TorrentLinkCheck.inspect(uri.toString()) as? TorrentLinkCheck.Fetchable
             ?: notSent(ProwlarrClient.NOT_HTTPS)
         val host = check.uri.host ?: notSent(ProwlarrClient.NOT_HTTPS)
-        val addresses = try { resolve(host) } catch (_: UnknownHostException) { notSent(ProwlarrClient.NO_HOST) }
+        val addresses = try { route.resolve(host) } catch (_: UnknownHostException) { notSent(ProwlarrClient.NO_HOST) }
         if (!current()) notSent(SOURCE_AUTHORITY_CHANGED)
         if (addresses.isEmpty()) notSent(ProwlarrClient.NO_HOST)
         if (!HomeServices.admits(check.uri, addresses, use)) notSent(ProwlarrClient.LOCAL_NETWORK)
         try {
-            (if (body == null) transport.getSigned(check.uri, addresses, timeoutMs, headers, current)
-                else transport.postJsonSigned(check.uri, addresses, timeoutMs, headers, body)).use { hop ->
+            (if (body == null) route.transport.getSigned(check.uri, addresses, timeoutMs, headers, current)
+                else route.transport.postJsonSigned(check.uri, addresses, timeoutMs, headers, body)).use { hop ->
                 return hop.status to hop.requireCompleteBody(ProwlarrClient.MAX_BYTES, current)
             }
         } catch (invalid: IncompletePinnedBody) {

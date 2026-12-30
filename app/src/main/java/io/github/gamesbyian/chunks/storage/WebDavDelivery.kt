@@ -7,8 +7,7 @@ import io.github.gamesbyian.chunks.MAX_DAV_UPLOAD_BYTES
 import io.github.gamesbyian.chunks.HomeServices
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
-import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
-import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import io.github.gamesbyian.chunks.defaultTorrentLinkRoute
 import io.github.gamesbyian.chunks.readCompleteBody
 import java.io.RandomAccessFile
 import java.io.File
@@ -81,12 +80,13 @@ internal class WebDavPlace private constructor(val collection: URI, val principa
 }
 
 internal class WebDavDelivery(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY, HomeServices.Use.WEBDAV)
+    resolve: ((String) -> List<InetAddress>)? = null,
+    transport: TorrentLinkTransport? = null,
+    traffic: WebTraffic = WebTraffic.DELIVERY
 ) {
-    constructor(traffic: WebTraffic) : this(
-        defaultTorrentLinkResolver(traffic), defaultTorrentLinkTransport(traffic, HomeServices.Use.WEBDAV)
-    ) {
+    private val route = defaultTorrentLinkRoute(traffic, HomeServices.Use.WEBDAV, resolve = resolve, transport = transport)
+
+    constructor(traffic: WebTraffic) : this(resolve = null, transport = null, traffic = traffic) {
         require(traffic == WebTraffic.DAV_RELAY || traffic == WebTraffic.DAV_ATOM || traffic == WebTraffic.DAV_QUOTA)
     }
 
@@ -103,8 +103,8 @@ internal class WebDavDelivery(
 
     private fun inspectProperties(place: WebDavPlace, quota: Boolean, current: () -> Boolean): Quota {
         val pinned = addresses(place.collection, current)
-        val hop = if (quota) transport.inspectDavQuota(place.collection, pinned, TIMEOUT, place.authorization, current)
-            else transport.inspectDavCollection(place.collection, pinned, TIMEOUT, place.authorization, current)
+        val hop = if (quota) route.transport.inspectDavQuota(place.collection, pinned, TIMEOUT, place.authorization, current)
+            else route.transport.inspectDavCollection(place.collection, pinned, TIMEOUT, place.authorization, current)
         hop.use {
             if (it.status != 207 || it.contentLength > MAX_PROPFIND) throw IOException("WebDAV collection inspection was refused")
             val bytes = it.readCompleteBody(MAX_PROPFIND, current)
@@ -120,7 +120,7 @@ internal class WebDavDelivery(
         require(review.owner === this && bytes.size in 1..MAX_DAV_UPLOAD_BYTES)
         val place = review.place
         val uri = place.objectUri(objectName)
-        return transport.createDavObject(uri, addresses(uri, current), TIMEOUT, place.authorization, bytes, progress, current).use {
+        return route.transport.createDavObject(uri, addresses(uri, current), TIMEOUT, place.authorization, bytes, progress, current).use {
             if (it.status == 201 && current()) strongEtag(it.header("ETag")) else null
         }
     }
@@ -131,7 +131,7 @@ internal class WebDavDelivery(
         require(review.owner === this && size in 1..MAX_DAV_STREAM_BYTES)
         val place = review.place
         val uri = place.objectUri(objectName)
-        return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, size, source,
+        return route.transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, size, source,
             progress, current = current).use { if (it.status == 201 && current()) strongEtag(it.header("ETag")) else null }
     }
 
@@ -195,7 +195,7 @@ internal class WebDavDelivery(
             "Range" to "bytes=$offset-$last")
         val pinned = addresses(uri, current)
         // The range is streamed to its reader, so a slow link gets the long reply deadline at any size.
-        val response = transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
+        val response = route.transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
         try {
             refuse(response.status)
             return rangedBody(response, offset, length, current)
@@ -287,7 +287,7 @@ internal class WebDavDelivery(
     /** The status alone: about this one address, a 403 does not say that the account may not write anywhere. */
     private fun plain(area: WebDavPlace, uri: URI, method: String, headers: Map<String, String>, timeout: Int,
                       current: () -> Boolean): Int =
-        transport.davCommand(uri, addresses(uri, current), timeout, area.authorization, method, headers, current).use {
+        route.transport.davCommand(uri, addresses(uri, current), timeout, area.authorization, method, headers, current).use {
             if (it.status == 401) throw SignInRefused()
             it.status
         }
@@ -296,7 +296,7 @@ internal class WebDavDelivery(
     fun putPiece(area: WebDavPlace, folder: String, piece: String, place: WebDavPlace, path: List<String>, source: InputStream,
                  length: Long, total: Long, progress: (Long) -> Unit, current: () -> Boolean): Int {
         val uri = below(area, listOf(folder, piece), false)
-        return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, area.authorization, length, source, progress,
+        return route.transport.createDavStream(uri, addresses(uri, current), TIMEOUT, area.authorization, length, source, progress,
             headers = mapOf("Destination" to below(place, path, false).toASCIIString(), "OC-Total-Length" to "$total"),
             current = current).use {
             if (it.status == 401) throw SignInRefused()
@@ -341,7 +341,7 @@ internal class WebDavDelivery(
             current: () -> Boolean): Boolean {
         require(size in 0..MAX_DAV_STREAM_BYTES)
         val uri = below(place, path, false)
-        return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, size, source,
+        return route.transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, size, source,
             progress, current = current).use {
             refuse(it.status)
             it.status == 201
@@ -355,7 +355,7 @@ internal class WebDavDelivery(
     fun append(place: WebDavPlace, path: List<String>, source: InputStream, start: Long, length: Long, total: Long,
                progress: (Long) -> Unit, current: () -> Boolean): Boolean {
         val uri = below(place, path, false)
-        return transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, length, source,
+        return route.transport.createDavStream(uri, addresses(uri, current), TIMEOUT, place.authorization, length, source,
             progress, io.github.gamesbyian.chunks.DavRange(start, total), current = current).use {
             // 403 can be a proxy refusing only the range. A whole upload shows whether the account may write.
             if (it.status == 401) throw SignInRefused()
@@ -371,7 +371,7 @@ internal class WebDavDelivery(
     fun digest(place: WebDavPlace, path: List<String>, size: Long, current: () -> Boolean): String? {
         val uri = below(place, path, false)
         val headers = mapOf("Authorization" to place.authorization, "Accept-Encoding" to "identity")
-        transport.getSignedLarge(uri, addresses(uri, current), TIMEOUT, headers, current).use { response ->
+        route.transport.getSignedLarge(uri, addresses(uri, current), TIMEOUT, headers, current).use { response ->
             refuse(response.status)
             if (response.status != 200) throw IOException("The server did not return the file (${response.status}).")
             if (response.contentLength >= 0 && response.contentLength != size) return null
@@ -386,7 +386,7 @@ internal class WebDavDelivery(
 
     private fun command(place: WebDavPlace, uri: URI, method: String, headers: Map<String, String>,
                         current: () -> Boolean): io.github.gamesbyian.chunks.TorrentLinkHop {
-        val response = transport.davCommand(uri, addresses(uri, current), TIMEOUT, place.authorization, method,
+        val response = route.transport.davCommand(uri, addresses(uri, current), TIMEOUT, place.authorization, method,
             headers, current)
         try { refuse(response.status) } catch (refused: Exception) {
             response.close()
@@ -529,8 +529,8 @@ internal class WebDavDelivery(
             if (!digest.updatePrefix(kept, prefix, current)) return Readback.UNKNOWN
         }
         val pinned = addresses(uri, current)
-        val hop = if (size > MAX_DAV_UPLOAD_BYTES) transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
-            else transport.getSigned(uri, pinned, TIMEOUT, headers, current)
+        val hop = if (size > MAX_DAV_UPLOAD_BYTES) route.transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
+            else route.transport.getSigned(uri, pinned, TIMEOUT, headers, current)
         hop.use { response ->
             if (!current()) return Readback.UNKNOWN
             when (response.status) {
@@ -585,7 +585,7 @@ internal class WebDavDelivery(
 
     private fun addresses(uri: URI, current: () -> Boolean): List<InetAddress> {
         if (!current()) throw IOException("Delivery review expired")
-        val pinned = resolve(uri.host)
+        val pinned = route.resolve(uri.host)
         if (!current() || pinned.isEmpty() || !HomeServices.admits(uri, pinned, HomeServices.Use.WEBDAV))
             throw IOException("The WebDAV destination is unavailable")
         return pinned

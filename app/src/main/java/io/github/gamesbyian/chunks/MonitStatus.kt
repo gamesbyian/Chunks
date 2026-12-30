@@ -7,9 +7,11 @@ import java.net.URI
 
 /** Monit 5.34.3 text status filters to one service. Its XML output ignores that filter. */
 internal class MonitStatus(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.MONIT),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.MONIT)
+    resolve: ((String) -> List<InetAddress>)? = null,
+    transport: TorrentLinkTransport? = null
 ) {
+    private val route = defaultTorrentLinkRoute(WebTraffic.MONIT, resolve = resolve, transport = transport)
+
     enum class Check { Process, System, Filesystem, Network }
 
     fun read(address: String, service: String, user: String, password: String, kind: Check = Check.Process, current: () -> Boolean): String {
@@ -21,17 +23,17 @@ internal class MonitStatus(
         require(user.isNotBlank() && password.isNotEmpty() && password.none(Char::isISOControl))
         val uri = URI(root.toASCIIString().trimEnd('/') + "/_status?service=$service")
         check(current())
-        val pins = resolve(uri.host)
+        val pins = route.resolve(uri.host)
         check(pins.isNotEmpty() && pins.all(TorrentLinkAddressPolicy::allowed) && current())
         val headers = mapOf("Accept" to "text/plain", "Cache-Control" to "no-cache")
-        val auth = transport.getSigned(uri, pins, 8000, headers, current).use {
+        val auth = route.transport.getSigned(uri, pins, 8000, headers, current).use {
             val challenge = it.header("WWW-Authenticate")
             check(it.status == 401 && challenge == "Basic realm=\"monit\"" && current())
             HttpRpcAuthorization.fromChallenge(listOf(challenge), RemoteCredentials(address, user, password),
                 "GET", uri.rawPath + "?" + uri.rawQuery)
         }
         check(current())
-        return transport.getSigned(uri, pins, 8000, headers + ("Authorization" to auth), current).use {
+        return route.transport.getSigned(uri, pins, 8000, headers + ("Authorization" to auth), current).use {
             check(it.status == 200 && current() &&
                 it.header("Content-Type")?.substringBefore(';')?.trim() == "text/plain")
             val bytes = checkNotNull(it.readCompleteBody(32_768, current))

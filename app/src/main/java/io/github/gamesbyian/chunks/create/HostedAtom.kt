@@ -4,17 +4,18 @@ import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
-import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
-import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
+import io.github.gamesbyian.chunks.defaultTorrentLinkRoute
 import io.github.gamesbyian.chunks.readCompleteBody
 import io.github.gamesbyian.chunks.storage.sha256
 import java.net.InetAddress
 
 /** Anonymous readback only. Never send the local feed, its digest or saved sign-ins. */
 internal class HostedAtom(
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.HOSTED_ATOM),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.HOSTED_ATOM)
+    resolve: ((String) -> List<InetAddress>)? = null,
+    transport: TorrentLinkTransport? = null
 ) {
+    private val route = defaultTorrentLinkRoute(WebTraffic.HOSTED_ATOM, resolve = resolve, transport = transport)
+
     data class Listing(val position: Int, val title: String, val description: String, val date: java.time.Instant) {
         override fun toString() = "Listing($position)"
     }
@@ -86,11 +87,11 @@ internal class HostedAtom(
         if (!current()) return null
         val uri = publicAtomAddress(address) ?: return null
         if (!current()) return null
-        val pins = resolve(uri.host)
+        val pins = route.resolve(uri.host)
         if (pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed) || !current()) return null
         val headers = mapOf("Accept" to PublicShareAtom.MIME, "Accept-Encoding" to "identity",
             "Cache-Control" to "no-cache")
-        transport.getSigned(uri, pins, 10_000, headers, current).use { response ->
+        route.transport.getSigned(uri, pins, 10_000, headers, current).use { response ->
             if (response.status != 200) return null
             val bytes = response.readCompleteBody(limit, current) ?: return null
             // A different, well-formed export still cannot replace this immutable snapshot.

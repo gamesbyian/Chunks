@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
 import io.github.gamesbyian.chunks.AddClientLabel
-import io.github.gamesbyian.chunks.HomeServices
 import io.github.gamesbyian.chunks.LocalTransferConditions
 import io.github.gamesbyian.chunks.DeviceTransferConditions
 
@@ -10,8 +9,6 @@ import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.retainDispatches
 
 import io.github.gamesbyian.chunks.WebTraffic
-import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
-import io.github.gamesbyian.chunks.defaultTorrentLinkTransport
 import android.content.Context
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.localFeedMagnetAllowed
@@ -64,8 +61,7 @@ internal object FeedAutoIntake {
         when (val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(link)) {
             // Interrupted on cancellation; consent is rechecked before every request, redirects included.
             is io.github.gamesbyian.chunks.TorrentLinkCheck.Fetchable -> kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                io.github.gamesbyian.chunks.TorrentLinkFetcher(defaultTorrentLinkResolver(WebTraffic.INTAKE),
-                    defaultTorrentLinkTransport(WebTraffic.INTAKE, HomeServices.Use.SOURCES), signIns = signIns)
+                io.github.gamesbyian.chunks.TorrentLinkFetcher(signIns = signIns, traffic = WebTraffic.INTAKE)
                     .fetch(check, sameSiteOnly = true, proceed = proceed)
             }
             else -> io.github.gamesbyian.chunks.TorrentLinkResult.Refused(io.github.gamesbyian.chunks.TorrentLinkResult.UNEXPECTED)
