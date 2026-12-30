@@ -56,6 +56,7 @@ on:
           - local-storage-cap
           - local-share-mode
           - local-allocated-storage
+          - local-video-preview
           - plex-publication-owner
           - create-share-review
           - create-share-cohort
