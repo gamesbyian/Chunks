@@ -22,11 +22,19 @@ import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import io.github.gamesbyian.chunks.storage.LocalOpenSsh
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.SftpSeedUpload
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -183,6 +191,65 @@ class RemoteCreateSeedTest {
             assertArrayEquals(first, File(disk, "lost/My show/a.mkv").readBytes())
             assertEquals(1, client.starts)
             assertEquals("someone else's", kept.readText())
+        }
+    }
+
+    @Test fun seedProbeStopsAtItsDeadlineAndCancellationClosesThePeer() = runBlocking {
+        val address = InetAddress.getLoopbackAddress()
+        val hash = "ab".repeat(20)
+        for (cancel in listOf(false, true)) {
+            ServerSocket(0, 1, address).use { listener ->
+                listener.soTimeout = 6_000
+                val introduced = CompletableDeferred<Unit>()
+                val closed = async(Dispatchers.IO) {
+                    listener.accept().use { peer ->
+                        peer.soTimeout = 6_000
+                        val input = DataInputStream(peer.getInputStream())
+                        val greeting = ByteArray(68).also(input::readFully)
+                        peer.getOutputStream().write(greeting)
+                        introduced.complete(Unit)
+                        input.read() == -1
+                    }
+                }
+                val check = async {
+                    SeedHandshake.ask(address, listener.localPort, hash, 10, if (cancel) 10_000 else 1_500)
+                }
+                withTimeout(5_000) {
+                    introduced.await()
+                    if (cancel) check.cancelAndJoin()
+                    else assertEquals(SeedHandshake.Answer.SERVES, check.await())
+                    assertTrue("The peer received EOF after the observation retired", closed.await())
+                }
+            }
+        }
+    }
+
+    @Test fun seedProbeReadsTheCompleteBitfieldAndIgnoresSpareBits() = runBlocking {
+        val address = InetAddress.getLoopbackAddress()
+        for ((end, expected) in listOf(0xc0 to SeedHandshake.Answer.WHOLE, 0x80 to SeedHandshake.Answer.PARTIAL)) {
+            ServerSocket(0, 1, address).use { listener ->
+                listener.soTimeout = 6_000
+                val peer = async(Dispatchers.IO) {
+                    listener.accept().use { socket ->
+                        socket.soTimeout = 6_000
+                        val greeting = ByteArray(68).also(DataInputStream(socket.getInputStream())::readFully)
+                        DataOutputStream(socket.getOutputStream()).apply {
+                            write(greeting)
+                            writeInt(0)
+                            writeInt(2)
+                            writeByte(1)
+                            writeByte(7)
+                            writeInt(3)
+                            writeByte(5)
+                            writeByte(0xff)
+                            writeByte(end)
+                            flush()
+                        }
+                    }
+                }
+                assertEquals(expected, SeedHandshake.ask(address, listener.localPort, "ab".repeat(20), 10))
+                peer.await()
+            }
         }
     }
 

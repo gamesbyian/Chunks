@@ -11,12 +11,12 @@
     "ServerToServerFill.kt": "REMOTE_CLIENTS",
     "ServerToLocalCopyControl.kt": "REMOTE_CLIENTS",
     "create/RemoteCreateSeedPanel.kt": "REMOTE_CLIENTS",
-    "create/SeedHandshake.kt": "REMOTE_CLIENTS",
     "create/LanSeedTracker.kt": "INBOUND_LAN_TRACKER",
     "engine/LocalTorrentEngine.kt": "PEERS",
     "media/MediaHttp.kt": "MEDIA",
     "media/artwork/UserImageUrlPolicy.kt": "MEDIA",
     "model/LocalReachability.kt": "REMOTE_CLIENTS",
+    "rpc/DirectPeerSocket.kt": "REMOTE_CLIENTS",
     "rpc/ClientConnectionSteps.kt": "REMOTE_CLIENTS",
     "rpc/ClientTrust.kt": "REMOTE_CLIENTS",
     "rpc/ClientRpcHttp.kt": "REMOTE_CLIENTS"

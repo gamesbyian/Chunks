@@ -169,7 +169,7 @@ internal fun RemoteCreateSeedPanel(created: TorrentMetainfoBuilder.Created, requ
             val stoppable = run.outcome == null && run.step == RemoteCreateSeed.Step.UPLOADING
             if (stoppable) OutlinedButton(onClick = { run.stopped = true }, modifier = button) { Text("Stop the upload") }
         }
-        if (run?.outcome is RemoteCreateSeed.Outcome.Started) RemoteSeedCheck(run)
+        if (run?.outcome is RemoteCreateSeed.Outcome.Started) key(run) { RemoteSeedCheck(run) }
         val finished = run == null || run.outcome is RemoteCreateSeed.Outcome.Refused
         if (finished && !open) OutlinedButton(onClick = { open = true }, modifier = button.testTag(CREATE_REMOTE_SEED_TAG)) {
             Text("Seed from a connected client…")
@@ -252,14 +252,18 @@ internal suspend fun askSeed(created: TorrentMetainfoBuilder.Created, target: Re
     val hash = (created as? TorrentMetainfoBuilder.Result)?.infoHashV1 ?: requireNotNull(created.infoHashV2).take(40)
     if (!target.current()) return "This client changed. Open it in Transfers instead."
     val source = target.peer(created) ?: return "${target.label} did not report where it takes peers."
+    if (!target.current()) return "This client changed. Open it in Transfers instead."
     if (source.isPrivate) return "This torrent is private, so only its tracker may introduce peers."
     if (!source.isActive) return "${target.label} is not running this torrent now."
+    if (source.listenPort !in 1L..65_535L) return "${target.label} did not report where it takes peers."
     return when (val at = ServerToLocalCopy.peerAddress(source, resolve, null)) {
         is ServerToLocalCopy.PeerAddress.Refused ->
             if (at.addressProblem) "Chunks could not find an address for ${target.label}." else at.reason
         is ServerToLocalCopy.PeerAddress.At -> {
             val port = source.listenPort.toInt()
-            val answer = SeedHandshake.ask(resolve(at.literal).first(), port, hash.lowercase(), created.pieceCount)
+            if (!target.current()) return "This client changed. Open it in Transfers instead."
+            val answer = SeedHandshake.ask(at.address, port, hash.lowercase(), created.pieceCount)
+            if (!target.current()) return "This client changed. Open it in Transfers instead."
             SeedHandshake.describe(answer, target.label, "${at.literal}:$port")
         }
     }

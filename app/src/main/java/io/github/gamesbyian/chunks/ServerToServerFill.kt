@@ -124,7 +124,7 @@ internal object ServerToServerFill {
             val at = ServerToLocalCopy.peerAddress(listener, resolve, entered.takeIf { asked === receiver || !receiver.client.supportsPeerAdd })
             when (at) {
                 is ServerToLocalCopy.PeerAddress.Refused -> { drop(at.reason, at.addressProblem); null }
-                is ServerToLocalCopy.PeerAddress.At -> if (resolve(at.literal).any { it.isLoopbackAddress } && asked.listener()?.rpcHost !in LOOPBACK) {
+                is ServerToLocalCopy.PeerAddress.At -> if (at.address.isLoopbackAddress && asked.listener()?.rpcHost !in LOOPBACK) {
                     drop("${other.label}'s address is only reachable on its own machine. Enter the address ${asked.label} can reach it at.", true)
                     null
                 } else Dial(asked, other, at.literal, listener.listenPort.toInt(), at.source.label)

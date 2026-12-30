@@ -86,7 +86,9 @@ internal object ServerToLocalCopy {
     }
 
     sealed interface PeerAddress {
-        data class At(val literal: String, val source: AddressSource) : PeerAddress
+        data class At(val address: InetAddress, val source: AddressSource) : PeerAddress {
+            val literal: String get() = address.hostAddress.substringBefore('%')
+        }
         data class Refused(val reason: String, val addressProblem: Boolean = false) : PeerAddress
     }
 
@@ -115,6 +117,6 @@ internal object ServerToLocalCopy {
             .let { all -> all.firstOrNull { it is Inet4Address } ?: all.firstOrNull { it is Inet6Address } }
             ?: return PeerAddress.Refused("Chunks could not find a usable network address for the host ($host). " +
                 "If you know its address, enter it below.", addressProblem = true)
-        return PeerAddress.At(address.hostAddress.substringBefore('%'), origin)
+        return PeerAddress.At(address, origin)
     }
 }

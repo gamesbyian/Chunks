@@ -22,11 +22,10 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.LocalReachability
 import io.github.gamesbyian.chunks.model.ServerToLocalCopy
 import io.github.gamesbyian.chunks.rpc.RemotePeerSource
+import io.github.gamesbyian.chunks.rpc.withDirectPeerSocket
 import java.io.IOException
 import java.net.ConnectException
 import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CancellationException
@@ -41,9 +40,8 @@ internal object PeerPortCheck {
     /** SILENT is kept apart from REFUSED: a dropped packet does not say who dropped it. UNKNOWN means no test was made. */
     enum class Result { OPEN, REFUSED, SILENT, UNKNOWN }
 
-    fun fromHere(address: InetAddress, port: Int, timeoutMillis: Int = 10_000): Result = try {
-        Socket(java.net.Proxy.NO_PROXY).use { it.connect(InetSocketAddress(address, port), timeoutMillis) }
-        Result.OPEN
+    private suspend fun fromHere(address: InetAddress, port: Int, timeoutMillis: Int = 10_000): Result = try {
+        withDirectPeerSocket(address, port, timeoutMillis) { Result.OPEN } ?: Result.SILENT
     } catch (_: java.net.SocketTimeoutException) { Result.SILENT
     } catch (failure: ConnectException) { if (refused(failure.message)) Result.REFUSED else Result.UNKNOWN
     } catch (_: IOException) { Result.UNKNOWN }
@@ -79,17 +77,19 @@ internal object PeerPortCheck {
 
     /** The client's own reported port at the one address its peers reach it at. */
     suspend fun client(label: String, source: suspend () -> RemotePeerSource?, time: () -> String = ::clock,
-                       resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): String {
+                       resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
+                       current: () -> Boolean = { true }): String {
+        if (!current()) return "This client changed. Open it in Transfers instead."
         val listener = source()?.takeIf { it.listenPort in 1L..65_535L }
             ?: return "$label did not report one exact incoming port, so there is nothing to test."
         return when (val at = ServerToLocalCopy.peerAddress(listener, resolve, null)) {
             is ServerToLocalCopy.PeerAddress.Refused ->
                 if (at.addressProblem) "Chunks could not find an address for $label." else at.reason
             is ServerToLocalCopy.PeerAddress.At -> {
-                val address = resolve(at.literal).first()
+                if (!current()) return "This client changed. Open it in Transfers instead."
                 val port = listener.listenPort.toInt()
                 val near = LocalReachability.addressKind(at.literal) != LocalReachability.AddressKind.PUBLIC
-                describe(fromHere(address, port), "This device", label, endpoint(at.literal, port), time()) +
+                describe(fromHere(at.address, port), "This device", label, endpoint(at.literal, port), time()) +
                     if (near) " This address is on a private network, so it says nothing about peers on the internet." else ""
             }
         }
@@ -140,7 +140,7 @@ internal fun ClientPortFromHere(label: String, owner: Any, current: () -> Boolea
         Text("This device can connect to $label's incoming port once and close the connection. No other service is used. " +
             "Some clients listen only while a torrent is running.", style = MaterialTheme.typography.bodySmall)
         PortCheckButton("Test $label's port from this device", CLIENT_PORT_TAG, current) {
-            listOf(PeerPortCheck.client(label, source))
+            listOf(PeerPortCheck.client(label, source, current = current))
         }
     }
 }
