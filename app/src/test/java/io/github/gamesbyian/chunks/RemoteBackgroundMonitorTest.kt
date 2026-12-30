@@ -344,10 +344,7 @@ class RemoteBackgroundMonitorTest {
         assertTrue(RemoteBackgroundMonitor.Store(context).setAutomation(profile.id, true))
         revokeDuring = false
         // The foreground pass for this client holds the gate: the background never overlaps it.
-        val gate = AutomationGate.forProfile(profile.id)
-        assertTrue(gate.tryLock())
-        go()
-        gate.unlock()
+        requireNotNull(AutomationGate.tryAcquire(profile.id)).use { go() }
         assertEquals(3, calls.size)
         // A saved client edited during the pass is not automated with the old reading.
         runBlocking {
