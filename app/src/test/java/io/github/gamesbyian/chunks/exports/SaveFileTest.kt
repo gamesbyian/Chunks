@@ -49,11 +49,12 @@ class SaveFileTest {
 
     class Documents : ContentProvider() {
         var beforeWrite: () -> Unit = {}
+        var beforeRead: (File) -> Unit = {}
         override fun onCreate() = true
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
             val file = File(requireNotNull(uri.path))
             if (!file.exists() || file.name == "refuses" && mode != "r") throw FileNotFoundException()
-            if (mode != "r") beforeWrite()
+            if (mode == "r") beforeRead(file) else beforeWrite()
             return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
         }
         override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
@@ -77,7 +78,21 @@ class SaveFileTest {
         assertNotNull(SaveFile.write(resolver, uri(temp.newFile("refuses")), bytes))
         assertNotNull(SaveFile.write(resolver, uri(File(temp.root, "missing")), bytes))
         assertNotNull(SaveFile.write(resolver, Uri.fromFile(fresh), bytes))
-        assertEquals("a longer file is told apart", 3, SaveFile.read(resolver, uri(taken), 2).size)
+    }
+
+    @Test fun aChangedTruncatedOrLongerReadbackIsNeverReportedSaved() {
+        val original = ByteArray(20_000) { it.toByte() }
+        val mismatches = listOf(
+            original.copyOf().also { it[15_000] = 0 },
+            original.copyOf(original.size - 1),
+            original.copyOf(original.size + 1)
+        )
+        for ((index, mismatch) in mismatches.withIndex()) {
+            val file = temp.newFile("changed-$index")
+            provider.beforeRead = { if (it.length() == original.size.toLong()) it.writeBytes(mismatch) }
+            assertEquals("The file does not hold what was written. Delete it and try again.",
+                SaveFile.write(resolver, uri(file), original))
+        }
     }
 
     @Test fun portableSetupReopensTheSelectedDocumentWithoutWriting() {

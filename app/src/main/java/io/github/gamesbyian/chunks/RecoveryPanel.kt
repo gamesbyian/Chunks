@@ -34,6 +34,7 @@ import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.privacy.rememberDisclosureGate
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
+import io.github.gamesbyian.chunks.rpc.readAtMost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -172,8 +173,9 @@ private fun RestoreRecovery(enabled: Boolean, onRestored: suspend () -> Unit) {
     val wide = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            val bytes = try { withContext(Dispatchers.IO) { SaveFile.read(context.contentResolver, uri, RecoveryFile.MAX_BYTES) } }
-                catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+            val bytes = ProviderDocumentRead.read<ByteArray?>(context.contentResolver, uri, { null }, { null }) { input, read ->
+                input.readAtMost(RecoveryFile.MAX_BYTES + 1, read.checkActive)
+            }
             message = if (bytes == null) "The file could not be read." else RecoveryFile.problem(bytes)
             file = bytes.takeIf { message == null }
         }
