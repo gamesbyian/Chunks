@@ -3,10 +3,10 @@ package io.github.gamesbyian.chunks.rpc
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
+import okhttp3.MediaType.Companion.toMediaType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
  * separate user consent before exporting potentially private announce URLs.
  */
 internal object RuTorrentSourceMetainfo {
+    private val formType = "application/x-www-form-urlencoded; charset=UTF-8".toMediaType()
     private val hashPattern = Regex("[0-9a-fA-F]{40}")
 
     fun endpoint(rpc: URI): URI? = RuTorrentDeleteData.endpoint(rpc)?.let {
@@ -91,38 +92,23 @@ internal object RuTorrentSourceMetainfo {
         return output.toByteArray()
     }
 
-    private fun request(url: URI, account: String, hash: String, authorization: String?): Reply {
+    private suspend fun request(url: URI, account: String, hash: String, authorization: String?): Reply {
         // ruTorrent uses the posted hash verbatim as the session filename.
         // rTorrent persists that filename in uppercase even though its RPC
         // accepts either case. Use the wire spelling the Source plugin expects.
         val form = ("hash=" + URLEncoder.encode(hash.uppercase(Locale.ROOT), Charsets.US_ASCII.name()))
             .toByteArray(Charsets.US_ASCII)
-        val connection = ClientTrusts.open(url.toURL(), account)
-        connection.connectTimeout = 7_000
-        connection.readTimeout = 7_000
-        connection.instanceFollowRedirects = false
-        connection.requestMethod = "POST"
-        connection.setRequestProperty("Accept", "application/x-bittorrent, application/octet-stream")
-        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-        if (authorization != null) connection.setRequestProperty("Authorization", authorization)
-        connection.doOutput = true
-        connection.setFixedLengthStreamingMode(form.size)
-        try {
-            connection.outputStream.use { it.write(form) }
-            val code = connection.responseCode
-            val challenges = if (code == 401) connection.headerFields.entries
-                .filter { it.key?.equals("WWW-Authenticate", ignoreCase = true) == true }
-                .flatMap { it.value }.take(8).filter { it.length <= 8192 }
-                else emptyList()
-            if (code != 200 || authorization == null) return Reply(code, null, challenges)
-            // Never allocate an unbounded response or a ZIP/HTML body from an
-            // untrusted plugin. The .torrent parser has the same 10 MiB cap.
-            if (connection.contentLengthLong > TorrentMetainfoReader.MAX_BYTES)
-                return Reply(code, null, emptyList())
-            val data = connection.inputStream.use(::readBoundedSource)
-            return Reply(code, data, emptyList())
-        } finally {
-            connection.disconnect()
+        val headers = mapOf("Accept" to "application/x-bittorrent, application/octet-stream",
+            "Authorization" to authorization)
+        return ClientRpcHttp.exchange(url, account, "POST", form, formType, headers, timeoutMs = 7_000) { response ->
+            val challenges = if (response.code == 401) response.headers("WWW-Authenticate")
+                .take(8).filter { it.length <= 8192 } else emptyList()
+            // The .torrent parser has the same 10 MiB cap. Only the authorized
+            // reply can supply a definition.
+            val body = if (response.code == 200 && authorization != null &&
+                response.body.contentLength() <= TorrentMetainfoReader.MAX_BYTES)
+                readBoundedSource(response.body.byteStream()) else null
+            Reply(response.code, body, challenges)
         }
     }
 }

@@ -43,7 +43,7 @@ internal object ClientRpcHttp {
 
     suspend fun <T> exchange(
         endpoint: URI, account: String, method: String, payload: ByteArray?, contentType: MediaType?,
-        requestHeaders: Map<String, String?>, read: (Response) -> T
+        requestHeaders: Map<String, String?>, timeoutMs: Long? = null, read: (Response) -> T
     ): T {
         val owner = currentCoroutineContext()[RemoteWriteOwnerFence]
         val retired = CompletableDeferred<Unit>()
@@ -57,7 +57,7 @@ internal object ClientRpcHttp {
                             inFlightCount.incrementAndGet()
                             try {
                                 if (!reply.isActive) throw CancellationException()
-                                val call = prepare(endpoint, account, method, payload, contentType, requestHeaders)
+                                val call = prepare(endpoint, account, method, payload, contentType, requestHeaders, timeoutMs)
                                 activeCall.set(call)
                                 if (!reply.isActive) call.cancel()
                                 owner?.ensureCurrent()
@@ -82,12 +82,18 @@ internal object ClientRpcHttp {
 
     private fun prepare(
         endpoint: URI, account: String, method: String, payload: ByteArray?, contentType: MediaType?,
-        headers: Map<String, String?>
+        headers: Map<String, String?>, timeoutMs: Long?
     ): Call {
         val url = URI(endpoint.toASCIIString()).toURL()
         val client = base.newBuilder()
-            .readTimeout(clientReplyTimeoutMs(payload?.size ?: 0).toLong(), TimeUnit.MILLISECONDS)
-            .apply { ClientTrusts.configure(this, url, account) }
+            .readTimeout(timeoutMs ?: clientReplyTimeoutMs(payload?.size ?: 0).toLong(), TimeUnit.MILLISECONDS)
+            .apply {
+                if (timeoutMs != null) {
+                    connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                    writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                }
+                ClientTrusts.configure(this, url, account)
+            }
             .build()
         val body = if (payload == null) null else object : RequestBody() {
             override fun contentType() = contentType
