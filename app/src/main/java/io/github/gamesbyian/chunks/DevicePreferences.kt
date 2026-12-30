@@ -527,7 +527,7 @@ internal object DevicePreferences {
 internal object PortableDevicePreferences {
     private const val FAMILY = "Chunks device preferences v"
     const val HEADER = FAMILY + "1"
-    const val MAX_CHARS = PortableNativeSettings.MAX_CHARS
+    const val MAX_CHARS = SettingsReportInput.MAX_CHARS
 
     sealed interface Parsed {
         /** [unknown] counts settings this version does not have; [unusable] names settings with a value it refuses. */

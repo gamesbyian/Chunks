@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.FixtureFileProvider
 import io.github.gamesbyian.chunks.NativeSettingsGroup
+import io.github.gamesbyian.chunks.SettingsReportInput
+import io.github.gamesbyian.chunks.PortableNativeSettings.Client
 import io.github.gamesbyian.chunks.PortableSetup
 import io.github.gamesbyian.chunks.PortableSetupPanel
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
@@ -101,13 +103,18 @@ class SaveFileTest {
     }
 
     @Test fun nativeReportsReadOnlyTheSelectedAsciiDocument() {
-        val report = "CHUNKS-NATIVE-GROUP-V1\r\nreport"
+        val values = mapOf(Client.QBITTORRENT_QUEUE to mapOf("downloads" to 3L))
+        val report = NativeSettingsGroup.encode("qBittorrent", values).replace("\n", "\r\n")
         val fixture = temp.newFile("native-report.txt").apply { writeText(report) }
         provider.beforeWrite = { error("Native settings import is read-only") }
         kotlinx.coroutines.runBlocking {
-            assertEquals(report, NativeSettingsGroup.readDocument(resolver, uri(fixture)))
+            suspend fun read() = SettingsReportInput.readDocument(resolver, uri(fixture)) {
+                NativeSettingsGroup.decode("qBittorrent", it)
+            }
+            assertEquals(values, read())
+            assertEquals(report, fixture.readText())
             fixture.writeText("non-ASCII report: é")
-            assertNull(NativeSettingsGroup.readDocument(resolver, uri(fixture)))
+            assertNull(read())
         }
     }
 

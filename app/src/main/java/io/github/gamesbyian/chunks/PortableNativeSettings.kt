@@ -68,12 +68,19 @@ internal object PortableNativeSettings {
         RTORRENT_ADVANCED("rtorrent-advanced", "rTorrent advanced settings")
     }
     private const val HEADER = "CHUNKS-NATIVE-SETTINGS-V1"
-    const val MAX_CHARS = 4096
+    const val MAX_CHARS = SettingsReportInput.MAX_CHARS
 
     private data class Field(val label: String, val valid: (Long) -> Boolean, val display: (Long) -> String)
+    private class Section(val fields: Map<String, Field>) {
+        val labels = fields.mapValues { it.value.label }
+    }
+
+    private val catalog by lazy { Client.entries.associateWith { Section(defineFields(it)) } }
+    private fun fields(client: Client) = catalog.getValue(client).fields
+
     private fun sequencePreference() = Field("Sequential download", { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
 
-    private fun fields(client: Client): Map<String, Field> = when (client) {
+    private fun defineFields(client: Client): Map<String, Field> = when (client) {
         Client.RTORRENT_TRANSFER -> RTorrentTransferField.entries.associate { field ->
             field.method to Field(field.label, { it in field.range }, Long::toString)
         }
@@ -231,7 +238,7 @@ internal object PortableNativeSettings {
         return value in limits.available(field) && value != limits[field]
     }
 
-    fun labels(client: Client): Map<String, String> = fields(client).mapValues { it.value.label }
+    fun labels(client: Client): Map<String, String> = catalog.getValue(client).labels
 
     fun accepts(client: Client, key: String, value: Long): Boolean = fields(client)[key]?.valid?.invoke(value) == true
 

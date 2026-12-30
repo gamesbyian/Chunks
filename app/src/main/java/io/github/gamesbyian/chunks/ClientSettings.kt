@@ -17,11 +17,12 @@ internal object ClientSettings {
     /** Local Device's own queue numbers are device settings. They share the comparison format only. */
     val all: List<ClientSetting> by lazy {
         Client.entries.filter { it != Client.LOCAL_QUEUE }.flatMap { section ->
-            NativeSettingSearch.labels(section).map { (key, label) ->
+            NativeSettingSearch.settings(section).map { setting ->
+                val key = setting.key
                 ClientSetting(section, key, SettingDescriptor("client." + identifier(section.wire) + "." + identifier(key),
-                    label.replaceFirstChar(Char::uppercase), PortableNativeSettings.control(section, key),
+                    setting.label, PortableNativeSettings.control(section, key),
                     if (section.wire.endsWith("-transfer")) SettingScope.TRANSFER else SettingScope.CLIENT,
-                    OptionsCategory.CONNECTIONS, NativeSettingSearch.nativeNames(section, key)))
+                    OptionsCategory.CONNECTIONS, setting.nativeNames))
             }
         }
     }
@@ -39,14 +40,15 @@ internal object ClientSettings {
 
 /** Settings whose own name has every word of [query], the whole phrase first. Two letters find nothing. */
 internal fun <T> findNamed(settings: List<T>, query: String, descriptor: (T) -> SettingDescriptor): List<T> {
-    val phrase = NativeSettingSearch.plain(query)
+    val phrase = plainSettingSearch(query)
     if (phrase.length < 3) return emptyList()
     val words = phrase.split(' ')
     return settings.mapNotNull { setting ->
-        val name = NativeSettingSearch.plain(descriptor(setting).label)
+        val definition = descriptor(setting)
+        val name = plainSettingSearch(definition.label)
         val named = name.split(' ')
         when {
-            name == phrase || descriptor(setting).searchAliases.any { NativeSettingSearch.plain(it) == phrase } -> setting to 0
+            name == phrase || definition.searchAliases.any { plainSettingSearch(it) == phrase } -> setting to 0
             phrase in name -> setting to 1
             words.all { word -> named.any { it.startsWith(word) } } -> setting to 2
             else -> null
