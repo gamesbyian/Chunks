@@ -105,6 +105,7 @@ class TransferSpeedHistory(
                 uploadPeak = up.maxOrNull(),
                 unreportedDownload = samples.size - down.size,
                 unreportedUpload = samples.size - up.size)
+            return SpeedHistoryProjection(summary, gaps)
         }
     }
 }
