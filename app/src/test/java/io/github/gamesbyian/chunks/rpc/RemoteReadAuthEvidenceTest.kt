@@ -141,11 +141,7 @@ class RemoteReadAuthEvidenceTest {
         Gateway(challengeRead = false).use { server ->
             try {
                 RemoteSmartConnect.connect(server.address, "invented-user", "wrong-secret") { credentials ->
-                    val remote = RTorrentRemote(credentials)
-                    remote.version()
-                    remote.listTransfers("main")
-                    requireRemoteConnectIdentityEvidence(credentials, remote)
-                    remote
+                    connectVerifiedRTorrent(credentials, "main").connection
                 }
                 fail("Connect must not remember or label invented credentials as authenticated")
             } catch (expected: RemoteSmartConnect.ConnectionFailed) {
@@ -168,11 +164,7 @@ class RemoteReadAuthEvidenceTest {
                 actualEndpointIndex >= 0 && actualEndpointIndex < planned.lastIndex)
             try {
                 RemoteSmartConnect.connect(origin, "alice", "secret") { credentials ->
-                    val remote = RTorrentRemote(credentials)
-                    remote.version()
-                    remote.listTransfers("main")
-                    requireRemoteConnectIdentityEvidence(credentials, remote)
-                    remote
+                    connectVerifiedRTorrent(credentials, "main").connection
                 }
                 fail("An ambiguous public read must stop discovery, not test another mount")
             } catch (expected: RemoteSmartConnect.ConnectionFailed) {
@@ -190,11 +182,7 @@ class RemoteReadAuthEvidenceTest {
     @Test fun productionConnectAllowsOnlyChallengedSuppliedLoginOrExplicitAnonymous() = runBlocking {
         Gateway(challengeRead = true).use { server ->
             val accepted = RemoteSmartConnect.connect(server.address, "alice", "secret") { credentials ->
-                val remote = RTorrentRemote(credentials)
-                remote.version()
-                remote.listTransfers("main")
-                requireRemoteConnectIdentityEvidence(credentials, remote)
-                remote
+                connectVerifiedRTorrent(credentials, "main").connection
             }
             assertEquals(RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED,
                 accepted.response.readAuthenticationEvidence())
@@ -203,11 +191,7 @@ class RemoteReadAuthEvidenceTest {
         }
         Gateway(challengeRead = false).use { server ->
             val anonymous = RemoteSmartConnect.connect(server.address, "", "") { credentials ->
-                val remote = RTorrentRemote(credentials)
-                remote.version()
-                remote.listTransfers("main")
-                requireRemoteConnectIdentityEvidence(credentials, remote)
-                remote
+                connectVerifiedRTorrent(credentials, "main").connection
             }
             assertEquals(RemoteReadAuthEvidence.NO_READ_CHALLENGE,
                 anonymous.response.readAuthenticationEvidence())

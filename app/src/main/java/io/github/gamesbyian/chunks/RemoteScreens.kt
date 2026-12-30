@@ -93,7 +93,6 @@ import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteSmartConnect
-import io.github.gamesbyian.chunks.rpc.requireRemoteConnectIdentityEvidence
 import io.github.gamesbyian.chunks.rpc.verifiedSavedProfileMainInventory
 import io.github.gamesbyian.chunks.rpc.RemoteProviderCatalog
 import io.github.gamesbyian.chunks.rpc.RemoteFile
