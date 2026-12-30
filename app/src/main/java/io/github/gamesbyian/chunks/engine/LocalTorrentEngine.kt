@@ -211,6 +211,8 @@ class LocalPeerProxy(
 
 enum class LocalTransferState { CHECKING, DOWNLOADING_METADATA, DOWNLOADING, FINISHED, SEEDING, UNKNOWN }
 
+internal data class LocalDiagnosticCounts(val states: Map<LocalTransferState, Int>, val stopped: Int, val errors: Int)
+
 /** Optional work requested by the mounted Local inventory views. */
 internal data class LocalInventoryDetailDemand(
     val allTrackers: Boolean = false,
@@ -8354,6 +8356,32 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             snapshot(hash, handle, trackers, details.allAvailability || hash in details.availabilityLocators)
         }
 
+    /** Read-only summary with no names, paths, hashes or row projections crossing the engine boundary. */
+    @Synchronized
+    internal fun diagnosticCounts(): LocalDiagnosticCounts {
+        val states = IntArray(LocalTransferState.entries.size)
+        var stopped = 0
+        var errors = 0
+        val roster = synchronized(handles) { handles.toList() }
+        val fields = org.libtorrent4j.swig.status_flags_t()
+        try {
+            for ((hash, handle) in roster) {
+                if (!handle.isValid) continue
+                val status = handle.status(fields)
+                val flags = status.flags()
+                if (flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
+                    !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) stopped++
+                val hold = transferCompletionHold(hash, status)
+                val state = if (hold == null) transferState(status.state()) else LocalTransferState.UNKNOWN
+                states[state.ordinal]++
+                if (transferError(hash, handle, status, nativeStatusError(status), hold) != null) errors++
+            }
+        } finally {
+            fields.delete()
+        }
+        return LocalDiagnosticCounts(LocalTransferState.entries.associateWith { states[it.ordinal] }, stopped, errors)
+    }
+
     /** A fresh native activity proof for service keep-alive and peer proxy admission. */
     @Synchronized
     internal fun hasRunningOrQueuedTransfers(): Boolean {
@@ -9554,6 +9582,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return projectTransferStatus(hash, handle, status, readTrackers, readAvailability)
     }
 
+    private fun nativeStatusError(status: TorrentStatus): String? =
+        status.errorCode()?.takeIf { it.isError }?.message
+
+    private fun transferCompletionHold(hash: String, status: TorrentStatus): String? =
+        LocalCompletionEvidence.hold(status) ?: if (shareRecoveryPending(hash, status))
+            "Share mode recovery is pending. Check the recorded file choices before starting." else null
+
+    private fun transferError(
+        hash: String, handle: TorrentHandle, status: TorrentStatus, nativeError: String?, completionHold: String?
+    ): String? = checkedStartProblems[hash] ?: magnetCollisionProblems[hash] ?: nativeError
+        ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second
+        ?: completionHold
+        ?: if (!status.hasMetadata() && hash in rejectedMetadata)
+            "Peer metadata failed verification. Waiting for matching metadata before downloading." else null
+
     private fun projectTransferStatus(
         hash: String,
         handle: TorrentHandle,
@@ -9564,12 +9607,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val flags = status.flags()
         val paused = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
         val automaticallyManaged = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
-        val error = status.errorCode()?.takeIf { it.isError }?.message
+        val error = nativeStatusError(status)
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
         val observed = if (status.hasMetadata()) observedIdentity(hash, status.infoHashes) else null
-        val completionHold = LocalCompletionEvidence.hold(status) ?: if (shareRecoveryPending(hash, status))
-            "Share mode recovery is pending. Check the recorded file choices before starting." else null
+        val completionHold = transferCompletionHold(hash, status)
         return LocalTransferStatus(
             infoHash = hash,
             verifiedV2Identity = observed?.takeIf { it.v2 != null },
@@ -9590,11 +9632,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             metadataKnown = status.hasMetadata(),
             uploadOnly = status.flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero(),
             savePath = handle.savePath(),
-            error = checkedStartProblems[hash] ?: magnetCollisionProblems[hash] ?: error
-                ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second
-                ?: completionHold
-                ?: if (!status.hasMetadata() && hash in rejectedMetadata)
-                    "Peer metadata failed verification. Waiting for matching metadata before downloading." else null,
+            error = transferError(hash, handle, status, error, completionHold),
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
                 (error != null || storageFileErrors[hash]?.first == handle),
             uploadOnlyChosen = observed != null && uploadOnlyIntents.chosen(observed) == true,
