@@ -56,18 +56,12 @@ internal object RTorrentFeedIntake {
                 var admitted = false
                 try {
                     withContext(ui) {
-                        if (ownerCurrent() && !host.isLoading && !host.isStale) admitted = host.mutationGate.tryStart()
+                        admitted = host.tryBeginPolicyWrite(ownerCurrent)
                     }
                     return if (admitted) write() else null
                 } finally {
                     if (admitted) withContext(NonCancellable + ui) {
-                        // The gate is shared with any later session: only this exact session's admission may be settled.
-                        if (host.currentServer === remote) {
-                            host.mutationGate.settled()
-                            host.requestReadback()
-                            host.isStale = true
-                            host.refresh()
-                        }
+                        host.finishPolicyWrite(remote)
                     }
                 }
             }

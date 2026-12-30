@@ -43,6 +43,23 @@ internal interface RemotePolicyHost {
     fun refresh()
 }
 
+/** The loop and foreground feed share manual admission on the UI dispatcher. */
+internal fun RemotePolicyHost.tryBeginPolicyWrite(ownerCurrent: () -> Boolean): Boolean =
+    ownerCurrent() && !isLoading && !isStale && mutationGate.tryStart()
+
+/** Only the session that acquired admission may settle it. A possible write needs a fresh list. */
+internal fun RemotePolicyHost.finishPolicyWrite(remote: RTorrentRemote, mayHaveWritten: Boolean = true) {
+    if (currentServer !== remote) return
+    if (!mayHaveWritten) {
+        mutationGate.abandonKnownNoWrite()
+        return
+    }
+    mutationGate.settled()
+    requestReadback()
+    isStale = true
+    refresh()
+}
+
 /**
  * One authenticated rTorrent session's 30-second policy loop (Smart Seeding, Finish in
  * Order). Behavior is exactly the loop that lived in `ChunksApp`: it shares the manual
@@ -94,7 +111,7 @@ internal suspend fun runRemotePolicyLoop(
                 RTorrentFeedIntake.exclusive(host, connectedRemote, ui, ownerCurrent))
         }
         val seedingEnabled = withContext(Dispatchers.IO) { RemoteSeeding.enabledFor(context, connectedRemote) }
-        if (seedingEnabled && ownerCurrent() && !host.isLoading && !host.isStale && host.mutationGate.tryStart()) {
+        if (seedingEnabled && host.tryBeginPolicyWrite(ownerCurrent)) {
             var tick: RemoteSeeding.Tick? = null
             try {
                 tick = withContext(Dispatchers.IO) {
@@ -103,25 +120,15 @@ internal suspend fun runRemotePolicyLoop(
             } catch (cancel: CancellationException) {
                 if (parentJob?.isActive != true || ownerCurrent()) throw cancel
             } finally {
-                // The gate is shared with any later session: only this exact
-                // session's admission may be settled (a reconnect reset it).
-                if (host.currentServer === connectedRemote) {
-                    if (tick == RemoteSeeding.Tick.NO_WRITE || tick == RemoteSeeding.Tick.NOT_RUN)
-                        host.mutationGate.abandonKnownNoWrite()
-                    else {
-                        host.mutationGate.settled()
-                        host.requestReadback()
-                        host.isStale = true
-                        host.refresh()
-                    }
-                }
+                host.finishPolicyWrite(connectedRemote,
+                    mayHaveWritten = tick != RemoteSeeding.Tick.NO_WRITE && tick != RemoteSeeding.Tick.NOT_RUN)
             }
         }
         // Consent saved for this exact client, each under the shared one-write gate. [write] says whether anything may
         // have been sent.
         suspend fun savedConsent(waiting: suspend () -> Boolean, write: suspend () -> Boolean) {
             if (!ownerCurrent() || host.isLoading || host.isStale || !withContext(Dispatchers.IO) { waiting() } ||
-                !ownerCurrent() || host.isLoading || host.isStale || !host.mutationGate.tryStart()) return
+                !host.tryBeginPolicyWrite(ownerCurrent)) return
             var sent = true
             try {
                 sent = write()
@@ -130,15 +137,7 @@ internal suspend fun runRemotePolicyLoop(
             } catch (_: Exception) {
                 // A possible write retains the readback fence.
             } finally {
-                if (host.currentServer === connectedRemote) {
-                    if (!sent) host.mutationGate.abandonKnownNoWrite()
-                    else {
-                        host.mutationGate.settled()
-                        host.requestReadback()
-                        host.isStale = true
-                        host.refresh()
-                    }
-                }
+                host.finishPolicyWrite(connectedRemote, mayHaveWritten = sent)
             }
         }
         val savedId = RTorrentStallClient.idOf(connectedRemote)
@@ -172,8 +171,11 @@ internal suspend fun runRemotePolicyLoop(
         if (!ownerCurrent() || host.isLoading || host.isStale) continue
         val observedTransfers = host.currentTransfers
         val activeTransfers = withContext(Dispatchers.IO) {
+            val observedHashes by lazy(LazyThreadSafetyMode.NONE) {
+                observedTransfers.mapTo(mutableSetOf()) { it.hash.lowercase() }
+            }
             planClientOrderRequests(store, ownerCurrent) { request ->
-                rTorrentOrderJob(connectedRemote, observedTransfers.mapTo(mutableSetOf()) { it.hash.lowercase() }, request)
+                rTorrentOrderJob(connectedRemote, observedHashes, request)
             }
             val policies = observedTransfers.mapNotNull { transfer ->
                 store.get(transfer.hash)?.let { transfer to it }
@@ -183,7 +185,7 @@ internal suspend fun runRemotePolicyLoop(
                 .map { it.first }
         }
         for (transfer in activeTransfers) {
-            if (!ownerCurrent() || host.isLoading || host.isStale || !host.mutationGate.tryStart()) break
+            if (!host.tryBeginPolicyWrite(ownerCurrent)) break
             var noWrite = false
             try {
                 val step = withContext(Dispatchers.IO + RemoteWriteOwnerFence(ownerCurrent)) {
@@ -195,17 +197,7 @@ internal suspend fun runRemotePolicyLoop(
             } catch (_: Exception) {
                 // A partial write retains the readback fence.
             } finally {
-                // The gate is shared with any later session: only this exact
-                // session's admission may be settled (a reconnect reset it).
-                if (host.currentServer === connectedRemote) {
-                    if (noWrite) host.mutationGate.abandonKnownNoWrite()
-                    else {
-                        host.mutationGate.settled()
-                        host.requestReadback()
-                        host.isStale = true
-                        host.refresh()
-                    }
-                }
+                host.finishPolicyWrite(connectedRemote, mayHaveWritten = !noWrite)
             }
         }
     }
