@@ -97,9 +97,21 @@ object MediaCandidateMatcher {
         return ScoredCandidate(c, score, sim, eligible, reasons)
     }
 
-    fun match(query: MediaLookupQuery, candidates: List<MediaCandidate>, episodeTitle: String? = null): MediaMatchDecision {
-        val ranked = mergeDuplicates(candidates.distinctBy { it.ref }.map { score(query, it, episodeTitle) }
-            .sortedWith(compareByDescending<ScoredCandidate> { it.eligible }.thenByDescending { it.score }
+    fun match(
+        query: MediaLookupQuery,
+        candidates: List<MediaCandidate>,
+        episodeTitle: String? = null,
+        exactTitleOnly: Boolean = false
+    ): MediaMatchDecision {
+        val scored = if (exactTitleOnly) {
+            // A nonexact result must not mask a later exact title with the same reference.
+            candidates.asSequence().map { score(query, it, episodeTitle) }
+                .filter { it.titleSimilarity == 1.0 }.distinctBy { it.candidate.ref }.toList()
+        } else {
+            candidates.distinctBy { it.ref }.map { score(query, it, episodeTitle) }
+        }
+        val ranked = mergeDuplicates(scored.sortedWith(
+            compareByDescending<ScoredCandidate> { it.eligible }.thenByDescending { it.score }
                 .thenBy { it.candidate.ref.provider }.thenBy { it.candidate.ref.externalId }))
         val eligible = ranked.filter { it.eligible }
         val best = eligible.firstOrNull() ?: return MediaMatchDecision.NoMatch(ranked)
@@ -157,6 +169,13 @@ object MediaCandidateMatcher {
         if (b.artwork.any { it.url in images }) return true
         val described = a.overview?.let(MediaText::normalize)?.takeIf { it.length >= 40 } ?: return false
         return described == b.overview?.let(MediaText::normalize)
+    }
+
+    /** Keeps the first contender for each work in provider-result order. */
+    internal fun distinctWorks(candidates: Sequence<MediaCandidate>): List<MediaCandidate> = buildList {
+        for (candidate in candidates) {
+            if (none { sameRecord(it, candidate) }) add(candidate)
+        }
     }
 
     private val IDENTITY_REGISTRIES = setOf("imdb", "thetvdb", "tmdb")
