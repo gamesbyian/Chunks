@@ -25,6 +25,7 @@ internal class LocalFtps(private val work: File, private val root: File, private
     val commands: MutableList<String> = Collections.synchronizedList(mutableListOf())
     /** Ends the connections once this many bytes of an upload have arrived. */
     @Volatile var cutAfter = Long.MAX_VALUE
+    @Volatile var beforeRead: (File) -> Unit = {}
     private val store = certificate(work)
     private val tls = SSLContext.getInstance("TLS").apply { init(KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         .apply { init(store, PASSWORD) }.keyManagers, null, null) }
@@ -90,7 +91,10 @@ internal class LocalFtps(private val work: File, private val root: File, private
                 "DELE" -> say(if (file.delete()) "250 ok" else "550 no")
                 "RNFR" -> { renaming = file; say("350 to") }
                 "RNTO" -> say(if (requireNotNull(renaming).renameTo(file)) "250 ok" else "550 no")
-                "RETR" -> if (!file.isFile) say("550 none") else try { send { to -> file.inputStream().use { it.copyTo(to.outputStream) } } }
+                "RETR" -> if (!file.isFile) say("550 none") else try {
+                    beforeRead(file)
+                    send { to -> file.inputStream().use { it.copyTo(to.outputStream) } }
+                }
                     catch (_: IOException) { say("426 ended early") }
                 "STOR" -> store(false)
                 "APPE" -> store(true)
