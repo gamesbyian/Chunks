@@ -32,14 +32,20 @@ internal fun InputStream.readAtMost(limit: Int, checkActive: () -> Unit = {}): B
 internal class TorrentDefinitionTooLarge : IOException("Torrent metadata exceeds the byte limit")
 
 /** Retain the exact bytes for metainfo review. Reject overflow without accepting a prefix as a complete file. */
-internal fun InputStream.readTorrentDefinition(maxBytes: Int = TorrentMetainfoReader.MAX_BYTES): ByteArray {
+internal fun InputStream.readTorrentDefinition(
+    maxBytes: Int = TorrentMetainfoReader.MAX_BYTES, checkActive: () -> Unit = {}
+): ByteArray {
     val output = ByteArrayOutputStream(minOf(maxBytes, 4096))
     val buffer = ByteArray(minOf(maxBytes, 16_383) + 1)
     var emptyReads = 0
     while (true) {
+        checkActive()
         val remaining = maxBytes - output.size()
         val count = read(buffer, 0, minOf(remaining, buffer.size - 1) + 1)
-        if (count == -1) return output.toByteArray()
+        if (count == -1) {
+            checkActive()
+            return output.toByteArray()
+        }
         if (count == 0) {
             if (++emptyReads > 16) throw IOException("The source returned no torrent bytes")
             continue

@@ -127,7 +127,8 @@ internal fun LocalDefinitionBindingPanel(row: LocalTransferStatus, authorized: (
                             LocalDefinitionBinding.fromPayload(engine, row, copies.map { io.github.gamesbyian.chunks.engine.PieceBytes.Memory(it) })
                         } else {
                             val uri = uris.singleOrNull() ?: return@withContext null
-                            LocalDefinitionBinding.review(engine, row, SharedTorrentDocument.readLocal(resolver, uri).bytes)
+                            val bytes = SharedTorrentDocument.readPickedCandidate(resolver, uri) { current() }
+                            LocalDefinitionBinding.review(engine, row, bytes)
                         }
                     }
                     if (review != null) documents = emptyList()

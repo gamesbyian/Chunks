@@ -7,6 +7,8 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.readTorrentDefinition
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * External Android .torrent entry point, separate from magnet URL handling.
@@ -82,14 +84,36 @@ internal object SharedTorrentDocument {
     /** Bounded document read, with a defensive no-progress limit for providers. */
     fun read(resolver: ContentResolver, uri: Uri): Reviewed = reviewAdd(readCandidate(resolver, uri))
 
-    /** An explicit Local document selection. No remote upload or handoff authority. */
-    fun readLocal(resolver: ContentResolver, uri: Uri): PendingLocalAdd = readForFullReview(resolver, uri)
-
     /** Review only. Each target validates the frozen bytes again before admission. */
-    fun readForFullReview(resolver: ContentResolver, uri: Uri): PendingLocalAdd {
-        val bytes = readCandidate(resolver, uri)
-        return PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(bytes), bytes, uri)
+    fun readForFullReview(resolver: ContentResolver, uri: Uri): PendingLocalAdd =
+        reviewLocalBytes(readCandidate(resolver, uri), uri)
+
+    /** The selected document and the owning screen share the bounded provider read lifetime. */
+    suspend fun readPickedLocal(
+        resolver: ContentResolver, uri: Uri, current: () -> Boolean = { true }
+    ): PendingLocalAdd {
+        val bytes = readPickedCandidate(resolver, uri, current)
+        return withContext(Dispatchers.Default) {
+            if (!current()) throw IOException("Document review expired")
+            reviewLocalBytes(bytes, uri)
+        }
     }
+
+    /** For callers with an exact existing-definition check of their own. */
+    suspend fun readPickedCandidate(
+        resolver: ContentResolver, uri: Uri, current: () -> Boolean = { true }
+    ): ByteArray {
+        if (!current()) throw IOException("Document review expired")
+        val bytes = ProviderDocumentRead.read<ByteArray?>(
+            resolver, uri, unavailable = { null }, busy = { null }
+        ) { input, read -> input.readTorrentDefinition(checkActive = read.checkActive) }
+            ?: throw IOException("The selected document is unavailable")
+        if (!current()) throw IOException("Document review expired")
+        return bytes
+    }
+
+    private fun reviewLocalBytes(bytes: ByteArray, uri: Uri): PendingLocalAdd =
+        PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(bytes), bytes, uri)
 
     /** Untrusted bounded bytes. A full metainfo review is mandatory before any draft. */
     internal fun readCandidate(resolver: ContentResolver, uri: Uri): ByteArray {

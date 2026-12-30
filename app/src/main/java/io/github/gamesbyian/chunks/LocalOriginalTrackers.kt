@@ -17,9 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTrackerRepairOutcome
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Keep private tracker URLs in the transient document only. The picker never dispatches an edit. */
 @Composable
@@ -39,14 +37,12 @@ internal fun LocalOriginalTrackers(expected: UnifiedTransferObservation, owner: 
         reading = true
         scope.launch {
             try {
-                val document = withContext(Dispatchers.IO) {
-                    try {
-                        SharedTorrentDocument.readLocal(resolver, uri).takeIf {
-                            it.preview.identity == expected.key.identity && !it.preview.isPrivate && it.preview.trackerCount > 0
-                        }
-                    } catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { null }
-                }
+                val document = try {
+                    SharedTorrentDocument.readPickedLocal(resolver, uri) { current() }.takeIf {
+                        it.preview.identity == expected.key.identity && !it.preview.isPrivate && it.preview.trackerCount > 0
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { null }
                 if (current()) {
                     chosen = document
                     if (document == null) problem = "Choose the matching public .torrent with usable trackers. Nothing changed."

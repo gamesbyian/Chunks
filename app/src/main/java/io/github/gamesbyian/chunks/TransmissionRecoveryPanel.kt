@@ -68,14 +68,12 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
         scope.launch {
             reading = true
             try {
-                val loaded = withContext(Dispatchers.IO) {
-                    try {
-                        SharedTorrentDocument.readLocal(context.contentResolver, uri)
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        null
-                    }
+                val loaded = try {
+                    SharedTorrentDocument.readPickedLocal(context.contentResolver, uri) { admitted() }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
                 }
                 if (!admitted()) return@launch
                 if (loaded == null || loaded.preview.infoHashV1 == null ||
