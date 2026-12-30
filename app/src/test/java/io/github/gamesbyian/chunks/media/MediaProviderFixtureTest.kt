@@ -86,6 +86,22 @@ class MediaProviderFixtureTest {
         assertFalse(http.requests.single().contains("isbn"))
     }
 
+    @Test fun bookLookupKeepsAnIsbnBackoffButStillLooksUpAnOrdinaryMissByTitle() {
+        val provider = OpenLibraryProvider()
+        val query = MediaLookupQuery.create(MediaKind.BOOK, "Dune", null, null, null, "Frank Herbert",
+            null, manual = false, isbn = "9780441172719")
+        val paused = FakeMediaHttp().on("q=isbn:", status = 429, headers = mapOf("Retry-After" to Long.MAX_VALUE.toString()))
+            .on("title=", body = fixture("ol-search-dune.json"))
+        assertEquals(MediaProviderOutcome.RateLimited(3_600_000), provider.search(query, paused))
+        assertEquals(1, paused.requests.size)
+        val refused = FakeMediaHttp().on("q=isbn:", status = 403).on("title=", body = fixture("ol-search-dune.json"))
+        assertEquals(MediaProviderOutcome.Unauthorized, provider.search(query, refused))
+        assertEquals(1, refused.requests.size)
+        val missing = FakeMediaHttp().on("q=isbn:", status = 404).on("title=", body = fixture("ol-search-dune.json"))
+        assertTrue(provider.search(query, missing) is MediaProviderOutcome.Found)
+        assertEquals(2, missing.requests.size)
+    }
+
     @Test fun openLibraryCarrieNovelDoesNotMatchOmnibus() {
         val http = FakeMediaHttp().on("search.json", body = fixture("ol-search-carrie.json"))
         val query = q(MediaKind.BOOK, "Carrie", creator = "Stephen King")

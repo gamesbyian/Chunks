@@ -23,6 +23,23 @@ class MediaResponseBodyTest {
         assertEquals(declared.failure, streamed.failure)
     }
 
+    @Test fun providerFailureKeepsItsTypedBackoffWithoutOpeningAnErrorBody() {
+        var authorized = true
+        fun checkCurrent() {
+            if (!authorized) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Revoked")
+        }
+        fun settle() = completeMediaResponse(429, "https://example.test", Long.MAX_VALUE, 10,
+            header = { if (it == "retry-after") "45" else error("Unneeded response header") },
+            openBody = { error("Provider error bodies are never consumed") }, checkCurrent = ::checkCurrent)
+
+        val response = settle()
+        assertEquals(429, response.status)
+        assertEquals("45", response.header("Retry-After"))
+        assertArrayEquals(byteArrayOf(), response.body)
+        authorized = false
+        assertEquals(MediaHttpFailure.BLOCKED_HOST, assertThrows(MediaHttpException::class.java) { settle() }.failure)
+    }
+
     @Test fun revocationDuringAReadPreventsFurtherReadsAndSettledResults() {
         for (firstRead in listOf(1, -1)) {
             var allowed = true
