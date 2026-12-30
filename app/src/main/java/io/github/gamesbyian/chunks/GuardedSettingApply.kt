@@ -2,7 +2,12 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
@@ -15,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * One confirmed client-setting change at a time, under exact-client authority. [ClientSettingEdit]
@@ -100,4 +106,54 @@ internal fun rememberGuardedSettingApply(key: Any, ownerCurrent: () -> Boolean):
     val guard = remember(key) { GuardedSettingApply { latestOwner.value() } }
     DisposableEffect(guard) { onDispose { guard.shown.set(false) } }
     return guard
+}
+
+
+/** The current read and its authority belong to the same refresh, including when an old callback runs. */
+internal class ReviewedSettingRead<S : Any>(private val guard: GuardedSettingApply) {
+    private class Observation<S>(val value: S, val witness: GuardedSettingApply.Witness)
+
+    var revision by mutableIntStateOf(0)
+        private set
+    var loading by mutableStateOf(true)
+        private set
+    private var observation by mutableStateOf<Observation<S>?>(null)
+
+    val current: S? get() = observation?.takeIf { it.witness.current() }?.value
+    val witness: GuardedSettingApply.Witness? get() = observation?.witness
+
+    fun refresh() {
+        observation = null
+        loading = true
+        revision++
+    }
+
+    suspend fun read(revision: Int, load: suspend () -> S?) {
+        val started = guard.capture()
+        try {
+            val value = withTimeoutOrNull(45_000) { load() }
+            if (revision == this.revision && value != null && started.current()) {
+                observation = Observation(value, started)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // A private client reply could not be confirmed.
+        } finally {
+            if (revision == this.revision) loading = false
+        }
+    }
+}
+
+@Composable
+internal fun <S : Any> rememberReviewedSettingRead(
+    guard: GuardedSettingApply, resetReview: () -> Unit = {}, load: suspend () -> S?
+): ReviewedSettingRead<S> {
+    val read = remember(guard) { ReviewedSettingRead<S>(guard) }
+    val revision = read.revision
+    LaunchedEffect(read, revision) {
+        resetReview()
+        read.read(revision, load)
+    }
+    return read
 }

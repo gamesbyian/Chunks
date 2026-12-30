@@ -27,16 +27,15 @@ object MatroskaAttachmentReader {
     private const val FILE_DATA = 0x465CL
     private const val CLUSTER = 0x1F43B675L
 
-    private class Element(val id: Long, val start: Long, val end: Long, val unknownSize: Boolean)
     private class Attached(val name: String, val mime: String?, val start: Long, val size: Long)
 
-    fun read(source: MediaByteSource): EmbeddedMediaTags? = runCatching {
+    fun read(source: MediaByteSource): EmbeddedMediaTags? = mediaObservation {
         val src = BudgetedMediaByteSource(source, READ_BUDGET)
         val reader = Reader(src)
-        val header = reader.element(0, src.size)?.takeIf { it.id == EBML } ?: return@runCatching null
-        val segment = reader.element(header.end, src.size)?.takeIf { it.id == SEGMENT } ?: return@runCatching null
+        val header = reader.element(0, src.size)?.takeIf { it.id == EBML } ?: return@mediaObservation null
+        val segment = reader.element(header.end, src.size)?.takeIf { it.id == SEGMENT } ?: return@mediaObservation null
         var title: String? = null
-        var attachments: Element? = null
+        var attachments: EbmlElement? = null
         var seekPosition: Long? = null
         var o = segment.start
         while (o < segment.end) {
@@ -61,10 +60,10 @@ object MatroskaAttachmentReader {
             ?.let { src.read(it.start, it.size.toInt()) }?.takeIf { it.size.toLong() == cover.size }
         val mime = picture?.let(::imageMime)
         val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() }?.take(200)
-        if (mime == null && cleanTitle == null) return@runCatching null
+        if (mime == null && cleanTitle == null) return@mediaObservation null
         EmbeddedMediaTags(EmbeddedTagFormat.MATROSKA, title = cleanTitle, video = true,
             picture = picture.takeIf { mime != null }, pictureMime = mime)
-    }.getOrNull()
+    }
 
     /** The Matroska convention: `cover.*` first, then the landscape `cover_land.*`; never small or other images. */
     private fun coverOf(files: List<Attached>): Attached? {
@@ -85,32 +84,15 @@ object MatroskaAttachmentReader {
         private var elements = 0
 
         /** The element at [o], bounded by [parentEnd]; null when malformed or past the limits. */
-        fun element(o: Long, parentEnd: Long): Element? {
+        fun element(o: Long, parentEnd: Long): EbmlElement? {
             if (o < 0 || o >= parentEnd || ++elements > MAX_ELEMENTS) return null
-            val b = src.read(o, 12)
-            if (b.isEmpty()) return null
-            val idLen = Integer.numberOfLeadingZeros(b[0].toInt() and 0xFF) - 23
-            if (idLen !in 1..4 || b.size < idLen + 1) return null
-            var id = 0L
-            for (i in 0 until idLen) id = (id shl 8) or (b[i].toLong() and 0xFF)
-            val first = b[idLen].toInt() and 0xFF
-            val sizeLen = Integer.numberOfLeadingZeros(first) - 23
-            if (sizeLen !in 1..8 || b.size < idLen + sizeLen) return null
-            var size = (first and (0xFF shr sizeLen)).toLong()
-            var allOnes = size == (0xFF shr sizeLen).toLong()
-            for (i in 1 until sizeLen) {
-                val v = b[idLen + i].toInt() and 0xFF
-                allOnes = allOnes && v == 0xFF
-                size = (size shl 8) or v.toLong()
+            val header = src.read(o, minOf(12L, parentEnd - o).toInt())
+            return readEbmlElement(o, parentEnd) { position ->
+                header.getOrNull((position - o).toInt())?.toInt()?.and(0xFF) ?: -1
             }
-            val start = o + idLen + sizeLen
-            if (allOnes) return Element(id, start, parentEnd, true)
-            val end = start + size
-            if (size < 0 || end > parentEnd || end < start) return null
-            return Element(id, start, end, false)
         }
 
-        fun children(parent: Element, each: (Element) -> Unit) {
+        fun children(parent: EbmlElement, each: (EbmlElement) -> Unit) {
             var o = parent.start
             while (o < parent.end) {
                 val c = element(o, parent.end) ?: return
@@ -120,7 +102,7 @@ object MatroskaAttachmentReader {
             }
         }
 
-        fun uint(e: Element): Long? {
+        fun uint(e: EbmlElement): Long? {
             val n = e.end - e.start
             if (n !in 1..8) return null
             val b = src.read(e.start, n.toInt())
@@ -128,14 +110,14 @@ object MatroskaAttachmentReader {
             return b.fold(0L) { v, x -> (v shl 8) or (x.toLong() and 0xFF) }
         }
 
-        fun text(e: Element): String? {
+        fun text(e: EbmlElement): String? {
             val n = e.end - e.start
             if (n !in 1..1024) return null
             return String(src.read(e.start, n.toInt()), Charsets.UTF_8).trimEnd('\u0000')
         }
 
         /** Segment-relative position of the first SeekHead entry for [target]. */
-        fun seekTo(head: Element, target: Long): Long? {
+        fun seekTo(head: EbmlElement, target: Long): Long? {
             var found: Long? = null
             children(head) { seek ->
                 if (found != null || seek.id != SEEK) return@children
@@ -146,8 +128,8 @@ object MatroskaAttachmentReader {
             return found
         }
 
-        fun attached(file: Element): Attached? {
-            var name: String? = null; var mime: String? = null; var data: Element? = null
+        fun attached(file: EbmlElement): Attached? {
+            var name: String? = null; var mime: String? = null; var data: EbmlElement? = null
             children(file) { c ->
                 when (c.id) {
                     FILE_NAME -> name = text(c)

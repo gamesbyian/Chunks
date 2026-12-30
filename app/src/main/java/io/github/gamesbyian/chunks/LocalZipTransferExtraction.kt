@@ -631,7 +631,8 @@ internal object LocalZipTransferExtraction {
         if ((verified.encrypted || wanted.any { it.locked }) && (password == null || password.isEmpty()))
             return Outcome.Refused("Enter the archive's password to save its files.")
         val room = downloadsSpace() ?: return Outcome.Refused("Free space in Downloads could not be read.")
-        val needed = wanted.filter { !Files.exists(journal(context, operationId(context, reviewed, verified, it)), LinkOption.NOFOLLOW_LINKS) }
+        val ids = PublicationIds(context, reviewed, verified)
+        val needed = wanted.filter { !Files.exists(journal(context, ids.member(it)), LinkOption.NOFOLLOW_LINKS) }
             .sumOf { it.size } + innerStaging(verified.members, wanted) + (reviewed.root?.copiedBytes ?: 0L)
         if (!fits(needed, room.first, room.second)) return Outcome.Refused("Downloads does not have enough free space.")
         val staged = stage(context, engine, reviewed, verified.file, ::cancelled)
@@ -643,7 +644,7 @@ internal object LocalZipTransferExtraction {
             val afterStage = downloadsSpace() ?: return@use Outcome.Refused("Downloads space could not be confirmed after staging.")
             if (!fits(needed, afterStage.first, afterStage.second))
                 return@use Outcome.Refused("Too little space after preparing the archive. Choose fewer files or free space.")
-            fun save(source: Source) = saveMembers(context, engine, reviewed, verified, wanted, input, source, password, ::cancelled)
+            fun save(source: Source) = saveMembers(context, engine, reviewed, verified, wanted, input, source, password, ids, ::cancelled)
             val root = reviewed.root
             val outcome = (if (root == null) withZip(input) { save(Source.Zip(it)) } else withVolumes(input, root, password, innerStage(context, ::cancelled), ::cancelled,
                 { Outcome.Refused(it.reason) }) { set, volumes -> save(Source.Set(set, volumes)) })
@@ -651,14 +652,14 @@ internal object LocalZipTransferExtraction {
             if (outcome !is Outcome.Saved) return@use outcome
             // Every file of this exact ZIP is verified in Downloads: record it for source cleanup.
             // An archive inside it counts when it was saved itself or everything inside it was.
-            val kept = verified.members.filter { !it.source && verifiedPublished(context, operationId(context, reviewed, verified, it)) }.toSet()
-            val inside = verified.members.groupBy { it.archives }
+            val kept = verified.members.filter { !it.source && verifiedPublished(context, ids.member(it)) }.toSet()
+            val inside = ids.byArchive
             fun first(member: Member) = member.partOf?.let { name -> inside[member.archives]?.singleOrNull { it.path == name } } ?: member
             fun covered(member: Member): Boolean = member in kept || first(member).let {
                 it.inner?.problem == null && inside[it.archives + it.path]?.all(::covered) == true
             }
-            val keys = kept.map { operationId(context, reviewed, verified, it) }
-            val group = root?.groupId(context, verified.hashes) ?: groupId(context, reviewed, verified.file, verified.zipSha256)
+            val keys = kept.map(ids::member)
+            val group = ids.group
             // A RAR's only file can hold the receipt cleanup looks for itself.
             val whole = root?.provesWhole != false && keys.size in 1..ArchiveGroupPublicationReceipts.MAX_RECORDED && inside[emptyList()].orEmpty().all(::covered) &&
                 (keys.singleOrNull() == group || recordWhole(context, group, keys - group))
@@ -685,9 +686,11 @@ internal object LocalZipTransferExtraction {
         if (chosen.isEmpty() || !authorized()) return null
         return save(context, engine, reviewed, verified, chosen, null, authorized).also { outcome ->
             // Every chosen file has a receipt and none is replayed, so a later pass need not decode this set again.
-            if (reviewed.root != null && outcome is Outcome.Saved && outcome.saved + outcome.previously + outcome.unverified == chosen.size)
-                ArchiveGroupPublicationReceipts.record(context, ArchiveGroupPublicationReceipts.automaticSubsetId(reviewed.root.groupId(context, verified.hashes)),
-                    verified.members.filter { it.key in chosen }.map { operationId(context, reviewed, verified, it) })
+            if (reviewed.root != null && outcome is Outcome.Saved && outcome.saved + outcome.previously + outcome.unverified == chosen.size) {
+                val ids = PublicationIds(context, reviewed, verified)
+                ArchiveGroupPublicationReceipts.record(context, ArchiveGroupPublicationReceipts.automaticSubsetId(ids.group),
+                    verified.members.filter { it.key in chosen }.map(ids::member))
+            }
         }
     }
 
@@ -709,15 +712,15 @@ internal object LocalZipTransferExtraction {
 
     private fun saveMembers(context: Context, engine: LocalTorrentEngine, reviewed: Review, verified: Inspection.Verified,
                             wanted: List<Member>, input: LocalArchiveInputStage, source: Source,
-                            password: CharArray?, cancelled: () -> Boolean): Outcome {
+                            password: CharArray?, ids: PublicationIds, cancelled: () -> Boolean): Outcome {
         val tally = Tally(wanted.size)
         var attempting: String? = null
 
-        fun recorded(member: Member) = Files.exists(journal(context, operationId(context, reviewed, verified, member)), LinkOption.NOFOLLOW_LINKS)
+        fun recorded(member: Member) = Files.exists(journal(context, ids.member(member)), LinkOption.NOFOLLOW_LINKS)
 
         /** Null when this member is settled and the next one may be tried. */
         fun one(member: Member, open: (() -> InputStream)?): Outcome? {
-            val key = operationId(context, reviewed, verified, member)
+            val key = ids.member(member)
             if (cancelled() || !input.intact() || !matches(engine, reviewed, verified.file))
                 return tally.stop("Saving was cancelled or the archive or its transfer changed.")
             if (open == null) return tally.stop("The archive's directory changed since it was reviewed.")
@@ -830,7 +833,7 @@ internal object LocalZipTransferExtraction {
             // An existing record is reported, never replayed, and needs no archive opened for it.
             val (earlier, left) = wanted.partition(::recorded)
             for (member in earlier)
-                if (verifiedPublished(context, operationId(context, reviewed, verified, member))) tally.previously++ else tally.unverified++
+                if (verifiedPublished(context, ids.member(member))) tally.previously++ else tally.unverified++
             (if (left.isEmpty()) null else when (source) {
                 is Source.Zip -> tree.level(source.file, emptyList(), left)
                 is Source.Set -> tree.set(source.set, emptyList(), source.volumes, left)
@@ -860,16 +863,32 @@ internal object LocalZipTransferExtraction {
         OwnedMediaStorePublicationJournal.assess(context, key).verdict ==
             OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED
 
-    fun operationId(context: Context, reviewed: Review, verified: Inspection.Verified, member: Member): String {
-        // A file directly in a RAR or 7z archive has the receipt that saving it without its neighbours' contents gives it.
-        if (reviewed.root != null && member.archives.size == 1) {
-            fun plain(member: Member) = LocalArchiveOutputManifest.Member(member.path, member.size, member.sha256)
-            return reviewed.root.operationId(context, verified.hashes,
-                verified.members.filter { it.archives == member.archives }.map(::plain), plain(member))
+    fun operationId(context: Context, reviewed: Review, verified: Inspection.Verified, member: Member): String =
+        PublicationIds(context, reviewed, verified).member(member)
+
+    /** Stable receipt keys reused inside this publication attempt. Every provider proof stays fresh. */
+    private class PublicationIds(
+        private val context: Context, private val reviewed: Review, private val verified: Inspection.Verified
+    ) {
+        val group by lazy(LazyThreadSafetyMode.NONE) {
+            reviewed.root?.groupId(context, verified.hashes)
+                ?: groupId(context, reviewed, verified.file, verified.zipSha256)
         }
-        return digest("local-zip-downloads-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
-            verified.file.index.toString(), verified.file.path, verified.zipSha256,
-            member.path, member.size.toString(), member.sha256, *member.archives.toTypedArray())
+        val byArchive by lazy(LazyThreadSafetyMode.NONE) { verified.members.groupBy { it.archives } }
+        private val keys = mutableMapOf<Member, String>()
+
+        fun member(member: Member): String = keys.getOrPut(member) {
+            val root = reviewed.root
+            if (root != null && member.archives.size == 1) {
+                val plain = LocalArchiveOutputManifest.Member(member.path, member.size, member.sha256)
+                root.memberId(context, verified.hashes, { group }, plain,
+                    onlyMember = root is LocalArchiveRoot.Rar && byArchive[member.archives]?.size == 1)
+            } else {
+                digest("local-zip-downloads-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
+                    verified.file.index.toString(), verified.file.path, verified.zipSha256,
+                    member.path, member.size.toString(), member.sha256, *member.archives.toTypedArray())
+            }
+        }
     }
 
     /** The whole ZIP's group record key, re-derived by cleanup from freshly hashed bytes. */

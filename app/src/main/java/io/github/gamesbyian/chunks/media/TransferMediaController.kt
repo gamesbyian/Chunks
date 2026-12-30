@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import io.github.gamesbyian.chunks.media.artwork.ArtworkLoadResult
 import io.github.gamesbyian.chunks.media.artwork.ArtworkRepository
 import io.github.gamesbyian.chunks.model.MediaLookupOrigin
+import io.github.gamesbyian.chunks.media.inspection.mediaObservation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -1453,7 +1454,7 @@ class TransferMediaController(
             files.filter { it.path.substringAfterLast('.').lowercase() == ext }.minWithOrNull(shallowFirst) } ?: return
         val ext = candidate.path.substringAfterLast('.').lowercase()
         scope.launch(lookupDispatcher) {
-            val tags = runCatching { open(candidate)?.let {
+            val tags = mediaObservation { open(candidate)?.let {
                 when {
                     audio != null -> io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader.read(it)
                     ext == "cbz" -> io.github.gamesbyian.chunks.media.inspection.ComicArchiveReader.read(it)
@@ -1463,8 +1464,9 @@ class TransferMediaController(
                         ?.let { t -> io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags(t.format, title = t.title,
                             picture = t.picture, pictureMime = t.pictureMime, video = true) }
                     else -> io.github.gamesbyian.chunks.media.inspection.MatroskaAttachmentReader.read(it)
-                } } }.getOrNull()
+                } } }
                 ?: return@launch
+            ensureActive()
             synchronized(this@TransferMediaController) { embedded[key] = tags }
             val input = synchronized(this@TransferMediaController) { inputs[key] } ?: return@launch
             f.update { it.copy(recognition = recognizeWithEvidence(key, input), embeddedTags = tags) }

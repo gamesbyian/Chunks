@@ -98,16 +98,18 @@ object TransferCatalog {
 }
 
 object Units {
+    private val byteUnits = arrayOf("B", "KiB", "MiB", "GiB", "TiB", "PiB")
+    private val elapsedUnits = listOf("day" to 86_400L, "hour" to 3_600L, "minute" to 60L, "second" to 1L)
+
     fun bytes(size: Long): String {
         val safe = size.coerceAtLeast(0)
-        val values = arrayOf("B", "KiB", "MiB", "GiB", "TiB", "PiB")
         var result = safe.toDouble()
         var index = 0
-        while (result >= 1024 && index < values.lastIndex) {
+        while (result >= 1024 && index < byteUnits.lastIndex) {
             result /= 1024.0
             index++
         }
-        return if (index == 0) "${safe} B" else String.format(java.util.Locale.US, "%.1f %s", result, values[index])
+        return if (index == 0) "${safe} B" else String.format(java.util.Locale.US, "%.1f %s", result, byteUnits[index])
     }
 
     /**
@@ -118,7 +120,7 @@ object Units {
     fun timeLeft(remainingBytes: Long, rateBytesPerSecond: Long?): String? {
         val rate = rateBytesPerSecond ?: return null
         if (remainingBytes <= 0 || rate < 1024) return null
-        val seconds = (remainingBytes + rate - 1) / rate
+        val seconds = 1 + (remainingBytes - 1) / rate
         if (seconds > 7L * 24 * 3600) return null
         if (seconds < 60) return "less than 1 min left"
         val minutes = (seconds + 59) / 60
@@ -134,13 +136,14 @@ object Units {
 
     /** A length of time in its largest unit and the next smaller one, without a zero unit. The rest is cut off, not rounded. */
     fun elapsed(seconds: Long): String {
-        val units = listOf("day" to 86_400L, "hour" to 3_600L, "minute" to 60L, "second" to 1L)
         fun say(count: Long, name: String) = "$count $name" + if (count == 1L) "" else "s"
-        val at = units.indexOfFirst { seconds >= it.second }
+        val at = elapsedUnits.indexOfFirst { seconds >= it.second }
         if (at < 0) return "under a second"
-        val (name, size) = units[at]
-        val next = units.getOrNull(at + 1)?.let { (smaller, length) -> say(seconds % size / length, smaller).takeIf { seconds % size >= length } }
-        return listOfNotNull(say(seconds / size, name), next).joinToString(", ")
+        val (name, size) = elapsedUnits[at]
+        val largest = say(seconds / size, name)
+        val (smaller, length) = elapsedUnits.getOrNull(at + 1) ?: return largest
+        val remainder = seconds % size / length
+        return if (remainder == 0L) largest else "$largest, ${say(remainder, smaller)}"
     }
 
     /**

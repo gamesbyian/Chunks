@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.SemanticsActions
@@ -102,6 +103,26 @@ class NativeClientSettingsAccessibilityTest {
                 "Speed schedule confirmed by this client.", "Download settings confirmed by this client.")
                 .all { rule.onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty() }
         }
+    }
+
+    @Test fun networkSettingsRequireCurrentAuthorityForDisplayAndRefresh() {
+        val client = AllFamilies()
+        val editor = ClientNetworkEditor(client)
+        val owner = mutableStateOf(true)
+        rule.setContent {
+            ChunksTheme {
+                NativeNetworkSettings("Studio", "qBittorrent", editor, ownerCurrent = { owner.value }) {
+                    client.nativeNetwork()
+                }
+            }
+        }
+        rule.onNodeWithText("Network settings confirmed by this client.").assertExists()
+        rule.runOnIdle { owner.value = false }
+        rule.onNodeWithText("Could not confirm network settings for this client.").assertExists()
+        rule.onNodeWithText("Network settings confirmed by this client.").assertDoesNotExist()
+        rule.runOnIdle { owner.value = true }
+        rule.onNodeWithText("Refresh network settings").performClick()
+        rule.onNodeWithText("Network settings confirmed by this client.").assertExists()
     }
 
     /** Every clickable node: 48dp in both directions, inside the 320dp screen, and labelled for TalkBack. */

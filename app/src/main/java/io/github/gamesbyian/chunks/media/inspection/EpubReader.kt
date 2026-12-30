@@ -9,15 +9,15 @@ object EpubReader {
     private const val MAX_XML_BYTES = 512 * 1024
     private const val MAX_COVER_BYTES = 6 * 1024 * 1024
 
-    fun read(source: MediaByteSource): EmbeddedMediaTags? = runCatching {
+    fun read(source: MediaByteSource): EmbeddedMediaTags? = mediaObservation {
         val bounded = BudgetedMediaByteSource(source, ComicArchiveReader.READ_BUDGET)
-        val entries = ComicArchiveReader.directory(bounded) ?: return@runCatching null
+        val entries = ComicArchiveReader.directory(bounded) ?: return@mediaObservation null
         fun entry(path: String) = entries.firstOrNull { it.name == path } ?: entries.firstOrNull { it.name.equals(path, ignoreCase = true) }
         val container = entry("META-INF/container.xml")?.let { ComicArchiveReader.data(bounded, it, MAX_XML_BYTES) }
-            ?.toString(Charsets.UTF_8) ?: return@runCatching null
-        val opfPath = Regex("full-path\\s*=\\s*\"([^\"]{1,300})\"").find(container)?.groupValues?.get(1) ?: return@runCatching null
+            ?.toString(Charsets.UTF_8) ?: return@mediaObservation null
+        val opfPath = Regex("full-path\\s*=\\s*\"([^\"]{1,300})\"").find(container)?.groupValues?.get(1) ?: return@mediaObservation null
         val opf = entry(opfPath)?.let { ComicArchiveReader.data(bounded, it, MAX_XML_BYTES) }?.toString(Charsets.UTF_8)
-            ?: return@runCatching null
+            ?: return@mediaObservation null
         val title = element(opf, "title")
         val creator = element(opf, "creator")
         val year = element(opf, "date")?.let { Regex("^(1[5-9]\\d{2}|2[01]\\d{2})").find(it)?.value?.toIntOrNull() }
@@ -27,12 +27,12 @@ object EpubReader {
         val cover = coverPath?.let { entry(it) }
         val ext = cover?.name?.substringAfterLast('.', "")?.lowercase()
         val picture = cover?.takeIf { ext in setOf("jpg", "jpeg", "png", "webp") }?.let { ComicArchiveReader.data(bounded, it, MAX_COVER_BYTES) }
-        if (title == null && picture == null) return@runCatching null
+        if (title == null && picture == null) return@mediaObservation null
         val isbn = Regex("<(?:dc:)?identifier(?:\\s[^>]*)?>([^<]{1,100})</(?:dc:)?identifier>").findAll(opf)
             .firstNotNullOfOrNull { io.github.gamesbyian.chunks.media.Isbn.normalize(it.groupValues[1].removePrefix("urn:isbn:")) }
         EmbeddedMediaTags(EmbeddedTagFormat.EPUB, title = title, artist = creator, album = title, year = year, isbn = isbn,
             picture = picture, pictureMime = picture?.let { if (ext == "jpg") "image/jpeg" else "image/$ext" })
-    }.getOrNull()
+    }
 
     /** First `dc:<name>` (or unprefixed) element's text, entity-decoded and bounded. */
     internal fun element(xml: String, name: String): String? =

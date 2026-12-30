@@ -16,11 +16,7 @@ internal class LocalRarMember(
     // The owned Downloads publisher disallows commas. Show this exact proposal before Save.
     val requestedName = name.replace(',', '_')
 
-    // Only a whole, flat, one-file extraction can back an existing group cleanup receipt.
-    val operationId = if (manifest.members.size == 1 && requestedName == member.path) groupId else
-        MessageDigest.getInstance("SHA-256").digest(
-            "rar-member-v1:$groupId:${member.path}:${member.size}:${member.sha256}".toByteArray()
-        ).take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
+    val operationId = operationId(groupId, member, manifest.members.size == 1)
 
     fun sameSource(nativeToken: String, group: String) = nativeToken == token && group == groupId
 
@@ -33,5 +29,14 @@ internal class LocalRarMember(
         val precedingBytes = manifest.members.subList(0, index).sumOf { it.size }
         if (!stream.discard(precedingBytes, stopped) || stopped()) return null
         return stream.member(member.size)
+    }
+
+    companion object {
+        /** Only a whole, flat, one-file extraction can back the group cleanup receipt. */
+        fun operationId(groupId: String, member: LocalArchiveOutputManifest.Member, onlyMember: Boolean): String =
+            if (onlyMember && '/' !in member.path && ',' !in member.path) groupId else
+                MessageDigest.getInstance("SHA-256").digest(
+                    "rar-member-v1:$groupId:${member.path}:${member.size}:${member.sha256}".toByteArray()
+                ).toHexString(0, 16)
     }
 }

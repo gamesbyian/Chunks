@@ -9,9 +9,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,8 +25,6 @@ import io.github.gamesbyian.chunks.rpc.DiskCacheField
 import io.github.gamesbyian.chunks.rpc.DiskCacheTarget
 import io.github.gamesbyian.chunks.rpc.NativeDiskCache
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * F04.21 / O070: the client's own disk, cache and file settings. Only fields the client reports are
@@ -42,46 +38,27 @@ internal fun NativeDiskCacheSettings(
     cacheOwner: String? = null,
     load: suspend () -> NativeDiskCache?
 ) {
-    var refresh by remember(editor) { mutableIntStateOf(0) }
-    var loading by remember(editor) { mutableStateOf(true) }
-    var disk by remember(editor) { mutableStateOf<NativeDiskCache?>(null) }
     var editing by remember(editor) { mutableStateOf<Pair<DiskCacheField, DiskCacheTarget?>?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
-    // The authority this reading was taken under; Apply needs both to be current.
-    var reviewedAuthority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
-    LaunchedEffect(editor, refresh) {
-        loading = true
-        disk = null
+    val read = rememberReviewedSettingRead(guard, resetReview = {
         editing = null
-        reviewedAuthority = null
-        try {
-            val witness = guard.capture()
-            disk = withTimeoutOrNull(45_000) { load() }
-            reviewedAuthority = witness
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            disk = null
-        } finally {
-            loading = false
-        }
-    }
+    }, load = load)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("$kind · Disk & cache", style = MaterialTheme.typography.titleMedium)
         Text(when {
             applying -> "Changing this client's disk setting…"
-            loading -> "Reading this client's disk and cache settings…"
-            disk != null && reviewedAuthority?.current() == true -> "Disk and cache settings confirmed by this client."
+            read.loading -> "Reading this client's disk and cache settings…"
+            read.current != null -> "Disk and cache settings confirmed by this client."
             else -> "This client reported no disk or cache settings Chunks can confirm."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        val current = disk?.takeIf { reviewedAuthority?.current() == true }
+        val current = read.current
         current?.let {
             CopyableClientSettingValues(editor, diskCacheLines(it), "Copy disk and cache settings") {
-                reviewedAuthority?.current() == true && disk === current && !loading && !applying
+                read.current === current && !read.loading && !applying
             }
             Text(DISK_CACHE_MEMORY_NOTE, style = MaterialTheme.typography.bodySmall)
             it.cacheIgnoredReason?.let { reason -> Text("$reason. They are shown only.", style = MaterialTheme.typography.bodySmall) }
@@ -93,7 +70,7 @@ internal fun NativeDiskCacheSettings(
         }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val review = editing
-        if (current != null && !loading && !applying) {
+        if (current != null && !read.loading && !applying) {
             if (review == null) {
                 PortableDiskSettings.client(kind)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableDiskSettings.capture(client, current),
@@ -103,7 +80,7 @@ internal fun NativeDiskCacheSettings(
                         onReview = { saved ->
                             result = null
                             editing = PortableDiskSettings.review(client, current, saved.key, saved.value)
-                        }) { reviewedAuthority?.current() == true && disk === current && editing == null && !loading && !applying }
+                        }) { read.current === current && editing == null && !read.loading && !applying }
                 }
                 if (cacheOwner != null) DiskPresets(current, cacheOwner, kind) { field, target ->
                     result = null
@@ -118,7 +95,7 @@ internal fun NativeDiskCacheSettings(
             } else {
                 val field = review.first
                 DiskCacheEditReview(label, current, field, restartNote, review.second, onCancel = { editing = null }) { target ->
-                    guard.start(scope, reviewedAuthority, stillReviewed = { editing === review && disk === current && !loading },
+                    guard.start(scope, read.witness, stillReviewed = { editing === review && read.current === current && !read.loading },
                         begin = { applying = true }, edit = { editor.apply(current, field, target) },
                         settle = { outcome ->
                             if (cacheOwner != null && field in diskPresetValues &&
@@ -127,13 +104,13 @@ internal fun NativeDiskCacheSettings(
                             }
                             result = diskOutcomeText(diskFieldName(field), outcome)
                             editing = null
-                            refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                            read.refresh() // Every outcome is followed by a fresh read; nothing is re-sent.
                         },
                         release = { applying = false })
                 }
             }
         }
-        OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
+        OutlinedButton(onClick = { read.refresh() }, enabled = !read.loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh disk and cache settings") }
     }
 }
