@@ -94,14 +94,22 @@ internal class CollectionNameRegistry(context: Context) {
     /** Reuse only names from the editor's confirmed membership readback. */
     suspend fun registerConfirmedNames(scope: String, confirmedNames: List<String>): List<String> =
         withContext(Dispatchers.IO) {
-            confirmedNames.forEach { create(scope, it) }
-            names(scope)
+            synchronized(editLock) {
+                val key = key(scope)
+                val previous = readNames(key)
+                val updated = confirmedNames.fold(previous) { names, name ->
+                    CollectionNameRegistryRules.add(names, name) ?: names
+                }
+                if (updated == previous || writeNames(key, updated)) updated else previous
+            }
         }
 
-    fun names(scope: String): List<String> = synchronized(editLock) {
-        val stored = try { prefs.getStringSet(key(scope), null)?.toSet().orEmpty() }
+    fun names(scope: String): List<String> = synchronized(editLock) { readNames(key(scope)) }
+
+    private fun readNames(key: String): List<String> {
+        val stored = try { prefs.getStringSet(key, null).orEmpty() }
         catch (_: ClassCastException) { emptySet() }
-        CollectionNameRegistryRules.ordered(stored)
+        return CollectionNameRegistryRules.ordered(stored)
     }
 
     fun importNames(scope: String, expected: List<String>, additions: List<String>,
@@ -111,17 +119,16 @@ internal class CollectionNameRegistry(context: Context) {
         if (stored != expected.toSet() || additions.isEmpty() ||
             CollectionNameRegistryRules.additions(expected, additions.joinToString("\n")) != additions ||
             !current()) return@synchronized false
-        val updated = stored + additions
-        prefs.edit().putStringSet(key, updated).commit() && prefs.getStringSet(key, null) == updated
+        writeNames(key, stored + additions)
     }
 
     /** True only if the validated name was already present or was saved. */
     fun create(scope: String, proposed: String): Boolean = synchronized(editLock) {
-        val previous = names(scope)
+        val key = key(scope)
+        val previous = readNames(key)
         val updated = CollectionNameRegistryRules.add(previous, proposed)
             ?: return@synchronized false
-        if (updated == previous) true
-        else prefs.edit().putStringSet(key(scope), updated.toSet()).commit()
+        updated == previous || writeNames(key, updated)
     }
 
     /**
@@ -129,19 +136,24 @@ internal class CollectionNameRegistry(context: Context) {
      * Collection are unaffected and may still show the same name.
      */
     fun forget(scope: String, name: String): Boolean = synchronized(editLock) {
-        val previous = names(scope)
+        val key = key(scope)
+        val previous = readNames(key)
         if (previous.none { it.equals(name, ignoreCase = true) }) return@synchronized false
-        val updated = previous.filterNot { it.equals(name, ignoreCase = true) }
+        writeNames(key, previous.filterNot { it.equals(name, ignoreCase = true) })
+    }
+
+    private fun writeNames(key: String, names: Collection<String>): Boolean {
+        val updated = names.toSet()
         val edit = prefs.edit()
-        if (updated.isEmpty()) edit.remove(key(scope))
-        else edit.putStringSet(key(scope), updated.toSet())
-        edit.commit()
+        if (updated.isEmpty()) edit.remove(key)
+        else edit.putStringSet(key, updated)
+        return edit.commit() && prefs.getStringSet(key, null).orEmpty() == updated
     }
 
     private fun key(scope: String): String {
         require(scope.isNotBlank() && scope.length <= 8192) { "Invalid Collection scope" }
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(scope.toByteArray(Charsets.UTF_8))
-        return "scope_" + digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "scope_" + digest.toHexString()
     }
 }

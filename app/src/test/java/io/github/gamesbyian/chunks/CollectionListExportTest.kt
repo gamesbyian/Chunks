@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -25,6 +29,49 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35])
 class CollectionListExportTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun confirmedMembershipsRegisterInOneWriteAndStopAtCapacity() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val commits = AtomicInteger()
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val prefs = super.getSharedPreferences(name, mode)
+                return object : SharedPreferences by prefs {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = prefs.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun putStringSet(key: String, values: MutableSet<String>?) = apply {
+                                editor.putStringSet(key, values)
+                            }
+
+                            override fun commit(): Boolean {
+                                commits.incrementAndGet()
+                                return editor.commit()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val registry = CollectionNameRegistry(context)
+        val original = CollectionNameRegistryRules.ordered(
+            (1..CollectionNameRegistryRules.MAX_NAMES - 2).map { "Shelf $it" }
+        )
+        val scope = "confirmed-memberships-test"
+        assertTrue(registry.importNames(scope, emptyList(), original) { true })
+        commits.set(0)
+
+        val confirmed = listOf("SHELF 1", " ", "Audio", "AUDIO", "Books", "Too many")
+        val expected = CollectionNameRegistryRules.ordered(original + listOf("Audio", "Books"))
+        assertEquals(expected, registry.registerConfirmedNames(scope, confirmed))
+        assertEquals(expected, CollectionNameRegistry(app).names(scope))
+        assertEquals(1, commits.get())
+        assertEquals(expected, registry.registerConfirmedNames(scope, confirmed))
+        assertEquals(1, commits.get())
+        assertTrue(CollectionNameRegistry(app).names("another-client").isEmpty())
+    }
 
     @Test fun exactFilteredNamesRoundTripAndChangedScopeContentsBlockCopy() {
         val context = ApplicationProvider.getApplicationContext<Context>()
