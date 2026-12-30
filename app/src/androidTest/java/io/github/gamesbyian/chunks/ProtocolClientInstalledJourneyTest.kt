@@ -310,7 +310,7 @@ class ProtocolClientInstalledJourneyTest {
         recordStage: (String) -> Unit = ::stage
     ) {
         rule.waitForIdle()
-        clickOnce(ChunksSemantics.FOOTER_CONNECTIONS, "Connections footer")
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS), scrollToTarget = false)
         waitFor("Connections") {
             runCatching { scrollToNode(hasTestTag(ChunksSemantics.CONNECTION_ADD)); true }.getOrDefault(false)
         }
