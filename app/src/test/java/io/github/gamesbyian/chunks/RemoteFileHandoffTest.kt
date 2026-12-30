@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.MediaByteStream
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.rpc.ClientRunState
@@ -68,6 +70,30 @@ class RemoteFileHandoffTest {
             assertEquals(0, source.read(second.size.toLong(), 10).size)
             assertEquals(sha(second), RemoteFileSave.digest(source) {})
         }
+    }
+
+    @Test fun continuedMediaStreamSkipsWithoutReadingAndRefusesUnverifiedLengths() {
+        val requests = mutableListOf<Pair<Long, Int>>()
+        val source = object : MediaByteSource {
+            override val size = 10L
+            override fun read(offset: Long, length: Int): ByteArray {
+                requests += offset to length
+                return ByteArray(length) { (offset + it).toByte() }
+            }
+        }
+        val stream = MediaByteStream(source, 10)
+        assertEquals(8L, stream.skip(8))
+        assertTrue(requests.isEmpty())
+        val tail = ByteArray(32)
+        assertEquals(2, stream.read(tail, 0, tail.size))
+        assertEquals(listOf(8L to 2), requests)
+        assertArrayEquals(byteArrayOf(8, 9), tail.copyOf(2))
+        assertEquals(-1, stream.read())
+        assertThrows(IOException::class.java) { MediaByteStream(source, 11) }
+        val oversized = object : MediaByteSource by source {
+            override fun read(offset: Long, length: Int) = ByteArray(length + 1)
+        }
+        assertThrows(IOException::class.java) { MediaByteStream(oversized, 10).read() }
     }
 
     @Test fun changedBytesAndEndedAccessNeverReachTheReader() {

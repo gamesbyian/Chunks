@@ -27,10 +27,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.MediaByteStream
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import java.io.IOException
-import java.io.InputStream
-import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,7 +53,6 @@ internal class RemoteHandoffFile(
 
 /** The explicit whole-file fallback, through the same owned Downloads publication as every other copy. */
 internal object RemoteFileSave {
-    private const val BLOCK = 1024 * 1024
     private const val HEADROOM = 64L * 1024 * 1024
 
     /** Downloads keeps a name and type it supports. Any other file keeps its bytes under a plain name. */
@@ -68,33 +66,8 @@ internal object RemoteFileSave {
         return if (OwnedMediaStoreDocumentPublication.zipMemberMime(candidate) != null) candidate else "$stem.bin"
     }
 
-    private class Bytes(private val source: MediaByteSource, private val progress: (Long) -> Unit) : InputStream() {
-        private var position = 0L
-        override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 255 }
-        override fun read(target: ByteArray, offset: Int, length: Int): Int {
-            if (length == 0) return 0
-            if (position >= source.size) return -1
-            val block = source.read(position, minOf(length, BLOCK))
-            if (block.isEmpty()) throw IOException("Short remote file")
-            block.copyInto(target, offset)
-            position += block.size
-            progress(position)
-            return block.size
-        }
-    }
-
-    fun digest(source: MediaByteSource, progress: (Long) -> Unit): String {
-        val sha = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(BLOCK)
-        Bytes(source, progress).use { input ->
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                sha.update(buffer, 0, count)
-            }
-        }
-        return sha.digest().toHexString()
-    }
+    fun digest(source: MediaByteSource, expectedSize: Long = source.size, progress: (Long) -> Unit): String =
+        MediaByteStream(source, expectedSize, progress).sha256Remaining()
 
     fun hasRoom(size: Long, available: Long) = size >= 0 && available - HEADROOM >= size
 
@@ -102,13 +75,15 @@ internal object RemoteFileSave {
     fun save(context: Context, file: RemoteHandoffFile, cancelled: () -> Boolean,
              progress: (writing: Boolean, bytes: Long) -> Unit): OwnedMediaStoreDocumentPublication.Receipt {
         fun live() = !cancelled() && file.authorized()
+        require(file.size in 0L..OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
+        if (!live()) throw IOException("This file is no longer available to save.")
         if (!hasRoom(file.size, StatFs(Environment.getExternalStorageDirectory().path).availableBytes))
             throw IOException("Not enough free space on this device for this file.")
-        val expected = file.sha256 ?: digest(file.bytes(::live)) { progress(false, it) }
+        val expected = file.sha256 ?: digest(file.bytes(::live), file.size) { progress(false, it) }
         val name = downloadsName(file.name)
         return OwnedMediaStoreDocumentPublication.publishVerified(context, name,
             requireNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name)),
-            Bytes(file.bytes(::live)) { progress(true, it) }, file.size, expected,
+            MediaByteStream(file.bytes(::live), file.size) { progress(true, it) }, file.size, expected,
             cancelled = { !live() }, maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
     }
 }
