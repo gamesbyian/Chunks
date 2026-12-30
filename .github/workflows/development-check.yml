@@ -95,8 +95,8 @@ jobs:
         run: |
           set -euo pipefail
           gradle --dry-run :app:assembleDebug > "$RUNNER_TEMP/android-native-tasks.txt"
-          rg '^:app:fetchPinnedLibtorrent4jAndroid ' "$RUNNER_TEMP/android-native-tasks.txt"
-          if rg '^:app:fetchPinnedLibtorrent4jLinux ' "$RUNNER_TEMP/android-native-tasks.txt"; then exit 1; fi
+          grep -E '^:app:fetchPinnedLibtorrent4jAndroid ' "$RUNNER_TEMP/android-native-tasks.txt"
+          if grep -E '^:app:fetchPinnedLibtorrent4jLinux ' "$RUNNER_TEMP/android-native-tasks.txt"; then exit 1; fi
           android="$RUNNER_TEMP/android-only-assets"
           linux="$RUNNER_TEMP/linux-only-assets"
           mkdir -p "$android" "$linux"
@@ -113,7 +113,7 @@ jobs:
             echo 'Changed native bytes were accepted'
             exit 1
           fi
-          rg 'libtorrent4j-android-x86_64.so sha256 [0-9a-f]+ does not match pinned [0-9a-f]+; refusing it' "$RUNNER_TEMP/refused-native.txt"
+          grep -E 'libtorrent4j-android-x86_64.so sha256 [0-9a-f]+ does not match pinned [0-9a-f]+; refusing it' "$RUNNER_TEMP/refused-native.txt"
           test -z "$(find app/build/pinned-native -name '*.partial' -print)"
           echo 'CHUNKS_NATIVE_TARGETS: android_only=verified linux_only=verified altered_input=refused'
       - name: Prepare verified Robolectric SDKs only for focused JVM tests
