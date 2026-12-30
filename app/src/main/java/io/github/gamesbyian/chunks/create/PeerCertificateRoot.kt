@@ -50,7 +50,8 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
             } catch (_: Exception) { emptyList() }
             require(all.isNotEmpty()) { "This is not a PEM or DER certificate." }
             val root = requireNotNull(all.singleOrNull()) { "Choose a file with exactly one certificate." }
-            require(root.encoded.size <= MAX_DER) { "This certificate is too large to put in a torrent." }
+            val encoded = root.encoded
+            require(encoded.size <= MAX_DER) { "This certificate is too large to put in a torrent." }
             require(root.basicConstraints >= 0 && root.keyUsage?.getOrNull(5) != false) {
                 "This certificate cannot issue others. Choose the issuer’s (CA) certificate, not a peer’s."
             }
@@ -60,10 +61,10 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
             try { root.checkValidity(now) } catch (_: Exception) {
                 throw IllegalArgumentException("This certificate is expired or not yet valid.")
             }
-            val body = Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(root.encoded)
+            val body = Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(encoded)
             return PeerCertificateRoot("-----BEGIN CERTIFICATE-----\n$body\n-----END CERTIFICATE-----\n",
                 root.subjectX500Principal.name,
-                MessageDigest.getInstance("SHA-256").digest(root.encoded).toHexString(),
+                MessageDigest.getInstance("SHA-256").digest(encoded).toHexString(),
                 root.notAfter)
         }
 

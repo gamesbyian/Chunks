@@ -33,8 +33,10 @@ internal object LocalSslCredentialImport {
     fun certificate(pem: String): X509Certificate =
         CertificateFile.read(pem.toByteArray()).first()
 
-    fun fingerprint(pem: String): String =
-        MessageDigest.getInstance("SHA-256").digest(certificate(pem).encoded).toHexString()
+    fun fingerprint(pem: String): String = fingerprint(certificate(pem))
+
+    fun fingerprint(certificate: X509Certificate): String =
+        MessageDigest.getInstance("SHA-256").digest(certificate.encoded).toHexString()
 
     fun read(pkcs12: ByteArray, password: CharArray, rootPem: String, torrentName: String,
              now: java.util.Date = java.util.Date()): Result {
@@ -168,7 +170,8 @@ internal class LocalSslCredentialStore(private val directory: File, private val 
             val temp = File(directory, "$key.cred.tmp")
             temp.delete()
             FileChannel.open(temp.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
-                channel.write(java.nio.ByteBuffer.wrap(sealed))
+                val remaining = java.nio.ByteBuffer.wrap(sealed)
+                while (remaining.hasRemaining()) if (channel.write(remaining) <= 0) return false
                 channel.force(true)
             }
             Files.move(temp.toPath(), staged(key).toPath(), StandardCopyOption.ATOMIC_MOVE)
