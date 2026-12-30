@@ -11,6 +11,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.rpc.TorrentDefinitionTooLarge
+import io.github.gamesbyian.chunks.rpc.readTorrentDefinition
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -311,26 +313,11 @@ internal class TorrentLinkFetcher(
                      cleartext: Boolean): TorrentLinkResult {
         val declared = response.contentLength
         if (declared > maxBytes) return TorrentLinkResult.Refused(TorrentLinkResult.TOO_LARGE)
-        val out = java.io.ByteArrayOutputStream()
-        response.body().use { input ->
-            val buffer = ByteArray(16 * 1024)
-            var emptyReads = 0
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                // A broken HTTPS stream may repeatedly return zero without
-                // ending. Apply the same finite no-progress bound as Android
-                // content-document intake rather than spinning indefinitely.
-                if (n == 0) {
-                    if (++emptyReads > 16) return TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE)
-                    continue
-                }
-                emptyReads = 0
-                if (out.size() + n > maxBytes) return TorrentLinkResult.Refused(TorrentLinkResult.TOO_LARGE)
-                out.write(buffer, 0, n)
-            }
+        val bytes = try {
+            response.body().use { it.readTorrentDefinition(maxBytes) }
+        } catch (_: TorrentDefinitionTooLarge) {
+            return TorrentLinkResult.Refused(TorrentLinkResult.TOO_LARGE)
         }
-        val bytes = out.toByteArray()
         val first = bytes.firstOrNull { !it.toInt().toChar().isWhitespace() }
         if (first == '<'.code.toByte()) return TorrentLinkResult.Refused(TorrentLinkResult.WEB_PAGE)
         val preview = try {

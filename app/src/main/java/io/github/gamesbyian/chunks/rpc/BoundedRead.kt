@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.IOException
 
@@ -12,7 +13,7 @@ import java.io.IOException
  */
 internal fun InputStream.readAtMost(limit: Int, checkActive: () -> Unit = {}): ByteArray {
     require(limit >= 0) { "Negative read limit" }
-    val out = java.io.ByteArrayOutputStream(minOf(limit, 8192))
+    val out = ByteArrayOutputStream(minOf(limit, 8192))
     val buffer = ByteArray(minOf(limit, 8192).coerceAtLeast(1))
     var remaining = limit
     while (remaining > 0) {
@@ -25,4 +26,26 @@ internal fun InputStream.readAtMost(limit: Int, checkActive: () -> Unit = {}): B
     }
     checkActive()
     return out.toByteArray()
+}
+
+
+internal class TorrentDefinitionTooLarge : IOException("Torrent metadata exceeds the byte limit")
+
+/** Retain the exact bytes for metainfo review. Reject overflow without accepting a prefix as a complete file. */
+internal fun InputStream.readTorrentDefinition(maxBytes: Int = TorrentMetainfoReader.MAX_BYTES): ByteArray {
+    val output = ByteArrayOutputStream(minOf(maxBytes, 4096))
+    val buffer = ByteArray(minOf(maxBytes, 16_383) + 1)
+    var emptyReads = 0
+    while (true) {
+        val remaining = maxBytes - output.size()
+        val count = read(buffer, 0, minOf(remaining, buffer.size - 1) + 1)
+        if (count == -1) return output.toByteArray()
+        if (count == 0) {
+            if (++emptyReads > 16) throw IOException("The source returned no torrent bytes")
+            continue
+        }
+        if (count > remaining) throw TorrentDefinitionTooLarge()
+        emptyReads = 0
+        output.write(buffer, 0, count)
+    }
 }

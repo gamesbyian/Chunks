@@ -5,7 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
-import java.io.ByteArrayOutputStream
+import io.github.gamesbyian.chunks.rpc.readTorrentDefinition
 import java.io.IOException
 
 /**
@@ -80,12 +80,7 @@ internal object SharedTorrentDocument {
         "Choose This device or a supported qBittorrent client. Nothing was sent."
 
     /** Bounded document read, with a defensive no-progress limit for providers. */
-    fun read(resolver: ContentResolver, uri: Uri): Reviewed {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only Android content documents are accepted" }
-        val input = resolver.openInputStream(uri)
-            ?: throw IOException("The source app did not grant access to the torrent document")
-        return readStream(input)
-    }
+    fun read(resolver: ContentResolver, uri: Uri): Reviewed = reviewAdd(readCandidate(resolver, uri))
 
     /** An explicit Local document selection. No remote upload or handoff authority. */
     fun readLocal(resolver: ContentResolver, uri: Uri): PendingLocalAdd = readForFullReview(resolver, uri)
@@ -103,35 +98,11 @@ internal object SharedTorrentDocument {
             ?: throw IOException("The source app did not grant access to the torrent document"))
     }
 
-    /** The strict v1 read for consumers whose contract has not been widened. */
-    fun readV1(resolver: ContentResolver, uri: Uri): Reviewed = read(resolver, uri).also {
-        require(it.preview.v2InfoHash == null) { "Only v1 metainfo is compared" }
-    }
-
     /** Shared bounded parser for Android VIEW, SEND and the remote file picker. */
-    internal fun readStream(input: java.io.InputStream): Reviewed {
-        val bytes = boundedBytes(input)
-        return Reviewed(TorrentMetainfoReader.reviewForAdd(bytes), bytes)
-    }
+    internal fun readStream(input: java.io.InputStream): Reviewed = reviewAdd(boundedBytes(input))
 
-    private fun boundedBytes(input: java.io.InputStream): ByteArray =
-        input.use { stream ->
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(16_384)
-            var emptyReads = 0
-            while (true) {
-                val count = stream.read(buffer)
-                if (count == -1) break
-                if (count == 0) {
-                    if (++emptyReads > 16) throw IOException("Document provider returned no torrent bytes")
-                    continue
-                }
-                emptyReads = 0
-                if (output.size() + count > TorrentMetainfoReader.MAX_BYTES) {
-                    throw IOException("Torrent metadata exceeds the 10 MiB limit")
-                }
-                output.write(buffer, 0, count)
-            }
-            output.toByteArray()
-        }
+    private fun reviewAdd(bytes: ByteArray): Reviewed =
+        Reviewed(TorrentMetainfoReader.reviewForAdd(bytes), bytes)
+
+    private fun boundedBytes(input: java.io.InputStream): ByteArray = input.use { it.readTorrentDefinition() }
 }
