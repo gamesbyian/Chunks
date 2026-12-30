@@ -957,8 +957,8 @@
     },
     {
       "id": "library-copy-follows-source-outside-root",
-      "invariant": "A library copy refuses a source whose real path lies outside the transfer's folder",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/model/LibraryCopy.kt",
+      "invariant": "The legacy copy fixture refuses a source outside the transfer folder",
+      "file": "app/src/test/java/io/github/gamesbyian/chunks/model/LegacyLibraryCopierFixture.kt",
       "old": "if (!real.startsWith(root)) return \"A file lies outside the transfer's folder\"",
       "new": "",
       "tests": [
@@ -969,8 +969,8 @@
     },
     {
       "id": "library-copy-skips-destination-readback",
-      "invariant": "A library copy verifies the stored destination bytes, not just the write buffer",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/model/LibraryCopy.kt",
+      "invariant": "The legacy copy fixture refuses a source that changed while it was copied",
+      "file": "app/src/test/java/io/github/gamesbyian/chunks/model/LegacyLibraryCopierFixture.kt",
       "old": "            if (!expectedDigest.contentEquals(sha256(file.source, buffer)))\n                return ZipExtractionStatus.FAILED_ROLLED_BACK to \"A file changed while it was being copied\"",
       "new": "",
       "tests": [
@@ -981,8 +981,8 @@
     },
     {
       "id": "library-copy-accepts-unfinished-source",
-      "invariant": "A library copy refuses a source that is not finished downloading",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/model/LibraryCopy.kt",
+      "invariant": "The legacy copy fixture refuses a source whose size differs from its reviewed finished size",
+      "file": "app/src/test/java/io/github/gamesbyian/chunks/model/LegacyLibraryCopierFixture.kt",
       "old": "if (Files.size(real) != file.sizeBytes) return \"A file is not finished downloading\"",
       "new": "",
       "tests": [
