@@ -71,6 +71,43 @@ jobs:
           PY
       - name: Provision the disposable loopback OpenSSH fixture
         run: bash tools/apt_install_retry.sh --ubuntu-only openssh-server
+      - name: Start an independent loopback FTPS server
+        run: |
+          set -euo pipefail
+          bash tools/apt_install_retry.sh --ubuntu-only python3-pyftpdlib python3-openssl
+          root="$RUNNER_TEMP/ftps-witness"
+          mkdir -p "$root/disk"
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=ftps.test \
+            -addext subjectAltName=DNS:ftps.test -keyout "$root/key.pem" -out "$root/cert.pem" 2>/dev/null
+          openssl pkcs12 -export -inkey "$root/key.pem" -in "$root/cert.pem" \
+            -name s -passout pass:changeit -out "$root/ftps.p12"
+          cat > "$root/server.py" <<'PY'
+          from pathlib import Path
+          import sys
+          from pyftpdlib.authorizers import DummyAuthorizer
+          from pyftpdlib.handlers import TLS_FTPHandler
+          from pyftpdlib.servers import FTPServer
+
+          root = Path(sys.argv[1])
+          authorizer = DummyAuthorizer()
+          authorizer.add_user('fixture', 'disposable-ftps-pass', str(root), perm='elradfmwMT')
+          TLS_FTPHandler.authorizer = authorizer
+          TLS_FTPHandler.certfile = str(root / 'cert.pem')
+          TLS_FTPHandler.keyfile = str(root / 'key.pem')
+          TLS_FTPHandler.tls_control_required = True
+          TLS_FTPHandler.tls_data_required = True
+          FTPServer(('127.0.0.1', 18231), TLS_FTPHandler).serve_forever()
+          PY
+          /usr/bin/python3 "$root/server.py" "$root" > "$root/server.log" 2>&1 &
+          for delay in {1..20}; do
+            if timeout 2 bash -c 'true >/dev/tcp/127.0.0.1/18231'; then
+              printf 'CHUNKS_INTEROP_FTPS=18231;fixture;disposable-ftps-pass;/disk/;%s/disk;%s/ftps.p12\n' "$root" "$root" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$root/server.log"
+          exit 1
       - name: Retain lightweight safety and build invariants
         run: |
           python3 tools/check_network_traffic_census.py
