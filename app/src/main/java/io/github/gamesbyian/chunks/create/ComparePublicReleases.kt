@@ -25,7 +25,7 @@ internal fun PublicReleaseListing.compareProfiles(entry: PublicShareManifest,
         if (!current()) return null
         results[profile] = try {
             inspect(profile.repository, profile.login, tag, entry, page = pages[profile] ?: 1,
-                checkMissingTag = profile in lookups, current = current)
+                checkMissingTag = profile in lookups, current = current).outcome
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
