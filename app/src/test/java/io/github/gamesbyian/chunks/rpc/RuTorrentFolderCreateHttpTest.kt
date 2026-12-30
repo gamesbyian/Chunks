@@ -36,6 +36,7 @@ class RuTorrentFolderCreateHttpTest {
         val observedDigestHeaders = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val targets = java.util.Collections.synchronizedList(mutableListOf<String>())
         val siblingCalls = AtomicInteger()
+        val typedListPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
         var configuredRoot = "/srv/tenant"
         var configStatus = 200
         var listingStatus = 200
@@ -100,6 +101,7 @@ class RuTorrentFolderCreateHttpTest {
                                 if (it.isEmpty()) configuredRoot
                                 else configuredRoot.trimEnd('/') + "/" + it
                             }
+                            typedListPaths.add(path)
                             val names = when (path) {
                                 "/srv" -> listOf(if (symlinkBrowserRoot) "tenant" else "tenant/")
                                 "/srv/tenant" -> listOf(if (symlinkParent) "TV" else "TV/")
@@ -197,9 +199,11 @@ class RuTorrentFolderCreateHttpTest {
             val remote = fx.remote()
             assertEquals(RemoteFolderCreateCapability.Ready("/srv/tenant"),
                 remote.folderCreateCapability("/srv/tenant"))
+            fx.typedListPaths.clear()
             val outcome = remote.createServerFolder(
                 "/srv/tenant", "/srv/tenant/TV", "Season 2")
             assertEquals(RemoteFolderCreateOutcome.Created("/srv/tenant/TV/Season 2"), outcome)
+            assertEquals(listOf("/srv", "/srv/tenant", "/srv/tenant/TV", "/srv/tenant/TV"), fx.typedListPaths)
             assertEquals(listOf("tenant/TV/Season 2"), fx.targets)
             assertEquals(1, fx.writes.get())
             assertEquals(0, fx.siblingCalls.get())
@@ -379,6 +383,10 @@ class RuTorrentFolderCreateHttpTest {
             assertEquals(RemoteFolderReadback.CANNOT_VERIFY,
                 RuTorrentFileManager.observeChild(java.net.URI(fx.rpc), creds,
                     "/srv/tenant", "/srv/other", "Old"))
+            fx.symlinkParent = true
+            assertEquals(RemoteFolderReadback.CANNOT_VERIFY,
+                RuTorrentFileManager.observeChild(java.net.URI(fx.rpc), creds,
+                    "/srv/tenant", "/srv/tenant/TV", "Old"))
             assertEquals(0, fx.writes.get())
             assertEquals(0, fx.siblingCalls.get())
         }

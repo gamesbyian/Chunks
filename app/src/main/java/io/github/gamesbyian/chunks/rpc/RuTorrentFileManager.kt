@@ -78,7 +78,7 @@ internal object RuTorrentFileManager {
     private const val MAX_RESPONSE_BYTES = 64_000
     private data class Reply(val code: Int, val body: String, val challenges: List<String>)
     private data class Verified(
-        val fileRoot: String, val authorization: String?, val challenges: List<String>
+        val parentPath: String, val authorization: String?, val challenges: List<String>
     )
     private sealed interface Configuration {
         data class Accepted(val value: Verified) : Configuration
@@ -149,9 +149,13 @@ internal object RuTorrentFileManager {
         return Triple(post(endpoint, credentials.username, json, authorization), authorization, first.challenges)
     }
 
-    /** Classify capability refusal without exposing hosts, credentials or filesystem paths. */
-    private fun config(
-        endpoint: URI, credentials: RemoteCredentials, expectedRoot: String
+    private fun readDirectory(endpoint: URI, credentials: RemoteCredentials, path: String): Reply =
+        read(endpoint, credentials, JSONObject().put("method", "listDirectory")
+            .put("dir", path.ifEmpty { "/" })).first
+
+    /** Resolve and prove the typed path to the selected parent once from the File Manager homedir. */
+    private fun verifyParent(
+        endpoint: URI, credentials: RemoteCredentials, browserRoot: String, parent: String
     ): Configuration {
         val (result, authorization, challenges) = read(endpoint, credentials,
             JSONObject().put("method", "getConfig"))
@@ -168,29 +172,26 @@ internal object RuTorrentFileManager {
             return Configuration.Rejected(RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
         val fileRoot = (response.opt("homedir") as? String)?.let(RuTorrentDirectoryListing::canonical)
             ?: return Configuration.Rejected(RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
-        // ruTorrent _getdir may start at rTorrent's current download directory,
-        // below File Manager's configured homedir. Only accept this ancestry
-        // when every intermediate segment is independently proven to be a
-        // *real directory* in File Manager (its symlink rows lack '/').
-        // Never accept an unrelated root, a broader '/' root, or traverse up.
-        val requestedRelative = relative(fileRoot, expectedRoot)
+        // _getdir may start below the configured homedir. Require both the browser
+        // anchor and the selected parent to be reached by real directory rows.
+        if (relative(fileRoot, browserRoot) == null || !RuTorrentDirectoryListing.contains(browserRoot, parent))
+            return Configuration.Rejected(RemoteFolderCreateCapability.Reason.ROOT_MISMATCH)
+        val parentPath = relative(fileRoot, parent)
             ?: return Configuration.Rejected(RemoteFolderCreateCapability.Reason.ROOT_MISMATCH)
         var walked = ""
-        for (segment in requestedRelative.split('/').filter { it.isNotEmpty() }) {
-            val listing = read(endpoint, credentials,
-                JSONObject().put("method", "listDirectory")
-                    .put("dir", if (walked.isEmpty()) "/" else walked)).first
-            if (listing.code == 401 || listing.code == 403 || listing.code == 407)
-                return Configuration.Rejected(RemoteFolderCreateCapability.Reason.ACCESS_DENIED)
-            if (listing.code != 200)
-                return Configuration.Rejected(RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
-            val entries = directoryNames(listing.body)
-                ?: return Configuration.Rejected(RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
+        for (segment in parentPath.split('/')) {
+            if (segment.isEmpty()) continue
+            val listing = readDirectory(endpoint, credentials, walked)
+            val entries = when (listing.code) {
+                401, 403, 407 -> return Configuration.Rejected(RemoteFolderCreateCapability.Reason.ACCESS_DENIED)
+                200 -> directoryNames(listing.body)
+                else -> null
+            } ?: return Configuration.Rejected(RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
             if (segment + "/" !in entries)
                 return Configuration.Rejected(RemoteFolderCreateCapability.Reason.ROOT_MISMATCH)
             walked = if (walked.isEmpty()) segment else walked + "/" + segment
         }
-        return Configuration.Accepted(Verified(fileRoot, authorization, challenges))
+        return Configuration.Accepted(Verified(parentPath, authorization, challenges))
     }
 
     /**
@@ -213,35 +214,11 @@ internal object RuTorrentFileManager {
             return@withContext RemoteFolderCreateCapability.Unavailable(
                 RemoteFolderCreateCapability.Reason.ROOT_MISMATCH)
         try {
-            val configuration = config(uri, credentials, root)
-            if (configuration is Configuration.Rejected)
-                return@withContext RemoteFolderCreateCapability.Unavailable(configuration.reason)
-            val fileRoot = (configuration as Configuration.Accepted).value.fileRoot
-            val rel = relative(fileRoot, selectedParent)
-                ?: return@withContext RemoteFolderCreateCapability.Unavailable(
-                    RemoteFolderCreateCapability.Reason.ROOT_MISMATCH)
-            // Prove each component of the selected parent is a typed directory.
-            // A symlink may be listable by _getdir but cannot authorize mkdir.
-            var walked = ""
-            for (segment in rel.split('/').filter { it.isNotEmpty() }) {
-                val result = read(uri, credentials, JSONObject()
-                    .put("method", "listDirectory")
-                    .put("dir", if (walked.isEmpty()) "/" else walked)).first
-                if (result.code != 200) return@withContext RemoteFolderCreateCapability.Unavailable(
-                    if (result.code in listOf(401, 403, 407))
-                        RemoteFolderCreateCapability.Reason.ACCESS_DENIED
-                    else RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
-                val entries = directoryNames(result.body)
-                    ?: return@withContext RemoteFolderCreateCapability.Unavailable(
-                        RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
-                if (segment + "/" !in entries)
-                    return@withContext RemoteFolderCreateCapability.Unavailable(
-                        RemoteFolderCreateCapability.Reason.ROOT_MISMATCH)
-                walked = if (walked.isEmpty()) segment else walked + "/" + segment
+            val verified = when (val result = verifyParent(uri, credentials, root, selectedParent)) {
+                is Configuration.Accepted -> result.value
+                is Configuration.Rejected -> return@withContext RemoteFolderCreateCapability.Unavailable(result.reason)
             }
-            val typedReply = read(uri, credentials, JSONObject()
-                .put("method", "listDirectory")
-                .put("dir", if (rel.isEmpty()) "/" else rel)).first
+            val typedReply = readDirectory(uri, credentials, verified.parentPath)
             if (typedReply.code != 200) return@withContext RemoteFolderCreateCapability.Unavailable(
                 when (typedReply.code) {
                     401, 403, 407 -> RemoteFolderCreateCapability.Reason.ACCESS_DENIED
@@ -308,16 +285,12 @@ internal object RuTorrentFileManager {
             return@withContext RemoteFolderReadback.CANNOT_VERIFY
         val endpoint = endpoint(rpc) ?: return@withContext RemoteFolderReadback.CANNOT_VERIFY
         try {
-            val verified = (config(endpoint, credentials, observedRoot) as? Configuration.Accepted)
+            val verified = (verifyParent(endpoint, credentials, observedRoot, parent) as? Configuration.Accepted)
                 ?.value ?: return@withContext RemoteFolderReadback.CANNOT_VERIFY
-            val rel = relative(verified.fileRoot, parent)
-                ?: return@withContext RemoteFolderReadback.CANNOT_VERIFY
             val direct = RuTorrentDirectoryListing.read(rpc, credentials, parent)
             if (direct !is RemoteDirectoryLookup.Ready || direct.page.path != parent)
                 return@withContext RemoteFolderReadback.CANNOT_VERIFY
-            val typed = read(endpoint, credentials,
-                JSONObject().put("method", "listDirectory")
-                    .put("dir", if (rel.isEmpty()) "/" else rel)).first
+            val typed = readDirectory(endpoint, credentials, verified.parentPath)
             val entries = if (typed.code == 200) directoryNames(typed.body) else null
             if (entries == null) return@withContext RemoteFolderReadback.CANNOT_VERIFY
             onInventory?.invoke(folderInventoryComparison(direct.page.folders, entries))
@@ -354,32 +327,16 @@ internal object RuTorrentFileManager {
         var reply: Reply? = null
         var rel = ""
         try {
-            val verified = (config(endpoint, credentials, root) as? Configuration.Accepted)
+            val verified = (verifyParent(endpoint, credentials, root, parent) as? Configuration.Accepted)
                 ?.value ?: return@withContext RemoteFolderCreateOutcome.Refused
-            // Send relative to *File Manager's* verified homedir, not _getdir's
-            // narrower observed start. Otherwise mkdir can target a sibling.
-            rel = relative(verified.fileRoot, parent)
-                ?: return@withContext RemoteFolderCreateOutcome.Refused
+            rel = verified.parentPath
             val target = if (rel.isEmpty()) name else rel + "/" + name
-            // Verify each intermediate component is a directory, not a symlink.
-            var walked = ""
-            for (segment in rel.split('/').filter { it.isNotEmpty() }) {
-                val listed = read(endpoint, credentials,
-                    JSONObject().put("method", "listDirectory")
-                        .put("dir", if (walked.isEmpty()) "/" else walked)).first
-                val names = if (listed.code == 200) directoryNames(listed.body) else null
-                if (names == null || segment + "/" !in names)
-                    return@withContext RemoteFolderCreateOutcome.Refused
-                walked = if (walked.isEmpty()) segment else walked + "/" + segment
-            }
             // Cross-check this actual parent with _getdir before any mutation.
             val before = RuTorrentDirectoryListing.read(rpc, credentials, parent)
             if (before !is RemoteDirectoryLookup.Ready || before.page.path != parent)
                 return@withContext RemoteFolderCreateOutcome.Refused
             if (name in before.page.folders) return@withContext RemoteFolderCreateOutcome.AlreadyExists
-            val parentList = read(endpoint, credentials,
-                JSONObject().put("method", "listDirectory")
-                    .put("dir", if (rel.isEmpty()) "/" else rel)).first
+            val parentList = readDirectory(endpoint, credentials, rel)
             val parentEntries = if (parentList.code == 200)
                 directoryNames(parentList.body) else null
             if (parentEntries == null) return@withContext RemoteFolderCreateOutcome.Refused
@@ -426,9 +383,7 @@ internal object RuTorrentFileManager {
         } catch (cancel: CancellationException) { throw cancel }
           catch (_: Exception) { null }
         val typedAfter = try {
-            val response = read(endpoint, credentials,
-                JSONObject().put("method", "listDirectory")
-                    .put("dir", if (rel.isEmpty()) "/" else rel)).first
+            val response = readDirectory(endpoint, credentials, rel)
             if (response.code == 200) directoryNames(response.body) else null
         } catch (cancel: CancellationException) { throw cancel }
           catch (_: Exception) { null }
