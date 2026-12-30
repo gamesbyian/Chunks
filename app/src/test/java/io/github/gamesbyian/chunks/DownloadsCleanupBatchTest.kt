@@ -2,12 +2,12 @@ package io.github.gamesbyian.chunks
 
 import android.net.Uri
 import io.github.gamesbyian.chunks.DownloadsCleanupBatch.Copy
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Outcome
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Result
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Review
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Reviewed
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
-import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal.Evidence
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal.Phase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,17 +23,6 @@ class DownloadsCleanupBatchTest {
     private fun copy(n: Int) = Copy(id(n), "file-$n.mkv", 100L * n)
     private fun reviewed(n: Int, uri: Int = n, allocated: Long? = 4096L * n) =
         Reviewed(id(n), Uri.parse("content://media/external_primary/downloads/$uri"), "file-$n.mkv", 100L * n, "a".repeat(64), 7, allocated, 0)
-
-    @Test fun onlyPublishedCopiesWithoutAnEarlierRequestAreListedLargestFirst() {
-        fun row(n: Int, phase: Phase = Phase.VERIFIED_PUBLISHED, uri: String? = "content://media/external_primary/downloads/$n") =
-            DownloadsPublicationHistory.Row(id(n), Evidence(operationId = id(n), requestedName = "file-$n.mkv", mime = "video/x-matroska",
-                expectedSize = 100L * n, expectedSha256 = "a".repeat(64), rowUri = uri, phase = phase))
-        val listing = DownloadsCleanupBatch.list(DownloadsPublicationHistory.Inventory(listOf(row(1), row(3), row(2),
-            row(4, uri = null), DownloadsPublicationHistory.Row(id(5), null), row(6)) + Phase.entries.filter { it != Phase.VERIFIED_PUBLISHED }
-            .mapIndexed { index, phase -> row(10 + index, phase) }, true)) { it == id(6) }
-        assertEquals(listOf(3, 2, 1).map(::copy), listing.copies)
-        assertTrue(listing.limited)
-    }
 
     @org.robolectric.annotation.Config(shadows = [io.github.gamesbyian.chunks.engine.ResumeHostOsShadow::class])
     @Test fun theNewestCopiesAreFoundAmongManyReceiptsAndRemovedOnesTakeNoPlace() {
@@ -51,13 +40,30 @@ class DownloadsCleanupBatchTest {
         val recent = requireNotNull(DownloadsPublicationHistory.recent(context))
         assertEquals((total downTo total - 11).map(::id), recent.rows.map { it.operationId })
         assertTrue(recent.limited)
-        val finished = (total downTo 1).filter { it % 3 != 0 }
+        val removals = java.nio.file.Files.createDirectories(context.filesDir.toPath().resolve("owned-mediastore-removals"))
+        fun recordAttempt(n: Int, requested: Boolean) {
+            val attempt = OwnedMediaStoreCopyRemoval.attemptId(id(n), 0)
+            val intent = "CHUNKS_RM1\tINTENT\t${id(n)}\tcontent://media/external_primary/downloads/$n\t${100L * n}\t0\n"
+            java.nio.file.Files.write(removals.resolve("$attempt.log"),
+                (intent + if (requested) "CHUNKS_RM1\tREQUESTED\n" else "").toByteArray())
+        }
+        recordAttempt(total, requested = true)
+        recordAttempt(total - 2, requested = false)
+        val finished = (total downTo 1).filter { it % 3 != 0 && it != total }
         val listing = requireNotNull(DownloadsCleanupBatch.list(context))
         assertEquals(finished.take(100).map(::copy), listing.copies)
         assertTrue(listing.limited)
-        val last = requireNotNull(DownloadsPublicationHistory.recent(context, 5) { it.operationId <= id(5) && it.recorded?.phase == Phase.VERIFIED_PUBLISHED })
-        assertEquals(listOf(5, 4, 2, 1).map(::id), last.rows.map { it.operationId })
-        assertFalse(last.limited)
+        val (last, limited) = requireNotNull(DownloadsPublicationHistory.recentMatching(context, 5, { true }) { row ->
+            row.takeIf { it.operationId <= id(5) && it.recorded?.phase == Phase.VERIFIED_PUBLISHED }
+        })
+        assertEquals(listOf(5, 4, 2, 1).map(::id), last.map { it.operationId })
+        assertFalse(limited)
+        var decoded = 0
+        assertNull(DownloadsPublicationHistory.recentMatching(context, 5, { decoded == 0 }) {
+            decoded++
+            it
+        })
+        assertEquals(1, decoded)
 
         // A tie at the page boundary still chooses the lower ID first.
         val tied = java.nio.file.attribute.FileTime.fromMillis(1_000_000L * (total + 1))
