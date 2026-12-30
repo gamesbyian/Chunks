@@ -149,7 +149,7 @@ internal fun CreateTorrentScreen(
         copying?.cancelled?.set(true)
     }
 
-    fun scan(block: (() -> Boolean) -> CreateTorrentSource, onHandled: () -> Unit = {}) {
+    fun scan(block: suspend () -> CreateTorrentSource, onHandled: () -> Unit = {}) {
         val currentRevision = ++scanRevision
         retireSourceWork()
         source = null
@@ -161,8 +161,7 @@ internal fun CreateTorrentScreen(
             // A later explicit source outranks any older scan completion.
             var settled = false
             try {
-                val job = coroutineContext.job
-                val reviewed = withContext(Dispatchers.IO) { block { !job.isActive } }
+                val reviewed = block()
                 if (scanRevision == currentRevision) source = reviewed
                 settled = true
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -188,7 +187,7 @@ internal fun CreateTorrentScreen(
         if (uri != null) scan(block = { CreateTorrentSource.fromDocument(sourceContext, uri) })
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) scan(block = { cancelled -> CreateTorrentSource.fromTree(sourceContext, uri, cancelled) })
+        if (uri != null) scan(block = { CreateTorrentSource.fromTree(sourceContext, uri) })
     }
     LaunchedEffect(shared) {
         when (val request = shared?.request) {
