@@ -63,7 +63,7 @@ object TransferCatalog {
                         item.downBytesPerSecond == 0L
                 TransferFilter.COMPLETE -> item.sizeBytes > 0 && item.completedBytes >= item.sizeBytes
                 TransferFilter.STOPPED -> !item.started
-                TransferFilter.NEEDS_SORTING -> Classifier.suggest(item.name).category == "Unsorted"
+                TransferFilter.NEEDS_SORTING -> Classifier.needsSorting(item.name)
             }
         }.mapNotNull { item ->
             val label = displayName(item)
@@ -88,9 +88,12 @@ object TransferCatalog {
         val counts = mutableMapOf<String, Int>()
         val examples = ArrayList<Pair<RemoteTransfer, Suggestion>>(minOf(items.size, 60))
         for (transfer in items) {
-            val idea = Classifier.suggest(transfer.name)
-            idea.collection?.let { counts[it] = counts.getOrDefault(it, 0) + 1 }
-            if (examples.size < 60 && idea.category != "Unsorted") examples.add(transfer to idea)
+            val collection = if (examples.size < 60) {
+                val idea = Classifier.suggest(transfer.name)
+                if (idea.category != "Unsorted") examples.add(transfer to idea)
+                idea.collection
+            } else Classifier.collectionHint(transfer.name)
+            if (collection != null) counts[collection] = counts.getOrDefault(collection, 0) + 1
         }
         val collections = counts.toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
         return OrganizationIdeas(collections, examples)
