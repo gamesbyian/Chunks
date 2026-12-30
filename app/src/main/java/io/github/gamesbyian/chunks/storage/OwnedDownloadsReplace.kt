@@ -79,7 +79,7 @@ internal object OwnedDownloadsReplace {
             val stat = Os.fstat(fd.fileDescriptor)
             val item = Item(key, original.name, e.mime, original.sizeBytes, original.sha256, row,
                 stat.st_dev, stat.st_ino, original.dateModified)
-            check(OwnedReplacement.hash(bytes(fd, item)) == item.sha && rowMatches(context, item))
+            check(sha256(bytes(fd, item)) == item.sha && rowMatches(context, item))
             item
         }
     }
@@ -120,10 +120,10 @@ internal object OwnedDownloadsReplace {
         engine.unclaimedPublishedCopies(listOf(publicCopy(pair.source.name), publicCopy(pair.target.name)))
 
     private class Writer(val context: Context, val source: Item, val target: Item, val fd: ParcelFileDescriptor) : OwnedReplacement.Pinned {
-        override fun unchanged() = OwnedReplacement.hash(read(context, source)) == source.sha &&
+        override fun unchanged() = sha256(read(context, source)) == source.sha &&
             rowMatches(context, target) &&
-            OwnedReplacement.hash(bytes(fd, target)) == target.sha &&
-            OwnedReplacement.hash(read(context, target)) == target.sha
+            sha256(bytes(fd, target)) == target.sha &&
+            sha256(read(context, target)) == target.sha
         override fun write(offset: Int, bytes: ByteArray, count: Int): Int {
             // A short positional write grows the file only by its actual progress.
             check(same(fd, target.copy(size = maxOf(target.size, offset.toLong()))))
@@ -146,7 +146,7 @@ internal object OwnedDownloadsReplace {
                     // Android MediaStore rw is non-truncating. Never request w, wt or rwt.
                     context.contentResolver.openFileDescriptor(uri(target.row), "rw")?.let { Writer(context, source, target, it) }
                 }, allowed = { free(engine, pair) && current() }, readBack = {
-                    OwnedReplacement.hash(read(context, source)) == source.sha &&
+                    sha256(read(context, source)) == source.sha &&
                         inspect(context, target.operation) == Result.MATCH
                 })
             }
@@ -170,6 +170,6 @@ internal object OwnedDownloadsReplace {
             require(observed in intent.size..intent.finalSize)
             val item = Item(operation, e.requestedName, e.mime, observed, e.expectedSha256, intent.row,
                 intent.device, intent.inode, 0L)
-            observed to OwnedReplacement.hash(read(context, item))
+            observed to sha256(read(context, item))
         }
 }

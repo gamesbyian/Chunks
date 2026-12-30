@@ -393,7 +393,7 @@ internal class WebDavDelivery(
                     digest.update(buffer, 0, count)
                 }
             }
-            return if (total == size) digest.digest().hex() else null
+            return if (total == size) digest.digest().toHexString() else null
         }
     }
 
@@ -607,7 +607,7 @@ internal class WebDavDelivery(
                 return when {
                     !current() -> Readback.UNKNOWN
                     end != -1 -> Readback.LENGTH
-                    digest.digest().hex() != expected -> Readback.DIGEST
+                    digest.digest().toHexString() != expected -> Readback.DIGEST
                     else -> Readback.MATCH
                 }
             }
@@ -744,6 +744,3 @@ internal fun rangedBody(response: io.github.gamesbyian.chunks.TorrentLinkHop, of
         }
     }
 }
-
-internal fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
-private fun ByteArray.hex() = joinToString("") { "%02x".format(it.toInt() and 0xff) }

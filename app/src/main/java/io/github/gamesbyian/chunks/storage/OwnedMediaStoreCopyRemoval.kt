@@ -15,7 +15,6 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
 
 /**
  * O104: reviewed removal of one independent Downloads copy that Chunks itself
@@ -66,9 +65,7 @@ internal object OwnedMediaStoreCopyRemoval {
     /** Deterministic, distinct per receipt and attempt, so attempts never share a record. */
     fun attemptId(operationId: String, index: Int): String {
         require(ID.matches(operationId) && index in 0 until MAX_ATTEMPTS)
-        return MessageDigest.getInstance("SHA-256")
-            .digest("chunks-removal:$operationId:$index".toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 255) }.take(32)
+        return sha256("chunks-removal:$operationId:$index".toByteArray(Charsets.UTF_8)).take(32)
     }
 
     /** Unknown, reordered or contradictory lines fail closed (null). */

@@ -14,9 +14,9 @@ class OwnedReplacementTest {
     private val before = ByteArray(77_023) { it.toByte() }
     private val after = ByteArray(before.size) { (it + 31).toByte() }
     private val source = Item("a".repeat(32), "next.bin", "application/octet-stream", after.size.toLong(),
-        OwnedReplacement.hash(after), 8, 5, 80, 42)
+        sha256(after), 8, 5, 80, 42)
     private val target = Item("b".repeat(32), "copy.bin", source.mime, source.size,
-        OwnedReplacement.hash(before), 9, 5, 90, 42)
+        sha256(before), 9, 5, 90, 42)
     private val pair = OwnedReplacement.Review(source, target)
     private val root get() = File(temp.root, "replace").toPath()
     private val file by lazy { temp.newFile("copy.bin").apply { writeBytes(before) } }
@@ -55,7 +55,7 @@ class OwnedReplacementTest {
     private fun checkCold() = OwnedReplacement.inspect(root, target.operation) { intent ->
         assertTrue(intent.finalSize >= intent.size)
         assertEquals(listOf(target.row, target.size, target.device, target.inode), listOf(intent.row, intent.size, intent.device, intent.inode))
-        file.length() to OwnedReplacement.hash(file.readBytes())
+        file.length() to sha256(file.readBytes())
     }
 
     @Test fun exactShortWritesAndIndependentReadbackNeverReplay() {
@@ -103,7 +103,7 @@ class OwnedReplacementTest {
 
     private val longer = ByteArray(118_007) { (it + 33).toByte() }
     private val growth = pair.copy(grow = true, source = source.copy(size = longer.size.toLong(),
-        sha = OwnedReplacement.hash(longer)))
+        sha = sha256(longer)))
 
     @Test fun growthNeedsExplicitScopeAndBothLengthsSurviveRestart() {
         assertFalse(growth.copy(grow = false).valid())
@@ -141,7 +141,7 @@ class OwnedReplacementTest {
                 staged
             }) {
                 val bytes = if (++reads > 1 && changed) longer else file.readBytes()
-                bytes.size.toLong() to OwnedReplacement.hash(bytes)
+                bytes.size.toLong() to sha256(bytes)
             }
         }
         assertEquals(Result.PREFIX, inspect(longer))
