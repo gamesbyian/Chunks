@@ -43,7 +43,7 @@ import kotlinx.coroutines.withContext
 
 private class Row(val key: Any, val title: String, val detail: String)
 
-private fun RecoveryFile.Client.row() = Row(this, label, "${PortableSetup.clientName(kind)} · ${PortableSetup.address(credentials.endpoint)}" +
+private fun RecoveryFile.Client.row() = Row(this, label, "${RemoteProtocolLabels.kind(kind)} · ${PortableSetup.address(credentials.endpoint)}" +
     (if (certificate != null) " · with its certificate choice" else ""))
 private fun RecoveryFile.Server.row() = Row(this, serverRouteLabel(route).orEmpty(), if (SftpReadRoutes.isSftp(route)) "SFTP" else "WebDAV")
 private fun RecoveryFile.Source.row() = Row(this, label, (if (kind == FeedSubscription.Kind.FEED) "Feed" else "Indexer") + " · $host")
