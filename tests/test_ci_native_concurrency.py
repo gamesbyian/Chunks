@@ -85,8 +85,7 @@ class NativeRunCancellationTests(unittest.TestCase):
         self.assertIn("  workflow_dispatch:", source)
         self.assertIn("cancel-in-progress: true", source)
         self.assertIn("      - name: Compile app and instrumented tests\n"
-                      "        run: bash tools/retry_gradle_maven_central_429.sh "
-                      "--no-daemon :app:assembleDebug :app:assembleDebugAndroidTest", source)
+                      "        run: bash tools/build_installed_debug_apks.sh", source)
         # The ready/manual paths still execute both independent emulator guests
         # and every existing lifecycle witness.
         self.assertEqual(2, source.count("uses: reactivecircus/android-emulator-runner@v2"))

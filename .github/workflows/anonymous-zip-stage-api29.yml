@@ -39,7 +39,7 @@ jobs:
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
       - name: Compile app and instrumented tests
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash tools/build_installed_debug_apks.sh
       - name: Require hardware-accelerated emulator
         run: |
           test -c /dev/kvm
