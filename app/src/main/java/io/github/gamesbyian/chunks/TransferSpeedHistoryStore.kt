@@ -63,14 +63,16 @@ internal class TransferSpeedHistoryStore(
     private fun prune(now: Long) {
         val values = prefs.all
         check(values.size <= MAX_HISTORIES)
+        val updates = mutableMapOf<String, History?>()
         values.forEach { (key, packed) ->
             if (!key.matches(keyPattern) || key in unconfirmed || packed !is String) return@forEach
             val current = try { decode(packed) } catch (_: IllegalStateException) { null }
                 catch (_: org.json.JSONException) { null } catch (_: IllegalArgumentException) { null }
                 ?: return@forEach
             val next = if (expired(current, now)) null else fresh(current, now)
-            if (next != current) write(key, next)
+            if (next != current) updates[key] = next
         }
+        prefs.commitTransferHistory(updates, unconfirmed, ::encode, ::decode)
     }
 
     private fun expired(history: History, now: Long): Boolean =
@@ -84,13 +86,8 @@ internal class TransferSpeedHistoryStore(
         return decode(prefs.getString(key, null))
     }
 
-    private fun write(key: String, value: History?) {
-        unconfirmed.add(key)
-        val change = prefs.edit()
-        if (value == null) change.remove(key) else change.putString(key, encode(value))
-        check(change.commit() && decode(prefs.getString(key, null)) == value)
-        unconfirmed.remove(key)
-    }
+    private fun write(key: String, value: History?) =
+        prefs.commitTransferHistory(mapOf(key to value), unconfirmed, ::encode, ::decode)
 
     private fun encode(history: History): String {
         val rows = JSONArray()
