@@ -406,8 +406,9 @@ internal object FinishInOrderController {
             if (t.selectionHeld || hash !in requested || localTransferKey(t) == null) continue
             // A request without this registration's own ID (older requests, or a re-add) can never
             // apply; it must not keep blocking snapshot priorities or a new ordered Add.
-            engine.settledOrderId(t)?.let { store.clearUnmatchable(hash, it) }
-            val orderId = engine.confirmedOrderId(t) ?: continue
+            val checkpoint = engine.orderCheckpoint(t) ?: continue
+            store.clearUnmatchable(hash, checkpoint.orderId.orEmpty())
+            val orderId = checkpoint.confirmedId ?: continue
             val request = store.matchingRequest(hash, t.verifiedV2Identity, orderId) ?: continue
             if (!engine.registrationCurrent(t)) continue
             val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }

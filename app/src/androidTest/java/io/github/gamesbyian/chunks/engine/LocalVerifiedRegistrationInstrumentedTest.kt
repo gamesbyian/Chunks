@@ -551,7 +551,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
                 assertFalse(original.exists())
                 val row = requireNotNull(cold.exactStatus(fixture.identity))
                 assertTrue(row.stopped && row.metadataKnown)
-                assertEquals(order, cold.confirmedOrderId(row))
+                assertEquals(order, cold.orderCheckpoint(row)?.confirmedId)
                 assertEquals(listOf(0), requireNotNull(cold.files(key)).filter { it.wanted }.map { it.index })
                 assertEquals(LocalCommandOutcome.VERIFIED, cold.recheckRegistration(row).outcome)
                 assertEquals(0L, requireNotNull(cold.exactStatus(fixture.identity)).payloadDownloadedBytes)

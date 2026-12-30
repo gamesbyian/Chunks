@@ -267,7 +267,7 @@ class LocalV2DiskCheckTest {
                     val emitted = String(requireNotNull(device.exportTorrentFile(key)), Charsets.ISO_8859_1)
                     assertTrue(emitted.contains("/mirror/") && emitted.contains("/original") && !emitted.contains("never-import"))
                 }
-                assertEquals(order, device.confirmedOrderId(current))
+                assertEquals(order, device.orderCheckpoint(current)?.confirmedId)
                 assertEquals(id, device.readVerifiedInfohashes(key)?.identity)
                 assertEquals(listOf(index), requireNotNull(device.files(key)).filter { it.wanted }.map { it.index })
                 assertEquals("unchanged", canary.readText())

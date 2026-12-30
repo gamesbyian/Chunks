@@ -446,7 +446,7 @@ class LocalPendingMagnetRestartEngineTest {
         val restored = requireNotNull(leecher.status(hash)) { "the fetching magnet was dropped by the restart" }
         assertTrue("restored jobs come back stopped", restored.stopped)
         assertFalse(restored.metadataKnown)
-        assertNull(leecher.confirmedOrderId(restored))
+        assertNull(leecher.orderCheckpoint(restored)?.confirmedId)
         assertEquals(destination.absolutePath, restored.savePath)
         assertNull(leecher.pendingRequest(hash, old, destination.path))
         assertNull(leecher.pendingRequest(hash, restored.nativeReviewToken, state.path))
@@ -480,8 +480,8 @@ class LocalPendingMagnetRestartEngineTest {
         leecher = restart(leecher, state)
         val again = requireNotNull(leecher.status(hash))
         assertTrue(again.metadataKnown)
-        assertEquals(orderId, leecher.confirmedOrderId(again))
-        assertNull(leecher.confirmedOrderId(restored))
+        assertEquals(orderId, leecher.orderCheckpoint(again)?.confirmedId)
+        assertNull(leecher.orderCheckpoint(restored)?.confirmedId)
         assertTrue(leecher.restoreProblems.isEmpty())
         assertTrue(records(state).isEmpty())
     }
