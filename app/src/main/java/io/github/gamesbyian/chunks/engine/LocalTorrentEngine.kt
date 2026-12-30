@@ -4645,7 +4645,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun finishReturnedBacking(key: String, handle: TorrentHandle, row: LocalTransferStatus): Boolean {
         fun complete() = synchronized(this) {
             val record = effectiveMaps[key] ?: return@synchronized false
-            if (handles[key] !== handle || !registrationCurrent(row) || !registrationStillStopped(row) ||
+            if (handles[key] !== handle || !registrationCurrent(row, requireStopped = true) ||
                 key in indeterminateLayouts || promotingMaps.containsKey(key) || checkedPayloadReservations.isRebinding(key) ||
                 !reviewedBackingForCheck(key, handle, true)) return@synchronized false
             val state = handle.status(TorrentHandle.QUERY_NAME)
@@ -4804,22 +4804,36 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             row.infoHash == infoHash && row.verifiedV2Identity == verifiedV2Identity && row.savePath == savePath
 
     @Synchronized
-    internal fun registrationCurrent(reviewed: LocalTransferStatus): Boolean {
+    internal fun registrationCurrent(reviewed: LocalTransferStatus, requireStopped: Boolean = false): Boolean {
         val key = reviewed.infoHash
         if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores) return false
         val handle = handles[key]?.takeIf { it.isValid } ?: return false
-        if (reviewed.nativeReviewToken.isBlank() || nativeReviewTokens[key] != reviewed.nativeReviewToken) return false
-        val v2 = observedStatusIdentity(key, basicNativeStatus(handle))?.takeIf { it.v2 != null }
-        if (v2 != reviewed.verifiedV2Identity || handle.savePath() != reviewed.savePath) return false
+        val status = basicNativeStatus(handle)
+        if (!matchesBasicRegistration(reviewed, handle, status) || requireStopped && !nativeStopped(status)) return false
         return try {
             val bound = resumeEvents?.boundIdentity(key)
             bound?.takeIf { it.v2 != null } == reviewed.verifiedV2Identity
         } catch (_: Exception) { false }
     }
 
+    @Synchronized
     internal fun registrationStillStopped(added: LocalTransferStatus): Boolean {
-        val row = status(added.infoHash)
-        return added.matchesRegistration(row) && row?.stopped == true
+        val handle = handles[added.infoHash]?.takeIf { it.isValid } ?: return false
+        val status = basicNativeStatus(handle)
+        return nativeStopped(status) && matchesBasicRegistration(added, handle, status)
+    }
+
+    private fun matchesBasicRegistration(reviewed: LocalTransferStatus, handle: TorrentHandle, status: TorrentStatus): Boolean {
+        val key = reviewed.infoHash
+        return reviewed.nativeReviewToken.isNotBlank() && nativeReviewTokens[key] == reviewed.nativeReviewToken &&
+            observedStatusIdentity(key, status)?.takeIf { it.v2 != null } == reviewed.verifiedV2Identity &&
+            handle.savePath() == reviewed.savePath
+    }
+
+    private fun nativeStopped(status: TorrentStatus): Boolean {
+        val flags = status.flags()
+        return flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
+            !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
     }
 
     /** Only the registration returned by Add or Create can be started or paused. */
@@ -6566,7 +6580,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             synchronized(this) {
                 handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalShareModeOutcome.NOT_FOUND
-                if (!registrationCurrent(reviewed) || !registrationStillStopped(reviewed)) return LocalShareModeOutcome.NOT_STOPPED
+                if (!registrationCurrent(reviewed, requireStopped = true)) return LocalShareModeOutcome.NOT_STOPPED
                 if (!reviewed.metadataKnown || reviewed.identityUnresolved || reviewed.automaticallyManaged ||
                     checkedPayloadReservations.isRebinding(key)) return LocalShareModeOutcome.CHANGED
                 if (shareModeHeld(key, handle) || layoutPriorityHold(key, handle) != null) return LocalShareModeOutcome.CHANGED
@@ -6608,7 +6622,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             synchronized(this) {
                 handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalShareModeOutcome.NOT_FOUND
-                if (!registrationCurrent(reviewed) || !registrationStillStopped(reviewed)) return LocalShareModeOutcome.NOT_STOPPED
+                if (!registrationCurrent(reviewed, requireStopped = true)) return LocalShareModeOutcome.NOT_STOPPED
                 if (checkedPayloadReservations.isRebinding(key)) return LocalShareModeOutcome.CHANGED
                 owner = sourceRegistration(key, handle) ?: return LocalShareModeOutcome.CHANGED
                 record = currentShareRecord(key, handle) ?: return LocalShareModeOutcome.NO_RECORD
@@ -6652,7 +6666,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             synchronized(this) {
                 handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalShareModeOutcome.NOT_FOUND
-                if (!registrationCurrent(reviewed) || !registrationStillStopped(reviewed)) return LocalShareModeOutcome.NOT_STOPPED
+                if (!registrationCurrent(reviewed, requireStopped = true)) return LocalShareModeOutcome.NOT_STOPPED
                 owner = sourceRegistration(key, handle) ?: return LocalShareModeOutcome.CHANGED
                 val records = shareModeRecords
                 if (records != null && records.present(key) && (records.read(key) == null || currentShareRecord(key, handle) != null))
