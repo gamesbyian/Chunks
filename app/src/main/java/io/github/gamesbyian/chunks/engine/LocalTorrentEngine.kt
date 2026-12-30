@@ -4888,16 +4888,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalCommandResult {
         val key = normal(reviewed.infoHash)
         val token = reviewed.nativeReviewToken
-        var dispatched = false
-        val result = command(key, wantStopped = true, readbackTimeoutMs) { handle ->
+        return command(key, wantStopped = true, readbackTimeoutMs) { handle ->
             val current = snapshot(key, handle) ?: return@command false
             if (token.isBlank() || current.nativeReviewToken != token || !mayPause(current)) return@command false
-            dispatched = true
             pauseNative(key, handle)
             true
         }
-        return if (dispatched && result.status?.nativeReviewToken != token)
-            LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null) else result
     }
 
     /** Enrol a paused download in place, without issuing Resume or changing any position. */
@@ -4996,11 +4992,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalCommandResult {
         require(readbackTimeoutMs in 0..60_000)
         val key = normal(infoHash)
-        synchronized(this) {
+        val (dispatched, generation) = synchronized(this) {
             if (key in pendingVerifiedAdds) return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && it.isValid }
                     ?: return LocalCommandResult(LocalCommandOutcome.NOT_FOUND, null)
+                val generation = nativeReviewTokens[key]
                 try {
                     startHold?.invoke()?.let { throw StartHeld(it) }
                     if (!action(handle))
@@ -5008,19 +5005,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 } catch (hold: StartHeld) {
                     return LocalCommandResult(LocalCommandOutcome.REFUSED, snapshot(key, handle), hold.reason)
                 }
+                handle to generation
             }
         }
-        return waitForCommandReadback(key, wantStopped, readbackTimeoutMs)
+        return waitForCommandReadback(key, dispatched, generation, wantStopped, readbackTimeoutMs)
     }
 
     private fun waitForCommandReadback(
-        key: String, wantStopped: Boolean, readbackTimeoutMs: Long
+        key: String, dispatched: TorrentHandle, generation: String?, wantStopped: Boolean, readbackTimeoutMs: Long
     ): LocalCommandResult {
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000
         while (true) {
-            val latest = status(key) ?: return LocalCommandResult(LocalCommandOutcome.NOT_FOUND, null)
-            if (latest.stopped == wantStopped) return LocalCommandResult(LocalCommandOutcome.VERIFIED, latest)
-            if (System.nanoTime() >= deadline) return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, latest)
+            synchronized(this) {
+                if (!started || handles[key] != dispatched || nativeReviewTokens[key] != generation || !dispatched.isValid)
+                    return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
+                val observed = dispatched.status(TorrentHandle.QUERY_NAME)
+                val flags = observed.flags()
+                val stopped = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
+                    !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
+                if (stopped == wantStopped || System.nanoTime() >= deadline) {
+                    val outcome = if (stopped == wantStopped) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+                    return LocalCommandResult(outcome, projectTransferStatus(key, dispatched, observed,
+                        readTrackers = false, readAvailability = false))
+                }
+            }
             Thread.sleep(25)
         }
     }
