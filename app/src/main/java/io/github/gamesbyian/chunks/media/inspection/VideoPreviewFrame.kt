@@ -21,12 +21,21 @@ object VideoPreviewFrame {
     /** Decodes the frame nearest [atUs] from [data]; the platform retriever by default. */
     fun interface FrameGrabber { fun grab(data: MediaDataSource, atUs: Long): Bitmap? }
 
-    private val platform = FrameGrabber { data, atUs ->
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(data)
-            retriever.getScaledFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, MAX_EDGE, MAX_EDGE)
-        } catch (_: RuntimeException) { null } finally { runCatching { retriever.release() } }
+    /** One platform reader and data source for the whole preview, including later frame attempts. */
+    private class PlatformFrameGrabber : FrameGrabber, AutoCloseable {
+        private var retriever: MediaMetadataRetriever? = null
+        private var attached = false
+
+        override fun grab(data: MediaDataSource, atUs: Long): Bitmap? = try {
+            val decoder = retriever ?: MediaMetadataRetriever().also { retriever = it }
+            if (!attached) {
+                decoder.setDataSource(data)
+                attached = true
+            }
+            decoder.getScaledFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, MAX_EDGE, MAX_EDGE)
+        } catch (_: RuntimeException) { null }
+
+        override fun close() { runCatching { retriever?.release() } }
     }
 
     /** Candidate times: 10%, 25% and 50% of a known duration, else fixed early offsets. */
@@ -40,7 +49,12 @@ object VideoPreviewFrame {
             if (durationMs == null || requestedMs !in 0 until durationMs || requestedMs > Long.MAX_VALUE / 1000) return null
             listOf(requestedMs)
         }
-        val grab = grabber ?: platform
+        return if (grabber != null) generateAt(source, candidates, allowed, grabber)
+        else PlatformFrameGrabber().use { generateAt(source, candidates, allowed, it) }
+    }
+
+    private fun generateAt(source: MediaByteSource, candidates: List<Long>, allowed: () -> Boolean,
+                           grab: FrameGrabber): VideoPreview? {
         val budget = BudgetedMediaByteSource(source, MAX_READ_BYTES)
         var read = 0L
         val data = object : MediaDataSource() {

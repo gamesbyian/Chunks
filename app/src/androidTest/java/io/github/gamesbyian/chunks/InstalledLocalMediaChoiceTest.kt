@@ -19,9 +19,12 @@ import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -32,6 +35,19 @@ import org.libtorrent4j.TorrentBuilder
 class InstalledLocalMediaChoiceTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun platformVideoPreviewRetainsTheFirstFrameOfAFlatVideo() {
+        val bytes = instrumentation.context.assets.open("attached-cover.m4v").use { it.readBytes() }
+        val source = ByteArrayMediaByteSource(bytes)
+        val result = requireNotNull(VideoPreviewFrame.generate(source, 200, { true }))
+        try {
+            assertEquals(20L, result.atMs)
+            assertTrue(result.bytesRead in 1..VideoPreviewFrame.MAX_READ_BYTES)
+            assertFalse(VideoPreviewFrame.informative(result.frame))
+        } finally {
+            result.frame.recycle()
+        }
+    }
 
     @Test fun canonicalFilesInspectsTheSelectedCompletedMp4AndDropsItsDetailsAfterScopeRevocation() {
         val root = File(instrumentation.targetContext.cacheDir, "real-media-choice-${System.nanoTime()}")
