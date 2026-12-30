@@ -162,10 +162,19 @@ internal class RemoteCapacityDialog(
             }
         }
         RemoteWriteOwnerFence.check()
-        if (consent.lease !== lease || done != holds) return refuse("Refresh before starting")
-        if (!ready()) return refuse(unready)
+        if (consent.lease !== lease || done != holds) {
+            stage(if (consent.lease !== lease) "target-review-lease-changed" else "target-stops-incomplete")
+            return refuse("Refresh before starting")
+        }
+        if (!ready()) {
+            stage("target-files-unverified")
+            return refuse(unready)
+        }
         RemoteWriteOwnerFence.check()
-        if (consent.lease !== lease) return refuse("Refresh before starting")
+        if (consent.lease !== lease) {
+            stage("target-review-lease-changed-after-files")
+            return refuse("Refresh before starting")
+        }
         stage("before-target")
         val result = client.applyAdmissionStep(plan, choice.mode, holds, done, removals).under(receiptHash)
         stage("after-target")

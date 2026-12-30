@@ -581,7 +581,13 @@ class ProtocolClientInstalledJourneyTest {
             assertTrue("No Stops before the final confirmation", matches(active))
             activate("Apply stops and start")
             try {
-                waitFor("daemon confirms two stopped bystanders and an active target") { matches(setOf(exact)) }
+                var nextSample = 0L
+                waitFor("daemon confirms two stopped bystanders and an active target") {
+                    if (android.os.SystemClock.elapsedRealtime() < nextSample) return@waitFor false
+                    val settled = matches(setOf(exact))
+                    nextSample = android.os.SystemClock.elapsedRealtime() + 350L
+                    settled
+                }
                 mappingStage("reviewed-queue-admission-daemon-verified")
                 waitFor("app confirms admission after both stops") {
                     visible("Download admitted on qBittorrent after 2 confirmed stops")

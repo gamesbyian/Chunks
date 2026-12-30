@@ -303,7 +303,15 @@ internal suspend fun applyReviewedAdmissionStep(review: RemoteAdmission, mode: R
         }
         ClientOperationOutcome.Pending(hash, null, "Queue outcome unconfirmed")
     } catch (cancel: CancellationException) { throw cancel }
-    catch (_: Exception) {
+    catch (failure: Exception) {
+        val classification = when (failure) {
+            is TransportFailure -> failure.stage.name
+            is org.json.JSONException -> "JSON"
+            is IllegalArgumentException -> "CONTRACT"
+            is IOException -> "READ_IO"
+            else -> "OTHER"
+        }
+        android.util.Log.i("ChunksQueueWitness", "CHUNKS_SAFE_DIAG qbit-step stage=read-failure-$classification")
         if (sent) ClientOperationOutcome.Uncertain(hash, "Refresh the full queue before continuing")
         else ClientOperationOutcome.Refused(hash, "Could not confirm the complete reviewed queue")
     }
