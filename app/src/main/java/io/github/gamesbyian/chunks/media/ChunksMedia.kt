@@ -25,7 +25,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -35,10 +39,11 @@ import java.io.File
 class ChunksMedia private constructor(context: Context) {
     private val app = context.applicationContext
     val settingsStore = MediaSettingsStore(app)
-    @Volatile var settings: MediaPrivacySettings = MediaPrivacySettings()
-        private set
-    @Volatile private var settingsLoaded = false
+    private val loadedSettings = MutableStateFlow<MediaPrivacySettings?>(null)
+    internal val observedSettings = loadedSettings.asStateFlow()
     private val settingsLock = Any()
+    private val settingsDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val settingsEdits = CoroutineScope(SupervisorJob() + settingsDispatcher)
 
     private val http = UrlConnectionMediaHttp()
     private val queryCache by lazy { FileMediaQueryCache(File(app.filesDir, "media/queries.json")) }
@@ -123,30 +128,47 @@ class ChunksMedia private constructor(context: Context) {
     private fun lazyDisk() = artworkDisk
 
     private fun currentSettings(): MediaPrivacySettings = synchronized(settingsLock) {
-        if (!settingsLoaded) { settings = settingsStore.load(); settingsLoaded = true }
-        settings
+        loadedSettings.value ?: settingsStore.load().also { loadedSettings.value = it }
     }
 
     /** Call off the main thread. */
     fun loadSettings(): MediaPrivacySettings = currentSettings()
 
+    /** Explicit Options edits are accepted in order and belong to the media graph after navigation. */
+    internal fun submitOptionsSettings(edit: (MediaPrivacySettings) -> MediaPrivacySettings) = settingsEdits.launch {
+        changeSettings(edit)
+    }
+
+    internal suspend fun enableOnlineLookup() {
+        withContext(settingsDispatcher) { changeSettings { it.copy(onlineLookupConsent = true) } }
+    }
+
+    internal suspend fun updateReviewedSettings(expected: MediaPrivacySettings, target: MediaPrivacySettings): Boolean =
+        withContext(settingsDispatcher) {
+            changeSettings { prior -> target.takeIf { prior == expected } } && settingsStore.load() == target
+        }
+
     fun updateSettings(s: MediaPrivacySettings) {
+        changeSettings { s }
+    }
+
+    private fun changeSettings(edit: (MediaPrivacySettings) -> MediaPrivacySettings?): Boolean {
         // Initial lazy disk loading and revocable-consent writes are atomic with
         // respect to each other. A racing first reader must never restore an
         // older, already-revoked online provider consent snapshot in memory.
-        val old = synchronized(settingsLock) {
-            val prior = if (settingsLoaded) settings else settingsStore.load()
-            settings = s
-            settingsLoaded = true
-            settingsStore.save(s)
-            prior
+        val (old, s) = synchronized(settingsLock) {
+            val prior = loadedSettings.value ?: settingsStore.load()
+            val next = edit(prior) ?: return false
+            settingsStore.save(next)
+            loadedSettings.value = next
+            prior to next
         }
         // A display-only change must not trigger artwork downloads or automatic provider lookups.
         if (s != old && old.copy(showSimilarTransfers = s.showSimilarTransfers,
                 similarSameEnvironmentOnly = s.similarSameEnvironmentOnly,
                 similarPreviewCount = s.similarPreviewCount) == s) {
             if (controllerLazy.isInitialized()) controller.onSimilarDisplayChanged()
-            return
+            return true
         }
         val withdrawn = old.onlineLookupConsent && !s.onlineLookupConsent
         val newlyAvailableArtwork = (!old.downloadArtwork && s.downloadArtwork) ||
@@ -162,6 +184,7 @@ class ChunksMedia private constructor(context: Context) {
             else controller.onSettingsChanged()
         }
         refreshInventorySessions()
+        return true
     }
 
     fun setProviderKey(provider: String, value: String?) {

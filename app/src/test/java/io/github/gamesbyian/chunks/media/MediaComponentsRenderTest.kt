@@ -307,7 +307,7 @@ class MediaComponentsRenderTest {
         var latest by androidx.compose.runtime.mutableStateOf(MediaPrivacySettings(onlineLookupConsent = false))
         val providers = listOf(TvMazeProvider(), TmdbProvider { null }, MusicBrainzProvider(), OpenLibraryProvider()).map { it.info }
         rule.setContent { ChunksTheme { Surface { Column(Modifier.background(ChunksColors.Background).padding(12.dp).verticalScroll(rememberScrollState())) {
-            MediaPrivacySettingsPanel(latest, providers, configured = { false }, onChange = { latest = it }, onSetProviderKey = { _, _ -> },
+            MediaPrivacySettingsPanel(latest, providers, configured = { false }, onChange = { latest = it(latest) }, onSetProviderKey = { _, _ -> },
                 cacheSummary = "Cached: 0.0 MB artwork · 0 lookups", onClearData = {})
         } } } }
         rule.onRoot().captureRoboImage("build/chunks-visual/media-settings.png")
