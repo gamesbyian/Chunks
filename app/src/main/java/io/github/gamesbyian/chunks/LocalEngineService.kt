@@ -292,33 +292,34 @@ class LocalEngineService : Service() {
         // Shutting down the foreground service on a transient engine exception
         // could interrupt an active download without warning.
         val liveEngine = LocalEngineHolder.current()
+        fun observationCurrent() = !stopping && liveEngine === LocalEngineHolder.current()
         val observed = try {
-            liveEngine?.list().orEmpty()
+            liveEngine?.policyInventory().orEmpty()
         } catch (_: Exception) { null }
         // Finish in Order advances on this same single poll lane, throttled
         // per transfer; it never starts an engine or blocks the stop lane.
-        if (observed != null) {
+        if (observed != null && observationCurrent()) {
             LocalCompletionNotices.observe(this, observed,
                 readFailure = { liveEngine?.observeDownloadFailure(it.hash, it.generation) },
-                engineCurrent = { !stopping && liveEngine === LocalEngineHolder.current() }) { key ->
+                engineCurrent = ::observationCurrent) { key ->
                 liveEngine?.observeCompletion(key.hash, key.generation)
             }
-            LocalEngineHolder.current()?.let { engine ->
-                LocalArchiveAutomaticRunner.observe(this, engine, observed) { !stopping }
-                try { LocalFolderDeliveryRunner.observe(this, engine, observed) { !stopping } } catch (_: Exception) {}
+            liveEngine?.takeIf { observationCurrent() }?.let { engine ->
+                LocalArchiveAutomaticRunner.observe(this, engine, observed, ::observationCurrent)
+                try { LocalFolderDeliveryRunner.observe(this, engine, observed, ::observationCurrent) } catch (_: Exception) {}
+                try { TransferActionLog.by(TransferActionOrigin.ORDER) { FinishInOrderController.tick(this, engine, observed) } }
+                catch (_: Exception) {}
             }
-            try { TransferActionLog.by(TransferActionOrigin.ORDER) { FinishInOrderController.tick(this, observed) } }
-            catch (_: Exception) {}
             // Smart Seeding: snapshots for transfers added after it was first
             // enabled; verified caps and pauses only, never removal.
-            try { LocalEngineHolder.current()?.let { TransferActionLog.by(TransferActionOrigin.SEEDING) {
+            try { liveEngine?.takeIf { observationCurrent() }?.let { TransferActionLog.by(TransferActionOrigin.SEEDING) {
                 // The native service poll is a synchronous executor. The shared policy port also serves
                 // coroutine-owned remote clients, so bridge only at this local executor boundary.
                 kotlinx.coroutines.runBlocking { io.github.gamesbyian.chunks.seeding.LocalSeeding.tick(this@LocalEngineService, it) } } } }
             catch (_: Exception) {}
             // Low-storage hold (opt-in): one journaled Pause per incomplete download, never a resume.
             try {
-                liveEngine?.let { engine ->
+                liveEngine?.takeIf { observationCurrent() }?.let { engine ->
                     val store = LocalSpaceGuardStore(this)
                     val limits = storageLimits.read(this, engine, store.read(), observed)
                     val held = TransferActionLog.by(TransferActionOrigin.STORAGE) { LocalSpaceGuard.tick(store, LocalSpaceGuard.Port { reviewed ->
@@ -331,13 +332,13 @@ class LocalEngineService : Service() {
                 }
             } catch (_: Exception) {}
             // F04.11: drop expired exact-address blocks from the engine's filter; nothing is added here.
-            try { LocalEngineHolder.current()?.let { LocalPeerBlocks.refresh(it, LocalPeerBlockStore(this), System.currentTimeMillis()) } }
+            try { liveEngine?.takeIf { observationCurrent() }?.let { LocalPeerBlocks.refresh(it, LocalPeerBlockStore(this), System.currentTimeMillis()) } }
             catch (_: Exception) {}
-            if (liveEngine != null) try { LocalRollingBudget.tick(this, observed, System.currentTimeMillis()) }
+            if (liveEngine != null && observationCurrent()) try { LocalRollingBudget.tick(this, observed, System.currentTimeMillis()) }
             catch (_: Exception) { /* An unavailable warning never prevents monthly enforcement. */ }
             // Monthly data limit (opt-in): counted from payload counters; one journaled Pause, never a resume.
             try {
-                liveEngine?.let { engine ->
+                liveEngine?.takeIf { observationCurrent() }?.let { engine ->
                     val store = LocalDataBudgetStore(this)
                     val result = TransferActionLog.by(TransferActionOrigin.DATA_LIMIT) { LocalDataBudget.tick(store, LocalDataBudget.Port { reviewed ->
                         engine.pauseIfMatching(reviewed, readbackTimeoutMs = 2_000L) { latest ->
@@ -349,7 +350,7 @@ class LocalEngineService : Service() {
                 }
             } catch (_: Exception) {}
         }
-        if (observed != null && liveEngine != null) try {
+        if (observed != null && liveEngine != null && observationCurrent()) try {
             val outcome = conditionsPauses.observe(
                 observed = observed,
                 mayRun = { if (stopping) null else localConditionsPermitActivity(this) },
@@ -358,7 +359,7 @@ class LocalEngineService : Service() {
                     runCatching {
                         TransferActionLog.by(TransferActionOrigin.CONDITIONS) {
                             liveEngine.pauseIfMatching(current, readbackTimeoutMs = 500L) { latest ->
-                                latest.canPauseForConditions() && !stopping && localConditionsPermitActivity(this) == false
+                                latest.canPauseForConditions() && observationCurrent() && localConditionsPermitActivity(this) == false
                             }.outcome
                         }
                     }.getOrDefault(LocalCommandOutcome.UNCERTAIN)
@@ -366,16 +367,17 @@ class LocalEngineService : Service() {
             )
             if (outcome.confirmed > 0 || outcome.uncertain > 0) postConditionsNotice(outcome)
         } catch (_: Exception) {}
-        LocalStallRecovery.session.poll(liveEngine, observed, android.os.SystemClock.elapsedRealtime()) {
-            speedConfirmed && !stopping && liveEngine === LocalEngineHolder.current() &&
-                !LocalMutationFence.revision.blocksMutations() && LocalWatchdog.validated(this) &&
-                localConditionsPermitActivity(this) == true
+        if (observationCurrent()) {
+            LocalStallRecovery.session.poll(liveEngine, observed, android.os.SystemClock.elapsedRealtime()) {
+                speedConfirmed && observationCurrent() && !LocalMutationFence.revision.blocksMutations() &&
+                    LocalWatchdog.validated(this) && localConditionsPermitActivity(this) == true
+            }
         }
         // F12.11 (opt-in per transfer): an ordinary, journaled Start after a verified engine or disk error.
         var retriesWaiting = 0
         var inventoryForService = observed
-        if (observed != null && speedConfirmed) try {
-            LocalEngineHolder.current()?.let { engine ->
+        if (observed != null && speedConfirmed && observationCurrent()) try {
+            liveEngine?.let { engine ->
                 val result = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { reviewed, networkPermits ->
                     TransferActionLog.by(TransferActionOrigin.RETRY) { engine.resumeAfterWatchdogError(reviewed, readbackTimeoutMs = 2_000L) {
                         !stopping && LocalEngineHolder.current() === engine && LocalWatchdog.online(this) &&
@@ -388,7 +390,7 @@ class LocalEngineService : Service() {
                 retriesWaiting = result.waiting
                 if (result.started > 0) {
                     // The pre-retry inventory showed the target stopped. Use a new read to decide service lifetime.
-                    inventoryForService = runCatching { LocalEngineHolder.current()?.list() }.getOrNull()
+                    inventoryForService = runCatching { engine.takeIf { observationCurrent() }?.policyInventory() }.getOrNull()
                 }
                 if (result.endedWithNotice > 0) postWatchdogNotice()
             }

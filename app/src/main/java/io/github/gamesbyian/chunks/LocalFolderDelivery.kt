@@ -470,7 +470,8 @@ internal object LocalFolderDeliveryRunner {
                 val now = SystemClock.elapsedRealtime()
                 val listed = engine.completeIdentityInventory()
                 if (arming && running()) StandingFolderDeliveries.arm(app, inventory, running)
-                if (listed != null && engine.restoreProblems.isEmpty()) StandingFolderDeliveries.prune(app, inventory, listed)
+                if (listed != null && observationCurrent() && LocalEngineHolder.current() === engine &&
+                    engine.restoreProblems.isEmpty()) StandingFolderDeliveries.prune(app, inventory, listed)
                 for (rule in LocalFolderDeliveries.rules.values.toList()) {
                     if (!running()) return@execute
                     if (!rule.unfinished) continue

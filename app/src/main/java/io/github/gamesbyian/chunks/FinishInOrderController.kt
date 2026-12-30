@@ -396,8 +396,8 @@ internal object FinishInOrderController {
     }
 
     /** Called off the main thread. Never starts an engine. */
-    fun tick(context: Context, transfers: List<io.github.gamesbyian.chunks.engine.LocalTransferStatus>) {
-        val engine = LocalEngineHolder.current() ?: return
+    fun tick(context: Context, engine: LocalTorrentEngine, transfers: List<LocalTransferStatus>) {
+        if (LocalEngineHolder.current() !== engine) return
         val store = FinishInOrderStore(context)
         // Magnet Adds that asked for Finish in Order: set it up once the file list exists.
         val requested = store.afterMetadataRequests()
