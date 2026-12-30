@@ -82,14 +82,15 @@ class TransferChangeRecord(private val maxChanges: Int = MAX_CHANGES) {
     }
 }
 
+internal data class TransferObservationOwner(val key: UnifiedTransferKey, val ownerScope: String?)
+
 /** Process-only registry by exact transfer identity; the least recently recorded transfer is evicted. */
 object TransferChangeRecords {
     const val MAX_TRANSFERS = 32
-    private data class OwnerTransfer(val key: UnifiedTransferKey, val ownerScope: String?)
-    private val records = LinkedHashMap<OwnerTransfer, TransferChangeRecord>(16, 0.75f, true)
+    private val records = LinkedHashMap<TransferObservationOwner, TransferChangeRecord>(16, 0.75f, true)
 
     @Synchronized fun of(key: UnifiedTransferKey, ownerScope: String? = null): TransferChangeRecord {
-        val record = records.getOrPut(OwnerTransfer(key, ownerScope)) { TransferChangeRecord() }
+        val record = records.getOrPut(TransferObservationOwner(key, ownerScope)) { TransferChangeRecord() }
         while (records.size > MAX_TRANSFERS) records.remove(records.keys.first())
         return record
     }

@@ -79,12 +79,29 @@ class TransferSpeedHistoryTest {
             null, observedAt + 10)
 
     @Test fun onlyCurrentReadsBecomeSamples() {
-        assertTrue(TransferSpeedHistories.record(detail(1_000, 5)))
-        assertFalse("the same read again adds nothing", TransferSpeedHistories.record(detail(1_000, 5)))
+        assertTrue(TransferSpeedHistories.record(detail(1_000, 5), null))
+        assertFalse("the same read again adds nothing", TransferSpeedHistories.record(detail(1_000, 5), null))
         val stale = detail(2_000, 9, EnvironmentAvailability.STALE)
         assertEquals(TransferDetailReadState.STALE, stale.readState)
-        assertFalse(TransferSpeedHistories.record(stale))
-        assertEquals(1, TransferSpeedHistories.of(key).snapshot().size)
+        assertFalse(TransferSpeedHistories.record(stale, null))
+        assertEquals(1, TransferSpeedHistories.of(key, null).snapshot().size)
+    }
+
+    @Test fun repeatedTopicAtADifferentAccountGetsItsOwnSamples() {
+        assertTrue(TransferSpeedHistories.record(detail(1_000, 7), "previous"))
+        assertTrue(TransferSpeedHistories.record(detail(1_000, 9), "current"))
+        assertEquals(7L, TransferSpeedHistories.of(key, "previous").snapshot().single().downloadBytesPerSecond)
+        assertEquals(9L, TransferSpeedHistories.of(key, "current").snapshot().single().downloadBytesPerSecond)
+    }
+
+    @Test fun fullWidthCounterRatesRetainTheirExactAverage() {
+        val summary = TransferSpeedHistory.project(
+            listOf(s(0, Long.MAX_VALUE, 0), s(1, Long.MAX_VALUE - 3, null), s(2, null, 1))
+        ).summary
+        assertEquals(Long.MAX_VALUE - 2, summary.downloadAverage)
+        assertEquals(Long.MAX_VALUE, summary.downloadPeak)
+        assertEquals(0L, summary.uploadAverage)
+        assertEquals(1L, summary.uploadPeak)
     }
 
     @Test fun detailsShowsTheChartOnlyFromRealSamplesAndSaysWhatItIs() {
