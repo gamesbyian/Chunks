@@ -65,6 +65,7 @@ internal class RemoteCapacityDialog(
      */
     suspend fun start(hash: String, operations: ClientOperations, receiptHash: String = hash,
         ready: suspend () -> Boolean = { true },
+        onReviewed: () -> Unit = {},
         plain: (suspend () -> ClientOperationOutcome)? = null): ClientOperationOutcome {
         confirmed = null
         evidence = emptyList()
@@ -98,6 +99,8 @@ internal class RemoteCapacityDialog(
         if (consent.lease !== lease || !plan.permits(choice.mode, holds, removals) ||
             !removals.containsAll(deletes) || !deletable.containsAll(deletes) || plan.active.any { it.hash in holds && receipts.blocksWrite(key(it.receiptHash)) })
             return refuse("Check pending commands and review the queue again")
+        RemoteWriteOwnerFence.check()
+        onReviewed()
         val selected = plan.active.filter { it.hash in holds }
         val done = linkedSetOf<String>()
         fun action(row: RemoteAdmission.Job) = when (row.hash) {

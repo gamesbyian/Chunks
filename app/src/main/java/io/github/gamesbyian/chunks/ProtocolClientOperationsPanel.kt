@@ -215,7 +215,9 @@ internal fun ProtocolClientOperationsPanel(
     waitingToSeed: Boolean = false,
     unfinished: Boolean = false,
     recoveryActivity: ((StripItem?) -> Unit)? = null,
-    operationActivity: ((StripItem?) -> Unit)? = null
+    operationActivity: ((StripItem?) -> Unit)? = null,
+    /** The exact transfer still belongs to the last live list while its replacement is being read. */
+    reviewedQueueReadPending: () -> Boolean = { false }
 ) {
     val scope = rememberCoroutineScope()
     val fileEvidence = io.github.gamesbyian.chunks.media.LocalDetailFileEvidence.current
@@ -261,6 +263,8 @@ internal fun ProtocolClientOperationsPanel(
     var copied by remember(operations) { mutableStateOf<VerifiedMoveCopy?>(null) }
     val currentConnections by rememberUpdatedState(moveConnections)
     val currentOwner by rememberUpdatedState(operations.takeIf { current })
+    val mountedOperations by rememberUpdatedState(operations)
+    val queueReadPending by rememberUpdatedState(reviewedQueueReadPending)
     val currentReadOwner by rememberUpdatedState(operations.takeIf { canReconcile })
     val completedCopy = copied
     val finishableCopy = completedCopy?.takeIf { copy ->
@@ -305,7 +309,8 @@ internal fun ProtocolClientOperationsPanel(
         return true
     }
 
-    fun run(action: String, kind: ProtocolOperationKind, block: suspend () -> ClientOperationOutcome) {
+    fun runWithReceipt(action: String, kind: ProtocolOperationKind,
+        queueApproved: () -> Boolean, block: suspend () -> ClientOperationOutcome) {
         if (busy || latched || !current || !isOwnerCurrent()) return
         val key = receiptKey ?: return
         val ticket = receiptOwner.begin(key, sourceGeneration, kind)
@@ -328,7 +333,9 @@ internal fun ProtocolClientOperationsPanel(
         val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
         val credentialEpoch = RemoteCredentialLock.capture()
         val ownerCurrent = {
-            (moveOnly || currentOwner === operations) && isOwnerCurrent() &&
+            val ownsConnection = moveOnly || currentOwner === operations ||
+                queueApproved() && mountedOperations === operations && queueReadPending()
+            ownsConnection && isOwnerCurrent() &&
                 RemoteCredentialLock.current(credentialEpoch) &&
                 policyEpoch == TransferPrivacyPolicyStore.revision &&
                 lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
@@ -369,6 +376,9 @@ internal fun ProtocolClientOperationsPanel(
             }
         }
     }
+
+    fun run(action: String, kind: ProtocolOperationKind, block: suspend () -> ClientOperationOutcome) =
+        runWithReceipt(action, kind, { false }, block)
 
     fun reconcile() {
         val receipt = retained ?: return
@@ -537,7 +547,7 @@ internal fun ProtocolClientOperationsPanel(
             is QBittorrentClient -> session?.version in QBittorrentClient.admissionVersions
             else -> false
         } }
-        reviewedStart?.Host(clientLabel, current)
+        reviewedStart?.Host(clientLabel, current || busy && queueReadPending())
         val pieceMapVersion = session?.version
         if (!moveOnly && current && pieceMapVersion != null) {
             ProtocolPieceMapPanel(operations.client, pieceMapVersion, hash, sourceGeneration, isOwnerCurrent)
@@ -574,11 +584,16 @@ internal fun ProtocolClientOperationsPanel(
                 val start = !waiting && observedStarted != true
                 DashboardAction(DetailsAction.START_STOP, cell) { tile -> ActionTile(if (waiting && aria != null) "Pause queued transfer" else if (waiting && seedReady) "Stop waiting seed" else if (waiting) "Stop queued download" else if (start) "Start" else "Stop",
                     if (start) ChunksColors.Green else ChunksColors.Purple,
-                    onClick = { run(if (start) "Start" else "Stop", if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) {
-                        if (start && reviewedStart != null) reviewedStart.start(hash, operations)
-                        else if (waiting) operations.stopWaiting(hash)
-                        else operations.setStarted(hash, start)
-                    } },
+                    onClick = {
+                        if (start && reviewedStart != null) {
+                            val approved = java.util.concurrent.atomic.AtomicBoolean()
+                            runWithReceipt("Start", ProtocolOperationKind.START, approved::get) {
+                                reviewedStart.start(hash, operations, onReviewed = { approved.set(true) })
+                            }
+                        } else run(if (start) "Start" else "Stop", if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) {
+                            if (waiting) operations.stopWaiting(hash) else operations.setStarted(hash, start)
+                        }
+                    },
                     enabled = enabled && (waiting || observedStarted != null),
                     modifier = tile.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_START_STOP),
                     icon = if (start) R.drawable.chunks_glyph_play else R.drawable.chunks_glyph_stop, stacked = inDetails, compact = inDetails,

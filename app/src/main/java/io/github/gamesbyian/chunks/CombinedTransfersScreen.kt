@@ -1579,6 +1579,11 @@ internal fun CombinedTransfersScreen(
                         ({ protocolSources.reload(profile.environment) }) else null,
                     listRefreshing = rawProtocolListing?.loading == true,
                     listRefreshFailed = rawProtocolListing?.failed == true,
+                    reviewedQueueReadPending = {
+                        latestDetailScope.value.focus == focusedKey && protocolOwnerCurrent(profile) &&
+                            CombinedProtocolRefreshPolicy.hasPendingReadOf(latestProtocolListings.value[profile.environment],
+                                profile.identityWitness, focusedKey, System.currentTimeMillis())
+                    },
                     moveTargets = protocolTargets + addOnlyTargets,
                     moveConnections = moveConnections,
                     suggestedTarget = moveSuggestionFor(protocolTargets),
