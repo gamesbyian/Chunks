@@ -82,7 +82,7 @@ class PhoneSpeedRulesTest {
     @Before fun clear() { assertTrue(store.reset()); assertTrue(rules.reset()); assertTrue(TemporarySpeedMode.Store(context).reset()) }
 
     private fun phone(client: TorrentClient, phone: DeviceTransferConditions, of: TimedSwitchTarget = target) = runBlocking {
-        val due = PhoneSpeedRules.due(context, of.profileId, phone, now)
+        val due = PhoneSpeedRules.due(context, of.profileId, of.binding, { phone }, now)
         PhoneSpeedRules.tick(context, of.profileId, of.binding, { true }, { client }, { phone }, { now })
             .also { assertTrue("nothing changes unless it was due", due || !it.changed && !it.sent) }
     }
@@ -98,6 +98,17 @@ class PhoneSpeedRulesTest {
         TimedLimits.record(context, target, BandwidthField.DOWNLOAD, reviewed, to, null, outcome, now)
     }
 
+    @Test fun inactiveOrDifferentAccountRulesDoNotSampleThePhoneOrOpenAClient() = runBlocking {
+        fun sample(): DeviceTransferConditions = error("No matching rule needs Android device state")
+        assertFalse(PhoneSpeedRules.due(context, target.profileId, target.binding, ::sample, now))
+        assertTrue(rules.put(phoneRule()))
+        val changedBinding = target.binding + "-different"
+        assertFalse(PhoneSpeedRules.due(context, target.profileId, changedBinding, ::sample, now))
+        assertEquals(PhoneSpeedRules.Pass(),
+            PhoneSpeedRules.tick(context, target.profileId, changedBinding, { true },
+                { error("No matching rule needs a client") }, ::sample, { now }))
+    }
+
     @Test fun aRuleHoldsTheLimitOnlyWhileThePhonesStateLastsAndChunksKeepsRenewingIt() {
         val client = client(down = 512_000)
         assertTrue(rules.put(phoneRule()))
@@ -106,7 +117,7 @@ class PhoneSpeedRulesTest {
         assertEquals("nothing off Wi-Fi or when Android does not say", 0, client.writes.size)
         assertTrue(phone(client, wifi).sent)
         assertEquals(102_400L, client.value.download.bytesPerSecond)
-        assertEquals("an unchanged state needs no pass", false, PhoneSpeedRules.due(context, target.profileId, wifi, now))
+        assertEquals("an unchanged state needs no pass", false, PhoneSpeedRules.due(context, target.profileId, target.binding, { wifi }, now))
         repeat(4) {
             now += PhoneSpeedRules.LEASE_MS * 2 / 3
             assertEquals("a renewal sends nothing", PhoneSpeedRules.Pass(changed = true, sent = false), phone(client, wifi))

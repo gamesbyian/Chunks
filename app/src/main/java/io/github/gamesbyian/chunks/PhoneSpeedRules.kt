@@ -128,21 +128,33 @@ internal object PhoneSpeedRules {
     private fun leaseOf(limits: List<TimedLimits.Timed>, rule: Rule) =
         limits.singleOrNull { it.profileId == rule.profileId && it.field == rule.field }?.takeIf { it.lease && !it.sent }
 
-    /** Whether a pass has anything to do now; reads only what this phone has saved. */
-    fun due(context: Context, profileId: String, phone: DeviceTransferConditions = DeviceTransferConditions.read(context),
+    private sealed interface Work {
+        data class Release(val lease: TimedLimits.Timed?) : Work
+        data class Renew(val lease: TimedLimits.Timed) : Work
+        data object Apply : Work
+    }
+
+    private fun next(rule: Rule, limits: List<TimedLimits.Timed>, phone: DeviceTransferConditions, now: Long): Work? {
+        val condition = rule.during.holds(phone) ?: return null
+        val lease = if (rule.state == State.HOLDING) leaseOf(limits, rule) else null
+        if (!condition) return if (rule.state == State.IDLE) null else Work.Release(lease)
+        if (lease != null) return if (lease.endsAtMillis - now < LEASE_MS / 2) Work.Renew(lease) else null
+        return if (rule.state != State.WAITING && limits.none { it.profileId == rule.profileId && it.field == rule.field })
+            Work.Apply else null
+    }
+
+    private fun Store.boundRules(profileId: String, binding: String) =
+        rulesOrNull().orEmpty().filter { it.profileId == profileId && it.binding == binding }
+
+    /** Local admission only. A later pass reads the phone and current lease again before action. */
+    fun due(context: Context, profileId: String, binding: String,
+            phone: () -> DeviceTransferConditions = { DeviceTransferConditions.read(context) },
             now: Long = System.currentTimeMillis()): Boolean {
-        val rules = Store(context).rulesOrNull().orEmpty().filter { it.profileId == profileId }
+        val rules = Store(context).boundRules(profileId, binding)
         if (rules.isEmpty()) return false
         val limits = TimedLimits.Store(context).limitsOrNull() ?: return false
-        return rules.any { rule ->
-            val lease = leaseOf(limits, rule)
-            when (rule.during.holds(phone)) {
-                null -> false
-                false -> rule.state != State.IDLE
-                true -> if (rule.state == State.HOLDING && lease != null) lease.endsAtMillis - now < LEASE_MS / 2
-                    else rule.state != State.WAITING && limits.none { it.profileId == rule.profileId && it.field == rule.field }
-            }
-        }
+        val state = phone()
+        return rules.any { next(it, limits, state, now) != null }
     }
 
     /** One pass for this exact connected client. */
@@ -150,28 +162,29 @@ internal object PhoneSpeedRules {
                      phone: () -> DeviceTransferConditions = { DeviceTransferConditions.read(context) },
                      now: () -> Long = System::currentTimeMillis): Pass {
         val store = Store(context)
-        val rules = store.rulesOrNull().orEmpty().filter { it.profileId == profileId && it.binding == binding }
+        val rules = store.boundRules(profileId, binding)
         if (rules.isEmpty()) return Pass()
         val limits = TimedLimits.Store(context)
         val state = phone()
         var changed = false
         var sent = false
         for (rule in rules) {
+            // A prior rule or a concurrent editor may have changed the lease store.
             val all = limits.limitsOrNull() ?: return Pass(changed, sent)
-            val lease = leaseOf(all, rule)
-            when (rule.during.holds(state)) {
+            val observedAt = now()
+            when (val work = next(rule, all, state, observedAt)) {
                 null -> Unit
-                false -> {
-                    if (rule.state == State.HOLDING && lease != null) changed = endNow(limits, lease, now()) || changed
-                    if (rule.state != State.IDLE) store.replace(rule, rule.copy(state = State.IDLE, note = null))
+                is Work.Release -> {
+                    work.lease?.let { changed = endNow(limits, it, observedAt) || changed }
+                    store.replace(rule, rule.copy(state = State.IDLE, note = null))
                 }
-                true -> if (rule.state == State.HOLDING && lease != null) {
-                    if (lease.endsAtMillis - now() < LEASE_MS / 2)
-                        changed = limits.replace(lease, lease.copy(endsAtMillis = now() + LEASE_MS, nextTryMillis = now() + LEASE_MS)) || changed
-                } else if (rule.state != State.WAITING && owner() &&
-                    all.none { it.profileId == profileId && it.field == rule.field }) {
-                    // Holding without a lease: it ran out while Chunks was closed, so it starts again.
-                    if (begin(context, store, limits, rule, owner, client(), now())) { changed = true; sent = true }
+                is Work.Renew -> {
+                    val until = observedAt + LEASE_MS
+                    changed = limits.replace(work.lease, work.lease.copy(endsAtMillis = until, nextTryMillis = until)) || changed
+                }
+                Work.Apply -> if (owner() && begin(context, store, limits, rule, owner, client(), observedAt)) {
+                    changed = true
+                    sent = true
                 }
             }
         }
