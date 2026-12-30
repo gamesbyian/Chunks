@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.lang.ref.Reference
+import org.libtorrent4j.PieceIndexBitfield
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentStatus
@@ -13,6 +14,28 @@ internal inline fun <T> TorrentHandle.withOwnedStatus(fields: status_flags_t, co
         return copy(status)
     } finally {
         status.swig().delete()
+    }
+}
+
+/** The explicit status and its copied piece bitfield each own native storage. */
+internal inline fun <T> TorrentHandle.withOwnedPieceStatus(read: (TorrentStatus, PieceIndexBitfield) -> T): T =
+    withOwnedStatus(TorrentHandle.QUERY_PIECES) { status ->
+        val bits = status.pieces()
+        try {
+            read(status, bits)
+        } finally {
+            bits.swig().delete()
+        }
+    }
+
+/** A complete picker observation while the current native state can describe verified pieces. */
+internal inline fun <T> TorrentHandle.withVerifiedPieceStatus(
+    count: Int, read: (TorrentStatus, PieceIndexBitfield) -> T
+): T? = withOwnedPieceStatus { status, bits ->
+    if (status.errorCode()?.isError == true || bits.size() != count) null
+    else when (status.state()) {
+        TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED, TorrentStatus.State.SEEDING -> read(status, bits)
+        else -> null
     }
 }
 

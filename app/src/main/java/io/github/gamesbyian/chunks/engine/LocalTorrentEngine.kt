@@ -2967,7 +2967,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 magnetCollisionProblems.remove(key)
             }
             val shortPayload = state.hasMetadata() && runCatching {
-                restoredPayloadIsShort(handle, handle.status(TorrentHandle.QUERY_PIECES).pieces(), key = key)
+                handle.withOwnedPieceStatus { _, bits -> restoredPayloadIsShort(handle, bits, key = key) }
             }.getOrDefault(false)
             // A storage inspection may have taken long enough for conditions to change.
             // Recheck before clearing metadata-only flags or submitting native Start.
@@ -4923,8 +4923,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // Unlike direct Start there is no synchronous opportunity to schedule
             // a recheck when libtorrent later grants a slot. Require a stopped check first.
             if (!state.hasMetadata() || !checkedPayloadReservations.hasReservation(key) ||
-                restoredPayloadIsShort(handle, handle.status(TorrentHandle.QUERY_PIECES).pieces(),
-                    key = key, refuseUnknown = true) ||
+                handle.withOwnedPieceStatus { _, bits ->
+                    restoredPayloadIsShort(handle, bits, key = key, refuseUnknown = true)
+                } ||
                 effectiveStartHold() != null || !currentMagnetRequest(key, handle) || !authorize()) return@command false
             handle.setFlags(org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
             retireFirstStart(key)
@@ -6005,13 +6006,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     val handle = handles[key] ?: return null
                     val files by lazy { LocalNativePieceEvidence.fileLayout(info, count) }
                     val difference = if (claimed == null || count !in 1..LocalVerifiedPieceMap.MAX_PIECES) null else {
-                        val current = handle.status(TorrentHandle.QUERY_PIECES)
-                        val live = current.pieces()
-                        if (current.errorCode()?.isError == true || live.size() != count ||
-                            current.state() !in setOf(TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED,
-                                TorrentStatus.State.SEEDING)) null
-                        else LocalPieceDifference.observe(count, have::get_bit, live::getBit) {
-                            files
+                        handle.withVerifiedPieceStatus(count) { _, live ->
+                            LocalPieceDifference.observe(count, have::get_bit, live::getBit) { files }
                         }
                     }
                     val partial = LocalSavedBlocks.read(raw, have, info.totalSize(), info.pieceLength(), count) { files }
@@ -6173,28 +6169,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!registrationCurrent(before.status) || LocalResumeIdentity.read(info) !=
                     (owner ?: TorrentIdentity(key, null))) return null
                 val storage = info.files()
-                val native = handle.status(TorrentHandle.QUERY_PIECES)
-                if (native.errorCode()?.isError == true || native.state() !in setOf(
-                        TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED,
-                        TorrentStatus.State.SEEDING)) return null
-                val bits = native.pieces()
-                if (bits.size() != info.numPieces()) return null
-                val plan = if (owner != null) {
-                    val bytes = (resumeEvents as? LocalResumeDatabase)?.retainedMetainfo(key) ?: return null
-                    val definition = LocalResumeIdentity.verifyV2Definition(bytes, info) ?: return null
-                    if (owner.legacyLocator() != key || definition.identity != owner) return null
-                    LocalArchivePiecePlan.fromDefinition(selected, before.files, definition, budget) { index ->
-                        !Thread.currentThread().isInterrupted && index < bits.size() && bits.getBit(index)
-                    }
-                } else {
-                    if (storage.numFiles() != before.files.size) return null
-                    val layout = before.files.map { file ->
-                        LocalArchivePiecePlan.Span(file.copy(doneBytes = 0L), storage.fileOffset(file.index))
-                    }
-                    LocalArchivePiecePlan.build(selected, layout, info.totalSize(),
-                        info.pieceLength(), info.numPieces(), budget) { index ->
-                        if (Thread.currentThread().isInterrupted || !bits.getBit(index)) null
-                        else info.hashForPiece(index).toHex()
+                val plan = handle.withVerifiedPieceStatus(info.numPieces()) { _, bits ->
+                    if (owner != null) {
+                        val bytes = (resumeEvents as? LocalResumeDatabase)?.retainedMetainfo(key) ?: return null
+                        val definition = LocalResumeIdentity.verifyV2Definition(bytes, info) ?: return null
+                        if (owner.legacyLocator() != key || definition.identity != owner) return null
+                        LocalArchivePiecePlan.fromDefinition(selected, before.files, definition, budget) { index ->
+                            !Thread.currentThread().isInterrupted && index < bits.size() && bits.getBit(index)
+                        }
+                    } else {
+                        if (storage.numFiles() != before.files.size) return null
+                        val layout = before.files.map { file ->
+                            LocalArchivePiecePlan.Span(file.copy(doneBytes = 0L), storage.fileOffset(file.index))
+                        }
+                        LocalArchivePiecePlan.build(selected, layout, info.totalSize(),
+                            info.pieceLength(), info.numPieces(), budget) { index ->
+                            if (Thread.currentThread().isInterrupted || !bits.getBit(index)) null
+                            else info.hashForPiece(index).toHex()
+                        }
                     }
                 } ?: return null
                 val after = readVerifiedFileInventory(key) ?: return null
@@ -8541,15 +8533,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (handle.savePath() != place) return null
             val count = handle.torrentFile()?.numPieces() ?: return null
             if (count !in 1..StoppedPieceComparison.SEARCH_PIECES) return null
-            val status = handle.status(TorrentHandle.QUERY_PIECES)
-            if (status.errorCode()?.isError == true || status.state() !in setOf(TorrentStatus.State.DOWNLOADING,
-                    TorrentStatus.State.FINISHED, TorrentStatus.State.SEEDING)) return null
-            val bits = status.pieces()
-            if (bits.size() != count) return null
-            val sampled = List(count) { bits.getBit(it) }
-            val busy = if (observeQueue) LocalVerifiedPieceMap.inProgress(count,
-                LocalNativePieceEvidence.blocks(handle, status)) else null
-            SearchSample(sampled, busy).takeIf { handles[key] === handle && handle.savePath() == place && readVerifiedInfohashes(key) == owner }
+            val observed = handle.withVerifiedPieceStatus(count) { status, bits ->
+                val sampled = List(count) { bits.getBit(it) }
+                val busy = if (observeQueue) LocalVerifiedPieceMap.inProgress(count,
+                    LocalNativePieceEvidence.blocks(handle, status)) else null
+                SearchSample(sampled, busy)
+            }
+            observed?.takeIf { handles[key] === handle && handle.savePath() == place && readVerifiedInfohashes(key) == owner }
         } catch (_: Exception) { null }
     }
 
@@ -8744,9 +8734,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val layout = LocalNativePieceEvidence.fileLayout(info, pieces) ?: return null
                 val priorities = handle.filePriorities()
                 if (priorities.size != layout.fileSizes.size) return null
-                val bits = handle.status(TorrentHandle.QUERY_PIECES).pieces()
-                if (bits.size() != pieces) return null
-                val notes = LocalSharedPieces.notes(layout, { priorities[it] != org.libtorrent4j.Priority.IGNORE }, bits::getBit)
+                val notes = handle.withOwnedPieceStatus { _, bits ->
+                    if (bits.size() != pieces) return null
+                    LocalSharedPieces.notes(layout, { priorities[it] != org.libtorrent4j.Priority.IGNORE }, bits::getBit)
+                }
                 if (handles[key] !== handle) null else notes
             }
         } catch (_: Exception) { null }
@@ -8779,17 +8770,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (full.legacyLocator() != key || full.v2 != null && full != expectedV2) return null
                 val count = info.numPieces()
                 if (count !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
-                val native = handle.status(TorrentHandle.QUERY_PIECES)
-                if (native.errorCode()?.isError == true || native.state() !in setOf(
-                        TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED,
-                        TorrentStatus.State.SEEDING)) return null
-                val bits = native.pieces()
-                if (bits.size() != count) return null
-                val blocks = LocalNativePieceEvidence.blocks(handle, native)
-                val available = LocalNativePieceEvidence.availability(handle, native)
-                val layout = LocalNativePieceEvidence.layout(handle, info, count)
-                val observed = LocalVerifiedPieceMap.observe(count, blocks, available, layout, bits::getBit)
-                    ?: return null
+                val observed = handle.withVerifiedPieceStatus(count) { native, bits ->
+                    val blocks = LocalNativePieceEvidence.blocks(handle, native)
+                    val available = LocalNativePieceEvidence.availability(handle, native)
+                    val layout = LocalNativePieceEvidence.layout(handle, info, count)
+                    LocalVerifiedPieceMap.observe(count, blocks, available, layout, bits::getBit)
+                } ?: return null
                 if (handles[key] !== handle ||
                     snapshot(key, handle, readTrackers = false, readAvailability = false)?.let(::matches) != true) null
                 else observed
