@@ -2,7 +2,7 @@
 // output files, or APK code. The driver prepends the existing FD witness.
 namespace {
 struct Credentials {
-    Witness observed;
+    DecodeCallbacks observed;
     const wchar_t *fixture;
     unsigned requests = 0;
     bool interrupt = false;
