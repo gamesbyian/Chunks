@@ -1,11 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import android.os.SystemClock
-
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,7 +22,6 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -140,7 +134,8 @@ private fun CombinedReadOnlyProtocolListing.failedAgain(at: Long?, signInRefused
 internal data class CombinedProtocolSources(
     val sources: List<EnvironmentTransferSnapshot>,
     val listings: Map<EnvironmentId, CombinedReadOnlyProtocolListing>,
-    val reload: (EnvironmentId) -> Unit
+    val reload: (EnvironmentId) -> Unit,
+    val refreshDue: (Long) -> Unit
 )
 
 internal object CombinedProtocolRefreshPolicy {
@@ -170,7 +165,7 @@ internal object CombinedProtocolRefreshPolicy {
             availability = if (current.loading || current.failed || aged) EnvironmentAvailability.STALE
                 else EnvironmentAvailability.LIVE,
             readContinuity = mode.periodMillis?.let { period ->
-                InventoryReadContinuity(current.witness, period + 2 * SavedProfileAutoRead.TICK_MS,
+                InventoryReadContinuity(current.witness, period + 2 * REMOTE_INVENTORY_TICK_MS,
                     pending = current.loading && !current.failed && !aged)
             }
         )
@@ -190,7 +185,6 @@ internal fun rememberCombinedProtocolSources(
     nowMillis: Long,
     refreshMode: RemoteInventoryRefresh?
 ): CombinedProtocolSources {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val policyEpoch = TransferPrivacyPolicyStore.revision
     val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
     val authorization = policyEpoch to lifecycleEpoch
@@ -256,25 +250,19 @@ internal fun rememberCombinedProtocolSources(
             }
         }
     }
-    val latestRefresh = rememberUpdatedState<(EnvironmentId) -> Unit>({ refresh(it) })
-    LaunchedEffect(lifecycle, refreshMode) {
-        if (refreshMode?.periodMillis == null) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                val clock = SystemClock.elapsedRealtime()
-                currentProfiles.value.values.forEach { profile ->
-                    val id = profile.environment
-                    val witness = profile.identityWitness
-                    if (currentActive.value[id] == witness &&
-                        CombinedProtocolRefreshPolicy.due(
-                            listings[id]?.takeIf { it.witness == witness },
-                            attempts[SavedProfileAutoRead.Key(id, witness)], clock, refreshMode
-                        )) latestRefresh.value(id)
-                }
-                delay(SavedProfileAutoRead.TICK_MS)
+    val refreshDue = rememberUpdatedState<(Long) -> Unit>({ clock ->
+        if (refreshMode?.periodMillis != null) {
+            currentProfiles.value.values.forEach { profile ->
+                val id = profile.environment
+                val witness = profile.identityWitness
+                if (currentActive.value[id] == witness &&
+                    CombinedProtocolRefreshPolicy.due(
+                        listings[id]?.takeIf { it.witness == witness },
+                        attempts[SavedProfileAutoRead.Key(id, witness)], clock, refreshMode
+                    )) refresh(id)
             }
         }
-    }
+    })
 
     val sources = profiles.map { profile ->
         val id = profile.environment
@@ -285,7 +273,9 @@ internal fun rememberCombinedProtocolSources(
     }
     val latestReload = rememberUpdatedState<(EnvironmentId) -> Unit>({ refresh(it, replace = true) })
     // Looked up when it is called, so a removal that outlives this frame still uses the current session.
-    return CombinedProtocolSources(sources, listings, remember { { id -> latestReload.value(id) } })
+    return CombinedProtocolSources(sources, listings,
+        reload = remember { { id -> latestReload.value(id) } },
+        refreshDue = remember { { clock -> refreshDue.value(clock) } })
 }
 
 /**

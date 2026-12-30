@@ -400,7 +400,6 @@ internal const val SAVED_LISTING_FRESH_MS = EnvironmentSnapshots.SERVER_INVENTOR
  */
 internal object SavedProfileAutoRead {
     const val HEALTHY_REFRESH_MS = 60_000L
-    const val TICK_MS = 5_000L
 
     data class Key(val environment: EnvironmentId, val aliasScope: String)
 
@@ -939,20 +938,21 @@ internal fun CombinedTransfersScreen(
         loadSavedServers(it)
     }
     val inventoryLifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(inventoryLifecycle, refreshMode) {
+    val protocolReadIdentities = protocolProfiles.mapNotNull { profile ->
+        profile.identityWitness.takeIf { profile.environment in protocolAllowed }?.let { profile.environment to it }
+    }.toMap()
+    // A newly verified identity is due immediately. Existing accounts keep their attempt deadlines.
+    LaunchedEffect(inventoryLifecycle, refreshMode, activeSavedScopes, protocolReadIdentities) {
         if (refreshMode?.periodMillis == null) return@LaunchedEffect
-        inventoryLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                val nowMs = SystemClock.elapsedRealtime()
-                val due = currentLoadable.value.filter { profile ->
-                    val scope = profile.aliasScope ?: return@filter false
-                    val key = SavedProfileAutoRead.Key(EnvironmentId(profile.id), scope)
-                    val listing = listings[key.environment]?.takeIf { it.sourceAliasScope == scope }
-                    SavedProfileAutoRead.due(listing, autoReadAttempts[key], nowMs, refreshMode)
-                }
-                if (due.isNotEmpty()) currentLoader.value(due)
-                delay(SavedProfileAutoRead.TICK_MS)
+        inventoryLifecycle.pollRemoteInventory { nowMs ->
+            protocolSources.refreshDue(nowMs)
+            val due = currentLoadable.value.filter { profile ->
+                val scope = profile.aliasScope ?: return@filter false
+                val key = SavedProfileAutoRead.Key(EnvironmentId(profile.id), scope)
+                val listing = listings[key.environment]?.takeIf { it.sourceAliasScope == scope }
+                SavedProfileAutoRead.due(listing, autoReadAttempts[key], nowMs, refreshMode)
             }
+            if (due.isNotEmpty()) currentLoader.value(due)
         }
     }
 

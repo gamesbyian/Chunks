@@ -6,10 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** When the connected rTorrent client was last read, whoever asked, and how many reads in a row have failed. */
@@ -63,15 +60,11 @@ internal fun ActiveRemoteRefresh(session: Any?, reads: ActiveRemoteReads, state:
         }
         // Manual stops only the timer: a manual read that works still ends the retry delay.
         if (mode?.periodMillis == null) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                val now = SystemClock.elapsedRealtime()
-                if (current.mayRead() && mode.due(current.loading(), reads.failures, current.hasListing(),
-                        reads.lastAttempt, now, current.signInRefused())) {
-                    reads.dispatched(now)
-                    latestRefresh()
-                }
-                delay(SavedProfileAutoRead.TICK_MS)
+        lifecycle.pollRemoteInventory { now ->
+            if (current.mayRead() && mode.due(current.loading(), reads.failures, current.hasListing(),
+                    reads.lastAttempt, now, current.signInRefused())) {
+                reads.dispatched(now)
+                latestRefresh()
             }
         }
     }
