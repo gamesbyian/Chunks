@@ -641,7 +641,10 @@ class ProtocolClientInstalledJourneyTest {
         }
         val plan = requireNotNull(queue.reviewAdmission(target))
         assertTrue(plan.ready && plan.target.seed && plan.seeds == 2 && plan.downloads == 1)
-        assertTrue(!plan.canWait && !plan.canForce)
+        // On this qualified WebUI, regular queueing offers no safe seed choice in
+        // a mixed roster. Force remains a separately reviewed manual override.
+        assertFalse(plan.canWait)
+        assertTrue(plan.canForce)
         val mode = RemoteAdmission.Mode.MAKE_ROOM
         assertTrue(!plan.permits(mode, setOf(download)))
         val drop = setOf(seeds[1])
