@@ -144,6 +144,7 @@ class LocalEngineService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
     private val privacyPolicy by lazy { TransferPrivacyPolicyStore(this) }
+    private val watchdogStore by lazy { LocalWatchdogStore(this) }
 
     // Native status observation and user/OS stop commands MUST use independent
     // lanes. Otherwise a hung status() call strands Stop all and FGS timeout
@@ -388,13 +389,13 @@ class LocalEngineService : Service() {
         var inventoryForService = observed
         if (observed != null && speedConfirmed && observationCurrent()) try {
             liveEngine?.let { engine ->
-                val result = LocalWatchdog.tick(LocalWatchdogStore(this), LocalWatchdog.Port { reviewed, networkPermits ->
+                val result = LocalWatchdog.tick(watchdogStore, LocalWatchdog.Port { reviewed, networkPermits ->
                     TransferActionLog.by(TransferActionOrigin.RETRY) { engine.resumeAfterWatchdogError(reviewed, readbackTimeoutMs = 2_000L) {
                         !stopping && LocalEngineHolder.current() === engine && LocalWatchdog.online(this) &&
                             localConditionsPermitActivity(this) == true && networkPermits()
                     } }?.outcome
                 }, observed, System.currentTimeMillis(),
-                    LocalWatchdog.online(this) && localConditionsPermitActivity(this) == true) {
+                    online = { LocalWatchdog.online(this) && localConditionsPermitActivity(this) == true }) {
                     LocalWatchdog.unmetered(this)
                 }
                 retriesWaiting = result.waiting

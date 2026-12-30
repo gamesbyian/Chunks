@@ -45,7 +45,7 @@ import org.json.JSONObject
 
 /** Keep legacy v1 keys unchanged. Neither alias of a hybrid can authorize a retry. */
 private fun watchdogIdentity(key: String): TorrentIdentity? {
-    if (key.length !in setOf(40, 64, 107)) return null
+    if (key.length != 40 && key.length != 64 && key.length != 107) return null
     return try {
         val restored = UnifiedTransferKey.restore(EnvironmentSnapshots.LOCAL, key)
         restored.identity.takeIf { restored.storedIdentity() == key }
@@ -113,21 +113,32 @@ internal object LocalWatchdogPolicy {
             else copy(armed = false, failingSince = null, ended = Ended.REVIEW_REQUIRED)
     }
 
-    data class Plan(val next: Map<String, Watch>, val start: List<String>)
+    data class Retry(val hash: String, val target: LocalTransferStatus)
+    data class Plan(val next: Map<String, Watch>, val start: List<Retry>)
 
     /** An engine or disk error, never a Chunks safety refusal; the engine either paused or went upload-only. */
     fun failed(t: LocalTransferStatus) = t.retryableError && (t.stopped || t.uploadOnly)
     fun running(t: LocalTransferStatus) = !t.stopped && t.error == null
 
-    fun plan(watches: Map<String, Watch>, observed: List<LocalTransferStatus>, now: Long, online: Boolean): Plan {
-        val byLocator = observed.groupBy { it.infoHash }
+    fun plan(watches: Map<String, Watch>, observed: List<LocalTransferStatus>, now: Long, online: () -> Boolean): Plan {
+        val locators = buildMap {
+            for (hash in watches.keys) watchdogIdentity(hash)?.let { put(hash, it.legacyLocator()) }
+        }
+        if (locators.isEmpty()) return Plan(emptyMap(), emptyList())
+        val wanted = locators.values.toHashSet()
+        val byLocator = HashMap<String, LocalTransferStatus?>()
+        for (row in observed) {
+            val locator = row.infoHash
+            if (locator in wanted) byLocator[locator] = if (byLocator.containsKey(locator)) null else row
+        }
+        val reachable by lazy(LazyThreadSafetyMode.NONE, online)
         val next = LinkedHashMap<String, Watch>()
-        val start = ArrayList<String>()
+        val start = ArrayList<Retry>()
         watches.forEach { (hash, saved) ->
             // The transfer was removed: its watch goes with it.
-            val owner = watchdogIdentity(hash) ?: return@forEach
-            val candidates = byLocator[owner.legacyLocator()] ?: return@forEach
-            val t = candidates.singleOrNull()
+            val locator = locators[hash] ?: return@forEach
+            if (locator !in byLocator) return@forEach
+            val t = byLocator[locator]
             if (t == null || t.watchdogKey() != hash) {
                 // Preserve uncertain receipts. A matching prefix or generation cannot settle them.
                 next[hash] = if (saved.ended != null) saved else saved.forRegistration(null)
@@ -150,8 +161,7 @@ internal object LocalWatchdogPolicy {
                     w.failingSince != null && t.stopped && !w.failedStopped -> w.copy(armed = false, failingSince = null)
                     w.attempts >= MAX_ATTEMPTS -> w.copy(ended = Ended.GAVE_UP)
                     w.failingSince == null -> w.copy(failingSince = now, failedStopped = t.stopped, cause = causeOf(t.error))
-                    !online -> w
-                    now >= (w.nextAttemptAt ?: Long.MAX_VALUE) -> { start += hash; w }
+                    now >= (w.nextAttemptAt ?: Long.MAX_VALUE) && reachable -> { start += Retry(hash, t); w }
                     else -> w
                 }
                 // Stopped without an engine error, or a safety refusal: not the watchdog's to undo.
@@ -261,7 +271,7 @@ internal object LocalWatchdog {
     /** One step from the engine service's poll lane, after a complete inventory read. */
     fun tick(
         store: LocalWatchdogJournal, port: Port, observed: List<LocalTransferStatus>, now: Long,
-        online: Boolean, unmetered: () -> Boolean = { false }
+        online: () -> Boolean, unmetered: () -> Boolean = { false }
     ): TickResult {
         val (plan, endedBeforeDispatch) = synchronized(journalLock) {
             val watches = store.read()
@@ -273,13 +283,12 @@ internal object LocalWatchdog {
                     watches[hash]?.ended == null
             }
         }
+        if (plan.start.isEmpty()) return TickResult(0, plan.next.values.count { it.waiting }, endedBeforeDispatch)
         var started = 0
         var endedWithNotice = endedBeforeDispatch
-        for (hash in plan.start) {
-            val reviewed = plan.next[hash] ?: continue
-            val target = observed.singleOrNull { it.watchdogKey() == hash && it.nativeReviewToken.isNotBlank() }
-                ?: continue
-            when (dispatch(store, port, target, reviewed, now, unmetered)) {
+        for (retry in plan.start) {
+            val reviewed = plan.next.getValue(retry.hash)
+            when (dispatch(store, port, retry, reviewed, now, unmetered)) {
                 DispatchResult.STARTED -> started++
                 DispatchResult.ENDED_WITH_NOTICE -> endedWithNotice++
                 DispatchResult.NOT_STARTED -> Unit
@@ -290,10 +299,10 @@ internal object LocalWatchdog {
     }
 
     private fun dispatch(
-        store: LocalWatchdogJournal, port: Port, target: LocalTransferStatus,
+        store: LocalWatchdogJournal, port: Port, retry: LocalWatchdogPolicy.Retry,
         reviewed: LocalWatchdogPolicy.Watch, now: Long, unmetered: () -> Boolean
     ): DispatchResult = synchronized(journalLock) {
-        val hash = target.watchdogKey() ?: return DispatchResult.NOT_STARTED
+        val (hash, target) = retry
         val current = store.read()
         if (current[hash] != reviewed || target.nativeReviewToken != reviewed.nativeRegistration)
             return DispatchResult.NOT_STARTED

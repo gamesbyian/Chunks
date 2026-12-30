@@ -180,13 +180,15 @@ internal class LocalConditionPauses {
             null -> return Receipt(0, 0)
             false -> Unit
         }
-        attempted.retainAll(observed.map { Job(it.infoHash, it.nativeReviewToken) }.toSet())
+        if (attempted.isNotEmpty())
+            attempted.retainAll(observed.mapTo(HashSet()) { Job(it.infoHash, it.nativeReviewToken) })
         var checkedAtFence = 0
         var confirmed = 0
         var uncertain = 0
         for (row in observed) {
+            if (row.nativeReviewToken.isBlank() || !row.canPauseForConditions()) continue
             val job = Job(row.infoHash, row.nativeReviewToken)
-            if (job.nativeGeneration.isBlank() || job in attempted || !row.canPauseForConditions()) continue
+            if (job in attempted) continue
             val current = fresh(job.hash) ?: continue
             if (current.nativeReviewToken != job.nativeGeneration || current.infoHash != job.hash ||
                 !current.canPauseForConditions()) continue
@@ -209,10 +211,11 @@ internal class LocalConditionPauses {
     }
 }
 
-internal fun LocalTransferStatus.canPauseForConditions(): Boolean = !stopped && !stopsAfterCheck && state in setOf(
+internal fun LocalTransferStatus.canPauseForConditions(): Boolean = !stopped && !stopsAfterCheck && when (state) {
     LocalTransferState.DOWNLOADING, LocalTransferState.DOWNLOADING_METADATA,
-    LocalTransferState.SEEDING, LocalTransferState.FINISHED
-)
+    LocalTransferState.SEEDING, LocalTransferState.FINISHED -> true
+    else -> false
+}
 
 private fun unmetLocalTransferConditions(context: Context): List<String>? {
     val saved = runCatching { LocalTransferConditionStore(context).read() }.getOrNull() ?: return null
