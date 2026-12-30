@@ -15,8 +15,6 @@ import java.io.IOException
 import java.io.OutputStream
 import java.nio.channels.SeekableByteChannel
 import java.security.MessageDigest
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.CRC32
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
@@ -38,8 +36,7 @@ class LocalSevenZipWorkerService : Service() {
                 return true
             }
             if (reply == null || !used.compareAndSet(false, true)) return false
-            // Setup only; extended once the declared output is known (see [extend]).
-            setup = retirement.schedule({ Process.killProcess(Process.myPid()) }, WORKER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            val retirement = LocalArchiveDecodeTime.Backstop()
             val password = data.createCharArray()
             val volumes = mutableListOf<ParcelFileDescriptor>()
             var output: ParcelFileDescriptor? = null
@@ -61,7 +58,7 @@ class LocalSevenZipWorkerService : Service() {
                     null
                 }
                 require(data.dataAvail() == 0)
-                verify(volumes, password, output, selection, budget)
+                verify(volumes, password, output, selection, budget, retirement)
             } catch (_: Exception) {
                 null
             } catch (_: LinkageError) {
@@ -85,24 +82,11 @@ class LocalSevenZipWorkerService : Service() {
 
     override fun onBind(intent: Intent?): IBinder = endpoint
 
-    private val retirement = Executors.newSingleThreadScheduledExecutor()
-    @Volatile private var setup: java.util.concurrent.ScheduledFuture<*>? = null
-
-    /** Replaces the setup timer once, sized from actual input and declared output at a 2 MiB/s floor. */
-    private fun extend(inputBytes: Long, outputBytes: Long, keyDerivations: Int = 0) {
-        val pending = setup ?: return
-        setup = null
-        retirement.schedule({ Process.killProcess(Process.myPid()) },
-            WORKER_TIMEOUT_MS + LocalArchiveOutputManifest.decodeSeconds(inputBytes, outputBytes) * 1000 +
-                keyDerivations * 2_000L, TimeUnit.MILLISECONDS)
-        pending.cancel(false)
-    }
-
     internal data class MemberSelection(val path: String, val bytes: Long)
 
     private fun verify(
         volumes: List<ParcelFileDescriptor>, password: CharArray, output: ParcelFileDescriptor?,
-        selection: MemberSelection?, budget: Long
+        selection: MemberSelection?, budget: Long, retirement: LocalArchiveDecodeTime.Backstop
     ): Pair<String, String?>? {
         var total = 0L
         var firstBytes = 0L
@@ -137,9 +121,9 @@ class LocalSevenZipWorkerService : Service() {
             return MultiReadOnlySeekableByteChannel(channels).use { joined ->
                 // A volume the archive never reaches is not part of it, however it is numbered.
                 if (volumes.size > 1 && archiveEnd(joined).let { it == null || it <= total - lastBytes }) return null
-                if (output == null) verifyMembers(joined, total, password, null, null, budget)
+                if (output == null) verifyMembers(joined, total, password, null, null, budget, retirement)
                 else ParcelFileDescriptor.AutoCloseOutputStream(output).use { writer ->
-                    verifyMembers(joined, total, password, selection, writer, budget)
+                    verifyMembers(joined, total, password, selection, writer, budget, retirement)
                 }
             }
         } finally {
@@ -162,7 +146,7 @@ class LocalSevenZipWorkerService : Service() {
 
     internal fun verifyMembers(
         channel: SeekableByteChannel, inputBytes: Long, password: CharArray, selection: MemberSelection?,
-        output: OutputStream?, budget: Long
+        output: OutputStream?, budget: Long, retirement: LocalArchiveDecodeTime.Backstop? = null
     ): Pair<String, String?>? {
         val builder = SevenZFile.builder().setSeekableByteChannel(channel)
             .setMaxMemoryLimitKiB(memoryLimitKiB()).setTryToRecoverBrokenArchives(false)
@@ -186,7 +170,7 @@ class LocalSevenZipWorkerService : Service() {
             }
             if (members.isEmpty() || selection != null && selected == null) return null
             // Each encrypted folder repeats the AES key derivation.
-            extend(inputBytes, declared, if (password.isNotEmpty()) members.size else 0)
+            retirement?.extend(inputBytes, declared, if (password.isNotEmpty()) members.size * 2_000L else 0L)
             val reader = MemberReader(archive)
             val wire = StringBuilder()
             var selectedRow: String? = null
@@ -253,7 +237,6 @@ class LocalSevenZipWorkerService : Service() {
         const val DECODE_ALL = DECODE_OUTPUT + 1
         const val MAX_PASSWORD = 128
         private const val MAX_ENTRIES = 4_096
-        private const val WORKER_TIMEOUT_MS = 25_000L
         private const val FILE_ATTRIBUTE_DIRECTORY = 0x10
         private const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
         private const val UNIX_EXTENSION = 0x8000
@@ -300,7 +283,7 @@ internal object LocalSevenZipAndroidWorker {
             selected != null && selected.size > budget ||
             archiveBytes !in budget..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) return null
         // The worker sizes its own deadline from the declared output; this is the outer backstop.
-        val allowance = LocalRarAndroidWorker.allowanceMs(volumes.sumOf { it.size }, archiveBytes)
+        val allowance = LocalArchiveDecodeTime.parentMs(volumes.sumOf { it.size }, archiveBytes)
         return LocalArchiveWorkerSession(context, LocalSevenZipWorkerService::class.java,
             LocalSevenZipWorkerService.DESCRIPTOR, LocalSevenZipWorkerService.RETIRE, cancelled, allowance).attempt { endpoint ->
             val input = Parcel.obtain()

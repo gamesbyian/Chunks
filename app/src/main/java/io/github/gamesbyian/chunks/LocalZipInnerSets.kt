@@ -80,7 +80,7 @@ internal object LocalZipInnerSets {
                 LocalZipTransferExtraction.innerStage(context, cancelled), cancelled, consume)
             if (LocalArchiveOutputStage.busy)
                 throw LocalZipTransferExtraction.Refusal("Another archive is being extracted. Try again when it finishes.", temporary = true)
-            val room = LocalRarDownloadsExtraction.outputBudget(context.cacheDir)
+            val room = LocalArchiveSpace.outputBudget(context.cacheDir)
                 ?: throw LocalZipTransferExtraction.Refusal("There is too little free space to open the archives inside it.", temporary = true)
             val secret = if (set.kind == Kind.RAR) rarPassword(password) else null
             return try {

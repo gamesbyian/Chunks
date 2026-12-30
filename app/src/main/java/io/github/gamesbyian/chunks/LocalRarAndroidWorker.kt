@@ -9,8 +9,6 @@ import android.os.Looper
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.os.Process
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** App-owned one-attempt isolated decoder. The app never loads its native code. */
@@ -31,8 +29,7 @@ class LocalRarWorkerService : Service() {
             requireNotNull(reply)
             check(admitted.compareAndSet(false, true)) { "Archive worker already used" }
             // Backstop for loss of the parent while native work is still running.
-            val retirement = Executors.newSingleThreadScheduledExecutor()
-            val setup = retirement.schedule({ Process.killProcess(Process.myPid()) }, WORKER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            val retirement = LocalArchiveDecodeTime.Backstop()
             val descriptors = ArrayList<ParcelFileDescriptor>()
             val manifest = try {
                 val legacy = data.readInt().also { require(it in 0..1) } == 1
@@ -43,10 +40,7 @@ class LocalRarWorkerService : Service() {
                 repeat(count + 1) { descriptors += ParcelFileDescriptor.CREATOR.createFromParcel(data) }
                 // Extend the backstop to the decode allowance for these exact inputs.
                 val input = descriptors.take(count).sumOf { it.statSize.also { size -> require(size > 0) } }
-                retirement.schedule({ Process.killProcess(Process.myPid()) },
-                    WORKER_TIMEOUT_MS + LocalArchiveOutputManifest.decodeSeconds(input, budget) * 1000,
-                    TimeUnit.MILLISECONDS)
-                setup.cancel(false)
+                retirement.extend(input, budget)
                 require(data.dataAvail() in 4..68)
                 val password = data.createByteArray()
                 try {
@@ -76,7 +70,6 @@ class LocalRarWorkerService : Service() {
         const val INTERFACE = "io.github.gamesbyian.chunks.LocalRarWorker"
         const val DECODE = IBinder.FIRST_CALL_TRANSACTION
         const val RETIRE = DECODE + 1
-        private const val WORKER_TIMEOUT_MS = 25_000L
     }
 }
 
@@ -87,13 +80,6 @@ internal class LocalRarAndroidWorker(
     data class Reply internal constructor(val accepted: Boolean, val manifest: String? = null)
 
     companion object {
-        // Binding, setup and the worker's own fixed backstop, beyond the size-derived decode allowance.
-        private const val SESSION_SETUP_MS = 45_000L
-
-        /** Longest an unconfirmed worker can remain alive: its backstop covers the same allowance. */
-        fun allowanceMs(inputBytes: Long, outputBudget: Long): Long =
-            SESSION_SETUP_MS + LocalArchiveOutputManifest.decodeSeconds(inputBytes, outputBudget) * 1000
-
         /** Only a build with the app-worker overlay can offer extraction controls. */
         fun packaged(context: Context): Boolean = try {
             context.assets.open("unrar-worker-LICENSE.txt").use { it.read() >= 0 }
@@ -113,7 +99,7 @@ internal class LocalRarAndroidWorker(
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() || Thread.currentThread().isInterrupted ||
             input.size !in 1..LocalArchiveOutputManifest.MAX_RAR_VOLUMES ||
             outputBudget !in 1..LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) return null
-        val allowance = allowanceMs(input.sumOf { it.size }, outputBudget)
+        val allowance = LocalArchiveDecodeTime.parentMs(input.sumOf { it.size }, outputBudget)
         return LocalArchiveWorkerSession(context, LocalRarWorkerService::class.java,
             LocalRarWorkerService.INTERFACE, LocalRarWorkerService.RETIRE, cancelled, allowance, onDispatch).attempt { endpoint ->
             send(endpoint, legacyNumbering, input, output, outputBudget)

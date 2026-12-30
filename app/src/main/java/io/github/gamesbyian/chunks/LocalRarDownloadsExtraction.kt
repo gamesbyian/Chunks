@@ -111,7 +111,7 @@ internal object LocalRarDownloadsExtraction {
             .getOrDefault(false)
         if (!safeCache) return Outcome.Refused
         // Refuse before hashing any input when there is no room for an output at all.
-        outputBudget(privateCache) ?: return Outcome.Refused
+        LocalArchiveSpace.outputBudget(privateCache) ?: return Outcome.Refused
         val captured = LocalArchiveInventory.captureExactInputStage(engine, reviewed, candidate, privateCache, ::stopped)
             ?: return Outcome.Refused
         return captured.use { staged ->
@@ -137,7 +137,7 @@ internal object LocalRarDownloadsExtraction {
             var outcome: Outcome = Outcome.Refused
             // Measured again after any private input copy. The private output and its
             // Downloads copy both need room on the shared volume.
-            val budget = outputBudget(privateCache) ?: return@use Outcome.Refused
+            val budget = LocalArchiveSpace.outputBudget(privateCache) ?: return@use Outcome.Refused
             staged.withReadOnlyVolumes { volumes ->
                 LocalArchiveOutputStage.withVerifiedOutput(privateCache, budget,
                     ::stopped, decodeAndRetire = { output, budget ->
@@ -267,30 +267,6 @@ internal object LocalRarDownloadsExtraction {
             (verified.singleOrNull() == group || ArchiveGroupPublicationReceipts.record(context, group, verified))
         return Outcome.PublishedAll(saved, previously, whole, unverified)
     }
-
-    private const val MIN_RESERVE = 64L * 1024 * 1024
-    private const val MAX_RESERVE = 500L * 1024 * 1024
-    private const val SMALL_BUDGET = 16L * 1024 * 1024
-
-    /**
-     * Half of the space beyond a reserve like Android's low-storage threshold (10% of the volume,
-     * at most 500 MiB): one private verified output plus one published copy. When that leaves
-     * nothing, small outputs keep the earlier 16 MiB budget if it still fits above 64 MiB.
-     */
-    internal fun outputBudget(available: Long, total: Long): Long? {
-        val reserve = (total / 10).coerceIn(MIN_RESERVE, MAX_RESERVE)
-        val large = ((available - reserve) / 2).coerceAtMost(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
-        return when {
-            large >= SMALL_BUDGET -> large
-            available - 2 * SMALL_BUDGET >= MIN_RESERVE -> SMALL_BUDGET
-            else -> null
-        }
-    }
-
-    internal fun outputBudget(privateCache: File): Long? = runCatching {
-        val space = android.os.StatFs(privateCache.absolutePath)
-        outputBudget(space.availableBytes, space.totalBytes)
-    }.getOrNull()
 
     private fun previous(context: Context, key: String): Outcome =
         if (OwnedMediaStorePublicationJournal.assess(context, key).verdict ==

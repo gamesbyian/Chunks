@@ -21,11 +21,6 @@ internal object LocalArchiveOutputManifest {
     private val digestChars = Regex("[0-9a-f]{64}")
     private val decimal = Regex("0|[1-9][0-9]{0,10}")
 
-    /** Mirrors the native worker's wall-clock allowance (slow-device floor of 2 MiB/s). */
-    fun decodeSeconds(inputBytes: Long, outputBudget: Long): Long =
-        if (inputBytes < 0 || outputBudget < 0) 0L
-        else minOf(86_400L, 10L + (inputBytes + outputBudget) / (2L * 1024 * 1024))
-
     data class Member(val path: String, val size: Long, val sha256: String)
     data class Manifest(val members: List<Member>, val size: Long)
 

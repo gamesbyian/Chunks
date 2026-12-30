@@ -146,15 +146,16 @@ class LocalArchiveOutputManifestTest {
         // A private checked output plus its Downloads copy must both fit beyond the reserve.
         val mib = 1024L * 1024
         val phone = 64L * 1024 * mib
-        assertNull(LocalRarDownloadsExtraction.outputBudget(90 * mib, phone))
+        assertNull(LocalArchiveSpace.outputBudget(90 * mib, phone))
         // Below the low-storage reserve only the earlier small budget remains.
-        assertEquals(16 * mib, LocalRarDownloadsExtraction.outputBudget(200 * mib, phone))
-        assertEquals(390 * mib, LocalRarDownloadsExtraction.outputBudget(1280 * mib, phone))
-        assertEquals(608 * mib, LocalRarDownloadsExtraction.outputBudget(1280 * mib, 256 * mib))
+        assertEquals(16 * mib, LocalArchiveSpace.outputBudget(200 * mib, phone))
+        assertEquals(390 * mib, LocalArchiveSpace.outputBudget(1280 * mib, phone))
+        assertEquals(608 * mib, LocalArchiveSpace.outputBudget(1280 * mib, 256 * mib))
         assertEquals(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES,
-            LocalRarDownloadsExtraction.outputBudget(Long.MAX_VALUE / 4, Long.MAX_VALUE / 4))
-        assertEquals(10L, LocalArchiveOutputManifest.decodeSeconds(0, 1))
-        assertEquals(10L + 2048, LocalArchiveOutputManifest.decodeSeconds(2L shl 30, 2L shl 30))
-        assertEquals(86_400L, LocalArchiveOutputManifest.decodeSeconds(Long.MAX_VALUE / 4, Long.MAX_VALUE / 4))
+            LocalArchiveSpace.outputBudget(Long.MAX_VALUE / 4, Long.MAX_VALUE / 4))
+        assertEquals(10L, LocalArchiveDecodeTime.decodeSeconds(0, 1))
+        assertEquals(55_000L, LocalArchiveDecodeTime.parentMs(0, 1))
+        assertEquals(10L + 2048, LocalArchiveDecodeTime.decodeSeconds(2L shl 30, 2L shl 30))
+        assertEquals(86_400L, LocalArchiveDecodeTime.decodeSeconds(Long.MAX_VALUE / 4, Long.MAX_VALUE / 4))
     }
 }
