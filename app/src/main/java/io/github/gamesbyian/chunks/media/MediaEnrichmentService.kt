@@ -90,6 +90,7 @@ class MediaEnrichmentService(
     private val revision = java.util.concurrent.atomic.AtomicLong(0L)
     private val turnLock = Any()
     private val commitLock = Any()
+    private var cacheEpoch = 0L
 
     fun providerInfos(): List<MediaProviderInfo> = providers.map { it.info }
 
@@ -106,27 +107,66 @@ class MediaEnrichmentService(
     @Synchronized fun resetProviderPause(provider: String) { unauthorized.remove(provider); cooldownUntil.remove(provider) }
 
     /** Serializes a privacy purge with in-flight lookups and their response-cache commits. */
-    @Synchronized fun clearLookupHistory() { synchronized(commitLock) { cache.clear() } }
+    @Synchronized fun clearLookupHistory() {
+        synchronized(commitLock) {
+            cacheEpoch++
+            cache.clear()
+        }
+    }
+
+    private class CacheWrite(val entry: CachedLookup, val previous: CachedLookup?)
+
+    private inner class CacheBatch(private val epoch: Long) {
+        private val pending = LinkedHashMap<MediaMetadataCacheKey, CacheWrite>()
+
+        fun read(key: MediaMetadataCacheKey): CachedLookup? = pending[key]?.entry ?: cache.get(key)
+
+        fun put(entry: CachedLookup, previous: CachedLookup?) {
+            val key = entry.receipt.key
+            val original = pending[key]
+            pending[key] = CacheWrite(entry, if (original == null) previous else original.previous)
+        }
+
+        fun commit(requestAllowed: () -> Boolean) {
+            if (pending.isEmpty()) return
+            synchronized(commitLock) {
+                if (cacheEpoch != epoch || !requestAllowed()) return
+                // An artwork lookup can commit while identification is still waiting for another provider.
+                cache.putAll(pending.values.mapNotNull { write ->
+                    write.entry.takeIf { cache.get(it.receipt.key) == write.previous }
+                })
+            }
+        }
+    }
+
+    private fun <T> withCacheBatch(requestAllowed: () -> Boolean, work: (CacheBatch) -> T): T {
+        val batch = CacheBatch(synchronized(commitLock) { cacheEpoch })
+        try {
+            return work(batch)
+        } finally {
+            batch.commit(requestAllowed)
+        }
+    }
 
     @Synchronized
     fun lookup(recognition: MediaRecognition, settings: MediaPrivacySettings, network: MediaNetworkState,
                origin: MediaLookupOrigin = MediaLookupOrigin.USER_REQUEST,
-               requestAllowed: () -> Boolean = { true }): MediaLookupResult {
+               requestAllowed: () -> Boolean = { true }): MediaLookupResult = withCacheBatch(requestAllowed) { batch ->
         val query = when (val d = MediaQuerySanitizer.fromRecognition(recognition)) {
-            is MediaQueryDecision.Refused -> return MediaLookupResult(MediaLookupStatus.REFUSED, message = d.reason)
+            is MediaQueryDecision.Refused -> return@withCacheBatch MediaLookupResult(MediaLookupStatus.REFUSED, message = d.reason)
             is MediaQueryDecision.Allowed -> d.query
         }
         val alternative = MediaQuerySanitizer.movieAlternative(query)
-            ?: return lookup(query, settings, network, origin, recognition.episodeTitle, requestAllowed)
+            ?: return@withCacheBatch lookupSingle(query, settings, network, origin, recognition.episodeTitle, requestAllowed, batch)
         val candidates = mutableListOf<MediaCandidate>()
-        val original = lookupSingle(query, settings, network, origin, recognition.episodeTitle, requestAllowed,
+        val original = lookupSingle(query, settings, network, origin, recognition.episodeTitle, requestAllowed, batch,
             observe = { candidates.addAll(it) })
-        if (original.status !in setOf(MediaLookupStatus.NOT_FOUND, MediaLookupStatus.NEEDS_REVIEW)) return original
+        if (original.status !in setOf(MediaLookupStatus.NOT_FOUND, MediaLookupStatus.NEEDS_REVIEW)) return@withCacheBatch original
 
-        val alternate = lookupSingle(alternative, settings, network, origin, null, requestAllowed,
+        val alternate = lookupSingle(alternative, settings, network, origin, null, requestAllowed, batch,
             exactAlternative = true, observe = { candidates.addAll(it) })
         if (alternate.status == MediaLookupStatus.BLOCKED_CONSENT || !requestAllowed())
-            return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
+            return@withCacheBatch MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
 
         // Keep contenders from both searches, including results the original wording did not score highly.
         var exactAlternative = false
@@ -143,28 +183,30 @@ class MediaEnrichmentService(
                 }
             }
         }
-        if (!exactAlternative) return (if (original.status == MediaLookupStatus.NOT_FOUND) alternate else original)
+        if (!exactAlternative) return@withCacheBatch (if (original.status == MediaLookupStatus.NOT_FOUND) alternate else original)
             .copy(attempts = original.attempts + alternate.attempts)
         val plausible = MediaCandidateMatcher.distinctWorks(combined.asSequence())
         val attempts = original.attempts + alternate.attempts
-        if (plausible.size > 1) return MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW,
+        if (plausible.size > 1) return@withCacheBatch MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW,
             alternates = plausible.take(12), attempts = attempts, message = "Several works fit this release name")
         val match = plausible.singleOrNull()?.let { candidate ->
             alternate.match?.takeIf { MediaCandidateMatcher.sameRecord(it, candidate) } ?: candidate
         }
-        if (match != null) return MediaLookupResult(MediaLookupStatus.MATCHED, match,
+        if (match != null) return@withCacheBatch MediaLookupResult(MediaLookupStatus.MATCHED, match,
             attempts = attempts, message = "Matched with ${providerName(match.ref.provider)}")
-        return (if (original.status == MediaLookupStatus.NOT_FOUND) alternate else original).copy(attempts = attempts)
+        return@withCacheBatch (if (original.status == MediaLookupStatus.NOT_FOUND) alternate else original).copy(attempts = attempts)
     }
 
     @Synchronized
     fun lookup(query: MediaLookupQuery, settings: MediaPrivacySettings, network: MediaNetworkState,
                origin: MediaLookupOrigin = MediaLookupOrigin.USER_REQUEST, episodeTitle: String? = null,
                requestAllowed: () -> Boolean = { true }): MediaLookupResult =
-        lookupSingle(query, settings, network, origin, episodeTitle, requestAllowed)
+        withCacheBatch(requestAllowed) { batch ->
+            lookupSingle(query, settings, network, origin, episodeTitle, requestAllowed, batch)
+        }
 
     private fun lookupSingle(query: MediaLookupQuery, settings: MediaPrivacySettings, network: MediaNetworkState,
-                             origin: MediaLookupOrigin, episodeTitle: String?, requestAllowed: () -> Boolean,
+                             origin: MediaLookupOrigin, episodeTitle: String?, requestAllowed: () -> Boolean, batch: CacheBatch,
                              exactAlternative: Boolean = false, observe: (List<MediaCandidate>) -> Unit = {}): MediaLookupResult {
         val requestHttp = guarded(requestAllowed)
         if (!settings.onlineLookupConsent) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT,
@@ -196,7 +238,7 @@ class MediaEnrichmentService(
             if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
             val id = provider.info.id
             val key = MediaQueryKeys.of(id, query, alternate = exactAlternative)
-            val cached = cache.get(key)
+            val cached = batch.read(key)
             val now = clock()
             val decision = cacheDecision(key, cached, network, now)
             val candidates: List<MediaCandidate> = when (decision) {
@@ -210,7 +252,7 @@ class MediaEnrichmentService(
                 }
                 MediaMetadataCacheDecision.OFFLINE_MISS -> { attempts.add(ProviderAttempt(id, "Offline")); offline = true; continue }
                 MediaMetadataCacheDecision.FETCH_ELIGIBLE -> {
-                    val outcome = fetch(provider, query, key, attempts, requestHttp, requestAllowed)
+                    val outcome = fetch(provider, query, key, attempts, requestHttp, requestAllowed, batch, cached)
                     when (outcome) {
                         is FetchResult.Cooldown -> cooldown = minOf(cooldown ?: Long.MAX_VALUE, outcome.until)
                         FetchResult.Offline -> offline = true
@@ -308,7 +350,8 @@ class MediaEnrichmentService(
     }
 
     private fun fetch(provider: MediaMetadataProvider, query: MediaLookupQuery,
-                      key: MediaMetadataCacheKey, attempts: MutableList<ProviderAttempt>, requestHttp: MediaHttp, requestAllowed: () -> Boolean): FetchResult {
+                      key: MediaMetadataCacheKey, attempts: MutableList<ProviderAttempt>, requestHttp: MediaHttp,
+                      requestAllowed: () -> Boolean, batch: CacheBatch, previous: CachedLookup?): FetchResult {
         val id = provider.info.id
         if (id in unauthorized) { attempts.add(ProviderAttempt(id, "Paused: check provider key")); return FetchResult.KeyRefused }
         val until = cooldownUntil[id]
@@ -318,11 +361,8 @@ class MediaEnrichmentService(
         if (!requestAllowed()) return FetchResult.Nothing
         val now = clock()
         fun store(state: MediaMetadataReceiptState, ttl: Long, retry: Long? = null, list: List<MediaCandidate> = emptyList()) =
-            // A purge that has already withdrawn permission is never followed by a late write.
-            synchronized(commitLock) {
-                if (requestAllowed()) cache.put(CachedLookup(MediaMetadataCacheReceipt(key, revision.incrementAndGet(),
-                    SCHEMA_VERSION, now, now + ttl, state, retry), list))
-            }
+            batch.put(CachedLookup(MediaMetadataCacheReceipt(key, revision.incrementAndGet(),
+                SCHEMA_VERSION, now, now + ttl, state, retry), list), previous)
         return when (outcome) {
             is MediaProviderOutcome.Found -> {
                 store(MediaMetadataReceiptState.VERIFIED, FOUND_TTL_MS, list = outcome.candidates)
@@ -448,7 +488,10 @@ class MediaEnrichmentService(
                 MediaMetadataCacheDecision.SCHEMA_QUARANTINE -> return ProviderArtwork(none, "didn't answer")
                 MediaMetadataCacheDecision.FETCH_ELIGIBLE -> {
                     if (!available(provider)) return ProviderArtwork(none, "is busy")
-                    when (val answer = fetch(provider, query, key, mutableListOf(), http, requestAllowed)) {
+                    val fetched = withCacheBatch(requestAllowed) { batch ->
+                        fetch(provider, query, key, mutableListOf(), http, requestAllowed, batch, cached)
+                    }
+                    when (val answer = fetched) {
                         is FetchResult.Candidates -> answer.list
                         FetchResult.Nothing -> return ProviderArtwork(none)
                         FetchResult.Offline -> return ProviderArtwork(none, "is offline")
