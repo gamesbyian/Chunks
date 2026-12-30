@@ -1,11 +1,24 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.RequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -316,114 +329,110 @@ internal class DelugeReadOnlyRpc(
     }
 
     /**
-     * No redirect, auth cookie only to the exact supplied endpoint.
-     *
-     * The blocking HttpURLConnection runs on a dedicated daemon thread while the caller suspends. When the
-     * caller is cancelled the socket is disconnected and a cancelled flag stops a request that has not been
-     * written yet (it is re-checked after an explicit connect and right before the body is written), and
-     * then [exchange] WAITS, shielded from the cancellation, until the worker thread has really ended,
-     * bounded by the 8 s connect and read timeouts and, as a last resort, a ceiling just above both after which the
-     * lock is released anyway (a wedged blocked write, which has no timeout of its own, must not hold an
-     * endpoint forever; in that case the D1 guarantee is lost and the post-call checks are the safety net). A routing-owner bracket therefore never releases the
-     * endpoint lock while this call's I/O is still alive: a cancelled request cannot connect and send after
-     * the next holder has rebound the slot. A stalled read ends promptly (disconnect); a stalled connect is
-     * bounded by the connect timeout because a connect in progress cannot be aborted.
-     *
-     * LIMIT, stated plainly: once the body has been dispatched, cancellation does not undo it. After such a
-     * cancel the lock no longer covers the server-side execution, which may still happen later. The call
-     * surfaces only as CancellationException (never "refused" or "not written"), is uncertain by contract,
-     * and nothing here or in the callers replays it.
+     * One POST to the reviewed endpoint. On cancellation, close the OkHttp socket and keep
+     * the daemon owner's bracket until the worker has stopped sending or reading. A body
+     * already delivered to the server may still execute. This call is never replayed.
      */
     internal object HttpWire : Wire {
-        private val executor = java.util.concurrent.Executors.newCachedThreadPool { runnable ->
-            Thread(runnable, "chunks-deluge-wire").apply { isDaemon = true }
-        }
-        private val inFlightCount = java.util.concurrent.atomic.AtomicInteger()
-        /** 8 s connect + the read timeout + margin. A blocked body write has no socket timeout of its own. */
-        private fun workerEndBoundMs(request: Request) = 10_000L + clientReplyTimeoutMs(request.body.size)
-
-        /** Worker threads whose I/O has not ended yet (observability for tests). */
+        private val mediaType = "application/json".toMediaType()
+        private val base = OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .build()
+        private val inFlightCount = AtomicInteger()
         val inFlight: Int get() = inFlightCount.get()
 
-        private class Call(val request: Request) {
-            val connection = ClientTrusts.open(request.endpoint.toURL(), "")
-            @Volatile var cancelled = false
-            val result = kotlinx.coroutines.CompletableDeferred<Response>()
-            val ended = kotlinx.coroutines.CompletableDeferred<Unit>()
-        }
-
         override suspend fun exchange(request: Request): Response {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val call = Call(request)
-            inFlightCount.incrementAndGet()
-            executor.execute {
-                try {
-                    call.result.complete(blockingExchange(call))
-                } catch (failure: Throwable) {
-                    call.result.completeExceptionally(failure)
-                } finally {
-                    inFlightCount.decrementAndGet()
-                    call.ended.complete(Unit)
-                }
-            }
+            val retired = CompletableDeferred<Unit>()
             try {
-                return call.result.await()
-            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                call.cancelled = true
-                call.connection.disconnect()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                    // Bounded: a worker wedged beyond the timeouts must not hold an endpoint lock forever.
-                    kotlinx.coroutines.withTimeoutOrNull(workerEndBoundMs(request)) { call.ended.await() }
+                return suspendCancellableCoroutine { reply ->
+                    val activeCall = AtomicReference<Call>()
+                    reply.invokeOnCancellation { activeCall.get()?.cancel() }
+                    try {
+                        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+                            val result = runCatching {
+                                inFlightCount.incrementAndGet()
+                                try {
+                                    if (!reply.isActive) throw CancellationException()
+                                    val call = prepare(request)
+                                    activeCall.set(call)
+                                    if (!reply.isActive) call.cancel()
+                                    readReply(call, request.searchBounded)
+                                } finally {
+                                    inFlightCount.decrementAndGet()
+                                    retired.complete(Unit)
+                                }
+                            }
+                            reply.resumeWith(result)
+                        }
+                    } catch (failure: Exception) {
+                        retired.complete(Unit)
+                        reply.resumeWithException(failure)
+                    }
                 }
+            } catch (cancel: CancellationException) {
+                withContext(NonCancellable) { retired.await() }
                 throw cancel
             }
         }
 
-        private fun blockingExchange(call: Call): Response {
-            val connection = call.connection
-            val request = call.request
-            connection.connectTimeout = 8_000
-            connection.readTimeout = clientReplyTimeoutMs(request.body.size)
-            connection.instanceFollowRedirects = false
-            connection.requestMethod = "POST"
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("Accept", "application/json")
-            request.sessionCookie?.let { connection.setRequestProperty("Cookie", it) }
-            connection.doOutput = true
-            connection.setFixedLengthStreamingMode(request.body.size)
+        private fun prepare(request: Request): Call {
+            val url = URI(request.endpoint.toASCIIString()).toURL()
+            val client = base.newBuilder()
+                .readTimeout(clientReplyTimeoutMs(request.body.size).toLong(), TimeUnit.MILLISECONDS)
+                .apply { ClientTrusts.configure(this, url, "") }
+                .build()
+            val body = object : RequestBody() {
+                override fun contentType() = mediaType
+                override fun contentLength() = request.body.size.toLong()
+                override fun isOneShot() = true
+                override fun writeTo(sink: BufferedSink) {
+                    sink.write(request.body)
+                }
+            }
+            val post = okhttp3.Request.Builder().url(url).post(body)
+                .header("Accept", "application/json")
+                // Every request uses the currently saved TLS and proxy choices.
+                .header("Connection", "close")
+                .apply { request.sessionCookie?.let { header("Cookie", it) } }
+                .build()
+            if (post.url.encodedPath != url.path) throw IOException("Deluge RPC path changed")
+            return client.newCall(post)
+        }
+
+        private fun readReply(call: Call, searchBounded: Boolean): Response {
             try {
-                if (call.cancelled) throw IOException("Deluge RPC cancelled before dispatch")
-                connection.connect()
-                // A cancel that won while the connect was in progress must never send.
-                if (call.cancelled) throw IOException("Deluge RPC cancelled before dispatch")
-                connection.outputStream.use { it.write(request.body) }
-                val status = connection.responseCode
-                val headers = connection.headerFields.entries
-                    .filter { it.key?.equals("Set-Cookie", true) == true }
-                    .associate { it.key!! to it.value.orEmpty() }
-                val text = if (status !in 200..299) "" else if (request.searchBounded)
-                    connection.inputStream.use { input ->
-                        val bytes = input.readAtMost(MAX_BODY + 1)
-                        if (bytes.size > MAX_BODY) throw FileSearchLimitReached()
-                        String(bytes, Charsets.UTF_8)
-                    } else connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                        val builder = StringBuilder()
-                        val buffer = CharArray(4096)
-                        while (true) {
-                            val count = reader.read(buffer)
-                            if (count < 0) break
-                            builder.append(buffer, 0, count)
-                            if (builder.length > CLIENT_REPLY_MAX) throw IOException("Deluge reply too large")
+                call.execute().use { response ->
+                    val text = when {
+                        !response.isSuccessful -> ""
+                        searchBounded -> {
+                            val bytes = response.body.byteStream().readAtMost(MAX_BODY + 1)
+                            if (bytes.size > MAX_BODY) throw FileSearchLimitReached()
+                            String(bytes, Charsets.UTF_8)
                         }
-                        builder.toString()
+                        else -> response.body.byteStream().bufferedReader(Charsets.UTF_8).use { reader ->
+                            val builder = StringBuilder()
+                            val buffer = CharArray(4096)
+                            while (true) {
+                                val count = reader.read(buffer)
+                                if (count < 0) break
+                                builder.append(buffer, 0, count)
+                                if (builder.length > CLIENT_REPLY_MAX) throw IOException("Deluge reply too large")
+                            }
+                            builder.toString()
+                        }
                     }
-                return Response(status, text, headers)
+                    val cookies = response.headers("Set-Cookie")
+                    return Response(response.code, text, if (cookies.isEmpty()) emptyMap() else mapOf("Set-Cookie" to cookies))
+                }
             } catch (limit: FileSearchLimitReached) {
                 throw limit
             } catch (failure: IOException) {
                 throw TransportFailure.wrap("Deluge RPC transport failed", failure)
-            } finally {
-                connection.disconnect()
             }
         }
     }

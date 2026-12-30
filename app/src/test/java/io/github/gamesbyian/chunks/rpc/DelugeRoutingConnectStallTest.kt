@@ -71,10 +71,10 @@ class DelugeRoutingConnectStallTest {
         val call = launch(Dispatchers.IO) { DelugeReadOnlyRpc.HttpWire.exchange(request()) }
         withTimeout(10_000) { while (DelugeReadOnlyRpc.HttpWire.inFlight < 1) delay(2) }
         delay(300) // the worker is now in (or about to enter) the blocked connect
-        val cancelling = launch(Dispatchers.IO) { call.cancelAndJoin() }
-        // Free the queue so the pending connect can complete while the cancel waits for the worker.
+        call.cancel()
+        // Free the queue after cancellation, so an obsolete connect could deliver a body if it were still live.
         val delivered = drainAndCountBytes(windowMs = 3_000)
-        withTimeout(30_000) { cancelling.join() }
+        withTimeout(30_000) { call.join() }
         assertTrue(call.isCancelled)
         assertEquals("a cancelled request that was never written must not reach the server", 0, delivered)
         assertEquals("the worker has really ended", 0, DelugeReadOnlyRpc.HttpWire.inFlight)
@@ -94,12 +94,9 @@ class DelugeRoutingConnectStallTest {
         val waiter = async(Dispatchers.IO) { runCatching { waiterClient.torrents() } }
         val owner = DelugeRoutingOwner.forEndpoint(java.net.URI(creds.endpoint))
         withTimeout(10_000) { while (owner.queued != 1) delay(2) }
-        holder.cancel()
-        // While the worker is still blocked in connect, the lock is still held: the waiter has not started.
-        delay(500)
-        assertEquals("waiter must not have started while the cancelled worker lives", -1L, inFlightWhenWaiterStarted.get())
-        assertEquals(1, DelugeReadOnlyRpc.HttpWire.inFlight)
-        holder.join() // returns only after the worker ended (connect timeout bounds it)
+        val started = System.nanoTime()
+        withTimeout(5_000) { holder.cancelAndJoin() }
+        println("CHUNKS_DELUGE_ROUTING_CONNECT: cancel_join_ms=${(System.nanoTime() - started) / 1_000_000}")
         assertTrue(holder.isCancelled)
         assertEquals("the lock moved on only after the worker ended", 0L,
             withTimeout(30_000) { while (inFlightWhenWaiterStarted.get() == -1L) delay(5); inFlightWhenWaiterStarted.get() })
@@ -118,7 +115,7 @@ class DelugeRoutingConnectStallTest {
         withTimeout(10_000) { while (DelugeReadOnlyRpc.HttpWire.inFlight < 1) delay(2) }
         delay(1_000) // let the body fill the buffers and block
         val t0 = System.nanoTime()
-        withTimeout(30_000) { call.cancelAndJoin() }
+        withTimeout(5_000) { call.cancelAndJoin() }
         println("CHUNKS_DELUGE_ROUTING_MIDBODY: cancel_join_ms=${(System.nanoTime() - t0) / 1_000_000}")
         assertTrue(call.isCancelled)
         assertEquals("worker ended with the cancel", 0, DelugeReadOnlyRpc.HttpWire.inFlight)

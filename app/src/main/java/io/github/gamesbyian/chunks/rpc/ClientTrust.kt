@@ -22,6 +22,7 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import okhttp3.OkHttpClient
 
 /** One saved account at one exact server address. A certificate choice never applies to any other. */
 internal data class ClientAccount(val origin: String, val name: String) {
@@ -52,20 +53,33 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
     override fun equals(other: Any?) = other is ClientTrust && pins == other.pins && authority == other.authority
     override fun hashCode() = 31 * pins.hashCode() + authority.hashCode()
 
-    /** Kept for the life of this choice: a pooled connection made under another choice has another factory. */
-    private val factory: SSLSocketFactory by lazy {
-        val managers: Array<TrustManager> = if (authority == null) arrayOf(Pinned()) else {
+    private val manager: X509TrustManager by lazy {
+        if (authority == null) Pinned() else {
             val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null); setCertificateEntry("authority", authority) }
             TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }.trustManagers
+                .filterIsInstance<X509TrustManager>().single()
         }
-        SSLContext.getInstance("TLS").apply { init(null, managers, null) }.socketFactory
     }
 
-    fun apply(connection: HttpsURLConnection) {
+    /** Kept for the life of this choice: a pooled connection made under another choice has another factory. */
+    private val factory: SSLSocketFactory by lazy {
+        SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(manager), null) }.socketFactory
+    }
+
+    private fun checkAuthority() {
         try { authority?.checkValidity() } catch (expired: CertificateException) {
             throw SSLException("The saved certificate authority is not valid now", expired)
         }
+    }
+
+    fun apply(connection: HttpsURLConnection) {
+        checkAuthority()
         connection.sslSocketFactory = factory
+    }
+
+    fun apply(builder: OkHttpClient.Builder) {
+        checkAuthority()
+        builder.sslSocketFactory(factory, manager)
     }
 
     /** The saved fingerprint [certificate] matches, by certificate or by key. */
@@ -189,35 +203,56 @@ internal object ClientTrusts {
     @Volatile var routes: ClientRouteSource = ClientRouteSource { ClientRouteLookup.None }
 
     /** Every request to a client starts here. A server with a proxy is never reached any other way. */
-    fun open(url: URL, name: String): HttpURLConnection = secure(connection(url) {
-        when (val found = routes.lookup(it)) {
+    fun open(url: URL, name: String): HttpURLConnection = secure(connection(url, ::savedRoute), name)
+
+    /** Keep the cancellable transport on the same exact account and saved route as the platform transport. */
+    fun configure(builder: OkHttpClient.Builder, url: URL, name: String) {
+        if (!url.protocol.equals("https", true)) return
+        val account = account(url, name)
+        savedTrust(account)?.apply(builder)
+        savedRoute(account.origin)?.let { route ->
+            builder.proxy(route.proxy())
+            if (!route.socks) builder.proxyAuthenticator { _, response ->
+                val request = response.request
+                val basicChallenge = response.challenges().any { it.scheme.equals("basic", true) }
+                if (!basicChallenge || request.header("Proxy-Authorization") != null) null
+                else (ProxySignIns.source.lookup(route.text) as? ProxySignInLookup.Saved)?.let {
+                    request.newBuilder().header("Proxy-Authorization", it.signIn.basic).build()
+                }
+            }
+        }
+    }
+
+    private fun savedRoute(origin: String): ClientRoute? =
+        when (val found = routes.lookup(origin)) {
             ClientRouteLookup.None -> null
             ClientRouteLookup.Unreadable -> throw IOException("The saved proxy for this client cannot be read")
             is ClientRouteLookup.Saved -> found.route
         }
-    }, name)
 
     /** Plain http is loopback only and keeps its direct path. */
     private fun connection(url: URL, route: (String) -> ClientRoute?): HttpURLConnection {
         val chosen = if (!url.protocol.equals("https", true)) null
-        else route((ClientAccount.of("https://${url.host}:${if (url.port == -1) url.defaultPort else url.port}", "")
-            ?: throw SSLException("This client's address is not one server")).origin)
+        else route(account(url, "").origin)
         return (if (chosen == null) url.openConnection() else url.openConnection(chosen.proxy())) as HttpURLConnection
     }
 
     /** Leaves plain loopback connections and accounts without a saved choice exactly as they were. */
     private fun secure(connection: HttpURLConnection, name: String): HttpURLConnection {
-        if (connection !is HttpsURLConnection) return connection
-        val url = connection.url
-        val account = ClientAccount.of("https://${url.host}:${if (url.port == -1) url.defaultPort else url.port}", name)
-            ?: throw SSLException("This client's address is not one server")
-        when (val found = source.lookup(account)) {
-            ClientTrustLookup.None -> Unit
-            ClientTrustLookup.Unreadable -> throw SSLException("The saved certificate choice cannot be read")
-            is ClientTrustLookup.Saved -> found.trust.apply(connection)
-        }
+        if (connection is HttpsURLConnection) savedTrust(account(connection.url, name))?.apply(connection)
         return connection
     }
+
+    private fun account(url: URL, name: String): ClientAccount =
+        ClientAccount.of("https://${url.host}:${if (url.port == -1) url.defaultPort else url.port}", name)
+            ?: throw SSLException("This client's address is not one server")
+
+    private fun savedTrust(account: ClientAccount): ClientTrust? =
+        when (val found = source.lookup(account)) {
+            ClientTrustLookup.None -> null
+            ClientTrustLookup.Unreadable -> throw SSLException("The saved certificate choice cannot be read")
+            is ClientTrustLookup.Saved -> found.trust
+        }
 
     data class Seen(val subject: String, val until: Long, val matched: String?)
 
