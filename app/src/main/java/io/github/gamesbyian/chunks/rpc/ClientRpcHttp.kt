@@ -16,6 +16,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.Headers
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -43,7 +44,8 @@ internal object ClientRpcHttp {
 
     suspend fun <T> exchange(
         endpoint: URI, account: String, method: String, payload: ByteArray?, contentType: MediaType?,
-        requestHeaders: Map<String, String?>, timeoutMs: Long? = null, read: (Response) -> T
+        requestHeaders: Map<String, String?>, timeoutMs: Long? = null, readTimeoutMs: Long? = null,
+        read: (Response) -> T
     ): T {
         val owner = currentCoroutineContext()[RemoteWriteOwnerFence]
         val retired = CompletableDeferred<Unit>()
@@ -57,7 +59,7 @@ internal object ClientRpcHttp {
                             inFlightCount.incrementAndGet()
                             try {
                                 if (!reply.isActive) throw CancellationException()
-                                val call = prepare(endpoint, account, method, payload, contentType, requestHeaders, timeoutMs)
+                                val call = prepare(endpoint, account, method, payload, contentType, requestHeaders, timeoutMs, readTimeoutMs)
                                 activeCall.set(call)
                                 if (!reply.isActive) call.cancel()
                                 owner?.ensureCurrent()
@@ -82,11 +84,11 @@ internal object ClientRpcHttp {
 
     private fun prepare(
         endpoint: URI, account: String, method: String, payload: ByteArray?, contentType: MediaType?,
-        headers: Map<String, String?>, timeoutMs: Long?
+        headers: Map<String, String?>, timeoutMs: Long?, readTimeoutMs: Long?
     ): Call {
         val url = URI(endpoint.toASCIIString()).toURL()
         val client = base.newBuilder()
-            .readTimeout(timeoutMs ?: clientReplyTimeoutMs(payload?.size ?: 0).toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMs ?: timeoutMs ?: clientReplyTimeoutMs(payload?.size ?: 0).toLong(), TimeUnit.MILLISECONDS)
             .apply {
                 if (timeoutMs != null) {
                     connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -103,8 +105,23 @@ internal object ClientRpcHttp {
                 sink.write(payload)
             }
         }
+        val requestHeaders = Headers.Builder()
+        headers.forEach { (name, value) ->
+            if (value != null) {
+                if (name.equals("Authorization", true) && value.startsWith("Digest ") && value.any { it > '~' }) {
+                    // RFC 7616 allows UTF-8 in quoted challenge credentials.
+                    // Keep control characters out of the raw HTTP header.
+                    require(value.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }) {
+                        "Invalid RPC authorization header"
+                    }
+                    requestHeaders.addUnsafeNonAscii(name, value)
+                } else {
+                    requestHeaders.add(name, value)
+                }
+            }
+        }
         val request = okhttp3.Request.Builder().url(url).method(method, body)
-            .apply { headers.forEach { (name, value) -> if (value != null) header(name, value) } }
+            .headers(requestHeaders.build())
             .build()
         if (request.url.encodedPath != url.path || request.url.encodedQuery != url.query)
             throw IOException("RPC request target changed")

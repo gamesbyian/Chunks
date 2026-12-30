@@ -6,8 +6,15 @@ import java.net.InetSocketAddress
 import java.net.InetAddress
 import java.util.Base64
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -49,6 +56,33 @@ class RTorrentRemoteFixtureTest {
            <member><name>faultCode</name><value><int>$code</int></value></member>
            <member><name>faultString</name><value><string>$message</string></value></member>
         </struct></value></fault></methodResponse>"""
+
+    @Test fun cancellingInventoryJoinsTheHeldResponseBeforeTheServerReleasesIt() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val attempts = AtomicInteger()
+        val receipt = AtomicReference<List<RemoteTransfer>>()
+        Fixture { _, _ ->
+            attempts.incrementAndGet()
+            entered.countDown()
+            release.await(15, TimeUnit.SECONDS)
+            Reply(200, result("<array><data></data></array>"))
+        }.use { fixture ->
+            val remote = RTorrentRemote(RemoteCredentials(fixture.endpoint, "", ""))
+            try {
+                val inventory = launch(kotlinx.coroutines.Dispatchers.IO) {
+                    receipt.set(remote.listTransfersWithMetadata())
+                }
+                assertTrue("inventory request arrived", entered.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { inventory.cancelAndJoin() }
+                assertEquals("the cancelled socket worker has retired", 0, ClientRpcHttp.inFlight)
+                assertNull(receipt.get())
+                assertEquals("the stopped read was not replayed", 1, attempts.get())
+            } finally {
+                release.countDown()
+            }
+        }
+    }
 
     @Test fun uploadSlotDefaultRequiresFreshPositiveReadAndOneAuthenticatedWrite() = runBlocking {
         val upCap = java.util.concurrent.atomic.AtomicLong(0)
