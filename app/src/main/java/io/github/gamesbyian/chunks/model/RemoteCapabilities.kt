@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.rpc.RemoteProbe
+import io.github.gamesbyian.chunks.rpc.RTorrentNetworkMethod
 
 /**
  * Read-only grading of what this rTorrent build *advertises* for each Chunks
@@ -35,12 +36,17 @@ internal object RemoteCapabilities {
     )
 
     // Presentation only. Never turn advertised setters into EnvironmentOperation grants.
-    private val rates = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
-    private val network = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range")
+    private val rates = listOf(RTorrentNetworkMethod.DOWNLOAD_RATE.getter, RTorrentNetworkMethod.UPLOAD_RATE.getter)
+    private val network = listOf(RTorrentNetworkMethod.PEER_EXCHANGE.getter,
+        RTorrentNetworkMethod.NORMAL_PEERS.getter, RTorrentNetworkMethod.PORT_RANGE.getter)
     private val disk = listOf("pieces.memory.max", "network.max_open_files")
     private val downloads = listOf("directory.default", "system.file.allocate")
-    private val ceilings = listOf("throttle.max_uploads.global", "throttle.max_downloads.global")
-    val settingKeys = rates + network + disk + downloads + ceilings + listOf("throttle.max_uploads", "throttle.max_downloads", "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads")
+    private val ceilings = listOf(RTorrentNetworkMethod.GLOBAL_UPLOAD_CEILING.getter, RTorrentNetworkMethod.GLOBAL_DOWNLOAD_CEILING.getter)
+    val settingKeys = rates + network + disk + downloads + ceilings + listOf(
+        RTorrentNetworkMethod.UPLOAD_SLOTS.getter, RTorrentNetworkMethod.DOWNLOAD_SLOTS.getter,
+        RTorrentNetworkMethod.SEED_PEERS.getter, RTorrentNetworkMethod.SEED_MINIMUM.getter,
+        RTorrentNetworkMethod.NORMAL_MINIMUM.getter, RTorrentNetworkMethod.MINIMUM_UPLOAD_SLOTS.getter,
+        RTorrentNetworkMethod.MINIMUM_DOWNLOAD_SLOTS.getter)
 
     fun panel(probe: RemoteProbe): List<Graded> {
         val settings = buildList {
@@ -50,26 +56,28 @@ internal object RemoteCapabilities {
                 edits.forEach { (name, setter) -> add(Feature(name, read + setter)) }
             }
             family("Read bandwidth limits", rates,
-                "Edit download limit" to "throttle.global_down.max_rate.set_kb",
-                "Edit upload limit" to "throttle.global_up.max_rate.set_kb")
+                "Edit download limit" to RTorrentNetworkMethod.DOWNLOAD_RATE.setter,
+                "Edit upload limit" to RTorrentNetworkMethod.UPLOAD_RATE.setter)
             family("Read network settings", network,
-                "Edit peer exchange" to "protocol.pex.set",
-                "Edit download peer limit" to "throttle.max_peers.normal.set")
-            add(Feature("Edit minimum peers per transfer", listOf("system.multicall") + network +
-                listOf("throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_peers.normal.set")))
-            add(Feature("Edit seed peer minimum", listOf("system.multicall") + network +
-                listOf("throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_peers.seed.set")))
-            add(Feature("Edit seed peer default", listOf("system.multicall") + network +
-                listOf("throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.max_peers.seed.set")))
-            for (direction in listOf("download", "upload")) {
-                val minimum = "throttle.min_${direction}s"
-                val maximum = "throttle.max_${direction}s"
+                "Edit peer exchange" to RTorrentNetworkMethod.PEER_EXCHANGE.setter,
+                "Edit download peer limit" to RTorrentNetworkMethod.NORMAL_PEERS.setter)
+            val peerRead = listOf("system.multicall") + network + listOf(RTorrentNetworkMethod.SEED_PEERS.getter,
+                RTorrentNetworkMethod.SEED_MINIMUM.getter, RTorrentNetworkMethod.NORMAL_MINIMUM.getter)
+            add(Feature("Edit minimum peers per transfer", peerRead + RTorrentNetworkMethod.NORMAL_MINIMUM.setter))
+            add(Feature("Edit seed peer minimum", peerRead + RTorrentNetworkMethod.SEED_MINIMUM.setter))
+            add(Feature("Edit seed peer default", peerRead + RTorrentNetworkMethod.SEED_PEERS.setter))
+            fun slots(direction: String, minimum: RTorrentNetworkMethod, maximum: RTorrentNetworkMethod,
+                      ceiling: RTorrentNetworkMethod) {
                 add(Feature("Edit global $direction slot ceiling", listOf("system.multicall") + network + rates +
-                    ceilings + "$maximum.global.set"))
-                val read = listOf("system.multicall") + network + listOf(minimum, maximum)
-                add(Feature("Edit default $direction slots", read + "$maximum.set"))
-                add(Feature("Edit minimum $direction slots", read + "$minimum.set"))
+                    ceilings + ceiling.setter))
+                val read = listOf("system.multicall") + network + listOf(minimum.getter, maximum.getter)
+                add(Feature("Edit default $direction slots", read + maximum.setter))
+                add(Feature("Edit minimum $direction slots", read + minimum.setter))
             }
+            slots("download", RTorrentNetworkMethod.MINIMUM_DOWNLOAD_SLOTS, RTorrentNetworkMethod.DOWNLOAD_SLOTS,
+                RTorrentNetworkMethod.GLOBAL_DOWNLOAD_CEILING)
+            slots("upload", RTorrentNetworkMethod.MINIMUM_UPLOAD_SLOTS, RTorrentNetworkMethod.UPLOAD_SLOTS,
+                RTorrentNetworkMethod.GLOBAL_UPLOAD_CEILING)
             family("Read download defaults", downloads, "Edit default folder" to "directory.default.set",
                 "Edit disk space reservation" to "system.file.allocate.set")
             family("Read disk settings", disk, "Edit piece memory limit" to "pieces.memory.max.set")
