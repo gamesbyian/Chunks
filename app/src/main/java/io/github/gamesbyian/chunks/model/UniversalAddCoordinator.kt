@@ -163,9 +163,13 @@ internal class UniversalAddIntent(
  * Do not restore private sources or an attempted command from SavedState.
  */
 internal class UniversalAddCoordinator {
-    enum class Phase {
-        EMPTY, REVIEWED, AUTHORIZED, WRITE_ATTEMPTED, READBACK_REQUIRED,
-        OBSERVED_UNCERTAIN, JOB_CONFIRMED_START_UNVERIFIED, SESSION_CONFIRMED, VERIFIED
+    enum class Phase(val writeUnresolved: Boolean = false) {
+        EMPTY, REVIEWED, AUTHORIZED, WRITE_ATTEMPTED(true), READBACK_REQUIRED(true),
+        OBSERVED_UNCERTAIN(true), JOB_CONFIRMED_START_UNVERIFIED(true), SESSION_CONFIRMED, VERIFIED;
+
+        /** A prior attempt is still open for explicit acknowledgement or exact readback. */
+        val needsResolution: Boolean get() = writeUnresolved || this == SESSION_CONFIRMED
+        val retainsAttempt: Boolean get() = needsResolution || this == VERIFIED
     }
 
     data class ReviewDecision(val accepted: Boolean, val reason: String)
@@ -252,9 +256,7 @@ internal class UniversalAddCoordinator {
         capabilities: EnvironmentCapabilitySnapshot,
         availability: EnvironmentAvailability
     ): ReviewDecision {
-        if (phase == Phase.WRITE_ATTEMPTED || phase == Phase.READBACK_REQUIRED ||
-            phase == Phase.OBSERVED_UNCERTAIN || phase == Phase.JOB_CONFIRMED_START_UNVERIFIED ||
-            phase == Phase.SESSION_CONFIRMED || phase == Phase.VERIFIED)
+        if (phase.retainsAttempt)
             return ReviewDecision(false, "Resolve or finish the previous exact Add first")
         if (capabilities.environment != intent.target.environment)
             return ReviewDecision(false, "Capabilities belong to another client")
@@ -306,9 +308,7 @@ internal class UniversalAddCoordinator {
 
     /** Timeouts, exceptions and lost ACKs always retain the attempted-write fence. */
     fun requireReadback(ticket: Ticket): Boolean {
-        if (currentTicket !== ticket ||
-            phase !in setOf(Phase.WRITE_ATTEMPTED, Phase.READBACK_REQUIRED, Phase.OBSERVED_UNCERTAIN,
-                Phase.JOB_CONFIRMED_START_UNVERIFIED))
+        if (currentTicket !== ticket || !phase.writeUnresolved)
             return false
         // A later ambiguous request cannot erase an already positively
         // observed exact hash and Place, or the user's acknowledgment option.
@@ -332,9 +332,7 @@ internal class UniversalAddCoordinator {
         adapterVerifiedPlace: Boolean = false,
         adapterVerifiedStart: Boolean = false
     ): Readback {
-        if (currentTicket !== ticket || phase !in setOf(
-                Phase.WRITE_ATTEMPTED, Phase.READBACK_REQUIRED, Phase.OBSERVED_UNCERTAIN,
-                Phase.JOB_CONFIRMED_START_UNVERIFIED, Phase.SESSION_CONFIRMED, Phase.VERIFIED))
+        if (currentTicket !== ticket || !phase.retainsAttempt)
             return Readback.WRONG_TICKET
         val intent = ticket.intent
         if (snapshot.environment != intent.target.environment)
@@ -399,9 +397,7 @@ internal class UniversalAddCoordinator {
      * wall-clock instant assigned after a stale asynchronous RPC returns.
      */
     fun reconcileExactSession(ticket: Ticket, observation: ExactSessionObservation): Readback {
-        if (currentTicket !== ticket || phase !in setOf(
-                Phase.WRITE_ATTEMPTED, Phase.READBACK_REQUIRED, Phase.OBSERVED_UNCERTAIN,
-                Phase.JOB_CONFIRMED_START_UNVERIFIED, Phase.SESSION_CONFIRMED, Phase.VERIFIED))
+        if (currentTicket !== ticket || !phase.retainsAttempt)
             return Readback.WRONG_TICKET
         if (observation.environment != ticket.intent.target.environment)
             return Readback.WRONG_ENVIRONMENT

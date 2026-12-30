@@ -212,7 +212,7 @@ class QBittorrentMagnetTest {
                     assertEquals(scenario, UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
                         UniversalAddLifecycle.recheck(coordinator, ProtocolAddObserver(client)))
                 }
-                "folder", "postAuth" -> assertTrue(coordinator.phase in UniversalAddLifecycle.UNRESOLVED)
+                "folder", "postAuth" -> assertTrue(coordinator.phase.writeUnresolved)
                 else -> assertNull(scenario, coordinator.retainedTicket)
             }
             assertEquals(scenario, if (scenario in setOf("resolved", "pendingPair", "lookup", "lookup53", "enriched", "unready", "ok", "appearing", "disappeared", "lostChecking", "lost", "refused", "forbidden", "postAuth", "folder", "changed", "wrongReply")) 1 else 0, writes)

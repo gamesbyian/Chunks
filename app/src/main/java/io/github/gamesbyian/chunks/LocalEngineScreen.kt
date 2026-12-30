@@ -1812,7 +1812,7 @@ internal fun LocalEngineScreen(
                         // The same read-only Check status as the protocol clients: one exact
                         // native list read of this ticket, never a second Add.
                         val localEnvironment = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
-                        if (!busy && phase in io.github.gamesbyian.chunks.model.UniversalAddLifecycle.UNRESOLVED) {
+                        if (!busy && phase.writeUnresolved) {
                             val checkingNow = localAttemptController.isChecking(localEnvironment)
                             OutlinedButton(onClick = {
                                 localAttemptController.recheck(localAddAttemptSession.coordinator,

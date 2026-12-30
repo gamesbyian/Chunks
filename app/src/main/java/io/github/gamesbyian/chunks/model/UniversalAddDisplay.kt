@@ -40,32 +40,18 @@ internal object UniversalAddDisplayProjector {
         // In particular, Local's busy flag can describe another mutation after
         // Add was verified. Never regress that receipt to "Adding" or manufacture
         // a submitted command before beginSubmission actually issued a ticket.
-        val stage = when {
-            phase == UniversalAddCoordinator.Phase.VERIFIED ->
-                UniversalAddDisplayStage.VERIFIED
-            phase == UniversalAddCoordinator.Phase.SESSION_CONFIRMED ->
-                UniversalAddDisplayStage.SESSION_CONFIRMED
-            phase == UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED ->
-                UniversalAddDisplayStage.START_UNVERIFIED
-            knownNoWrite && phase == UniversalAddCoordinator.Phase.REVIEWED ->
-                UniversalAddDisplayStage.NO_NEW_ADD
-            submitting && phase in setOf(
-                UniversalAddCoordinator.Phase.WRITE_ATTEMPTED,
-                UniversalAddCoordinator.Phase.READBACK_REQUIRED,
-                UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN
-            ) -> UniversalAddDisplayStage.SUBMITTING
-            registrationFromThisSubmission &&
-                phase in setOf(
-                    UniversalAddCoordinator.Phase.WRITE_ATTEMPTED,
-                    UniversalAddCoordinator.Phase.READBACK_REQUIRED,
-                    UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN
-                ) -> UniversalAddDisplayStage.REGISTERED_CHECKING
-            phase in setOf(
-                UniversalAddCoordinator.Phase.WRITE_ATTEMPTED,
-                UniversalAddCoordinator.Phase.READBACK_REQUIRED,
-                UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN
-            ) -> UniversalAddDisplayStage.UNCONFIRMED
-            else -> return null
+        val stage = when (phase) {
+            UniversalAddCoordinator.Phase.VERIFIED -> UniversalAddDisplayStage.VERIFIED
+            UniversalAddCoordinator.Phase.SESSION_CONFIRMED -> UniversalAddDisplayStage.SESSION_CONFIRMED
+            UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED -> UniversalAddDisplayStage.START_UNVERIFIED
+            UniversalAddCoordinator.Phase.REVIEWED -> if (knownNoWrite) UniversalAddDisplayStage.NO_NEW_ADD else return null
+            UniversalAddCoordinator.Phase.WRITE_ATTEMPTED, UniversalAddCoordinator.Phase.READBACK_REQUIRED,
+            UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN -> when {
+                submitting -> UniversalAddDisplayStage.SUBMITTING
+                registrationFromThisSubmission -> UniversalAddDisplayStage.REGISTERED_CHECKING
+                else -> UniversalAddDisplayStage.UNCONFIRMED
+            }
+            UniversalAddCoordinator.Phase.EMPTY, UniversalAddCoordinator.Phase.AUTHORIZED -> return null
         }
         val title = when (stage) {
             UniversalAddDisplayStage.SUBMITTING -> "Adding to $client"
@@ -96,11 +82,11 @@ internal object UniversalAddDisplayProjector {
             stage = stage,
             title = title,
             explanation = explanation,
-            verifiedJobObserved = stage in setOf(
-                UniversalAddDisplayStage.VERIFIED,
-                UniversalAddDisplayStage.SESSION_CONFIRMED,
-                UniversalAddDisplayStage.START_UNVERIFIED
-            )
+            verifiedJobObserved = when (stage) {
+                UniversalAddDisplayStage.VERIFIED, UniversalAddDisplayStage.SESSION_CONFIRMED,
+                UniversalAddDisplayStage.START_UNVERIFIED -> true
+                else -> false
+            }
         )
     }
 }
