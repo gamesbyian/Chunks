@@ -51,11 +51,16 @@ internal object LocalMultiLibraryMediaStoreCopy {
         return names.isNotEmpty() && source.files.all { it.outputPath !in names || inPlace(source, it) }
     }
 
+    data class PlexTarget(val name: String, val subtitleTag: String)
+
+    private val plexVideoExtensions = setOf("mp4", "mkv")
+    private val plexExtensions = plexVideoExtensions + setOf("srt", "vtt")
+
     /** One unambiguous video per original stem. Match sidecars only in its own folder. */
-    fun plexNames(parent: String, paths: List<String>, roster: List<String> = paths): Map<String, String>? {
+    fun plexTargets(parent: String, paths: List<String>, roster: List<String> = paths): Map<String, PlexTarget>? {
         if (paths.any { '/' in it }) return null // Folder context can contradict a leaf episode number.
-        val candidates = roster.filter { '/' !in it && it.substringAfterLast('.').lowercase() in setOf("mp4", "mkv") }
-        val videos = paths.filter { it.substringAfterLast('.') in setOf("mp4", "mkv") }
+        val candidates = roster.filter { '/' !in it && it.substringAfterLast('.').lowercase() in plexVideoExtensions }
+        val videos = paths.filter { it.substringAfterLast('.') in plexVideoExtensions }
         if (videos.isEmpty() || videos.distinctBy { it.substringBeforeLast('.') }.size != videos.size) return null
         val proposed = videos.associate { path ->
             val target = LocalSingleLibraryMediaStoreCopy.plexTarget(path.substringAfterLast('/')) ?: return null
@@ -68,12 +73,12 @@ internal object LocalMultiLibraryMediaStoreCopy {
         val outputs = mutableSetOf<String>()
         return paths.associateWith { path ->
             val extension = path.substringAfterLast('.')
-            if (extension !in setOf("mp4", "mkv", "srt", "vtt")) return null
+            if (extension !in plexExtensions) return null
             val (base, tag) = SubtitlePairing.match(path, candidates) ?: return null
             val stem = proposed[base] ?: return null
-            "$stem$tag.$extension".also {
-                if (!outputs.add(it.lowercase()) || OwnedMediaStoreDocumentPublication.flatMemberMime(it) == null) return null
-            }
+            val name = "$stem$tag.$extension"
+            if (!outputs.add(name.lowercase()) || OwnedMediaStoreDocumentPublication.flatMemberMime(name) == null) return null
+            PlexTarget(name, tag)
         }
     }
 
@@ -131,10 +136,10 @@ internal object LocalMultiLibraryMediaStoreCopy {
         if (source.files.size > MAX_FILES) return blocked("Choose up to $MAX_FILES files at a time.")
         LocalDownloadsCopyNames.shortage(context, source.bytes)?.let { return blocked(it) }
         if (reviewed.plex && !source.allWanted) return blocked("Review Plex names with all torrent files wanted.")
-        val roster = reviewed.source.files.map { it.outputPath }
-        val videos = roster.filter { '/' !in it && it.substringAfterLast('.').lowercase() in setOf("mp4", "mkv") }
-        val targets = if (reviewed.plex) plexNames(source.sourceRoot.name, source.files.map { it.outputPath }, roster)
-            ?: return blocked("Choose matching videos and sidecars with unique suggested names.") else null
+        val targets = if (reviewed.plex) {
+            plexTargets(source.sourceRoot.name, source.files.map { it.outputPath }, reviewed.source.files.map { it.outputPath })
+                ?: return blocked("Choose matching videos and sidecars with unique suggested names.")
+        } else null
         val infoHash = reviewed.infoHash
         fun sameInventory(): Boolean {
             if (engine !== reviewed.engine) return false
@@ -157,8 +162,9 @@ internal object LocalMultiLibraryMediaStoreCopy {
                     publicationStarted = true
                     publishBatch(context, members.map { member ->
                         if (targets == null) member.copy(name = reviewed.names.getValue(member.original))
-                        else member.copy(name = targets.getValue(member.original),
-                            subtitleTag = requireNotNull(SubtitlePairing.match(member.original, videos)).second)
+                        else targets.getValue(member.original).let { target ->
+                            member.copy(name = target.name, subtitleTag = target.subtitleTag)
+                        }
                     }, progress, cancelled, ::sameInventory, if (targets == null) null else java.util.UUID.randomUUID())
                 }
                 outcome.also { result = it }
@@ -180,13 +186,14 @@ internal object LocalMultiLibraryMediaStoreCopy {
         source: LocalLibraryCopySource,
         cancelled: () -> Boolean,
         progress: (String) -> Unit,
-        members: List<Member> = emptyList(),
+        members: MutableList<Member> = ArrayList(source.files.size),
         consume: (List<Member>) -> Result
     ): Result {
         val file = source.files.getOrNull(members.size) ?: return consume(members)
         progress("Checking ${members.size + 1} of ${source.files.size}")
         return LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled, source.proof) { input, sha256 ->
-            withVerifiedMembers(source, cancelled, progress, members + Member(file.outputPath, file.sizeBytes, input, sha256), consume)
+            members.add(Member(file.outputPath, file.sizeBytes, input, sha256))
+            withVerifiedMembers(source, cancelled, progress, members, consume)
         }
     }
 
