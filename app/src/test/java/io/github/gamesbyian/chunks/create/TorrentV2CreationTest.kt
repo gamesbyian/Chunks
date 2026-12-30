@@ -16,6 +16,18 @@ import org.libtorrent4j.TorrentInfo
 class TorrentV2CreationTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun hybridPathOrderingUsesUnsignedUtf8RegardlessOfProviderOrder() {
+        // UTF-16 would sort the supplementary character before the BMP private-use character.
+        val paths = listOf(listOf("folder", "a"), listOf("folder", "\uE000"), listOf("folder", "\uD801\uDC00"))
+        val entries = paths.mapIndexed { index, path ->
+            Entry(path, 1) { byteArrayOf(index.toByte()).inputStream() }
+        }
+        val request = Request("Collection", entries.reversed(), hybrid = true)
+        val result = TorrentMetainfoBuilder.build(request)
+        assertEquals(paths.map { it.joinToString("/") }, TorrentMetainfoReader.inspectV2(result.torrent).files.map { it.path })
+        assertArrayEquals(result.torrent, TorrentMetainfoBuilder.build(request.copy(entries = entries)).torrent)
+    }
+
     @Test fun equalNativeHybridGapsCanRepeatOnlyAsVirtualPadding() {
         DesktopLibtorrent.ensureLoaded()
         val root = temp.newFolder("Source")
