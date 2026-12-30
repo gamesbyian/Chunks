@@ -53,6 +53,7 @@ on:
           - archive-registration
           - legacy-resume-migration
           - local-storage-cap
+          - local-share-mode
           - local-allocated-storage
           - plex-publication-owner
           - create-share-review
