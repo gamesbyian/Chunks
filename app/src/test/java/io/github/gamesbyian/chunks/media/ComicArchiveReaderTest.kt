@@ -43,6 +43,14 @@ class ComicArchiveReaderTest {
         assertTrue(tags.hasIdentity)
     }
 
+    @Test fun coverOrderKeepsWholeTextRunsAndTheFirstEqualNumericEntry() {
+        val first = ByteArray(12) { 2 }
+        val bytes = cbz("page-1.jpg" to ByteArray(10) { 9 }, "page02.jpg" to first,
+            "page2.jpg" to ByteArray(11) { 8 }, "page10.jpg" to ByteArray(9) { 10 })
+        val tags = requireNotNull(ComicArchiveReader.read(ByteArrayMediaByteSource(bytes)))
+        assertArrayEquals(first, tags.picture)
+    }
+
     @Test fun coverWithoutComicInfoOffersArtButNoIdentity() {
         val tags = ComicArchiveReader.read(ByteArrayMediaByteSource(cbz("001.png" to ByteArray(50) { 7 })))!!
         assertEquals("image/png", tags.pictureMime); assertNull(tags.album)
