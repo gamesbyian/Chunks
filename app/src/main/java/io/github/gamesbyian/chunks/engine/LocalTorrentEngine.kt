@@ -6285,14 +6285,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
             val priorities = readNativeFilePriorities(key, handle, LocalStoppedFilePriorityReview.MAX_FILES)
                 ?: return null
-            val review = stoppedPriorityReview(key, handle, priorities.files) ?: return null
-            if (verifiedV2Identity != null && (verifiedV2Identity.v2 == null ||
-                verifiedV2Identity.legacyLocator() != key || readVerifiedInfohashes(key)?.identity != verifiedV2Identity))
-                return null
-            val expected = verifiedV2Identity ?: TorrentIdentity(key, null)
-            review.copy(verifiedV2Identity = verifiedV2Identity).takeIf {
-                supportsSnapshotPriorityStorage(expected, handle) && hasDefaultSnapshotBacking(expected, it.place)
-            }
+            readStoppedPriorityReview(key, handle, priorities.files, verifiedV2Identity)
         }
 
     /**
@@ -6316,8 +6309,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             params.swig().getPart_file_dir().isEmpty() && params.swig().get_renamed_files().isEmpty()
     } catch (_: Exception) { false }
 
-    private fun stoppedPriorityReview(
-        key: String, handle: TorrentHandle, files: List<LocalTransferFile>
+    /** Check durable backing and stopped admission against the same file vector used by the caller. */
+    private fun readStoppedPriorityReview(
+        key: String, handle: TorrentHandle, files: List<LocalTransferFile>, verifiedV2Identity: TorrentIdentity?
     ): LocalStoppedFilePriorityReview? {
         val status = handle.status(TorrentHandle.QUERY_NAME)
         val flags = status.flags()
@@ -6333,7 +6327,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val root = File(handle.savePath())
         if (!root.isAbsolute || !Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
-        return LocalStoppedFilePriorityReview(key, status.name(), root.canonicalPath, token, files)
+        if (verifiedV2Identity != null && (verifiedV2Identity.v2 == null ||
+                verifiedV2Identity.legacyLocator() != key || readVerifiedInfohashes(key)?.identity != verifiedV2Identity))
+            return null
+        val identity = verifiedV2Identity ?: TorrentIdentity(key, null)
+        val place = root.canonicalPath
+        if (!supportsSnapshotPriorityStorage(identity, handle) || !hasDefaultSnapshotBacking(identity, place)) return null
+        return LocalStoppedFilePriorityReview(key, status.name(), place, token, files, verifiedV2Identity)
     }
 
     /**
@@ -6371,7 +6371,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     ?: return LocalFileBatchOutcome.NOT_FOUND
                 val before = readNativeFilePriorities(key, candidate, LocalStoppedFilePriorityReview.MAX_FILES)
                     ?: return LocalFileBatchOutcome.STALE_REVIEW
-                if (before.files != review.files || readStoppedFilePriorities(key, review.verifiedV2Identity) != review)
+                if (before.files != review.files ||
+                    readStoppedPriorityReview(key, candidate, before.files, review.verifiedV2Identity) != review)
                     return LocalFileBatchOutcome.STALE_REVIEW
                 if (expected == review) return LocalFileBatchOutcome.UNCHANGED
                 // Existing skipped files must stay skipped. Even while paused,
@@ -7502,15 +7503,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (values != null) handle.prioritizeFiles(values)
             } catch (_: Exception) { return LocalFileBatchOutcome.UNCERTAIN }
         }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
-            val actual = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
-            if (changes.all { change ->
-                    actual.getOrNull(change.reviewed.index)?.swig()?.toInt() ==
-                        change.requestedPriority
-                }) return confirmManualPriorities(key, handle, owner, actual, checkpoint)
-            if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
-            Thread.sleep(25)
+        return settleManualPriorities(key, handle, owner, readbackTimeoutMs, checkpoint) { actual ->
+            changes.all { change ->
+                actual.getOrNull(change.reviewed.index)?.swig()?.toInt() == change.requestedPriority
+            }
         }
     }
 
