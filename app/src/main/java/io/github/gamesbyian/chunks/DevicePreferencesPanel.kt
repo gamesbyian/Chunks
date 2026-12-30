@@ -79,11 +79,10 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
         results = emptyList()
         scope.launch { try { block() } finally { busy = false } }
     }
-    suspend fun compare(text: String?) {
+    suspend fun compare(parsed: PortableDevicePreferences.Parsed?) {
         comparison = null
-        val parsed = text?.let { withContext(Dispatchers.Default) { PortableDevicePreferences.parse(it) } }
-            ?: PortableDevicePreferences.Parsed.Refused("This file could not be read as device preferences.")
         when (parsed) {
+            null -> notice = "This file could not be read as device preferences."
             is PortableDevicePreferences.Parsed.Refused -> notice = parsed.reason
             is PortableDevicePreferences.Parsed.Ok -> {
                 pasted = ""
@@ -94,7 +93,7 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
     }
     val picker = rememberLauncherForActivityResult(remember { androidx.activity.result.contract.ActivityResultContracts.OpenDocument() }) { uri ->
         if (uri != null) work {
-            compare(NativeSettingsGroup.readDocument(context.contentResolver, uri))
+            compare(SettingsReportInput.readDocument(context.contentResolver, uri, PortableDevicePreferences::parse))
         }
     }
 
@@ -129,7 +128,10 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
             }, target, enabled = !busy) { Text("Open preferences file") }
             OutlinedTextField(pasted, { pasted = it.take(PortableDevicePreferences.MAX_CHARS + 1) }, Modifier.fillMaxWidth(),
                 enabled = !busy, label = { Text("Or paste device preferences") }, maxLines = 6)
-            Button({ val text = pasted; work { compare(text) } }, target, enabled = !busy && pasted.isNotBlank()) { Text("Compare preferences") }
+            Button({
+                val text = pasted
+                work { compare(withContext(Dispatchers.Default) { PortableDevicePreferences.parse(text) }) }
+            }, target, enabled = !busy && pasted.isNotBlank()) { Text("Compare preferences") }
         }
         comparison?.let { shown ->
             PreferenceDifferences(shown, busy) { chosen ->

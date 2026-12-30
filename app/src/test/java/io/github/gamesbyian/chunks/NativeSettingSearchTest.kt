@@ -34,6 +34,16 @@ class NativeSettingSearchTest {
         assertNull(dht.value)
     }
 
+    @Test fun theSharedCatalogAlwaysUsesTheCurrentClientReading() {
+        val section = Client.QBITTORRENT_QUEUE
+        val named = ClientSettings.find("max_active_downloads").first()
+        fun current(values: Map<String, Long>) = mapOf(section to values)
+        assertEquals(section to "downloads", named.section to named.key)
+        assertEquals("3 slots", NativeSettingSearch.find(current(mapOf("downloads" to 3L)), "max_active_downloads").first().value)
+        assertEquals("9 slots", NativeSettingSearch.find(current(mapOf("downloads" to 9L)), "max_active_downloads").first().value)
+        assertTrue(NativeSettingSearch.find(current(emptyMap()), "max_active_downloads").isEmpty())
+    }
+
     @Test fun everyIndexedNameBelongsToARealSetting() {
         for (kind in listOf("Transmission", "qBittorrent", "Deluge", "rTorrent"))
             for (section in NativeSettingsGroup.sections(kind))

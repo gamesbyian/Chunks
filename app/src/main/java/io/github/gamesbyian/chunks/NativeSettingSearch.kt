@@ -19,6 +19,19 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.PortableNativeSettings.Client
 import io.github.gamesbyian.chunks.rpc.NetworkField
 
+internal fun plainSettingSearch(text: String): String = buildString(text.length) {
+    var boundary = false
+    for (character in text.lowercase()) {
+        if (character.isLetterOrDigit()) {
+            if (boundary && isNotEmpty()) append(' ')
+            append(character)
+            boundary = false
+        } else {
+            boundary = true
+        }
+    }
+}
+
 /**
  * O150: one typed index over the settings a remote client reports. The label, value and section come from the same
  * definitions as its editors. [native] adds the name the client itself uses. Nothing here reads or writes a client.
@@ -93,39 +106,54 @@ internal object NativeSettingSearch {
         listOf(Client.TRANSMISSION_ADVANCED, Client.QBITTORRENT_ADVANCED, Client.DELUGE_ADVANCED, Client.RTORRENT_ADVANCED)
             .associateWith { section -> PortableNativeSettings.labels(section).mapValues { it.key } }
 
-    fun plain(text: String) = text.lowercase().map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("")
-        .split(' ').filter { it.isNotEmpty() }.joinToString(" ")
-
-    /** The names the client itself uses for one setting. */
-    fun nativeNames(section: Client, key: String): Set<String> =
-        native[section]?.get(key).orEmpty().split(' ').filter { it.isNotEmpty() }.toSet()
-
-    fun labels(section: Client): Map<String, String> = PortableNativeSettings.labels(section) +
-        native[section].orEmpty().keys.mapNotNull { key ->
-            NetworkField.entries.singleOrNull { it.name.lowercase() == key }?.takeIf { section in network }
-                ?.let { key to networkFieldName(it) }
+    class Setting(
+        section: Client, val key: String, val label: String, val nativeNames: Set<String>, val comparable: Boolean
+    ) {
+        private val name = plainSettingSearch(label)
+        private val aliases = nativeNames.map(::plainSettingSearch)
+        val searchText = "$name ${plainSettingSearch(section.title)} ${aliases.joinToString(" ")}"
+        fun rank(phrase: String): Int = when {
+            phrase in aliases -> 0
+            phrase in name -> 1
+            else -> 2
         }
+    }
+
+    private val networkFields = NetworkField.entries.associateBy { it.name.lowercase() }
+    private val index by lazy {
+        Client.entries.associateWith { section ->
+            val portable = PortableNativeSettings.labels(section)
+            val networkLabels = if (section in network) native[section].orEmpty().keys.mapNotNull { key ->
+                networkFields[key]?.let { key to networkFieldName(it) }
+            } else emptyList()
+            (portable + networkLabels).map { (key, label) ->
+                val names = native[section]?.get(key).orEmpty().split(' ').filter { it.isNotEmpty() }.toSet()
+                Setting(section, key, label.replaceFirstChar(Char::uppercase), names, key in portable)
+            }
+        }
+    }
+    private val nativeAliases by lazy {
+        native.values.flatMap { fields -> fields.values.flatMap { names -> names.split(' ') } }.toSet()
+    }
+
+    fun settings(section: Client): List<Setting> = index.getValue(section)
 
     /** Indexed names without a setting behind them. */
-    fun unknownKeys(section: Client): Set<String> = native[section].orEmpty().keys - labels(section).keys
+    fun unknownKeys(section: Client): Set<String> = native[section].orEmpty().keys - settings(section).map { it.key }.toSet()
 
     /** Only settings in the current [readings] have a value. Every word of [query] must match one setting. */
     fun find(readings: Map<Client, Map<String, Long>>, query: String): List<Match> {
-        val words = plain(query).split(' ').filter { it.isNotEmpty() }
-        if (words.isEmpty()) return emptyList()
-        val name = plain(query)
+        val phrase = plainSettingSearch(query)
+        if (phrase.isEmpty()) return emptyList()
+        val words = phrase.split(' ')
         return readings.flatMap { (section, values) ->
-            labels(section).mapNotNull { (key, label) ->
-                val value = values[key]?.let { PortableNativeSettings.display(section, key, it) }
-                if (value == null && key in PortableNativeSettings.labels(section)) return@mapNotNull null
-                val wire = plain(native[section]?.get(key).orEmpty())
-                val text = plain(label) + " " + plain(section.title) + " " + wire
-                if (!words.all { it in text }) null
-                else Match(section, key, label.replaceFirstChar(Char::uppercase), value) to when {
-                    native[section]?.get(key).orEmpty().split(' ').any { plain(it) == name } -> 0
-                    name in plain(label) -> 1
-                    else -> 2
-                }
+            settings(section).mapNotNull { setting ->
+                if (!words.all { it in setting.searchText }) return@mapNotNull null
+                val observed = values[setting.key]
+                if (setting.comparable && observed == null) return@mapNotNull null
+                val shown = observed?.takeIf { setting.comparable }
+                    ?.let { PortableNativeSettings.display(section, setting.key, it) }
+                Match(section, setting.key, setting.label, shown) to setting.rank(phrase)
             }
         }.sortedBy { it.second }.map { it.first }
     }
@@ -134,7 +162,7 @@ internal object NativeSettingSearch {
     fun knows(query: String): Boolean {
         val name = query.trim()
         return name.any { it == '_' || it == '-' || it == '.' } &&
-            native.values.any { fields -> fields.values.any { names -> names.split(' ').any { it.equals(name, ignoreCase = true) } } }
+            nativeAliases.any { it.equals(name, ignoreCase = true) }
     }
 }
 
@@ -150,7 +178,7 @@ internal fun NativeSettingSearchField(readings: Map<Client, Map<String, Long>>, 
         OutlinedTextField(query, { if (current()) { query = it.take(80); requested.value = null } }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             label = { Text("Find a setting on this client") })
         if (query.isBlank()) return@Column
-        val found = NativeSettingSearch.find(readings, query)
+        val found = remember(readings, query) { NativeSettingSearch.find(readings, query) }
         Text(when {
             found.isEmpty() -> "No loaded setting matches. A section that is still loading or not reported is not searched."
             found.size > NativeSettingSearch.MAX_SHOWN -> "Showing ${NativeSettingSearch.MAX_SHOWN} of ${found.size} matches"

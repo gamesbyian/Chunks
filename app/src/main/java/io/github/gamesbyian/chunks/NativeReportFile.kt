@@ -87,8 +87,9 @@ private fun ReportPicker(
     if (uri != null) LaunchedEffect(uri, lifecycle) {
         try {
             if (!current()) return@LaunchedEffect
-            val report = NativeSettingsGroup.readDocument(context.contentResolver, uri)
-                ?.let { PortableNativeSettings.parse(client, it) }
+            val report = SettingsReportInput.readDocument(context.contentResolver, uri) {
+                PortableNativeSettings.parse(client, it)
+            }
             if (current() && lifecycle == TransferPrivacyRuntime.lifecycleRevision) compared(report)
         } catch (cancel: CancellationException) {
             throw cancel
