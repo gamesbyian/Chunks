@@ -9,6 +9,7 @@ import unittest
 import subprocess
 import tempfile
 from fnmatch import fnmatchcase
+from tools.check_docs_dispatch_contract import event_filters
 from tools.ci_shared_debug_routes import (
     LANES, choose, load_routes, matches_ordered, pr_paths, route_patterns, select_paths, union_patterns,
     require_reviewed_resume_tree,
@@ -25,7 +26,7 @@ def shared_route_source(lane: str) -> str:
             "".join(f'      - "{pattern}"\n' for pattern in paths))
 
 
-def pull_request_paths(source: str) -> set[str]:
+def pull_request_path_items(source: str) -> list[str]:
     # Match only the path allowlist under on.pull_request, not unrelated
     # lists of checkout steps, artifacts, or workflow_dispatch entries.
     match = re.search(
@@ -34,12 +35,16 @@ def pull_request_paths(source: str) -> set[str]:
         r"((?:      (?:- [^\n]+|#[^\n]*)\n)+)", source
     )
     if not match:
-        raise AssertionError("Android workflow has no pull_request.paths allowlist")
-    return {
-        line.split("-", 1)[1].strip().strip("'\"")
-        for line in match.group(1).splitlines() if line.strip().startswith("- ")
-    }
+        return event_filters(source, "pull_request")
+    return [line.split("- ", 1)[1].strip().strip("'\"")
+            for line in match.group(1).splitlines() if line.strip().startswith("- ")]
 
+
+def pull_request_paths(source: str) -> set[str]:
+    patterns = pull_request_path_items(source)
+    if not patterns:
+        raise AssertionError("Android workflow has no pull_request.paths allowlist")
+    return set(patterns)
 
 
 def dispatches_for_changed_paths(source: str, changed: tuple[str, ...]) -> bool:
@@ -48,16 +53,7 @@ def dispatches_for_changed_paths(source: str, changed: tuple[str, ...]) -> bool:
     This is a bounded offline selector contract, not a full GitHub glob parser.
     Assertions also pin the exact GitHub-compatible patterns and their order.
     """
-    match = re.search(
-        r"(?m)^  pull_request:\s*\n(?:    branches:\s*\[main\]\s*\n)?"
-        r"(?:    \#[^\n]*\n)*(?:    types:\s*\[[^\]]+\]\s*\n)?    paths:\s*\n"
-        r"((?:      (?:- [^\n]+|#[^\n]*)\n)+)", source
-    )
-    if not match:
-        return False
-    patterns = [line.split("- ", 1)[1].strip().strip(chr(34) + chr(39))
-                for line in match.group(1).splitlines()
-                if line.strip().startswith("- ")]
+    patterns = pull_request_path_items(source)
     for changed_path in changed:
         selected = False
         for pattern in patterns:
@@ -906,7 +902,7 @@ class SharedDebugRouteTests(unittest.TestCase):
         caller = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
         self.assertIn("needs.select.outputs.cross_seed_focused == 'true' && 'installed-cross-seed' || 'installed-cross-seed-pilot'", caller)
         docs = (ROOT / ".github/workflows/documentation-validation.yml").read_text()
-        self.assertIn(cross_seed, docs.split("  pull_request:", 1)[1].split("\n  workflow_dispatch:", 1)[0])
+        self.assertIn(cross_seed, pull_request_paths(docs))
 
 
 if __name__ == "__main__":

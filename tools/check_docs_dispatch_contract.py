@@ -12,38 +12,45 @@ from pathlib import Path
 import re
 
 
-EVENT = re.compile(r"^  (push|pull_request|workflow_dispatch):(?:\s*#.*)?$")
-PATHS = re.compile(r"^    (paths|paths-ignore):$")
+EVENT = re.compile(r"^  (push|pull_request):(?:\s*#.*)?$")
+PATHS = re.compile(r"^    paths(?:-ignore)?:[ \t]*([&*][\w-]+)?[ \t]*$")
 ITEM = re.compile(r"""^      - ['"]([^'"]+)['"]\s*$""")
 
 
 def event_filters(text: str, event: str) -> list[str]:
-    """Return just the selected event's paths and paths-ignore, if any."""
+    """Read a documentation event's literal path list or its shared YAML sequence."""
+    filters: dict[str, list[str]] = {}
+    anchors: dict[str, list[str]] = {}
     active_event = None
-    active_paths = False
-    entries: list[str] = []
+    active_paths = None
     for line in text.splitlines():
         event_match = EVENT.fullmatch(line)
         if event_match:
             active_event = event_match.group(1)
-            active_paths = False
+            active_paths = None
             continue
         if line and not line.startswith((" ", "#")):
             active_event = None
-            active_paths = False
-        if active_event != event:
+        if active_event is None:
             continue
         scope_match = PATHS.fullmatch(line)
         if scope_match:
-            active_paths = True
+            reference = scope_match.group(1)
+            if reference and reference.startswith("*"):
+                filters[active_event] = anchors.get(reference[1:], [])
+                active_paths = None
+            else:
+                active_paths = filters[active_event] = []
+                if reference:
+                    anchors[reference[1:]] = active_paths
             continue
         if line.startswith("    ") and not line.startswith("      ") and line.strip() and not line.lstrip().startswith("#"):
-            active_paths = False
-        if active_paths:
+            active_paths = None
+        if active_paths is not None:
             item = ITEM.fullmatch(line)
             if item:
-                entries.append(item.group(1))
-    return entries
+                active_paths.append(item.group(1))
+    return filters.get(event, [])
 
 
 def problems(text: str, root: Path) -> list[str]:
