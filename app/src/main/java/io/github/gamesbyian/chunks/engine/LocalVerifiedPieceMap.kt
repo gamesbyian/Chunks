@@ -50,7 +50,9 @@ internal data class LocalVerifiedPieceMap(
             var reusable = 0L
             var selectedVerified = 0L
             var selectedMissing = 0L
-            val blockState = indexBlocks(count, blocks)
+            val blockState = checkedBlocks(count, blocks)
+            var queued = 0
+            var nextBlock = blockState?.firstOrNull()
             val availability = peerCopies?.takeIf { it.size == count && it.all { copies -> copies >= 0 } }
             val cellCount = PieceGridRanges.count(count)
             val ranges = ArrayList<Range>(cellCount)
@@ -72,6 +74,8 @@ internal data class LocalVerifiedPieceMap(
                 var skipped = 0
                 var shared = 0
                 for (index in start until end) {
+                    val block = nextBlock?.takeIf { it.index == index }
+                    if (block != null) nextBlock = blockState?.getOrNull(++queued)
                     if (hasPiece(index)) {
                         verified++
                         if (layout != null) {
@@ -90,7 +94,7 @@ internal data class LocalVerifiedPieceMap(
                                 if (layout?.selected(index) == true) selectedRare++
                             }
                         }
-                        blockState?.get(index)?.let {
+                        block?.let {
                             if (it.writing > 0 || it.finished > 0) received++
                             if (it.requested > 0) requested++
                             writing += it.writing
@@ -118,26 +122,28 @@ internal data class LocalVerifiedPieceMap(
 
         fun inProgress(count: Int, blocks: List<BlockState>?): java.util.BitSet? {
             if (count !in 1..MAX_PIECES) return null
-            val indexed = indexBlocks(count, blocks) ?: return null
-            val active = java.util.BitSet(count)
+            val indexed = checkedBlocks(count, blocks) ?: return null
+            val active = java.util.BitSet()
             for (block in indexed) {
-                if (block != null && (block.writing > 0 || block.finished > 0 || block.requested > 0))
+                if (block.writing > 0 || block.finished > 0 || block.requested > 0)
                     active.set(block.index)
             }
             return active
         }
 
-        private fun indexBlocks(count: Int, blocks: List<BlockState>?): Array<BlockState?>? {
+        /** Queue storage follows observed rows, even for torrents with large piece maps. */
+        private fun checkedBlocks(count: Int, blocks: List<BlockState>?): List<BlockState>? {
             if (blocks == null || blocks.size > count) return null
-            val indexed = arrayOfNulls<BlockState>(count)
-            for (block in blocks) {
-                if (block.index !in 0 until count || block.total <= 0 || block.writing < 0 ||
-                    block.finished < 0 || block.requested < 0 ||
-                    block.writing.toLong() + block.finished + block.requested > block.total ||
-                    indexed[block.index] != null) return null
-                indexed[block.index] = block
+            val ordered = blocks.sortedWith { a, b -> a.index.compareTo(b.index) }
+            var previous = -1
+            for (block in ordered) {
+                if (block.index !in 0 until count || block.index == previous ||
+                    block.total <= 0 || block.writing < 0 || block.finished < 0 ||
+                    block.requested < 0 || block.writing.toLong() + block.finished + block.requested > block.total)
+                    return null
+                previous = block.index
             }
-            return indexed
+            return ordered
         }
     }
 }
