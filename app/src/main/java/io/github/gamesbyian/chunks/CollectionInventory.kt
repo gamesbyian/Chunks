@@ -19,14 +19,13 @@ import kotlinx.coroutines.withContext
 internal fun rememberCollectionMemberships(
     store: TransferCollectionStore,
     scope: String,
-    identities: Set<String>,
-    editRevision: Int
+    identities: Set<String>
 ): Map<String, List<String>>? {
     if (scope.isBlank() || identities.isEmpty()) return emptyMap()
     val result = remember(store, scope, identities) {
         mutableStateOf<Map<String, List<String>>?>(null)
     }
-    LaunchedEffect(result, editRevision) {
+    LaunchedEffect(result) {
         TransferCollectionStore.membershipRevision.collectLatest {
             result.value = withContext(Dispatchers.IO) {
                 val worker = currentCoroutineContext()
@@ -44,12 +43,11 @@ internal fun rememberCollectionMemberships(
 internal fun rememberDeviceCollectionNames(
     identities: List<String>,
     store: TransferCollectionStore,
-    registeredNames: List<String>,
-    editRevision: Int
+    registeredNames: List<String>
 ): List<String> {
     val distinctIdentities = remember(identities) { identities.toSet() }
     val memberships = rememberCollectionMemberships(
-        store, TransferCollectionStore.LOCAL_ENGINE_SCOPE, distinctIdentities, editRevision
+        store, TransferCollectionStore.LOCAL_ENGINE_SCOPE, distinctIdentities
     )
     val names = remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(registeredNames, memberships, identities) {

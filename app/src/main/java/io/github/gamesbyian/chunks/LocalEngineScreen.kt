@@ -347,13 +347,12 @@ internal fun LocalEngineScreen(
     val transferSlice = remember(displayedTransfers, transferPage) {
         ManualCollectionPager.slice(displayedTransfers, transferPage, size = 20)
     }
-    var collectionRevision by remember { mutableStateOf(0) }
     val observedAdd = remember(lastAdded, transfers, inventoryStale) {
         if (inventoryStale) null else lastAdded?.observed(transfers)
     }
     val localHashes = remember(transfers) { transfers.mapNotNull { localTransferKey(it)?.storedIdentity() } }
     val knownLocalCollections = rememberDeviceCollectionNames(
-        localHashes, collectionStore, registeredNames, collectionRevision
+        localHashes, collectionStore, registeredNames
     )
     val localReviewHolder = pendingAddState ?: remember { mutableStateOf<PendingLocalAdd?>(null) }
     var pending by localReviewHolder
@@ -2338,7 +2337,6 @@ internal fun LocalEngineScreen(
             store = collectionStore,
             onMembershipChanged = {
                 registeredNames = nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
-                collectionRevision++
             },
             copyServerLabel = serverCopy?.hostLabel,
             onBatchCopyToServer = serverCopy?.let { link ->
@@ -2935,7 +2933,6 @@ internal fun LocalEngineScreen(
                 availableCollections = knownLocalCollections,
                 onMembershipChanged = { confirmed ->
                     registeredNames = nameRegistry.registerConfirmedNames(TransferCollectionStore.LOCAL_ENGINE_SCOPE, confirmed)
-                    collectionRevision++
                 }
             )
             if (!inventoryStale && transfer.metadataKnown && transfer.progressPpm == 1_000_000)

@@ -1873,11 +1873,10 @@ internal fun OrganizeScreen(
         if (registeredNames == null) registeredNames = loaded
     }
     var manualQuery by remember(scope) { mutableStateOf("") }
-    var membershipRevision by remember(scope) { mutableStateOf(0) }
     var selectedCollection by remember(scope) { mutableStateOf<String?>(null) }
     var collectionPage by remember(scope) { mutableStateOf(0) }
     val identities = remember(list) { list.mapTo(linkedSetOf()) { it.hash } }
-    val membershipsByHash = rememberCollectionMemberships(membershipStore, scope, identities, membershipRevision)
+    val membershipsByHash = rememberCollectionMemberships(membershipStore, scope, identities)
     val aliases = rememberRemoteTransferAliases(aliasStore, scope, identities, aliasRevision)
     // Counts apply only to this rTorrent view, including the parents of nested memberships.
     val manualCounts = remember(identities, membershipsByHash) {
@@ -1987,7 +1986,6 @@ internal fun OrganizeScreen(
                     availableCollections = knownRemoteCollections
                 ) { confirmed ->
                     registeredNames = nameRegistry.registerConfirmedNames(scope, confirmed)
-                    membershipRevision++
                 }
             }
         }
