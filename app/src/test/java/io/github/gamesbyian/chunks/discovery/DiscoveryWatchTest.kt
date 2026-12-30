@@ -42,6 +42,18 @@ class DiscoveryWatchTest {
         context.getSystemService(JobScheduler::class.java).cancelAll()
     }
 
+    @Test fun watchAndReviewShareWarmSeenHistoryAcrossMarksAndClear() {
+        val watch = DiscoveryRuntime.seen(context)
+        val review = DiscoveryRuntime.seen(context)
+        val key = "entry"
+        assertFalse(watch.isSeen(key))
+        review.markSeen(listOf(key))
+        assertTrue(watch.isSeen(key))
+        assertTrue(DiscoverySeenStore(context).isSeen(key))
+        review.clear()
+        assertFalse(watch.isSeen(key))
+    }
+
     @Test fun previewUsesWatchRulesAndDistinctReviewKeysWithoutAdvancingTheBaseline() {
         val saved = listOf("distro -beta", "provider:feeds.example sports")
         val entries = listOf(entry("a", "Distro"), entry("a", "Distro duplicate"),
@@ -108,7 +120,7 @@ class DiscoveryWatchTest {
         val removed = DiscoveryWatchPolicy.run(feeds, polled.states, listOf("sports"), hour, 2 * hour,
             { false }, { fetched(entry("missing", "Another sports item")) }, alertFilters = rules)
         assertEquals("losing the first filter does not switch that feed to the other rule", 1, removed.newMatches)
-        assertTrue("held alert items still become part of the baseline", DiscoveryWatchPolicy.digest("missing") in
+        assertTrue("held alert items still become part of the baseline", feedItemDigest("missing") in
             requireNotNull(removed.states.getValue(feed.id).known))
     }
 
@@ -161,7 +173,7 @@ class DiscoveryWatchTest {
     }
 
     @Test fun previousStoredBaselinesRetainOnlyUnambiguousHistory() {
-        val digest = DiscoveryWatchPolicy.digest("entry")
+        val digest = feedItemDigest("entry")
         val prefs = context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0)
         assertTrue(prefs.edit().putString(DiscoveryWatchStore.K_STATES, """
             {
@@ -178,7 +190,7 @@ class DiscoveryWatchTest {
 
     @Test fun legacyV1WatchMigratesWithoutReplayThenDetectsAChangedHybridTopic() {
         val hash = "a".repeat(40)
-        val legacy = DiscoveryWatchPolicy.digest("btih:$hash")
+        val legacy = feedItemDigest("btih:$hash")
         val prefs = context.getSharedPreferences(DiscoveryWatchStore.PREFS, 0)
         assertTrue(prefs.edit().putString(DiscoveryWatchStore.K_STATES,
             """{"f1":{"next":0,"fails":0,"hasBaseline":true,"known":["$legacy"]}}""").commit())
@@ -258,7 +270,7 @@ class DiscoveryWatchTest {
         assertFalse(persisted.contains("Distro"))
         assertFalse(persisted.contains("magnet:"))
         val keys = DiscoveryResults.rows(listOf(feed), DiscoveryResults.states).flatMap { it.listings }.map { it.reviewKey }
-        DiscoverySeenStore(context).markSeen(keys)
+        DiscoveryRuntime.seen(context).markSeen(keys)
         assertEquals(0, pass(3 * hour))
         assertTrue(matches().isEmpty())
         assertTrue(DiscoveryWatchStore(context).states().getValue(feed.id).pending.isEmpty())
@@ -652,7 +664,7 @@ class DiscoveryWatchTest {
 
         DiscoveryRuntime.gate(context).setEnabled(true)
         DiscoveryWatchStore(context).setSettings(DiscoveryWatchStore.Settings(enabled = true))
-        DiscoverySeenStore(context).markSeen(listOf("btih:$reviewedHash"))
+        DiscoveryRuntime.seen(context).markSeen(listOf("btih:$reviewedHash"))
         assertEquals(0, pass(0))
         newItems = true
         assertEquals(4, pass(hour))

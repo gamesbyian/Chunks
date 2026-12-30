@@ -133,7 +133,7 @@ internal fun DiscoverScreen(
         val loaded = withContext(Dispatchers.IO) {
             val g = DiscoveryRuntime.gate(context)
             val s = storeFactory(context)
-            Triple(g, s, s.list()) to DiscoverySeenStore(context).also { it.size }
+            Triple(g, s, s.list()) to DiscoveryRuntime.seen(context).also { it.size }
         }
         gate = loaded.first.first
         val loadedStore = loaded.first.second

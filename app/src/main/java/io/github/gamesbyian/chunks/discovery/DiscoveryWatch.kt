@@ -53,13 +53,9 @@ internal object DiscoveryWatchPolicy {
 
     data class Outcome(val states: Map<String, FeedState>, val newMatches: Int, val checked: Int, val stopped: Boolean)
 
-    /** A truncated digest of an item key, so the store does not list item addresses or hashes. */
-    fun digest(key: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(key.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
-
     const val ANY_NEW_ITEM = "any"
     fun filterIdentity(filter: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(filter.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        .digest(filter.toByteArray(Charsets.UTF_8)).toHexString()
 
     class AlertConditions(filters: List<String>) {
         private val parsed = filters.associate { filterIdentity(it) to DiscoveryFilter.parse(it) }
@@ -137,7 +133,7 @@ internal object DiscoveryWatchPolicy {
                     val matches = mutableSetOf<Int>()
                     val pending = linkedSetOf<String>()
                     val entries = result.parse.entries
-                    val current = entries.map { digest(it.magnetIdentity ?: it.key) }
+                    val current = entries.map { feedItemDigest(it.magnetIdentity ?: it.key) }
                     state?.known?.let { baseline ->
                         val known = baseline.toHashSet()
                         val alertFilter = alertFilters[sub.id]
@@ -146,7 +142,7 @@ internal object DiscoveryWatchPolicy {
                             // An old v1 digest cannot distinguish the hybrid discussed at that time.
                             // Suppress a replay on the first successful migrated check only.
                             val knownFromLegacyWatch = state?.fullTopics != true && entry.magnetIdentity != entry.key &&
-                                digest(entry.key) in known
+                                feedItemDigest(entry.key) in known
                             if (current[index] in known || knownFromLegacyWatch) {
                                 if (state.pending.isNotEmpty()) {
                                     val id = fingerprint(sub, entry)
@@ -531,7 +527,7 @@ internal object DiscoveryWatch {
             feeds.associate { it.id to (sourceStore.ticket(it) ?: return 0) }
         } else emptyMap()
         fun active() = watchActive() && sourceTickets.values.all { it.current }
-        val seen = DiscoverySeenStore(context)
+        val seen = DiscoveryRuntime.seen(context)
         val f = fetcher(gate)
         val filtersUsed = savedFilters()
         val observations = mutableListOf<Pair<String, FeedRefreshState.Updated>>()
