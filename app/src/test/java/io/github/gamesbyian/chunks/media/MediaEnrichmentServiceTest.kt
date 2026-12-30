@@ -929,6 +929,41 @@ class MediaEnrichmentServiceTest {
         assertEquals(3, http.requests.size)
     }
 
+    @Test fun persistedQueryAnswersFitTheReadBudgetAndRestoreInObservationOrder() {
+        val dir = Files.createTempDirectory("media-cache-budget").toFile()
+        try {
+            val file = dir.resolve("queries.json")
+            fun entry(id: String, overview: String) = CachedLookup(
+                MediaMetadataCacheReceipt(
+                    MediaMetadataCacheKey("tvmaze", "query", id),
+                    revision = 1, normalizedSchemaVersion = 1, observedAtMs = 0, expiresAtMs = 10,
+                    state = MediaMetadataReceiptState.VERIFIED,
+                ),
+                listOf(MediaCandidate(
+                    MediaMetadataCacheKey("tvmaze", "show", id),
+                    MediaKind.TV_SERIES, id, overview = overview,
+                    attribution = MediaAttribution("TVmaze", "CC BY-SA", null),
+                )),
+            )
+            val oldest = entry("oldest", "界".repeat(700_000))
+            val middle = entry("middle", "界".repeat(700_000))
+            val latest = entry("latest", "Small answer")
+            val tooLarge = entry("too-large", "界".repeat(1_400_000))
+            FileMediaQueryCache(file).putAll(listOf(oldest, middle, latest, tooLarge))
+
+            assertTrue(file.length() in 2_100_000L..4_000_000L)
+            val reopened = FileMediaQueryCache(file)
+            assertEquals(2, reopened.size)
+            assertEquals(middle, reopened.get(middle.receipt.key))
+            assertEquals(latest, reopened.get(latest.receipt.key))
+            val limited = FileMediaQueryCache(file, maxEntries = 1)
+            assertEquals(1, limited.size)
+            assertEquals(latest, limited.get(latest.receipt.key))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun offlineUsesCacheOrReportsOffline() {
         val http = FakeMediaHttp().on("/search/shows", body = fixture("tvmaze-search-babylon5.json"))
         val s = service(http, TvMazeProvider())
