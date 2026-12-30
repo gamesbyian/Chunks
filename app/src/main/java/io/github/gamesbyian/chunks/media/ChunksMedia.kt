@@ -116,7 +116,7 @@ class ChunksMedia private constructor(context: Context) {
     /** Delegates resolve the lazily-created stores only when first used off the main thread. */
     private fun lazyCache(): MediaQueryCache = object : MediaQueryCache {
         override fun get(key: io.github.gamesbyian.chunks.model.MediaMetadataCacheKey) = queryCache.get(key)
-        override fun put(entry: CachedLookup) = queryCache.put(entry)
+        override fun putAll(batch: List<CachedLookup>) = queryCache.putAll(batch)
         override fun clear() = queryCache.clear()
         override val size get() = queryCache.size
     }

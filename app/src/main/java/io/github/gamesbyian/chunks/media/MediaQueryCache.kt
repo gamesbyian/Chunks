@@ -17,7 +17,8 @@ data class CachedLookup(val receipt: MediaMetadataCacheReceipt, val candidates: 
 
 interface MediaQueryCache {
     fun get(key: MediaMetadataCacheKey): CachedLookup?
-    fun put(entry: CachedLookup)
+    fun put(entry: CachedLookup) = putAll(listOf(entry))
+    fun putAll(batch: List<CachedLookup>)
     fun clear()
     val size: Int
 }
@@ -36,9 +37,12 @@ object MediaQueryKeys {
 open class InMemoryMediaQueryCache(private val maxEntries: Int = 600) : MediaQueryCache {
     protected val entries = LinkedHashMap<MediaMetadataCacheKey, CachedLookup>()
     @Synchronized override fun get(key: MediaMetadataCacheKey) = entries[key]
-    @Synchronized override fun put(entry: CachedLookup) {
-        entries.remove(entry.receipt.key)
-        entries[entry.receipt.key] = entry
+    @Synchronized override fun putAll(batch: List<CachedLookup>) {
+        if (batch.isEmpty()) return
+        for (entry in batch) {
+            entries.remove(entry.receipt.key)
+            entries[entry.receipt.key] = entry
+        }
         while (entries.size > maxEntries) entries.remove(entries.keys.first())
         persist()
     }

@@ -71,6 +71,35 @@ class MediaEnrichmentServiceTest {
         assertTrue(http.requests.isEmpty())
     }
 
+    @Test fun twoProviderReceiptsArePersistedOnceAndAConcurrentPurgeDiscardsTheBatch() {
+        val cache = object : InMemoryMediaQueryCache() {
+            var saves = 0
+            override fun persist() { saves++ }
+        }
+        val wire = FakeMediaHttp()
+            .on("api.tvmaze.com/search", body = "[]")
+            .on("api.themoviedb.org/3/search/tv", body = """{"results":[]}""")
+        val query = (MediaQuerySanitizer.manual(MediaKind.TV_SERIES, "Babylon 5") as MediaQueryDecision.Allowed).query
+        val ordinary = service(wire, TvMazeProvider(), TmdbProvider { "test-key" }, cache = cache)
+        assertEquals(MediaLookupStatus.NOT_FOUND, ordinary.lookup(query, consent, online).status)
+        assertEquals(2, wire.requests.size)
+        assertEquals(2, cache.size)
+        assertEquals(1, cache.saves)
+
+        ordinary.clearLookupHistory()
+        lateinit var clearingService: MediaEnrichmentService
+        val clearingWire = object : MediaHttp by wire {
+            override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
+                if (url.contains("api.themoviedb.org")) clearingService.clearLookupHistory()
+                return wire.get(url, hosts, headers, maxBytes)
+            }
+        }
+        clearingService = service(clearingWire, TvMazeProvider(), TmdbProvider { "test-key" }, cache = cache)
+        assertEquals(MediaLookupStatus.NOT_FOUND, clearingService.lookup(query, consent, online).status)
+        assertEquals(0, cache.size)
+        assertEquals(3, cache.saves)
+    }
+
     @Test fun explicitlyDisabledOnlineLookupNeverSendsRequests() {
         val http = FakeMediaHttp()
         val r = service(http, TvMazeProvider()).lookup(rec("Babylon.5.S02E07.mkv"),
