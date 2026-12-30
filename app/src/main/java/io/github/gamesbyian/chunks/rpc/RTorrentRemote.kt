@@ -624,17 +624,27 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     /**
-     * Exact shared-client observation. A main-view miss is not an absent job.
-     * Two independent exact unknown-hash replies can establish absence without
-     * requesting the entire inventory. A known job hidden from main requires
-     * the existing complete-session view; any disagreement stays inconclusive.
+     * Exact shared-client observation for one known job. A view can hide jobs,
+     * so absence still requires two exact unknown-hash replies.
      */
     internal suspend fun readClientTransfer(hash: String): RemoteTransfer? {
         val exact = ClientHashes.requireHash(hash)
         if (confirmedAbsentExactHash(exact)) return null
-        val row = listTransfers("main").singleOrNull { it.hash.equals(exact, true) }
-            ?: listCompleteSessionTransfers().singleOrNull { it.hash.equals(exact, true) }
-            ?: error("Known rTorrent transfer is missing from session observation")
+        val row = try {
+            val fields = pagedRows(listOf(exact), EXACT_TRANSFER_GETTERS).single()
+            val parsed = transferFromRow(fields, rich = true)
+            check(parsed.hash.equals(exact, ignoreCase = true)) {
+                "rTorrent returned a different torrent than requested"
+            }
+            resolveInventoryDirectories(listOf(parsed)).single()
+        } catch (fault: RpcFault) {
+            // Some older gateways lack multicall or an optional exact getter.
+            // The original view path still requires a complete default view.
+            if (!fault.isUnsupportedOptionalGetter()) throw fault
+            listTransfers("main").singleOrNull { it.hash.equals(exact, true) }
+                ?: listCompleteSessionTransfers().singleOrNull { it.hash.equals(exact, true) }
+                ?: error("Known rTorrent transfer is missing from session observation")
+        }
         check(sessionContainsExactHash(exact)) { "rTorrent identity changed during observation" }
         return row
     }
@@ -872,8 +882,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return results.chunked(getters.size).map { row ->
             row.map { result ->
                 val fault = result as? Map<*, *>
-                if (fault != null) throw RpcFault(fault["faultCode"]?.toString() ?: "unknown",
-                    "Transfer list changed or a field is unsupported; refresh to try again")
+                if (fault != null) {
+                    val code = fault["faultCode"]?.toString() ?: "unknown"
+                    val unsupported = unsupportedGetter(code, fault["faultString"] as? String)
+                    val message = if (unsupported) "Unsupported method in rTorrent field read"
+                        else "Transfer list changed or a field is unavailable; refresh to try again"
+                    throw RpcFault(code, message)
+                }
                 val single = result as? List<*> ?: error("Invalid multicall result")
                 require(single.size == 1) { "Invalid multicall result" }
                 single[0]
@@ -2565,9 +2580,12 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * despite HTTP 200. Busy, permission, unknown hash and opaque faults
      * must retain their original failure, never trigger a substitute read.
      */
-    private fun RpcFault.isUnsupportedOptionalGetter(): Boolean {
+    private fun RpcFault.isUnsupportedOptionalGetter(): Boolean = unsupportedGetter(code, message)
+
+    private fun unsupportedGetter(code: String, message: String?): Boolean {
+        if (code != "-32601" && code != "-506") return false
         val reason = message.orEmpty().lowercase(java.util.Locale.ROOT)
-        return code in setOf("-32601", "-506") && "method" in reason &&
+        return "method" in reason &&
             listOf("not found", "not defined", "unknown", "unsupported").any { it in reason }
     }
 
@@ -3429,6 +3447,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val MINIMUM_FIELDS = listOf("d.hash=", "d.name=", "d.size_bytes=", "d.completed_bytes=",
             "d.state=", "d.directory=")
         val EXTENDED_FIELDS = MINIMUM_FIELDS + listOf("d.down.rate=", "d.up.rate=", "d.ratio=")
+        private val EXACT_TRANSFER_GETTERS = EXTENDED_FIELDS.map { it.removeSuffix("=") }
         private const val ADD_TIME = "d.custom=addtime"
         /** The metadata and failed-check flags, connected peers and seeds, finish time, bytes left, add time,
          * bytes sent, then ruTorrent's label. */
