@@ -77,9 +77,9 @@ internal object LocalSftpDelivery {
             val file = item.source
             if (item.destination !== first.destination || file.engine !== source.engine ||
                 file.transfer != source.transfer || file.root != source.root || file.inventory != source.inventory ||
-                item.blocked || item.prior != null || receipts.findPending(file.scope, place) != null) return null
-            val rows = receipts.verified(file.scope, place)
-            if (rows.size > 1 || rows.any { !resumable(it, file.size) }) return null
+                item.blocked || item.prior != null) return null
+            val (pending, rows) = receipts.review(file.scope, place)
+            if (pending != null || rows.size > 1 || rows.any { !resumable(it, file.size) }) return null
             Member(item, rows.singleOrNull())
         }.takeIf { rows -> rows.distinctBy { it.name }.size == reviews.size }
     }
@@ -122,15 +122,13 @@ internal object LocalSftpDelivery {
         fun authorized() = current() && rows.all { it.active() } && current()
         for ((row, target) in rows.zip(targets)) {
             if (row.place !== from || target.review.source !== row.source || row.receipt.size != row.source.size ||
-                row.receipt !in journal.verified(row.source.scope, from.place.scope) ||
-                journal.findPending(row.source.scope, from.place.scope) != null ||
+                !journal.isVerifiedWithoutPending(row.receipt, row.source.scope, from.place.scope) ||
                 (target.verified != null && target.verified.digest != row.receipt.digest)) return 0
         }
         var count = 0
         for ((row, target) in rows.zip(targets)) {
             if (!authorized() || !LocalWebDavDelivery.matches(row.source) ||
-                journal.findPending(row.source.scope, from.place.scope) != null ||
-                row.receipt !in journal.verified(row.source.scope, from.place.scope)) break
+                !journal.isVerifiedWithoutPending(row.receipt, row.source.scope, from.place.scope)) break
             val saved = target.verified
             val verified = if (saved == null) deliver(context, target.review, password, soleWriter,
                 row, allowed = ::authorized)

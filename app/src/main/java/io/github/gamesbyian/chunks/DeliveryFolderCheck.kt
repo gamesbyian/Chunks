@@ -34,8 +34,7 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
         require(members.size in 1..DeliveryFileFinder.MAX_TOGETHER && members.distinctBy { it.scope }.size == members.size)
         return members.map { member ->
             require(member.size in 1L..MAX_DAV_STREAM_BYTES)
-            val saved = journal.verified(member.scope, place)
-            val pending = journal.findPending(member.scope, place)
+            val (pending, saved) = journal.review(member.scope, place)
             val reason = when {
                 pending != null && pending.size != member.size -> "Pending receipt size differs. Check separately."
                 pending != null -> "Pending delivery · ${pending.name}"

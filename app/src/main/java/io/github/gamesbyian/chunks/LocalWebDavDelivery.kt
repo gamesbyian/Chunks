@@ -303,8 +303,7 @@ internal object LocalWebDavDelivery {
         fun active() = current() && matches(source) &&
             record in journal.verified(source.scope, from.place.scope) && current()
         if (!active()) return refused
-        if (journal.findPending(source.scope, to.place.scope) != null ||
-            journal.verified(source.scope, to.place.scope).isNotEmpty()) {
+        if (journal.hasDelivery(source.scope, to.place.scope)) {
             // No further attempt can use what a cut-off copy to this folder left behind.
             relayStage(context, record, to).delete()
             return refused
@@ -612,6 +611,23 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
 
     fun verified(source: String, place: String): List<Pending> = synchronized(monitor) {
         records(source, place).verified.sortedBy { it.name }
+    }
+
+    data class Review(val pending: Pending?, val verified: List<Pending>)
+
+    fun review(source: String, place: String): Review = synchronized(monitor) {
+        val history = records(source, place)
+        Review(history.pending.singleOrNullChecked(), history.verified.sortedBy { it.name })
+    }
+
+    fun hasDelivery(source: String, place: String): Boolean = synchronized(monitor) {
+        val history = records(source, place)
+        history.pending.singleOrNullChecked() != null || history.verified.isNotEmpty()
+    }
+
+    fun isVerifiedWithoutPending(receipt: Pending, source: String, place: String): Boolean = synchronized(monitor) {
+        val history = records(source, place)
+        receipt in history.verified && history.pending.singleOrNullChecked() == null
     }
 
     fun compare(source: String, place: String, selected: List<Pending>, current: () -> Boolean,
