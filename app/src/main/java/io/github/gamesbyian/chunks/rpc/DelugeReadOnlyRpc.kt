@@ -2,24 +2,8 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
 import java.net.URI
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.RequestBody
-import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -302,7 +286,7 @@ internal class DelugeReadOnlyRpc(
     }
 
     internal companion object {
-        const val MAX_BODY = 4_194_304
+        const val MAX_BODY = ClientJsonPost.FILE_SEARCH_REPLY_MAX
         val HASH = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
         val DAEMON_ID = Regex("[A-Za-z0-9._:-]{1,128}")
         val SESSION = Regex("[A-Za-z0-9._~%-]{8,256}")
@@ -329,112 +313,13 @@ internal class DelugeReadOnlyRpc(
         }
     }
 
-    /**
-     * One POST to the reviewed endpoint. On cancellation, close the OkHttp socket and keep
-     * the daemon owner's bracket until the worker has stopped sending or reading. A body
-     * already delivered to the server may still execute. This call is never replayed.
-     */
     internal object HttpWire : Wire {
-        private val mediaType = "application/json".toMediaType()
-        private val base = OkHttpClient.Builder()
-            .protocols(listOf(Protocol.HTTP_1_1))
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
-            .build()
-        private val inFlightCount = AtomicInteger()
-        val inFlight: Int get() = inFlightCount.get()
+        val inFlight: Int get() = ClientJsonPost.inFlight
 
         override suspend fun exchange(request: Request): Response {
-            val retired = CompletableDeferred<Unit>()
-            try {
-                return suspendCancellableCoroutine { reply ->
-                    val activeCall = AtomicReference<Call>()
-                    reply.invokeOnCancellation { activeCall.get()?.cancel() }
-                    try {
-                        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
-                            val result = runCatching {
-                                inFlightCount.incrementAndGet()
-                                try {
-                                    if (!reply.isActive) throw CancellationException()
-                                    val call = prepare(request)
-                                    activeCall.set(call)
-                                    if (!reply.isActive) call.cancel()
-                                    readReply(call, request.searchBounded)
-                                } finally {
-                                    inFlightCount.decrementAndGet()
-                                    retired.complete(Unit)
-                                }
-                            }
-                            reply.resumeWith(result)
-                        }
-                    } catch (failure: RejectedExecutionException) {
-                        retired.complete(Unit)
-                        reply.resumeWithException(failure)
-                    }
-                }
-            } catch (cancel: CancellationException) {
-                withContext(NonCancellable) { retired.await() }
-                throw cancel
-            }
-        }
-
-        private fun prepare(request: Request): Call {
-            val url = URI(request.endpoint.toASCIIString()).toURL()
-            val client = base.newBuilder()
-                .readTimeout(clientReplyTimeoutMs(request.body.size).toLong(), TimeUnit.MILLISECONDS)
-                .apply { ClientTrusts.configure(this, url, "") }
-                .build()
-            val body = object : RequestBody() {
-                override fun contentType() = mediaType
-                override fun contentLength() = request.body.size.toLong()
-                override fun isOneShot() = true
-                override fun writeTo(sink: BufferedSink) {
-                    sink.write(request.body)
-                }
-            }
-            val post = okhttp3.Request.Builder().url(url).post(body)
-                .header("Accept", "application/json")
-                // Every request uses the currently saved TLS and proxy choices.
-                .header("Connection", "close")
-                .apply { request.sessionCookie?.let { header("Cookie", it) } }
-                .build()
-            if (post.url.encodedPath != url.path) throw IOException("Deluge RPC path changed")
-            return client.newCall(post)
-        }
-
-        private fun readReply(call: Call, searchBounded: Boolean): Response {
-            try {
-                call.execute().use { response ->
-                    val text = when {
-                        !response.isSuccessful -> ""
-                        searchBounded -> {
-                            val bytes = response.body.byteStream().readAtMost(MAX_BODY + 1)
-                            if (bytes.size > MAX_BODY) throw FileSearchLimitReached()
-                            String(bytes, Charsets.UTF_8)
-                        }
-                        else -> response.body.byteStream().bufferedReader(Charsets.UTF_8).use { reader ->
-                            val builder = StringBuilder()
-                            val buffer = CharArray(4096)
-                            while (true) {
-                                val count = reader.read(buffer)
-                                if (count < 0) break
-                                builder.append(buffer, 0, count)
-                                if (builder.length > CLIENT_REPLY_MAX) throw IOException("Deluge reply too large")
-                            }
-                            builder.toString()
-                        }
-                    }
-                    val cookies = response.headers("Set-Cookie")
-                    return Response(response.code, text, if (cookies.isEmpty()) emptyMap() else mapOf("Set-Cookie" to cookies))
-                }
-            } catch (limit: FileSearchLimitReached) {
-                throw limit
-            } catch (failure: IOException) {
-                throw TransportFailure.wrap("Deluge RPC transport failed", failure)
-            }
+            val reply = ClientJsonPost.exchange(request.endpoint, "", request.body, request.searchBounded,
+                mapOf("Cookie" to request.sessionCookie), listOf("Set-Cookie"), "Deluge")
+            return Response(reply.status, reply.body, reply.headers)
         }
     }
 }
