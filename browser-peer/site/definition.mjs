@@ -173,8 +173,7 @@ export async function completeFromCopy(plan, pieces, file, active, additional = 
   if (missingBytes) return { missing: missingBytes, firstGap, offline }
   const data = new Uint8Array(plan.length)
   for (const [index, piece] of offline) data.set(piece, index * plan.chunk)
-  const digest = await verify(plan, data)
-  requireValid(active())
+  const digest = await verify(plan, data, active)
   return { data, digest }
 }
 
@@ -187,13 +186,14 @@ export async function recoverPieces(plan, files, active) {
   return { data, used }
 }
 
-export async function verify(plan, data) {
+export async function verify(plan, data, active = () => true) {
   requireValid(data.length === plan.length)
-  for (let i = 0, offset = 0; i < data.length; i += plan.chunk, offset += 20) {
-    const digest = await sha1(data.subarray(i, i + plan.chunk))
-    requireValid(digest.every((b, j) => b === plan.pieces[offset + j]))
+  for (let index = 0, start = 0; start < data.length; index++, start += plan.chunk) {
+    requireValid(await checkPiece(plan, index, data.subarray(start, start + plan.chunk), active))
   }
-  return fileDigest(data)
+  const digest = await fileDigest(data)
+  requireValid(active())
+  return digest
 }
 
 export async function fileDigest(data) {
@@ -201,13 +201,9 @@ export async function fileDigest(data) {
 }
 
 // A separate, unpredictable single-piece swarm for each connectivity check.
-export async function testPeer() {
+export async function testPeer(active) {
   const data = crypto.getRandomValues(new Uint8Array(16384))
-  const prefix = new TextEncoder().encode(
-    'd4:infod6:lengthi16384e4:name15:chunks-test.bin12:piece lengthi16384e6:pieces20:',
-  )
-  const bytes = new Uint8Array([...prefix, ...await sha1(data), 101, 101])
-  return { data, code: 'chunks-peer-v1:' + btoa(String.fromCharCode(...bytes)) }
+  return { data, ...await createDefinition(data, 'chunks-test.bin', active) }
 }
 
 // Always build from payload bytes. No original path, timestamps or discovery endpoints.
@@ -234,6 +230,7 @@ export async function createDefinition(data, name, active = () => true, compact 
   }
   bytes.set([101, 101], bytes.length - 2)
   const plan = await parse(bytes)
+  requireValid(active())
   return { plan, code: toCode(plan) }
 }
 
