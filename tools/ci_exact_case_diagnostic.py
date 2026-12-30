@@ -114,10 +114,12 @@ INSTALLED_GROUPS = {
         PKG + "LocalLibraryCopyInstrumentedTest#singleFileCopyRefusesAMultiFileTransferAndKeepsSeeding",
     ),
     "private-cache-shares": (
-        PKG + "create.CreatedTorrentProviderInstrumentedTest#sameNameSharesKeepOriginalAndReturnFreshReadableUris",
+        PKG + "create.CreatedTorrentProviderInstrumentedTest#legacyNumberedShareRetainsItsUriAndReadOnlyBytes",
         PKG + "create.CreatedTorrentProviderInstrumentedTest#fifoSymlinkAndHardlinkShareNamesRefuseWithoutTouchingOtherBytes",
         PKG + "OwnedDiagnosticExportProviderInstrumentedTest#positiveNewOwnedSnapshotAndReportCanBeSharedReadOnly",
         PKG + "OwnedDiagnosticExportProviderInstrumentedTest#maximumAcceptedNameAlwaysReturnsReadableUniqueContentUri",
+        PKG + "OwnedDiagnosticExportProviderInstrumentedTest#repeatedNameAndForeignExistingBytesDoNotReplace",
+        PKG + "IntegratedOwnedStorageBoundariesInstrumentedTest#readOnlyZipAndBothPrivateShareProvidersPreserveTheirSources",
         PKG + "OwnedDiagnosticExportProviderInstrumentedTest#actualFifoSymlinkAndHardlinkNamesNeverBlockOrExposeForeignExports",
         PKG + "SnapshotSaveFileInstrumentedTest#refusesBeforeChangingAnExistingProviderDocument",
         PKG + "SnapshotSaveFileInstrumentedTest#writesAndReadsBackAnEmptySelectedDocumentThenRefusesReplacement",
