@@ -133,11 +133,12 @@ object MatroskaAttachmentReader {
         /** Segment-relative position of the first SeekHead entry for [target]. */
         fun seekTo(head: EbmlElement, target: Long): Long? {
             var found: Long? = null
-            children(head) { seek ->
-                if (found != null || seek.id != SEEK) return@children
+            whileChildren(head) { seek ->
+                if (seek.id != SEEK) return@whileChildren true
                 var id: Long? = null; var pos: Long? = null
                 children(seek) { c -> when (c.id) { SEEK_ID -> id = uint(c); SEEK_POSITION -> pos = uint(c) } }
-                if (id == target && pos != null && pos!! >= 0) found = pos
+                if (id == target) found = pos?.takeIf { it >= 0 }
+                found == null
             }
             return found
         }

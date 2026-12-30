@@ -31,13 +31,14 @@ class MatroskaAttachmentReaderTest {
     private fun file(name: String, mime: String, data: ByteArray) =
         el(0x61A7, str(0x466E, name), str(0x4660, mime), el(0x465C, data))
 
-    private fun mkv(title: String?, files: List<ByteArray>, attachmentsAfterCluster: Boolean): ByteArray {
+    private fun mkv(title: String?, files: List<ByteArray>, attachmentsAfterCluster: Boolean,
+                    extraSeek: ByteArray = byteArrayOf()): ByteArray {
         val header = el(0x1A45DFA3, str(0x4282, "matroska"))
         val info = el(0x1549A966, *listOfNotNull(title?.let { str(0x7BA9, it) }).toTypedArray())
         val cluster = el(0x1F43B675, ByteArray(2000) { 1 })
         val attachments = el(0x1941A469, *files.toTypedArray())
-        // Fixed-size SeekHead (one entry) so the attachment position can be computed up front.
-        fun seekHead(pos: Long) = el(0x114D9B74, el(0x4DBB, el(0x53AB, id(0x1941A469)), uint(0x53AC, pos)))
+        // Fixed-width offsets let the fixture compute the attachment position up front.
+        fun seekHead(pos: Long) = el(0x114D9B74, el(0x4DBB, el(0x53AB, id(0x1941A469)), uint(0x53AC, pos)), extraSeek)
         val placeholder = seekHead(0)
         val before = placeholder.size + info.size
         val body = if (attachmentsAfterCluster) seekHead((before + cluster.size).toLong()) + info + cluster + attachments
@@ -88,6 +89,25 @@ class MatroskaAttachmentReaderTest {
             }
         }
         assertArrayEquals(preferred, MatroskaAttachmentReader.read(source)?.picture)
+    }
+
+    @Test fun theFirstAttachmentSeekStopsReadingTheRemainderOfSeekHead() {
+        val laterSeek = el(0x4DBB, el(0x53AB, id(0x1549A966)), uint(0x53AC, 1234))
+        val bytes = mkv("Title", listOf(file("cover.jpg", "image/jpeg", jpeg)), true, extraSeek = laterSeek)
+        val laterOffset = (0..bytes.size - laterSeek.size).first { offset ->
+            laterSeek.indices.all { i -> bytes[offset + i] == laterSeek[i] }
+        }.toLong()
+        val readable = ByteArrayMediaByteSource(bytes)
+        val source = object : MediaByteSource {
+            override val size = readable.size
+            override fun read(offset: Long, length: Int): ByteArray {
+                check(offset !in laterOffset until laterOffset + laterSeek.size) {
+                    "The attachment position is already known"
+                }
+                return readable.read(offset, length)
+            }
+        }
+        assertArrayEquals(jpeg, MatroskaAttachmentReader.read(source)?.picture)
     }
 
     @Test fun fontsOtherImagesBadBytesAndTruncationYieldNoCover() {
