@@ -2951,7 +2951,7 @@
       "id": "owned-replace-staging",
       "invariant": "Replacement never writes source bytes that differ from the reviewed digest",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/OwnedReplacement.kt",
-      "old": "bytes.size.toLong() != source.size || hash(bytes) != source.sha",
+      "old": "bytes.size.toLong() != source.size || sha256(bytes) != source.sha",
       "new": "bytes.size.toLong() != source.size",
       "tests": ["*OwnedReplacementTest.staleScopeOrUntrustedStagingDoesNotWrite"]
     },

@@ -7,15 +7,12 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
 
 /** One explicit replacement per original publication. Never reopen a path for a write or replay an intent. */
 internal object OwnedReplacement {
     const val LIMIT = 8 * 1024 * 1024
     private val id = Regex("[a-f0-9]{32}")
     private val digest = Regex("[a-f0-9]{64}")
-    internal fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
-        .joinToString("") { "%02x".format(it.toInt() and 255) }
 
     data class Item(
         val operation: String, val name: String, val mime: String, val size: Long,
@@ -36,7 +33,7 @@ internal object OwnedReplacement {
             val body = listOf("REPLACE3", source.operation, target.operation, source.row, target.row,
                 target.size, source.sha, target.sha, target.device, target.inode, source.size,
                 source.device, source.inode).joinToString(" ")
-            return "$body ${hash(body.toByteArray())}"
+            return "$body ${sha256(body.toByteArray())}"
         }
     }
 
@@ -73,7 +70,7 @@ internal object OwnedReplacement {
             val (source, target) = review
             if (!review.valid() || !unused(root, target.operation) || !allowed()) return Result.BLOCKED
             val bytes = stage() ?: return Result.BLOCKED
-            if (bytes.size.toLong() != source.size || hash(bytes) != source.sha) return Result.BLOCKED
+            if (bytes.size.toLong() != source.size || sha256(bytes) != source.sha) return Result.BLOCKED
             val writer = open() ?: return Result.BLOCKED
             writer.use {
                 if (!it.unchanged() || !allowed()) return Result.BLOCKED
@@ -112,7 +109,7 @@ internal object OwnedReplacement {
             val checked = f.size == 14 && f[0] == "REPLACE3"
             val growth = f.size == 11 && f[0] == "REPLACE2"
             require(checked || growth || f.size == 10 && f[0] == "REPLACE1")
-            if (checked) require(hash(lines.first().substringBeforeLast(' ').toByteArray()) == f[13])
+            if (checked) require(sha256(lines.first().substringBeforeLast(' ').toByteArray()) == f[13])
             require(id.matches(f[1]) && f[1] != target && f[2] == target)
             val row = f[4].toLong()
             val size = f[5].toLong()
@@ -130,8 +127,8 @@ internal object OwnedReplacement {
                 observed == (size to intent.oldDigest) -> Result.ORIGINAL
                 checked && observed.first > size && observed.first < finalSize -> {
                     val original = source(intent) ?: return Result.UNKNOWN
-                    if (original.size.toLong() == finalSize && hash(original) == intent.newDigest &&
-                        hash(original.copyOf(observed.first.toInt())) == observed.second && read(intent) == observed)
+                    if (original.size.toLong() == finalSize && sha256(original) == intent.newDigest &&
+                        sha256(original, observed.first.toInt()) == observed.second && read(intent) == observed)
                         Result.PREFIX else Result.UNKNOWN
                 }
                 else -> Result.UNKNOWN
