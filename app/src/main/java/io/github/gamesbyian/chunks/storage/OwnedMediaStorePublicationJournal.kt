@@ -2,13 +2,11 @@ package io.github.gamesbyian.chunks.storage
 
 import android.content.ContentUris
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
-import android.system.Os
-import android.system.OsConstants
 import java.io.Closeable
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
@@ -17,7 +15,6 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -203,65 +200,27 @@ internal class OwnedMediaStorePublicationJournal private constructor(
                     }
                     resolver.query(uri, cols, args, null)
                 }
-                observed?.use { c ->
-                    if (!c.moveToFirst()) false else {
-                        val id = ContentUris.parseId(uri)
-                        val same = c.getLong(0) == id &&
-                            c.getString(1) == context.packageName &&
-                            c.getString(2) == e.requestedName &&
-                            c.getString(3)?.trimEnd('/') ==
-                                (Environment.DIRECTORY_DOWNLOADS + "/" +
-                                OwnedMediaStoreDocumentPublication.EXPORT_FOLDER).trimEnd('/') &&
-                            c.getString(4) == e.mime &&
-                            c.getInt(5) in 0..1
-                        val pending = c.getInt(5)
-                        if (c.moveToNext() || !same) false
-                        else if (!readback(resolver.openFileDescriptor(uri, "r"), e.expectedSize,
-                                e.expectedSha256, cancelled)) false
-                        else {
-                            val verdict = when {
-                                pending == 0 && e.phase >= Phase.PUBLISH_REQUESTED -> Verdict.VERIFIED_PUBLISHED
-                                pending == 1 && e.phase == Phase.BYTES_SYNCED -> Verdict.VERIFIED_PENDING
-                                else -> Verdict.NEEDS_ATTENTION
-                            }
-                            return Assessment(verdict, e.phase, operationId,
-                                e.takeIf { verdict == Verdict.VERIFIED_PUBLISHED })
-                        }
-                    }
+                val pending = observed?.use { c ->
+                    if (!c.moveToFirst()) return@use null
+                    val state = c.getInt(5)
+                    val matchesRow = c.getLong(0) == ContentUris.parseId(uri) &&
+                        c.getString(1) == context.packageName &&
+                        c.getString(2) == e.requestedName &&
+                        c.getString(3)?.trimEnd('/') ==
+                            Environment.DIRECTORY_DOWNLOADS + "/" + OwnedMediaStoreDocumentPublication.EXPORT_FOLDER &&
+                        c.getString(4) == e.mime && state in 0..1
+                    if (!matchesRow || c.moveToNext()) null else state
                 }
-                // No clean-up even if the row disappeared, fields changed, or
-                // an adversarial provider returned another object.
-                unsure
+                // Close the provider cursor before streaming. Only a phase that could
+                // yield a verified verdict needs the independent byte proof.
+                val verdict = when {
+                    pending == 0 && e.phase >= Phase.PUBLISH_REQUESTED -> Verdict.VERIFIED_PUBLISHED
+                    pending == 1 && e.phase == Phase.BYTES_SYNCED -> Verdict.VERIFIED_PENDING
+                    else -> return unsure
+                }
+                OwnedMediaStoreDocumentPublication.readIndependent(resolver, uri, e.expectedSize, e.expectedSha256, cancelled)
+                Assessment(verdict, e.phase, operationId, e.takeIf { verdict == Verdict.VERIFIED_PUBLISHED })
             } catch (_: Exception) { unsure }
-        }
-
-        private fun readback(
-            descriptor: android.os.ParcelFileDescriptor?,
-            expectedSize: Long,
-            sha256: String,
-            cancelled: () -> Boolean
-        ): Boolean {
-            if (descriptor == null) return false
-            return descriptor.use { d ->
-                val fd = d.fileDescriptor
-                val stat = Os.fstat(fd)
-                if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_size != expectedSize)
-                    return@use false
-                val digest = MessageDigest.getInstance("SHA-256")
-                val block = ByteArray(32 * 1024)
-                var read = 0L
-                while (read < expectedSize) {
-                    if (cancelled()) return@use false
-                    val count = Os.pread(fd, block, 0,
-                        minOf(block.size.toLong(), expectedSize - read).toInt(), read)
-                    if (count <= 0) return@use false
-                    digest.update(block, 0, count)
-                    read += count
-                }
-                if (Os.pread(fd, block, 0, 1, read) != 0) return@use false
-                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-                !cancelled() && actual == sha256
-            }
         }
     }
 
