@@ -69,7 +69,7 @@ class LocalWatchdogEngineTest {
             sent++
             device.resumeAfterWatchdogError(review, readbackTimeoutMs = 5_000, conditionsPermit = allow)?.outcome
         }
-        fun tick(now: Long) = LocalWatchdog.tick(journal, port, device.list(), now, online = true)
+        fun tick(now: Long) = LocalWatchdog.tick(journal, port, device.list(), now, online = { true })
 
         assertEquals(LocalCommandOutcome.VERIFIED, device.resume(hash).outcome)
         wait(30_000) { device.status(hash)!!.doneBytes >= 512 * 1024 }
