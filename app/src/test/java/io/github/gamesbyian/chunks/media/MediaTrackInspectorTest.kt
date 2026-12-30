@@ -77,6 +77,29 @@ class MediaTrackInspectorTest {
         }
     }
 
+    @Test fun waveSkipsAnOddPaddedChunkAndNeverReadsSampleBytes() {
+        val headerSize = 54
+        val sampleBytes = 1_600
+        val bytes = java.nio.ByteBuffer.allocate(headerSize + sampleBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(headerSize + sampleBytes - 8).put("WAVE".toByteArray())
+            .put("JUNK".toByteArray()).putInt(1).put(0x75.toByte()).put(0)
+            .put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(8_000).putInt(16_000)
+            .putShort(2).putShort(16).put("data".toByteArray()).putInt(sampleBytes)
+        val source = object : MediaByteSource {
+            override val size = bytes.capacity().toLong()
+            override fun read(offset: Long, length: Int): ByteArray {
+                require(offset + length <= headerSize && (offset + length <= 20 || offset >= 22))
+                return bytes.array().copyOfRange(offset.toInt(), offset.toInt() + length)
+            }
+        }
+        val result = requireNotNull(MediaTrackInspector.inspect(source))
+        assertEquals("WAVE", result.container)
+        assertEquals(100L, result.durationMs)
+        assertEquals(8_000, result.audio.single().sampleRate)
+        bytes.putInt(50, sampleBytes + 2)
+        assertNull(MediaTrackInspector.inspect(source))
+    }
+
     @Test fun matroskaTracksLanguagesAndDuration() {
         val i = inspect("tracks.mkv")
         assertEquals("Matroska", i.container)
