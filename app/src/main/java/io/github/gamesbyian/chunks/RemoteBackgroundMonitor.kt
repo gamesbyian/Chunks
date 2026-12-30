@@ -574,10 +574,7 @@ internal object RemoteBackgroundMonitor {
     ).joinToString(", ") + " on ${found.label}."
 
     /** Whether Android can show these notifications at all. */
-    fun notificationsAllowed(context: Context): Boolean = try {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
-    } catch (_: RuntimeException) { false }
+    fun notificationsAllowed(context: Context): Boolean = context.canPostNotice(CHANNEL_ID)
 
     private fun shown(context: Context, profileId: String): Boolean = try {
         context.getSystemService(NotificationManager::class.java).activeNotifications

@@ -56,11 +56,11 @@ private data class AppNotificationStatus(
 
 private fun notificationStatus(context: Context): AppNotificationStatus {
     val manager = context.getSystemService(NotificationManager::class.java)
-    manager?.let(LocalNoticeChannel::ensure)
+    val channels = manager?.let(LocalNoticeChannel::ensure).orEmpty()
     return AppNotificationStatus(manager?.areNotificationsEnabled() == true,
         NoticeCategory.entries.mapNotNull { category ->
-            manager?.getNotificationChannel(category.channel)?.let { category to it.importance } }.toMap(),
-        manager?.getNotificationChannel(DiscoveryWatch.CHANNEL_ID)?.importance,
+            channels[category.channel]?.let { category to it } }.toMap(),
+        channels[DiscoveryWatch.CHANNEL_ID],
         DiscoveryRuntime.gate(context).enabled, DiscoveryWatchStore(context).settings())
 }
 
