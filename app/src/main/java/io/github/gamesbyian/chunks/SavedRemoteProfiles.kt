@@ -20,6 +20,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -67,50 +69,115 @@ internal class SavedRemoteProfiles private constructor(
         hasSaved.value = roster.hasSaved
     }
 
+    suspend fun reload() {
+        edits.awaitSettled()
+        val revision = edits.snapshotRevision()
+        val roster = withContext(Dispatchers.IO) { readRoster() }
+        if (edits.isLatest(revision)) publishRoster(roster)
+    }
+
+    suspend fun renameRTorrent(id: String, label: String): Boolean =
+        rename { rTorrentStore.rename(id, label) }
+
+    suspend fun renameProtocol(id: String, label: String): Boolean =
+        rename { protocolStore.rename(id, label) }
+
+    private suspend fun rename(write: () -> Boolean): Boolean {
+        val revision = edits.snapshotRevision()
+        val roster = withContext(Dispatchers.IO) {
+            synchronized(RemoteCredentialLock.monitor) {
+                if (writeSafely(write)) readRoster() else null
+            }
+        }
+        if (roster != null && edits.isLatest(revision)) publishRoster(roster)
+        return roster != null
+    }
+
+    fun forgetRTorrent(
+        scope: CoroutineScope,
+        profile: RememberedRemoteProfileRoster.Profile,
+        onRemoved: () -> Unit
+    ) {
+        if (remembered.value == profile.credentials) remembered.value = null
+        RemoteCredentialLock.invalidate()
+        queueEdit(scope, {
+            RemoteProfileForget.forget(rTorrentStore, vault, profile).also { removed ->
+                if (removed) {
+                    val account = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)
+                    RemoteProfileForget.keepNothing(context, account,
+                        EnvironmentSnapshots.serverIdOfAliasScope(account))
+                }
+            }
+        }) { removed, _ ->
+            if (removed) onRemoved()
+            notice.value = if (removed) "Saved profile forgotten on this device."
+                else "Could not confirm full credential removal. Review saved profiles."
+        }
+    }
+
+    fun forgetProtocol(scope: CoroutineScope, profile: RememberedRemoteProtocolProfiles.Profile) {
+        RemoteCredentialLock.invalidate()
+        // A late inventory result cannot reuse this profile while its durable forget is in flight.
+        protocols.value = protocols.value.filterNot { it.id == profile.id }
+        queueEdit(scope, {
+            protocolStore.forget(profile.id).also { forgotten ->
+                if (forgotten) RemoteProfileForget.keepNothing(context,
+                    CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id),
+                    EnvironmentId(profile.id))
+            }
+        }) { removed, _ ->
+            notice.value = if (removed) "Saved connection forgotten on this device."
+                else "Could not confirm credential removal. Review saved connections."
+        }
+    }
+
+    private fun queueEdit(
+        scope: CoroutineScope,
+        write: () -> Boolean,
+        onSettled: (Boolean, Roster) -> Unit
+    ) {
+        edits.submit(scope) { revision ->
+            val (confirmed, roster) = withContext(Dispatchers.IO) { writeSafely(write) to readRoster() }
+            if (edits.isLatest(revision)) {
+                publishRoster(roster)
+                onSettled(confirmed, roster)
+            }
+        }
+    }
+
+    private fun writeSafely(write: () -> Boolean): Boolean = try {
+        write()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
     /** Revoke pending saves when tapped. Both connection screens share the same ordered durable edit. */
     fun forgetAll(scope: CoroutineScope, onSettled: (Boolean) -> Unit) {
         RemoteCredentialLock.invalidate()
         remembering.value = false
         remembered.value = null
-        edits.submit(scope) { revision ->
-            val (cleared, roster) = withContext(Dispatchers.IO) {
-                val cleared = changeRemembering(false)
-                cleared to readRoster()
-            }
-            if (edits.isLatest(revision)) {
-                publishRoster(roster)
-                onSettled(cleared)
-            }
-        }
+        queueEdit(scope, { changeRemembering(false) }) { cleared, _ -> onSettled(cleared) }
     }
 
     fun setRemembering(scope: CoroutineScope, enabled: Boolean) {
         RemoteCredentialLock.invalidate()
         remembering.value = enabled
         remembered.value = null
-        edits.submit(scope) { revision ->
-            val (persisted, roster) = withContext(Dispatchers.IO) {
-                val persisted = changeRemembering(enabled)
-                persisted to readRoster()
-            }
-            if (edits.isLatest(revision)) {
-                remembering.value = roster.remembering
-                publishRoster(roster)
-                notice.value = when {
-                    !persisted -> "Could not save the credential remembering preference. Retry this change."
-                    !enabled -> "Login remembering disabled across restarts; saved credentials erased."
-                    else -> "Login remembering enabled. Credentials are saved after your next successful Connect."
-                }
+        queueEdit(scope, { changeRemembering(enabled) }) { persisted, roster ->
+            remembering.value = roster.remembering
+            notice.value = when {
+                !persisted -> "Could not save the credential remembering preference. Retry this change."
+                !enabled -> "Login remembering disabled across restarts; saved credentials erased."
+                else -> "Login remembering enabled. Credentials are saved after your next successful Connect."
             }
         }
     }
 
-    private fun changeRemembering(enabled: Boolean): Boolean = try {
+    private fun changeRemembering(enabled: Boolean): Boolean =
         if (!enabled) RemoteProfileForget.all(context, vault, rTorrentStore, protocolStore)
         else (vault.rememberingEnabled() || rTorrentStore.clearAll()) && vault.setRememberingEnabled(true)
-    } catch (_: RuntimeException) {
-        false
-    }
 
     companion object {
         /** One coherent vault snapshot before any saved account can be used by the UI. */
