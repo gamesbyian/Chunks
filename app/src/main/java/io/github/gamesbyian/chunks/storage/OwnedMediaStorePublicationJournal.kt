@@ -165,11 +165,24 @@ internal class OwnedMediaStorePublicationJournal private constructor(
          * It may report published only for exact row identity and fresh bytes,
          * and only when the durable journal had requested publication.
          */
-        fun assess(context: Context, operationId: String, cancelled: () -> Boolean = { false }): Assessment {
+        fun assess(context: Context, operationId: String, cancelled: () -> Boolean = { false }): Assessment =
+            assess(context, operationId, cancelled) { true }
+
+        /** Check a retrieval receipt against the verified source before opening the published row. */
+        fun assessExpected(
+            context: Context, operationId: String, size: Long, digest: String, cancelled: () -> Boolean
+        ): Assessment = assess(context, operationId, cancelled) {
+            it.expectedSize == size && it.expectedSha256 == digest
+        }
+
+        private fun assess(
+            context: Context, operationId: String, cancelled: () -> Boolean, matches: (Evidence) -> Boolean
+        ): Assessment {
             val fail = Assessment(Verdict.NEEDS_ATTENTION, null, operationId)
             if (cancelled() || !ID.matches(operationId)) return fail
             val e = readEvidence(context, operationId) ?: return fail
             val unsure = Assessment(Verdict.NEEDS_ATTENTION, e.phase, operationId)
+            if (!matches(e) || cancelled()) return unsure
             val rawUri = e.rowUri ?: return unsure
             val uri = Uri.parse(rawUri)
             val resolver = context.contentResolver

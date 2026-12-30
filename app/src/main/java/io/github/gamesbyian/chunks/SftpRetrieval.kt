@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
-import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
@@ -40,15 +39,12 @@ internal object SftpRetrieval {
         val owner = LocalSftpDelivery.owner(record) ?: return null
         val id = RetrievalCheckpoint.sftpId(record, owner)
         val stage = File(context.cacheDir, "sftp-$id.part")
-        val prior = OwnedMediaStorePublicationJournal.readEvidence(context, id)
-        if (prior != null) {
-            // A large staged copy cannot be published again, even when the earlier attempt was not confirmed.
-            if (record.size > MAX_DAV_UPLOAD_BYTES) stage.delete()
-            if (prior.expectedSize != record.size || prior.expectedSha256 != record.digest) return null
-            val result = OwnedMediaStorePublicationJournal.assess(context, id) { !active() }
-            if (result.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED || !authorized()) return null
-            stage.delete()
-            return Copy(prior.requestedName, android.net.Uri.parse(requireNotNull(prior.rowUri)), 0, true)
+        when (val publication = RetrievalCheckpoint.recoverPublication(
+            context, id, stage, record.size, record.digest, ::active, ::authorized
+        )) {
+            RetrievalCheckpoint.Publication.Missing -> Unit
+            RetrievalCheckpoint.Publication.Unconfirmed -> return null
+            is RetrievalCheckpoint.Publication.Recovered -> return Copy(publication.name, publication.uri, 0, true)
         }
         val resumedAt = receive(review, record, password, owner, stage, progress, current) ?: return null
         if (!authorized()) return null

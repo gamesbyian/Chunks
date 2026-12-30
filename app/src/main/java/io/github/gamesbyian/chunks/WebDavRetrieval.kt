@@ -4,7 +4,6 @@ import android.content.Context
 import java.io.File
 import java.io.RandomAccessFile
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
-import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 
@@ -22,15 +21,12 @@ internal object WebDavRetrieval {
         if (!authorized()) return null
         val id = RetrievalCheckpoint.davId(record)
         val stage = File(context.cacheDir, "dav-$id.part")
-        val prior = OwnedMediaStorePublicationJournal.readEvidence(context, id)
-        if (prior != null) {
-            // A large staged copy cannot be published again, even when the earlier attempt was not confirmed.
-            if (record.size > MAX_DAV_UPLOAD_BYTES) stage.delete()
-            if (prior.expectedSize != record.size || prior.expectedSha256 != record.digest) return null
-            val result = OwnedMediaStorePublicationJournal.assess(context, id) { !current() }
-            if (result.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED || !authorized()) return null
-            stage.delete()
-            return Copy(prior.requestedName, android.net.Uri.parse(requireNotNull(prior.rowUri)), true)
+        when (val publication = RetrievalCheckpoint.recoverPublication(
+            context, id, stage, record.size, record.digest, current, ::authorized
+        )) {
+            RetrievalCheckpoint.Publication.Missing -> Unit
+            RetrievalCheckpoint.Publication.Unconfirmed -> return null
+            is RetrievalCheckpoint.Publication.Recovered -> return Copy(publication.name, publication.uri, true)
         }
         if (record.size > MAX_DAV_UPLOAD_BYTES) {
             if (!download(context, source, place, record, stage, checkpoint, current) || !authorized()) return null
