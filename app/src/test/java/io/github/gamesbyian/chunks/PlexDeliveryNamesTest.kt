@@ -23,6 +23,7 @@ class PlexDeliveryNamesTest {
         assertEquals(emptyMap<String, String>(), changes("Staffel 02/x.s02e01.mkv", "Staffel 02/x.s03e01.mkv"))
         assertEquals(emptyMap<String, String>(), changes("Staffel 02/x.s02e01.mkv", "season 02/x.s02e02.mkv"))
         assertEquals(emptyMap<String, String>(), changes("Staffel 02/x.s02e01.mkv", "Staffel 02/Bonus/y.jpg"))
+        assertEquals(emptyMap<String, String>(), changes("Staffel 02/x.s02e01.mkv", "season 02/Bonus/deep/y.jpg"))
     }
 
     @Test fun nothingIsRenamedOntoAnotherFileOrAgainstItsFolder() {

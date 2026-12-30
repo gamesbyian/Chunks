@@ -58,10 +58,10 @@ internal object LocalFolderRenamePlan {
         if (port == null || registration == null) return null to refusal
         val roster = port.files(infoHash) ?: return null to "The transfer's file list is unavailable."
         if (roster.any { it.registration != registration }) return null to "The file list changed. Review it again."
-        val declared = port.declaredRelinkRoster(registration, roster)?.associate { it.index to it.path }.orEmpty()
-        val previous = last[registration.identity to registration.place]
         val ready = folders(roster)
         if (ready.isEmpty()) return null to "Only a folder whose files are all complete can be renamed, and there is none."
+        val declared = port.declaredRelinkRoster(registration, roster)?.associate { it.index to it.path }.orEmpty()
+        val previous = last[registration.identity to registration.place]
         val choices = ready.entries.take(MAX_LISTED).map { (path, files) ->
             Choice(path, files, listOfNotNull(
                 previous?.takeIf { it.first == path }?.let { "Undo last rename" to it.second },
@@ -74,17 +74,24 @@ internal object LocalFolderRenamePlan {
 
     /** Every folder, at any depth, whose files are all complete, in path order. */
     fun folders(roster: List<LocalTransferFile>): Map<String, List<LocalTransferFile>> {
-        val under = sortedMapOf<String, MutableList<LocalTransferFile>>()
+        // A null value is a review refusal. An incomplete or oversized folder cannot become eligible
+        // later in this roster, so keep only its path and release any accumulated members.
+        val under = mutableMapOf<String, MutableList<LocalTransferFile>?>()
         for (file in roster) {
+            val complete = file.sizeBytes > 0 && file.doneBytes == file.sizeBytes
             var folder = file.path.substringBeforeLast('/', "")
             while (folder.isNotEmpty()) {
-                under.getOrPut(folder) { mutableListOf() }.add(file)
+                val members = under[folder]
+                if (!complete || members?.size == LocalRenameFolderSource.MAX_FILES) under[folder] = null
+                else if (members != null) members.add(file)
+                else if (folder !in under) under[folder] = mutableListOf(file)
                 folder = folder.substringBeforeLast('/', "")
             }
         }
-        return under.filterValues { files ->
-            files.size <= LocalRenameFolderSource.MAX_FILES && files.all { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes }
-        }
+        return under.entries.asSequence()
+            .filter { it.value != null }
+            .sortedBy { it.key }
+            .associate { (path, members) -> path to requireNotNull(members) }
     }
 
     /** The torrent's own name for this folder, only when that alone would put every file back where it was. */

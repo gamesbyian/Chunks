@@ -55,6 +55,18 @@ class LocalFileRenamePlanTest {
         assertEquals(readsForFolder, pathReads)
     }
 
+    @Test fun oversizedParentDoesNotRetainMembersOrRefuseItsEligibleChild() {
+        val limit = io.github.gamesbyian.chunks.engine.LocalRenameFolderSource.MAX_FILES
+        val files = (0..limit).map { index ->
+            io.github.gamesbyian.chunks.engine.LocalTransferFile(index, "Wide/file-$index", 10, 10, true)
+        }
+        val child = io.github.gamesbyian.chunks.engine.LocalTransferFile(limit + 1, "Wide/Child/child", 10, 10, true)
+        val first = child.copy(index = limit + 2, path = "Able/file")
+        val folders = LocalFolderRenamePlan.folders(files + child + first)
+        assertEquals(listOf("Able", "Wide/Child"), folders.keys.toList())
+        assertEquals(listOf(child), folders["Wide/Child"])
+    }
+
     @Test fun folderSuggestionsNeedEveryFileToAgree() {
         fun file(index: Int, path: String, done: Long = 10) =
             io.github.gamesbyian.chunks.engine.LocalTransferFile(index, path, 10, done, true)
