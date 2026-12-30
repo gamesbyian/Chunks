@@ -109,9 +109,11 @@ internal class RecoverySignIns(
 
     enum class Conflict { NONE, SAVED, SAME_ADDRESS }
 
-    /** Off the main thread. */
-    fun conflict(client: RecoveryFile.Client): Conflict {
-        val here = clients.list().map { it.id to it.credentials.endpoint } + otherClients.list().map { it.id to it.credentials.endpoint }
+    private fun clientAccounts(): List<Pair<String, String>> = synchronized(RemoteCredentialLock.monitor) {
+        clients.list().map { it.id to it.credentials.endpoint } + otherClients.list().map { it.id to it.credentials.endpoint }
+    }
+
+    private fun conflict(client: RecoveryFile.Client, here: List<Pair<String, String>>): Conflict {
         return when {
             here.any { it.first == client.id } -> Conflict.SAVED
             here.any { it.second.trimEnd('/').equals(client.credentials.endpoint.trimEnd('/'), true) } -> Conflict.SAME_ADDRESS
@@ -119,8 +121,34 @@ internal class RecoverySignIns(
         }
     }
 
-    fun saved(server: RecoveryFile.Server) = restored.list()?.any { it.route == server.route } == true
-    fun saved(source: RecoveryFile.Source) = sources.list().any { it.url == source.url }
+    fun conflict(client: RecoveryFile.Client): Conflict = conflict(client, clientAccounts())
+
+    data class Comparison(val saved: Set<Any>, val otherClientAtAddress: Set<RecoveryFile.Client>)
+
+    /** A review compares with one observation of each store. Restore still proves every chosen account again. */
+    fun compare(contents: RecoveryFile.Contents): Comparison {
+        val saved = mutableSetOf<Any>()
+        val otherClientAtAddress = mutableSetOf<RecoveryFile.Client>()
+        if (contents.clients.isNotEmpty()) {
+            val here = clientAccounts()
+            for (client in contents.clients) when (conflict(client, here)) {
+                Conflict.SAVED -> saved += client
+                Conflict.SAME_ADDRESS -> otherClientAtAddress += client
+                Conflict.NONE -> Unit
+            }
+        }
+        if (contents.servers.isNotEmpty()) {
+            val routes = restored.list().orEmpty().mapTo(HashSet()) { it.route }
+            contents.servers.filterTo(saved) { it.route in routes }
+        }
+        if (contents.sources.isNotEmpty()) {
+            val urls = sources.list().mapTo(HashSet()) { it.url }
+            contents.sources.filterTo(saved) { it.url in urls }
+        }
+        return Comparison(saved, otherClientAtAddress)
+    }
+
+    private fun saved(server: RecoveryFile.Server) = restored.list()?.any { it.route == server.route } == true
 
     data class Outcome(val saved: Boolean, val text: String)
 
