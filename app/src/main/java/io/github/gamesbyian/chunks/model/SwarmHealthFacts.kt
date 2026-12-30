@@ -18,19 +18,25 @@ data class SwarmHealthFacts(
 ) {
     init {
         require(source.isNotBlank())
-        listOf(connectedPeers, connectedSeeds, trackerReportedSeeds, trackerReportedLeechers, knownPeerAddresses,
-            availabilityThousandths).forEach { require(it == null || it >= 0) }
+        require((connectedPeers ?: 0) >= 0 && (connectedSeeds ?: 0) >= 0 &&
+            (trackerReportedSeeds ?: 0) >= 0 && (trackerReportedLeechers ?: 0) >= 0 &&
+            (knownPeerAddresses ?: 0) >= 0 && (availabilityThousandths ?: 0) >= 0)
         require(connectedSeeds == null || connectedPeers == null || connectedSeeds <= connectedPeers)
     }
 
-    val reportsAnything: Boolean get() = listOf(connectedPeers, connectedSeeds, trackerReportedSeeds,
-        trackerReportedLeechers, knownPeerAddresses, availabilityThousandths).any { it != null }
+    val reportsAnything: Boolean
+        get() = connectedPeers != null || connectedSeeds != null || trackerReportedSeeds != null ||
+            trackerReportedLeechers != null || knownPeerAddresses != null || availabilityThousandths != null
 
     companion object {
         /** A remote's optional field: an integral count 0..10,000,000, else unknown. Never throws. */
         fun count(raw: Any?): Int? {
-            val number = raw as? Number ?: return null
-            val value = number.toString().toLongOrNull() ?: return null
+            val value = when (raw) {
+                is Int -> raw.toLong()
+                is Long -> raw
+                is Number -> raw.toString().toLongOrNull() ?: return null
+                else -> return null
+            }
             return value.takeIf { it in 0..10_000_000 }?.toInt()
         }
 

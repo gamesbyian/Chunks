@@ -245,7 +245,7 @@ internal class LanSeedTracker private constructor(
             return java.net.InetAddress.getByAddress(ByteArray(4) { parts[it].toInt().toByte() }) as Inet4Address
         }
 
-        fun isPublic(address: Inet4Address) = LocalReachability.addressKind(address.hostAddress.orEmpty()) ==
+        fun isPublic(address: Inet4Address) = LocalReachability.addressKind(address) ==
             LocalReachability.AddressKind.PUBLIC
 
         fun prepare(address: Inet4Address, prefixLength: Int, seedPort: Int, hash: String): Invitation {
