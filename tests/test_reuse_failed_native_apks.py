@@ -1,10 +1,12 @@
 import hashlib
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile, ZipInfo
 
 from tools.reuse_failed_native_apks import (
-    NATIVE_WORKFLOW, RejectedEvidence, complete, read_archive, select, verify_pair,
+    LIMITS, NATIVE_WORKFLOW, RejectedEvidence, complete, read_archive, select, verify_pair,
 )
 
 
@@ -42,8 +44,15 @@ class FailedNativeReuseTest(unittest.TestCase):
         return select(self.run, self.jobs, self.artifacts, 3, 12, 1)
 
     def verified(self):
-        return verify_pair(self.pair, self.shard, self.commit, self.run, 12, 1, self.source,
-                           "api35-native-add-shard-1")
+        archive = BytesIO()
+        with ZipFile(archive, "w") as output:
+            for name, data in self.pair.items():
+                output.writestr(name, data)
+        with TemporaryDirectory() as tmp:
+            pair = Path(tmp) / "pair"
+            sums = read_archive(archive, LIMITS, pair)
+            return verify_pair(pair, sums, self.shard, self.commit, self.run, 12, 1, self.source,
+                               "api35-native-add-shard-1")
 
     def test_positive_keeps_red_consumer_and_green_build_distinct(self):
         self.assertEqual((45, *self.artifacts, "1"), self.selected())
@@ -89,5 +98,8 @@ class FailedNativeReuseTest(unittest.TestCase):
                 entry = ZipInfo(name)
                 entry.external_attr = mode << 16
                 archive.writestr(entry, b"apk")
-            with self.assertRaises(RejectedEvidence):
-                read_archive(stream, {"app.apk": 64})
+            with TemporaryDirectory() as tmp:
+                staging = Path(tmp) / "pair"
+                with self.assertRaises(RejectedEvidence):
+                    read_archive(stream, {"app.apk": 64}, staging)
+                self.assertFalse(staging.exists())
