@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.seeding
 
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -210,7 +211,7 @@ class PreferencesAssignmentStore(
 
 /** One controller step for the local device, from the foreground service poll. Unreadable rules mean no change. */
 object LocalSeeding {
-    const val ENVIRONMENT = "local"
+    const val ENVIRONMENT = EnvironmentId.LOCAL_VALUE
 
     suspend fun tick(context: Context, engine: LocalTorrentEngine, nowMs: Long = System.currentTimeMillis()) {
         val snapshot = SeedingRuleStore(context).load()

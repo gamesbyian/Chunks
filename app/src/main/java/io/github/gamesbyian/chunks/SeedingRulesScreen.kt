@@ -65,7 +65,7 @@ internal data class SeedingEnvironment(
     val ariaCapAuthority: String? = null
 ) {
     companion object {
-        const val LOCAL_ID = "local"
+        const val LOCAL_ID = EnvironmentId.LOCAL_VALUE
         fun local() = SeedingEnvironment(LOCAL_ID, LOCAL_ENVIRONMENT_LABEL, server = false)
         /** An rTorrent account. */
         fun server(endpoint: String, username: String) = SeedingEnvironment(
