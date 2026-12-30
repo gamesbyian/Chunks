@@ -10,8 +10,8 @@ import org.junit.Test
 class RoutingConditionsTest {
     private fun evaluate(vararg conditions: RoutingCondition, files: List<String>? = listOf("MOVIES/Example.MKV"),
                          hosts: Set<String>? = emptySet(), name: String = "Example.mkv",
-                         confidence: MediaConfidence = MediaConfidence.MEDIUM): RoutingConditionEvaluator.Result =
-        RoutingConditionEvaluator(name, files, hosts, null, null, null).evaluate(conditions.toList(), confidence)
+                         confidence: MediaConfidence = MediaConfidence.MEDIUM): SmartRoutingEvaluator.Result =
+        SmartRoutingEvaluator(name, files, hosts, null, null, null).evaluate(conditions.toList(), confidence)
 
     @Test fun unobservedInventoryRemainsUnknownAndAKnownMismatchWins() {
         val video = Extension("mkv")

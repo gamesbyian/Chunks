@@ -57,7 +57,7 @@ enum class RoutingEvidenceField { FILES, TRACKERS, CLASSIFICATION, SIZE, ALIAS, 
 internal enum class RoutingRuleStatus { NOT_MATCHED, MISSING_EVIDENCE, LOW_CONFIDENCE, MATCHED }
 
 /** Facts shared during one routing decision. A null inventory has not been observed. */
-internal class RoutingConditionEvaluator(
+internal class SmartRoutingEvaluator(
     private val name: String,
     private val files: List<String>?,
     trackerHosts: Set<String>?,

@@ -2,7 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.media.MediaConfidence
 import io.github.gamesbyian.chunks.routing.RoutingCondition
-import io.github.gamesbyian.chunks.routing.RoutingConditionEvaluator
+import io.github.gamesbyian.chunks.routing.SmartRoutingEvaluator
 import io.github.gamesbyian.chunks.routing.RoutingEvidenceField
 import io.github.gamesbyian.chunks.routing.RoutingRuleStatus
 import java.util.Locale
@@ -192,7 +192,7 @@ internal object SmartRoutingPreview {
                 reason = "explicit-exact-target-unavailable")
         }
         val conditions by lazy(LazyThreadSafetyMode.NONE) {
-            RoutingConditionEvaluator(evidence.title,
+            SmartRoutingEvaluator(evidence.title,
                 evidence.fileNames.takeIf { it.isNotEmpty() && evidence.completeFileList },
                 evidence.trackerHosts, evidence.sizeBytes, evidence.displayName, evidence.privateTorrent)
         }
