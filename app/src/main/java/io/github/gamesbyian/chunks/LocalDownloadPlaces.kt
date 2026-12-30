@@ -132,23 +132,36 @@ internal object LocalDownloadPlaces {
 
     /** Off the main thread. Records the resolved root for read-only panels. */
     fun resolve(context: Context): LocalPlaceResolution =
-        inspectResolution(context).also { rememberResolvedRoot(context, it) }
+        inspectResolution(context).also { rememberResolvedRoot(context, it.selected) }
 
     /** Complete the blocking probe on IO and publish only from an active caller. */
     suspend fun resolveForActiveOwner(context: Context): LocalPlaceResolution {
         val resolution = withContext(Dispatchers.IO) { inspectResolution(context) }
         currentCoroutineContext().ensureActive()
-        rememberResolvedRoot(context, resolution)
+        rememberResolvedRoot(context, resolution.selected)
         return resolution
     }
 
-    internal fun inspectResolution(context: Context): LocalPlaceResolution {
-        val remembered = LocalPlaceKind.fromKey(prefs(context).getString(KEY_DEFAULT, null))
-        return LocalDownloadPlacePolicy.resolve(remembered, choices(context))
+    internal fun inspectResolution(context: Context): LocalPlaceResolution =
+        LocalDownloadPlacePolicy.resolve(rememberedKind(context), choices(context))
+
+    private fun rememberedKind(context: Context) =
+        LocalPlaceKind.fromKey(prefs(context).getString(KEY_DEFAULT, null))
+
+    /** Read only the verified default needed by this action and retain its resolved path for storage panels. */
+    fun resolveSelected(context: Context): LocalDownloadPlace? =
+        inspectSelected(context).also { rememberResolvedRoot(context, it) }
+
+    /** Routing is advisory and must neither change the saved default nor substitute a changed explicit Place. */
+    fun inspectSelected(context: Context, addIdentity: String? = null): LocalDownloadPlace? {
+        if (addIdentity == null)
+            return LocalDownloadPlacePolicy.verifiedPreferred(rememberedKind(context)) { choice(context, it) }?.place
+        val kind = LocalPlaceKind.fromKey(addIdentity.substringBefore('|')) ?: return null
+        return choice(context, kind)?.takeIf { it.verified && LocalAddPlacePolicy.identity(it.place) == addIdentity }?.place
     }
 
-    private fun rememberResolvedRoot(context: Context, resolution: LocalPlaceResolution) {
-        resolution.selected?.let {
+    private fun rememberResolvedRoot(context: Context, place: LocalDownloadPlace?) {
+        place?.let {
             prefs(context).edit().putString(KEY_RESOLVED_ROOT, it.root.absolutePath).apply()
         }
     }

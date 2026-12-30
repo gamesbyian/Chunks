@@ -82,12 +82,20 @@ internal object LocalDownloadPlacePolicy {
         LocalPlaceKind.REMOVABLE_APP_STORAGE
     )
 
+    /** Actions that need only a selected Place stop probing as soon as it is verified. */
+    fun verifiedPreferred(
+        remembered: LocalPlaceKind?, observe: (LocalPlaceKind) -> LocalPlaceChoice?
+    ): LocalPlaceChoice? =
+        remembered?.let(observe)?.takeIf { it.verified } ?: preference.firstNotNullOfOrNull { kind ->
+            if (kind == remembered) null else observe(kind)?.takeIf { it.verified }
+        }
+
     fun resolve(remembered: LocalPlaceKind?, choices: List<LocalPlaceChoice>): LocalPlaceResolution {
         val byKind = choices.associateBy { it.place.kind }
+        val fallback = verifiedPreferred(remembered, byKind::get)
+        if (fallback != null && fallback.place.kind == remembered) return LocalPlaceResolution(
+            fallback.place, choices, null, LocalPlaceResolution.Provenance.SAVED_CHOICE)
         val wanted = remembered?.let(byKind::get)
-        if (wanted != null && wanted.verified) return LocalPlaceResolution(
-            wanted.place, choices, null, LocalPlaceResolution.Provenance.SAVED_CHOICE)
-        val fallback = preference.mapNotNull(byKind::get).firstOrNull { it.verified }
         val notice = when {
             fallback == null -> "No local download folder passed Chunks' write check, so local Adds are unavailable."
             remembered != null && wanted == null ->

@@ -760,11 +760,11 @@ internal interface LocalClientPlaces {
 
         fun forApp(context: Context): LocalClientPlaces = object : LocalClientPlaces {
             override fun defaultDirectory(): String? =
-                runCatching { LocalDownloadPlaces.resolve(context).selected?.root?.absolutePath }.getOrNull()
+                runCatching { LocalDownloadPlaces.resolveSelected(context)?.root?.absolutePath }.getOrNull()
 
             override fun resolve(directory: String?): File? {
+                if (directory == null) return LocalDownloadPlaces.resolveSelected(context)?.let(LocalDownloadPlaces::materialize)
                 val resolution = LocalDownloadPlaces.resolve(context)
-                if (directory == null) return resolution.selected?.let(LocalDownloadPlaces::materialize)
                 val verified = resolution.choices.filter { it.verified }.mapNotNull {
                     if (it.place == resolution.selected) LocalDownloadPlaces.materialize(it.place) else it.place.root
                 }

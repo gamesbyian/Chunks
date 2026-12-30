@@ -176,7 +176,7 @@ internal suspend fun runBatchLocalCopy(
 ): BatchCopyFeedback {
     BatchLocalCopy.validate(items)?.let { return BatchCopyFeedback(it, false) }
     val folder = withContext(Dispatchers.IO) {
-        LocalDownloadPlaces.resolve(context).selected?.let(LocalDownloadPlaces::materialize)
+        LocalDownloadPlaces.resolveSelected(context)?.let(LocalDownloadPlaces::materialize)
             ?.let { LocalOwnedAddFolder.prepare(it, "") }
     } ?: return BatchCopyFeedback("The local has no verified download location yet. Open local transfers to set one up; nothing was added.", false)
     val report = BatchLocalCopy.run(items,
