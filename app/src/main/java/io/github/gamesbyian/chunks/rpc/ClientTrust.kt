@@ -130,7 +130,10 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
         fun fingerprint(text: String): String? {
             val value = text.trim()
             if (value.startsWith("sha256/"))
-                return try { Base64.getDecoder().decode(value.substringAfter('/').removePrefix("/")).takeIf { it.size == 32 }?.let(::hex) }
+                return try {
+                    Base64.getDecoder().decode(value.substringAfter('/').removePrefix("/"))
+                        .takeIf { it.size == 32 }?.toHexString()
+                }
                     catch (_: IllegalArgumentException) { null }
             val digits = value.replace(Regex("(?i)^sha-?256(?: fingerprint)?\\s*[=:]\\s*"), "").replace(Regex("[: ]"), "").lowercase(Locale.ROOT)
             return digits.takeIf(HEX::matches)
