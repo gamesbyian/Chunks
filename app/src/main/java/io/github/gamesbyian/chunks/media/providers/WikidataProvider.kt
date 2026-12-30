@@ -172,7 +172,8 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             // An ambiguous or absent cross-provider identifier does not erase the actual P86/P175 credit.
             namedComposers.mapNotNull { ref("score-credit", it) } +
             namedPerformers.mapNotNull { ref("performance-credit", it) }
-        val image = if (candidate.artwork.isEmpty()) commonsImage(imageFiles(candidate.kind, ::strings), candidate.kind, http) else null
+        val image = if (candidate.artwork.isEmpty()) firstImageFile(candidate.kind, ::strings)
+            ?.let { commonsImage(it, candidate.kind, http) } else null
         if (xrefs.isEmpty() && credited.isEmpty() && series == null && image == null) return candidate
         return candidate.copy(
             artwork = listOfNotNull(image).ifEmpty { candidate.artwork },
@@ -181,20 +182,24 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             franchise = series?.let { ref("collection", it) } ?: candidate.franchise)
     }
 
-    /** The Commons files worth showing for [kind]: a logo (P154) for software and games, a cover (P18) first for print. */
-    private fun imageFiles(kind: MediaKind, strings: (String) -> List<String>): List<String> = when (kind) {
-        MediaKind.SOFTWARE, MediaKind.GAME -> strings("P154")
-        MediaKind.MAGAZINE -> strings("P18") + strings("P154")
-        MediaKind.COMIC -> strings("P18")
-        else -> emptyList()
-    }.filter { it.length <= 240 && it.none(Char::isISOControl) && COMMONS_FILE.matches(it) }.distinct().take(1)
+    /** Use a logo (P154) for software and games and prefer a cover (P18) for print. */
+    private fun firstImageFile(kind: MediaKind, strings: (String) -> List<String>): String? {
+        fun image(property: String): String? = strings(property).firstOrNull {
+            it.length <= 240 && it.none(Char::isISOControl) && COMMONS_FILE.matches(it)
+        }
+        return when (kind) {
+            MediaKind.SOFTWARE, MediaKind.GAME -> image("P154")
+            MediaKind.MAGAZINE -> image("P18") ?: image("P154")
+            MediaKind.COMIC -> image("P18")
+            else -> null
+        }
+    }
 
     /**
-     * A 500 px Commons thumbnail of the first of [files], with its author and licence (one small imageinfo
+     * A 500 px Commons thumbnail of [file], with its author and licence (one small imageinfo
      * request). Without a stated licence, or off the upload host, there is no image.
      */
-    private fun commonsImage(files: List<String>, kind: MediaKind, http: MediaHttp): ArtworkCandidate? {
-        val file = files.firstOrNull() ?: return null
+    private fun commonsImage(file: String, kind: MediaKind, http: MediaHttp): ArtworkCandidate? {
         val (json, failure) = ProviderHttp.fetchJson(http, info,
             "https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url%7Cextmetadata" +
                 "&iiextmetadatafilter=LicenseShortName%7CArtist&iiurlwidth=500&titles=" + ProviderHttp.enc("File:$file"))

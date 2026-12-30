@@ -94,9 +94,9 @@ class TvMazeProvider : MediaMetadataProvider {
     private fun actors(showId: String, http: MediaHttp): List<MediaCreatorRef> {
         val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/shows/${ProviderHttp.enc(showId)}/cast")
         if (failure != null || json !is Json.Arr) return emptyList()
-        return json.items.filter { it["self"]?.bool != true }
+        return json.items.asSequence().filter { it["self"]?.bool != true }
             .mapNotNull { c -> val p = c["person"]; p?.get("id")?.long?.let { MediaCreatorRef.of("tvmaze:cast:$it", p["name"]?.string) } }
-            .distinctBy { it.id }.take(6)
+            .distinctBy { it.id }.take(6).toList()
     }
 
     override val offersMoreArtwork get() = true
@@ -107,26 +107,26 @@ class TvMazeProvider : MediaMetadataProvider {
         val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,10}")) } ?: return emptyList()
         val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/shows/$id/images")
         if (failure != null || json !is Json.Arr) return emptyList()
-        return json.items.sortedByDescending { it["main"]?.bool == true }.mapNotNull { img ->
+        return json.items.sortedByDescending { it["main"]?.bool == true }.asSequence().mapNotNull { img ->
             val role = when (img["type"]?.string) { "poster" -> ArtworkRole.POSTER; "banner", "background" -> ArtworkRole.BANNER; else -> null }
                 ?: return@mapNotNull null
             val res = img["resolutions"]?.let { it["original"] ?: it["medium"] } ?: return@mapNotNull null
             val url = res["url"]?.string?.takeIf { it.startsWith("https://static.tvmaze.com/") } ?: return@mapNotNull null
             runCatching { ArtworkCandidate(ID, url, role, res["width"]?.int?.takeIf { it > 0 }, res["height"]?.int?.takeIf { it > 0 }, gallery = true) }.getOrNull()
-        }.distinctBy { it.url }.take(MORE_IMAGES)
+        }.distinctBy { it.url }.take(MORE_IMAGES).toList()
     }
 
     /** Episode-specific writing and directing credits; absent or failed lookups add nothing. */
     private fun episodeCrew(episodeId: Long, http: MediaHttp): List<MediaCreatorRef> {
         val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/episodes/$episodeId/guestcrew")
         if (failure != null || json !is Json.Arr) return emptyList()
-        val writers = json.items.filter { it["guestCrewType"]?.string?.lowercase()?.let { t -> WRITING.any { w -> t.contains(w) } } == true }
+        val writers = json.items.asSequence().filter { it["guestCrewType"]?.string?.lowercase()?.let { t -> WRITING.any { w -> t.contains(w) } } == true }
             .mapNotNull { c -> val p = c["person"]; p?.get("id")?.long?.let { MediaCreatorRef.of("tvmaze:person:$it", p["name"]?.string) } }
-            .distinctBy { it.id }.take(4)
-        val directors = json.items.filter { it["guestCrewType"]?.string == "Director" }.mapNotNull { row ->
+            .distinctBy { it.id }.take(4).toList()
+        val directors = json.items.asSequence().filter { it["guestCrewType"]?.string == "Director" }.mapNotNull { row ->
             val person = row["person"] ?: return@mapNotNull null
             person["id"]?.long?.takeIf { it > 0 }?.let { MediaCreatorRef.of("tvmaze:director:$it", person["name"]?.string) }
-        }.distinctBy { it.id }.take(3)
+        }.distinctBy { it.id }.take(3).toList()
         return writers + directors
     }
 
