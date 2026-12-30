@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,6 +82,26 @@ class PublicShareCollectionStoreTest {
         assertEquals(b.shareId, (atomRows.item(0) as org.w3c.dom.Element)
             .getElementsByTagNameNS("http://www.w3.org/2005/Atom", "id").item(0).textContent)
         assertFalse(atom.toString(Charsets.UTF_8).contains("fixture-secret"))
+    }
+
+    @Test fun exportChecksTheStoredRevisionEvenWhenTheObservationIsStillCurrent() {
+        val disk = Storage()
+        val store = store(disk)
+        val item = entry(1)
+        assertEquals(PublicShareCollectionStore.Result.VERIFIED,
+            store.addNew(requireNotNull(store.observe()), item) { true })
+        val snapshot = requireNotNull(store.observe())
+        assertThrows(UnsupportedOperationException::class.java) {
+            (snapshot.entries as MutableList<PublicShareManifest>).clear()
+        }
+        assertEquals(listOf(item.shareId), ids(requireNotNull(store.reviewedBytes(snapshot, setOf(item.shareId)))))
+
+        disk.cache = JSONObject(requireNotNull(disk.durable))
+            .put("revision", "00000000-0000-0000-0000-000000000001").toString()
+        assertTrue(store.current(snapshot))
+        assertNull(store.reviewedBytes(snapshot, setOf(item.shareId), PublicShareExportFormat.ATOM))
+        assertFalse(store.current(snapshot))
+        assertEquals(1, disk.commits)
     }
 
     @Test fun staleEditorsCannotReplaceRemoveOrExportAndRevisionPreservesIdentityAndBystanders() {

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.create
 
 import android.content.Context
+import java.util.Collections
 import java.util.UUID
 import org.json.JSONObject
 
@@ -29,8 +30,10 @@ internal class PublicShareCollectionStore internal constructor(
 
     internal class Snapshot internal constructor(
         internal val raw: String?, internal val token: Any,
-        val entries: List<PublicShareManifest>
-    )
+        entries: List<PublicShareManifest>
+    ) {
+        val entries: List<PublicShareManifest> = Collections.unmodifiableList(entries)
+    }
 
     enum class Result {
         VERIFIED, CONFLICT, DUPLICATE, FULL, REFUSED, UNAVAILABLE, UNVERIFIED
@@ -90,7 +93,7 @@ internal class PublicShareCollectionStore internal constructor(
         class Refused(val result: Result) : Edit()
     }
 
-    /** Under the common lock, verify the actual stored revision, not just a displayed roster. */
+    /** Reopen the stored revision under the common lock. Identical bytes retain their already validated entries. */
     private fun fresh(expected: Snapshot): List<PublicShareManifest>? {
         if (!current(expected)) return null
         return try {
@@ -98,7 +101,7 @@ internal class PublicShareCollectionStore internal constructor(
             if (raw != expected.raw) {
                 authority.token = Any()
                 null
-            } else decode(raw)
+            } else expected.entries
         } catch (_: Exception) {
             authority.token = Any()
             null
