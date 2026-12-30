@@ -6313,6 +6313,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun readStoppedPriorityReview(
         key: String, handle: TorrentHandle, files: List<LocalTransferFile>, verifiedV2Identity: TorrentIdentity?
     ): LocalStoppedFilePriorityReview? {
+        val review = stoppedPriorityReview(key, handle, files) ?: return null
+        if (verifiedV2Identity != null && (verifiedV2Identity.v2 == null ||
+                verifiedV2Identity.legacyLocator() != key || readVerifiedInfohashes(key)?.identity != verifiedV2Identity))
+            return null
+        val identity = verifiedV2Identity ?: TorrentIdentity(key, null)
+        if (!supportsSnapshotPriorityStorage(identity, handle) || !hasDefaultSnapshotBacking(identity, review.place))
+            return null
+        return review.copy(verifiedV2Identity = verifiedV2Identity)
+    }
+
+    private fun stoppedPriorityReview(
+        key: String, handle: TorrentHandle, files: List<LocalTransferFile>
+    ): LocalStoppedFilePriorityReview? {
         val status = handle.status(TorrentHandle.QUERY_NAME)
         val flags = status.flags()
         if (!status.hasMetadata() || awaitingMetadata.contains(key) ||
@@ -6327,13 +6340,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val root = File(handle.savePath())
         if (!root.isAbsolute || !Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotEmpty() } ?: return null
-        if (verifiedV2Identity != null && (verifiedV2Identity.v2 == null ||
-                verifiedV2Identity.legacyLocator() != key || readVerifiedInfohashes(key)?.identity != verifiedV2Identity))
-            return null
-        val identity = verifiedV2Identity ?: TorrentIdentity(key, null)
-        val place = root.canonicalPath
-        if (!supportsSnapshotPriorityStorage(identity, handle) || !hasDefaultSnapshotBacking(identity, place)) return null
-        return LocalStoppedFilePriorityReview(key, status.name(), place, token, files, verifiedV2Identity)
+        return LocalStoppedFilePriorityReview(key, status.name(), root.canonicalPath, token, files)
     }
 
     /**
