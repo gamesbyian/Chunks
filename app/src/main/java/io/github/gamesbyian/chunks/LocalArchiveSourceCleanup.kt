@@ -192,26 +192,25 @@ internal object LocalArchiveSourceCleanup {
         intents: Path, engine: LocalTorrentEngine, origin: Origin.Interrupted, cancelled: () -> Boolean,
         outputs: (String) -> Pair<String, Long>
     ): Check = try {
-        fun current() {
-            if (origin !in LocalArchiveCleanupIntents.interrupted(intents, engine, origin.infoHash))
-                fail("The transfer or its skipped archive changed since review")
-        }
-        current()
-        val status = engine.status(origin.infoHash)
-        if (status?.stopped != true) fail("Stop the transfer to check its archive")
-        val files = engine.readVerifiedFileInventory(origin.infoHash)?.files?.associateBy { it.index }
-            ?: fail("The transfer's files cannot be confirmed")
+        fun current() = LocalArchiveCleanupIntents.recover(intents, engine, origin)
+            ?: fail("The transfer or its skipped archive changed since review")
+        if (cancelled()) fail("Check stopped")
+        val before = current()
+        if (!before.stopped) fail("Stop the transfer to check its archive")
         val root = File(origin.savePath)
-        val left = origin.record.volumes.filter { !LocalExclusiveRename.absent(root.toPath().resolve(it.path)) }
-        owned(left.map { files[it.index] ?: fail("The transfer changed since review") },
-            origin.full, origin.nativeToken, origin.savePath)
-        val volumes = left.map { recorded ->
-            hashVolume(root, files.getValue(recorded.index), cancelled).also {
-                if (it.sha256 != recorded.sha256) fail("\"${recorded.path}\" is not the file that was extracted")
+        val recorded = origin.record.volumes.associateBy { it.index }
+        owned(before.remaining, origin.full, origin.nativeToken, origin.savePath)
+        val volumes = before.remaining.map { file ->
+            hashVolume(root, file, cancelled).also {
+                if (it.sha256 != recorded.getValue(file.index).sha256)
+                    fail("\"${file.path}\" is not the file that was extracted")
             }
         }
         val (outputName, outputBytes) = outputs(origin.record.operationId)
-        current()
+        if (cancelled()) fail("Check stopped")
+        val after = current()
+        if (!after.stopped || before.remaining.map { it.index } != after.remaining.map { it.index })
+            fail("The transfer or its skipped archive changed since review")
         if (cancelled()) fail("Check stopped")
         Check.Eligible(origin, volumes, origin.record.operationId, outputName, outputBytes)
     } catch (stop: Stop) { Check.NotEligible(stop.reason) }
