@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -246,20 +245,15 @@ internal object LocalWatchdog {
 
     private enum class DispatchResult { NOT_STARTED, STARTED, ENDED_WITH_NOTICE }
 
-    private fun activeNetwork(context: Context): NetworkCapabilities? = try {
-        val cm = context.getSystemService(ConnectivityManager::class.java)
-        cm?.getNetworkCapabilities(cm.activeNetwork)
-    } catch (_: Exception) { null }
-
-    fun validated(context: Context): Boolean = activeNetwork(context)?.let {
+    fun validated(context: Context): Boolean = context.defaultNetworkCapabilities()?.let {
         it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     } == true
 
     fun online(context: Context): Boolean =
-        activeNetwork(context)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        context.defaultNetworkCapabilities()?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 
-    fun unmetered(context: Context): Boolean = activeNetwork(context)?.let {
+    fun unmetered(context: Context): Boolean = context.defaultNetworkCapabilities()?.let {
         it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     } == true

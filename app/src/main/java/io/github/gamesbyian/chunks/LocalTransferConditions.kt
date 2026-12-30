@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
@@ -86,10 +85,7 @@ internal data class DeviceTransferConditions(
     companion object {
         /** Android's default route and battery observations. Called from an IO or service lane. */
         fun read(context: Context): DeviceTransferConditions {
-            val capabilities = runCatching {
-                val connectivity = context.getSystemService(ConnectivityManager::class.java)
-                connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
-            }.getOrNull()
+            val capabilities = context.defaultNetworkCapabilities()
             val battery = runCatching {
                 context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             }.getOrNull()
