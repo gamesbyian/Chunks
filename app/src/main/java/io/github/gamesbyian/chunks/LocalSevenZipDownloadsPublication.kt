@@ -190,13 +190,15 @@ internal object LocalSevenZipDownloadsPublication {
     ): AllOutcome {
         var saved = 0
         var previously = 0
+        val selected = chosen.toHashSet()
+        val stream = LocalArchiveMemberStream(bytes)
         for (member in members) {
             val id = key(member)
             val journal = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$id.log")
-            if (member !in chosen || Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
-                if (!LocalRarDownloadsExtraction.skip(bytes, member.size, cancelled))
+            if (member !in selected || Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
+                if (!stream.discard(member.size, cancelled))
                     return AllOutcome(saved, previously, Outcome.Refused, member.path)
-                if (member in chosen) when (val prior = check(context, id)) {
+                if (member in selected) when (val prior = check(context, id)) {
                     is Outcome.PreviouslyPublished -> previously++
                     else -> return AllOutcome(saved, previously, prior, member.path)
                 }
@@ -209,7 +211,7 @@ internal object LocalSevenZipDownloadsPublication {
                 ?: return AllOutcome(saved, previously, Outcome.Refused, member.path)
             try {
                 OwnedMediaStoreDocumentPublication.publishVerified(context, name, mime,
-                    LocalRarDownloadsExtraction.bounded(bytes, member.size), member.size, member.sha256,
+                    stream.member(member.size), member.size, member.sha256,
                     exactOperationId = id, cancelled = cancelled, maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
             } catch (_: Exception) {
                 // The stream position and the row are both uncertain: stop, keeping earlier files.

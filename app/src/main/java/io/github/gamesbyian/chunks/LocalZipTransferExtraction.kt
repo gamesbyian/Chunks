@@ -249,8 +249,9 @@ internal object LocalZipTransferExtraction {
     private fun holdWhile(stage: InnerStage, contents: List<LocalArchiveOutputManifest.Member>, bytes: InputStream, wanted: Set<String>,
                           into: MutableMap<String, Held>, cancelled: () -> Boolean,
                           visit: (LocalArchiveOutputManifest.Member, InputStream) -> Boolean = { _, _ -> true }): Boolean {
+        val stream = LocalArchiveMemberStream(bytes)
         for (member in contents) {
-            val slice = LocalRarDownloadsExtraction.Slice(bytes, member.size)
+            val slice = stream.member(member.size)
             if (member.path in wanted) {
                 val held = stage.hold(member.size) { slice }
                 into[member.path] = held

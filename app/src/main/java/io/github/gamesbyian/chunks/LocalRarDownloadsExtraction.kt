@@ -230,18 +230,20 @@ internal object LocalRarDownloadsExtraction {
         var previously = 0
         var unverified = 0
         val verified = mutableListOf<String>()
+        val chosen = choices.associateBy { it.member }
+        val stream = LocalArchiveMemberStream(bytes)
         for (member in manifest.members) {
             if (stopped()) return if (saved + previously == 0) Outcome.Refused else Outcome.NeedsAttention(group)
-            val choice = choices.firstOrNull { it.member == member }
+            val choice = chosen[member]
             if (choice == null) {
-                if (!skip(bytes, member.size, stopped)) return Outcome.NeedsAttention(group)
+                if (!stream.discard(member.size, stopped)) return Outcome.NeedsAttention(group)
                 continue
             }
             val key = choice.operationId
             val journal = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$key.log")
             if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
                 // A receipt is never replayed. One that no longer verifies only blocks cleanup.
-                if (!skip(bytes, member.size, stopped)) return Outcome.NeedsAttention(group)
+                if (!stream.discard(member.size, stopped)) return Outcome.NeedsAttention(group)
                 if (previous(context, key) is Outcome.PreviouslyPublished) { previously++; verified += key }
                 else unverified++
                 continue
@@ -252,7 +254,7 @@ internal object LocalRarDownloadsExtraction {
                 ?: return Outcome.NeedsAttention(group)
             try {
                 OwnedMediaStoreDocumentPublication.publishVerified(context, choice.requestedName, mime,
-                    bounded(bytes, member.size), member.size, member.sha256, exactOperationId = key,
+                    stream.member(member.size), member.size, member.sha256, exactOperationId = key,
                     cancelled = stopped, maxBytes = LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
             } catch (_: Exception) {
                 // Stream position and the row are both uncertain: stop here, keep earlier files.
@@ -264,36 +266,6 @@ internal object LocalRarDownloadsExtraction {
         val whole = verified.size == manifest.members.size &&
             (verified.singleOrNull() == group || LocalRarGroupOutputs.record(context, group, verified))
         return Outcome.PublishedAll(saved, previously, whole, unverified)
-    }
-
-    internal fun skip(bytes: java.io.InputStream, size: Long, stopped: () -> Boolean): Boolean {
-        val buffer = ByteArray(64 * 1024)
-        var left = size
-        while (left > 0) {
-            if (stopped()) return false
-            val count = bytes.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
-            if (count <= 0) return false
-            left -= count
-        }
-        return true
-    }
-
-    internal fun bounded(bytes: java.io.InputStream, size: Long): java.io.InputStream = Slice(bytes, size)
-
-    /** The next [left] bytes of an ordered stream. Closing it leaves the stream open for the next file. */
-    internal class Slice(private val bytes: java.io.InputStream, private var left: Long) : java.io.InputStream() {
-        override fun read(): Int {
-            if (left == 0L) return -1
-            return bytes.read().also { if (it >= 0) left-- }
-        }
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
-            if (off < 0 || len < 0 || off > b.size - len) throw IndexOutOfBoundsException()
-            if (len == 0) return 0
-            if (left == 0L) return -1
-            return bytes.read(b, off, minOf(left, len.toLong()).toInt()).also { if (it > 0) left -= it }
-        }
-        /** Passes over whatever was not read. */
-        fun finish(stopped: () -> Boolean): Boolean = skip(bytes, left, stopped).also { if (it) left = 0L }
     }
 
     private const val MIN_RESERVE = 64L * 1024 * 1024

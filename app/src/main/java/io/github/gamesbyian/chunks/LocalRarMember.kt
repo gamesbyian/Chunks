@@ -29,29 +29,9 @@ internal class LocalRarMember(
 
     /** Called only on the independently verified, rewound stage. Hide all sibling bytes from the publisher. */
     fun open(bytes: InputStream, stopped: () -> Boolean): InputStream? {
-        var skip = manifest.members.take(index).sumOf { it.size }
-        val buffer = ByteArray(32 * 1024)
-        while (skip > 0) {
-            if (stopped()) return null
-            val count = bytes.read(buffer, 0, minOf(buffer.size.toLong(), skip).toInt())
-            if (count <= 0 || count > skip) return null
-            skip -= count
-        }
-        if (stopped()) return null
-        return object : InputStream() {
-            private var left = member.size
-            override fun read(): Int {
-                if (left == 0L) return -1
-                return bytes.read().also { if (it >= 0) left-- }
-            }
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                if (off < 0 || len < 0 || off > b.size - len) throw IndexOutOfBoundsException()
-                if (len == 0) return 0
-                if (left == 0L) return -1
-                return bytes.read(b, off, minOf(left, len.toLong()).toInt()).also {
-                    if (it > 0) left -= it
-                }
-            }
-        }
+        val stream = LocalArchiveMemberStream(bytes)
+        val precedingBytes = manifest.members.subList(0, index).sumOf { it.size }
+        if (!stream.discard(precedingBytes, stopped) || stopped()) return null
+        return stream.member(member.size)
     }
 }
