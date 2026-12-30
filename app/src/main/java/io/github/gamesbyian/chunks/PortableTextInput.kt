@@ -7,7 +7,7 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 
 internal sealed interface PortableTextInput {
-    data class Text(val value: String) : PortableTextInput
+    class Text(val value: String) : PortableTextInput
     data object TooLarge : PortableTextInput
     data object NoProgress : PortableTextInput
     data object InvalidUtf8 : PortableTextInput
