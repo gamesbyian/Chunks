@@ -32,13 +32,6 @@ class ServerToolsRouteTest {
             rule.onNodeWithText("Direct HTTPS").assertDoesNotExist()
             LazyComposeActions.activateOnce(rule, hasText("Switch to WebDAV quota"))
             await("Direct HTTPS")
-        } catch (failure: NullPointerException) {
-            val frames = failure.stackTrace.filter {
-                it.className.startsWith("androidx.") || it.className.startsWith("android.") ||
-                    it.className.startsWith("io.github.gamesbyian.chunks.")
-            }.take(10).joinToString(" ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
-            println("CHUNKS_DIAGNOSTIC: Server Tools provider switch ${failure.javaClass.simpleName} $frames")
-            throw failure
         } finally {
             assertTrue(WebTraffic.LINKS.save(config, ""))
         }
