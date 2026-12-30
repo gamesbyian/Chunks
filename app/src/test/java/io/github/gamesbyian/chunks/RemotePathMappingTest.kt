@@ -61,6 +61,30 @@ class RemotePathMappingTest {
     private fun write(dir: File, name: String, files: Map<String, ByteArray>) =
         files.forEach { (path, b) -> File(dir, "$name/$path").apply { parentFile!!.mkdirs() }.writeBytes(b) }
 
+    @Test fun recoveryRanksOnlyDistinctAssignmentsAndPrefersExactPaths() = runBlocking {
+        fun node(id: String, name: String, size: Long) = MappedTree.Node(id, name, false, size, id, null)
+        val layout = listOf(listOf("disc", "track") to 53L, listOf("companion") to 71L)
+        val candidates = listOf(
+            node("/root/a-other", "renamed", 53),
+            node("/root/other/track", "track", 53),
+            node("/root/z/disc/track", "track", 53),
+            node("/root/a/disc/track", "alias", 53),
+            node("/root/unique", "companion", 71),
+            node("/root/other/track", "duplicate", 53)
+        )
+        val choices = RecoveryMemberChoices(layout, candidates)
+        assertEquals(listOf("/root/unique"), choices.unambiguousMembers().map { it.source.id })
+        val attempts = mutableListOf<List<String>>()
+        val result = choices.search { members ->
+            attempts += members.map { it.source.id }
+            false
+        }
+        assertEquals(listOf(
+            "/root/z/disc/track", "/root/a/disc/track", "/root/other/track", "/root/a-other"
+        ).map { listOf("/root/unique", it) }, attempts)
+        assertTrue(result.matches.isEmpty() && !result.exhausted)
+    }
+
     private fun torrent(hash: String, total: Long, dir: String?, done: Long = total, state: ClientRunState = ClientRunState.SEEDING) =
         ClientTorrent(hash, "Album", state, total, done, 0, 0, dir)
 
