@@ -92,7 +92,8 @@ class LocalTorrentEngineTest {
     }
 
     @Test fun scalarRunFlagsMatchThePackagedNativeMasks() {
-        val masks = listOf(TorrentFlags.PAUSED, TorrentFlags.AUTO_MANAGED, TorrentFlags.UPLOAD_MODE, TorrentFlags.STOP_WHEN_READY)
+        val masks = listOf(TorrentFlags.PAUSED, TorrentFlags.AUTO_MANAGED, TorrentFlags.UPLOAD_MODE,
+            TorrentFlags.STOP_WHEN_READY, TorrentFlags.SHARE_MODE)
         val raw = torrent_status()
         try {
             for (combination in 0 until (1 shl masks.size)) {
@@ -114,6 +115,7 @@ class LocalTorrentEngineTest {
                     assertEquals(native(0) && !native(1), observed.stopped)
                     assertEquals(native(2), observed.uploadOnly)
                     assertEquals(native(3), observed.stopWhenReady)
+                    assertEquals(native(4), observed.shareMode)
                 } finally {
                     flags.delete()
                 }

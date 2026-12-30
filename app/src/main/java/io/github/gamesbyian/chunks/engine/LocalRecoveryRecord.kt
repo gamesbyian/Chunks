@@ -42,7 +42,7 @@ internal object LocalSavedSelection {
         val share = org.libtorrent4j.TorrentFlags.SHARE_MODE
         val savedShare = saved.flags.and_(share).non_zero()
         // The default status cache can outlive entry or exit from share mode.
-        val liveShare = live.status(true).flags().and_(share).non_zero()
+        val liveShare = live.status(true).runFlags().shareMode
         val warning = if (savedShare || liveShare) {
             val where = when {
                 savedShare && liveShare -> "saved and live"
