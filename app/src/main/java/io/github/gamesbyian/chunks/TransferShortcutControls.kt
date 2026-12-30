@@ -46,9 +46,7 @@ internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: Det
         LaunchedEffect(Unit) {
             library = withContext(Dispatchers.IO) {
                 if (!currentOwner.current()) return@withContext null
-                val store = TransferShortcuts(context)
-                store.recordOpened(transfer.key) { currentOwner.current() }
-                store.read()
+                TransferShortcuts(context).recordOpened(transfer.key) { currentOwner.current() }.snapshot
             }
             pending = false
         }
@@ -64,9 +62,7 @@ internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: Det
                     scope.launch {
                         try {
                             val (saved, observed) = withContext(Dispatchers.IO) {
-                                val store = TransferShortcuts(context)
-                                val changed = store.setPinned(transfer.key, !pinned) { currentOwner.current() }
-                                changed to store.read()
+                                TransferShortcuts(context).setPinned(transfer.key, !pinned) { currentOwner.current() }
                             }
                             if (currentOwner.current()) {
                                 library = observed
@@ -108,14 +104,13 @@ internal fun TransferShortcutControls(
         library = withContext(Dispatchers.IO) { TransferShortcuts(context).read() }
         busy = false
     }
-    fun change(message: String, apply: (TransferShortcuts) -> Boolean) {
+    fun change(message: String, apply: (TransferShortcuts) -> TransferShortcuts.Edit) {
         if (busy) return
         busy = true
         scope.launch {
             try {
                 val (saved, observed) = withContext(Dispatchers.IO) {
-                    val store = TransferShortcuts(context)
-                    apply(store) to store.read()
+                    apply(TransferShortcuts(context))
                 }
                 library = observed
                 unavailableReview = emptyList()

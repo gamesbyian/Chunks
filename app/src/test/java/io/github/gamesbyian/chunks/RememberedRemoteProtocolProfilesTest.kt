@@ -189,7 +189,7 @@ class RememberedRemoteProtocolProfilesTest {
         val shortcuts = TransferShortcuts(context)
         val job = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
             io.github.gamesbyian.chunks.model.EnvironmentId(profile.id), "c4".repeat(20))
-        assertTrue(shortcuts.setPinned(job, true) { true })
+        assertTrue(shortcuts.setPinned(job, true) { true }.saved)
         assertTrue(RemoteProfileForget.all(context, RememberedRemoteLogin(context), RememberedRemoteProfileRoster(context), store))
         assertFalse(vaultPrefs.contains("roster"))
         assertNull(places.savedDefault(scope))
