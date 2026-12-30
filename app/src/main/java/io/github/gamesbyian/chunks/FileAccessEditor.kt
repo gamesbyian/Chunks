@@ -554,7 +554,7 @@ internal class FileAccessClient(
         val here = ArrayList<ClientTorrent>(TRIES)
         for (row in client.torrents()) {
             if (!finished(row) || row.downloadDirectory?.let { RemotePaths.contains(root, it) } != true) continue
-            val firstLarger = here.indexOfFirst { it.totalBytes > row.totalBytes }
+            val firstLarger = here.indexOfFirst { compareValues(it.totalBytes, row.totalBytes) > 0 }
             val index = if (firstLarger < 0) here.size else firstLarger
             if (index == TRIES) continue
             if (here.size == TRIES) here.removeAt(here.lastIndex)
