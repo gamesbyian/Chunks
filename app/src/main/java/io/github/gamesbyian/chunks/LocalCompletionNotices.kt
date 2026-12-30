@@ -353,17 +353,17 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 rowsByKey[key] = if (rowsByKey.containsKey(key)) null else row
             }
             var changed = false
-            val pending = LinkedHashMap<Key, Watch>()
             val entries = watches.entries.iterator()
             while (entries.hasNext()) {
-                val entry = entries.next()
+                val (key, watch) = entries.next()
+                if (rowsByKey.containsKey(key)) continue
+                entries.remove()
+                if (watch.outcome == Outcome.WATCHING) rememberOutcome(watch.copy(outcome = Outcome.TARGET_LOST, webhook = null))
+                changed = true
+            }
+            val pending = LinkedHashMap<Key, Watch>()
+            for (entry in watches.entries) {
                 val (key, watch) = entry
-                if (!rowsByKey.containsKey(key)) {
-                    entries.remove()
-                    if (watch.outcome == Outcome.WATCHING) rememberOutcome(watch.copy(outcome = Outcome.TARGET_LOST, webhook = null))
-                    changed = true
-                    continue
-                }
                 if (watch.outcome != Outcome.WATCHING) continue
                 val row = rowsByKey[key] ?: continue
                 val outcome = when {
