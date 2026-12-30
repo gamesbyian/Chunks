@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -195,7 +197,29 @@ class TransferChangeRecordTest {
         val recent = ObservedChange(now, "Started")
         store.observe("active-account", key.infoHash, now, listOf(recent))
         now += TransferObservationHistoryStore.RETENTION_MILLIS / 2 + 100L
-        TransferObservationHistoryStore(context) { now }.pruneExpired()
+        var commits = 0
+        val observedContext = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val backing = super.getSharedPreferences(name, mode)
+                return object : SharedPreferences by backing {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = backing.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun commit(): Boolean {
+                                commits++
+                                return editor.commit()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val pruner = TransferObservationHistoryStore(observedContext) { now }
+        pruner.pruneExpired()
+        assertEquals(1, commits)
+        pruner.pruneExpired()
+        assertEquals(1, commits)
         assertEquals(1, prefs.all.size)
         assertEquals(listOf(recent), store.observe("active-account", key.infoHash, null, emptyList())?.changes)
         store.edit("new-account", key.infoHash, null, TransferObservationHistoryStore.Edit.ENABLE)

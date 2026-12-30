@@ -68,13 +68,15 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
     private fun pruneExpired(now: Long) {
         val existing = prefs.all
         check(existing.size <= MAX_HISTORIES) { "History store exceeds capacity" }
+        val updates = mutableMapOf<String, History?>()
         existing.forEach { (key, value) ->
             if (key in unverified || !digestPattern.matches(key) || value !is String) return@forEach
             val current = try { decode(value) } catch (_: org.json.JSONException) { null }
                 catch (_: IllegalStateException) { null } ?: return@forEach
             val next = if (current.expired(now)) null else current.recent(now)
-            if (next != current) commit(key, next)
+            if (next != current) updates[key] = next
         }
+        prefs.commitTransferHistory(updates, unverified, ::encode, ::decode)
     }
 
     private fun History.expired(now: Long): Boolean =
@@ -82,16 +84,12 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
 
     private fun History.recent(now: Long) = copy(changes = changes.filter { it.atEpochMillis >= now - RETENTION_MILLIS })
 
-    private fun commit(key: String, history: History?) {
-        unverified.add(key)
-        val editor = prefs.edit()
-        if (history == null) editor.remove(key)
-        else editor.putString(key, JSONArray().put(history.enabledAfter).put(JSONArray().apply {
-            history.changes.forEach { put(JSONArray().put(it.atEpochMillis).put(it.text)) }
-        }).put(history.generation).toString())
-        check(editor.commit() && decode(prefs.getString(key, null)) == history) { "History write could not be confirmed" }
-        unverified.remove(key)
-    }
+    private fun commit(key: String, history: History?) =
+        prefs.commitTransferHistory(mapOf(key to history), unverified, ::encode, ::decode)
+
+    private fun encode(history: History): String = JSONArray().put(history.enabledAfter).put(JSONArray().apply {
+        history.changes.forEach { put(JSONArray().put(it.atEpochMillis).put(it.text)) }
+    }).put(history.generation).toString()
 
     private fun readKey(key: String): History? {
         check(key !in unverified) { "A history write could not be confirmed" }
