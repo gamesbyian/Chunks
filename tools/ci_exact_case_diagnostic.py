@@ -565,6 +565,9 @@ def main():
         args.output.write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
         print("CHUNKS_EXACT_GROUP_DIAGNOSTIC: " + args.alias +
               " reason=" + report["reason"] + " passed=" + str(report["passed"]).lower())
+        if not report["passed"]:
+            print("CHUNKS_EXACT_GROUP_OUTCOMES: " + json.dumps(report["observed_order"]))
+            print("CHUNKS_EXACT_GROUP_SOURCE_FRAMES: " + json.dumps(report["failed_source_frames"]))
         return 0 if report["passed"] else 1
     try:
         if args.command == "selector":
