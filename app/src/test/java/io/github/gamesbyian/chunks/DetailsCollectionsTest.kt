@@ -32,6 +32,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -61,16 +62,15 @@ class DetailsCollectionsTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    @Test fun inventoryCollectionNamesFollowTheExactScopeAndEditRevision() {
+    @Test fun inventoryCollectionNamesFollowTheExactScopeAndStoreChanges() {
         val store = TransferCollectionStore(context)
         val otherScope = "https://seed.example/RPC2\u0000another-user"
         val scope = mutableStateOf(serverScope)
-        val revision = mutableStateOf(0)
         try {
             assertTrue(store.add(serverScope, hash, "First account"))
             assertTrue(store.add(otherScope, hash, "Other account"))
             rule.setContent {
-                val inventory = rememberCollectionMemberships(store, scope.value, setOf(hash), revision.value)
+                val inventory = rememberCollectionMemberships(store, scope.value, setOf(hash))
                 Text(inventory?.get(hash)?.joinToString().orEmpty())
             }
             waitText("First account")
@@ -80,7 +80,6 @@ class DetailsCollectionsTest {
 
             assertTrue(store.remove(otherScope, hash, "Other account"))
             assertTrue(store.add(otherScope, hash, "Changed membership"))
-            rule.runOnIdle { revision.value++ }
             waitText("Changed membership")
             rule.onNodeWithText("Other account").assertDoesNotExist()
         } finally {
@@ -88,6 +87,27 @@ class DetailsCollectionsTest {
             store.remove(otherScope, hash, "Other account")
             store.remove(otherScope, hash, "Changed membership")
         }
+    }
+
+    @Test fun saveReplacesTheReviewedSetOnlyWhenEveryChangeIsValidAndAuthorized() {
+        val store = TransferCollectionStore(context)
+        assertTrue(store.add(serverScope, hash, "Old name"))
+        val before = store.readForEdit(serverScope, hash)
+        assertEquals(listOf("Old name"), before)
+        fun save(additions: Set<String>, reviewed: List<String> = before, authorized: Boolean = true) =
+            store.save(serverScope, hash, reviewed, setOf("Old name"), additions) { authorized }
+
+        assertFalse(save(linkedSetOf("First valid addition", "\u202Eunsafe")))
+        assertFalse(save(setOf("Replacement"), authorized = false))
+        assertEquals(before, store.readForEdit(serverScope, hash))
+        assertTrue(store.add(serverScope, hash, "Concurrent membership"))
+        assertFalse(save(setOf("Replacement")))
+        assertEquals(listOf("Concurrent membership", "Old name"), store.readForEdit(serverScope, hash))
+
+        val fresh = store.readForEdit(serverScope, hash)
+        assertTrue(save(setOf("Replacement", "Another addition"), reviewed = fresh))
+        assertEquals(listOf("Another addition", "Concurrent membership", "Replacement"),
+            TransferCollectionStore(context).readForEdit(serverScope, hash))
     }
 
     @Test fun organizeSearchAndRowsShareTheCurrentAccountsDisplayName() {

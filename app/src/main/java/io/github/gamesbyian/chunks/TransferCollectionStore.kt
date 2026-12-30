@@ -86,14 +86,25 @@ internal class TransferCollectionStore(context: Context) {
     /** Keep manual edits ordered with this one locally reviewed, additive membership change. */
     fun placeAfterCompletion(identity: String, name: String, authorized: () -> Boolean): Boolean =
         synchronized(editLock) {
-            try {
-                add(LOCAL_ENGINE_SCOPE, identity, name, authorized) &&
-                    readForEdit(LOCAL_ENGINE_SCOPE, identity).any { it.equals(name, ignoreCase = true) }
-            } finally {
-                // A failed commit may already be visible in the preferences cache.
-                changes.value++
-            }
+            add(LOCAL_ENGINE_SCOPE, identity, name, authorized) &&
+                readForEdit(LOCAL_ENGINE_SCOPE, identity).any { it.equals(name, ignoreCase = true) }
         }
+
+    /** One reviewed draft updates one stored membership set. */
+    fun save(scope: String, infoHash: String, expected: List<String>, removals: Set<String>, additions: Set<String>,
+             authorized: () -> Boolean): Boolean = synchronized(editLock) {
+        val key = key(scope, infoHash)
+        if (key in unverifiedKeys) return@synchronized false
+        val before = readOrNull(key) ?: return@synchronized false
+        if (before != expected.toSet() || removals.any { name -> before.none { it.equals(name, ignoreCase = true) } })
+            return@synchronized false
+        var after = before.filterNot { saved -> removals.any { it.equals(saved, ignoreCase = true) } }.toSet()
+        for (addition in additions) {
+            after = CollectionMembershipRules.add(after, addition) ?: return@synchronized false
+        }
+        if (!authorized()) return@synchronized false
+        after == before || commit(mapOf(key to after))
+    }
 
     /**
      * Validate every reviewed member before opening an editor. An invalid or
@@ -154,6 +165,9 @@ internal class TransferCollectionStore(context: Context) {
             verified
         } catch (_: RuntimeException) {
             false
+        } finally {
+            // Even a failed commit can change the preferences cache.
+            changes.value++
         }
     }
 

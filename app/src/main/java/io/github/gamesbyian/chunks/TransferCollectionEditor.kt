@@ -128,7 +128,7 @@ private class CollectionRead(private val store: TransferCollectionStore, private
         if (saving || unverified || !allowed()) return null
         val wanted = (before.map { it.folded() }.toSet() - remove.map { it.folded() }.toSet()) + add.map { it.folded() }
         val confirmed = write("Some changes could not be confirmed. The list shows what is saved now.", {
-            remove.all { store.remove(scope, infoHash, it, allowed) } && add.all { store.add(scope, infoHash, it, allowed) }
+            store.save(scope, infoHash, before, remove, add, allowed)
         }) { now -> now.map { it.folded() }.toSet() == wanted }
         return if (confirmed) names else null
     }
