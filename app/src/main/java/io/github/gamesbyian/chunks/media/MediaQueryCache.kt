@@ -2,10 +2,10 @@ package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheReceipt
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -30,7 +30,7 @@ object MediaQueryKeys {
         // Punctuation can affect the provider's answer even for equivalent comparison forms.
         val canonical = if (alternate) "${query.canonical}|variant|${query.title}" else query.canonical
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
-        return MediaMetadataCacheKey(provider, "query", digest.take(16).joinToString("") { "%02x".format(it) })
+        return MediaMetadataCacheKey(provider, "query", digest.toHexString(0, 16))
     }
 }
 
@@ -86,14 +86,16 @@ class FileMediaQueryCache(private val file: File, maxEntries: Int = 600) : InMem
             newestFirst.add(encoded)
             remaining -= encoded.size + separator
         }
-        val snapshot = ByteArrayOutputStream(MAX_FILE_BYTES - remaining)
-        snapshot.write(HEADER)
-        for ((index, bytes) in newestFirst.asReversed().withIndex()) {
-            if (index > 0) snapshot.write(','.code)
-            snapshot.write(bytes)
+        MediaFiles.atomicWrite(file) { staged ->
+            val output = staged.buffered()
+            output.write(HEADER)
+            for ((index, bytes) in newestFirst.asReversed().withIndex()) {
+                if (index > 0) output.write(','.code)
+                output.write(bytes)
+            }
+            output.write(FOOTER)
+            output.flush()
         }
-        snapshot.write(FOOTER)
-        MediaFiles.atomicWrite(file, snapshot.toByteArray())
     }
 
     private companion object {
@@ -109,8 +111,11 @@ internal object MediaFiles {
     fun atomicWrite(file: File, text: String, durable: Boolean = true) =
         atomicWrite(file, text.toByteArray(Charsets.UTF_8), durable)
 
+    fun atomicWrite(file: File, bytes: ByteArray, durable: Boolean = true) =
+        atomicWrite(file, durable) { it.write(bytes) }
+
     /** Replace within the same directory. Sync both staged bytes and the entry for retained decisions. */
-    fun atomicWrite(file: File, bytes: ByteArray, durable: Boolean = true) {
+    fun atomicWrite(file: File, durable: Boolean = true, write: (OutputStream) -> Unit) {
         val target = file.absoluteFile.toPath()
         val parent = target.parent
         Files.createDirectories(parent)
@@ -119,7 +124,7 @@ internal object MediaFiles {
             val directory = if (durable) FileChannel.open(parent, READ) else null
             directory.use {
                 FileOutputStream(staged.toFile()).use { output ->
-                    output.write(bytes)
+                    write(output)
                     if (durable) output.fd.sync()
                 }
                 Files.move(staged, target, ATOMIC_MOVE, REPLACE_EXISTING)
