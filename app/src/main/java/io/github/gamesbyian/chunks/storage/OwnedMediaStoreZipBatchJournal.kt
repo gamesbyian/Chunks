@@ -145,7 +145,43 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
         }
     }
 
-    @Synchronized fun rowPublished(
+    enum class Settlement { FINISHED, STOPPED, STOP_UNCONFIRMED, ROW_UNCERTAIN, FINISH_UNCONFIRMED }
+
+    data class Publication(
+        val settlement: Settlement,
+        val receipts: List<OwnedMediaStoreDocumentPublication.Receipt>
+    )
+
+    /** The adapters own source consent and per-row publication. This owner settles the shared durable batch. */
+    fun publishReviewed(
+        stop: () -> Boolean,
+        beforeRow: (Int) -> Unit = {},
+        onUncertain: (Exception) -> Unit = {},
+        publish: (Int) -> OwnedMediaStoreDocumentPublication.Receipt
+    ): Publication = use { journal ->
+        val receipts = ArrayList<OwnedMediaStoreDocumentPublication.Receipt>(count)
+        for (index in 0 until count) {
+            if (stop()) {
+                val recorded = runCatching { journal.stopped(index) }.isSuccess
+                return@use Publication(if (recorded) Settlement.STOPPED else Settlement.STOP_UNCONFIRMED, receipts)
+            }
+            beforeRow(index)
+            try {
+                // Keep the independently verified row even if recording it in the batch fails.
+                val receipt = publish(index)
+                receipts += receipt
+                journal.rowPublished(index, receipt)
+            } catch (failure: Exception) {
+                runCatching { journal.uncertain(index) }
+                onUncertain(failure)
+                return@use Publication(Settlement.ROW_UNCERTAIN, receipts)
+            }
+        }
+        val recorded = runCatching { journal.finished() }.isSuccess
+        Publication(if (recorded) Settlement.FINISHED else Settlement.FINISH_UNCONFIRMED, receipts)
+    }
+
+    private fun rowPublished(
         index: Int,
         receipt: OwnedMediaStoreDocumentPublication.Receipt
     ) {
@@ -153,14 +189,14 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
         log.append(kind.version + "\tROW\t" + index + "\t" +
             receipt.operationId + "\t" + receipt.uri)
     }
-    @Synchronized fun stopped(index: Int) {
+    private fun stopped(index: Int) {
         require(index in 0 until count)
         log.append(kind.version + "\tSTOP\t" + index)
     }
-    @Synchronized fun uncertain(index: Int) {
+    private fun uncertain(index: Int) {
         require(index in 0 until count)
         log.append(kind.version + "\tISSUE\t" + index)
     }
-    @Synchronized fun finished() = log.append(kind.version + "\tEND")
+    private fun finished() = log.append(kind.version + "\tEND")
     override fun close() = log.close()
 }
