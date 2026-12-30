@@ -10,7 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -25,8 +24,6 @@ import io.github.gamesbyian.chunks.rpc.ClientDownloadsEditor
 import io.github.gamesbyian.chunks.rpc.DownloadsField
 import io.github.gamesbyian.chunks.rpc.NativeDownloads
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** The client's download defaults: folders shown read-only, switches changed one reviewed field at a time. */
 @Composable
@@ -34,11 +31,7 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
     ownerCurrent: () -> Boolean = { true }, folderEditor: ClientDefaultFolderEditor? = null,
     folderBrowser: ClientFolderBrowser? = null, restartNote: String? = null,
     load: suspend () -> NativeDownloads?) {
-    var refresh by remember(editor) { mutableIntStateOf(0) }
-    var loading by remember(editor) { mutableStateOf(true) }
-    var downloads by remember(editor) { mutableStateOf<NativeDownloads?>(null) }
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
-    var authority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
     var editing by remember(editor) { mutableStateOf<DownloadReview?>(null) }
     var editingFolder by remember(editor) { mutableStateOf(false) }
     var folderDraft by remember(editor) { mutableStateOf("") }
@@ -61,43 +54,29 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
     var result by remember(editor) { mutableStateOf<String?>(null) }
     val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
-    LaunchedEffect(editor, refresh) {
-        loading = true
-        downloads = null
+    val read = rememberReviewedSettingRead(guard, resetReview = {
         editing = null
         editingFolder = false
         folderReview = null
         secondDraft = null
-        authority = null
-        try {
-            val witness = guard.capture()
-            downloads = withTimeoutOrNull(45_000) { load() }
-            authority = witness
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            downloads = null // The reply may contain private account information.
-        } finally {
-            loading = false
-        }
-    }
+    }, load = load)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("$kind · Downloads", style = MaterialTheme.typography.titleMedium)
         Text(when {
             applying -> "Changing this client's download setting…"
-            loading -> "Reading this client's download settings…"
-            downloads != null && authority?.current() == true -> "Download settings confirmed by this client."
+            read.loading -> "Reading this client's download settings…"
+            read.current != null -> "Download settings confirmed by this client."
             else -> "Could not confirm download settings for this client."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        val current = downloads?.takeIf { authority?.current() == true }
+        val current = read.current
         current?.let {
             CopyableClientSettingValues(editor, downloadsLines(it), "Copy download settings") {
-                authority?.current() == true && downloads === current && !loading && !applying
+                read.current === current && !read.loading && !applying
             }
         }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val review = editing
-        if (current != null && !loading && !applying) {
+        if (current != null && !read.loading && !applying) {
             if (editingFolder && folderEditor != null) {
                 val chosen = folderReview
                 if (chosen == null) {
@@ -121,15 +100,14 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                     restartNote?.let { Text(it) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
-                            guard.start(scope, authority,
-                                stillReviewed = { folderReview == chosen && downloads === current && !loading && !applying },
+                            guard.start(scope, read.witness,
+                                stillReviewed = { folderReview == chosen && read.current === current && !read.loading && !applying },
                                 begin = { applying = true }, edit = { folderEditor.apply(current, chosen) },
                                 settle = { outcome ->
                                     result = downloadsOutcomeText("default folder", outcome)
                                     editingFolder = false
                                     folderReview = null
-                                    loading = true
-                                    refresh++
+                                    read.refresh()
                                 }, release = { applying = false })
                         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply folder") }
                         OutlinedButton(onClick = { folderReview = null },
@@ -142,19 +120,18 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                         draft.path, folderBrowser) { secondDraft = draft.copy(path = it) }
                     SecondFolderForm(label, kind, draft, current.incompleteDirectory, secondReview,
                         change = { secondDraft = it }, review = { secondReview = it }, cancel = { secondDraft = null }) {
-                        guard.start(scope, authority,
-                            stillReviewed = { secondDraft === draft && downloads === current && !loading && !applying },
+                        guard.start(scope, read.witness,
+                            stillReviewed = { secondDraft === draft && read.current === current && !read.loading && !applying },
                             begin = { applying = true }, edit = { folderEditor.applySecond(current, draft) },
                             settle = { outcome ->
                                 result = downloadsOutcomeText("${secondFolderName(kind)} folder", outcome)
                                 secondDraft = null
-                                loading = true
-                                refresh++
+                                read.refresh()
                             }, release = { applying = false })
                     }
                 }
             } else if (review == null) {
-                fun available() = authority?.current() == true && downloads === current && editing == null && !loading && !applying
+                fun available() = read.current === current && editing == null && !read.loading && !applying
                 fun choose(field: DownloadsField) {
                     if (!available()) return
                     result = null
@@ -207,21 +184,20 @@ internal fun NativeDownloadsSettings(label: String, kind: String, editor: Client
                 restartNote?.let { Text(it) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
-                        guard.start(scope, authority,
-                            stillReviewed = { editing === review && downloads === current && !loading && !applying },
+                        guard.start(scope, read.witness,
+                            stillReviewed = { editing === review && read.current === current && !read.loading && !applying },
                             begin = { applying = true }, edit = { editor.apply(current, field, !on) },
                             settle = { outcome ->
                                 result = downloadsOutcomeText(downloadsFieldName(field), outcome)
                                 editing = null
-                                loading = true
-                                refresh++
+                                read.refresh()
                             }, release = { applying = false })
                     }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
                     OutlinedButton(onClick = { if (editing === review) editing = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                 }
             }
         }
-        OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
+        OutlinedButton(onClick = { read.refresh() }, enabled = !read.loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh download settings") }
     }
 }

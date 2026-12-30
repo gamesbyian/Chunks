@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,7 +31,6 @@ import io.github.gamesbyian.chunks.rpc.NetworkField
 import io.github.gamesbyian.chunks.rpc.NetworkTarget
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,9 +48,6 @@ internal fun NativeNetworkSettings(
     presetSavedKey: String? = null,
     load: suspend () -> NativeNetwork?
 ) {
-    var refresh by remember(editor) { mutableIntStateOf(0) }
-    var loading by remember(editor) { mutableStateOf(true) }
-    var network by remember(editor) { mutableStateOf<NativeNetwork?>(null) }
     var imported by remember(editor) { mutableStateOf<NetworkTarget?>(null) }
     var editing by remember(editor) { mutableStateOf<NetworkField?>(null) }
     var applying by remember(editor) { mutableStateOf(false) }
@@ -73,47 +68,30 @@ internal fun NativeNetworkSettings(
     val comparisonReport = rememberSettingsComparison(editor, kind)
     val scope = rememberCoroutineScope()
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
-    // The authority this reading was taken under; Apply needs both to be current.
-    var reviewedAuthority by remember(editor) { mutableStateOf<GuardedSettingApply.Witness?>(null) }
-    LaunchedEffect(editor, refresh) {
-        loading = true
-        network = null
-        reviewedAuthority = null
-        try {
-            val witness = guard.capture()
-            network = withTimeoutOrNull(45_000) { load() }
-            reviewedAuthority = witness
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            network = null // The reply may contain private account information.
-        } finally {
-            loading = false
-        }
-    }
+    val read = rememberReviewedSettingRead(guard, load = load)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("$kind · Network & peers", style = MaterialTheme.typography.titleMedium)
         Text(when {
             applying -> "Changing this client's network setting…"
-            loading -> "Reading this client's network settings…"
-            network != null -> "Network settings confirmed by this client."
+            read.loading -> "Reading this client's network settings…"
+            read.current != null -> "Network settings confirmed by this client."
             else -> "Could not confirm network settings for this client."
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        val current = network
+        val current = read.current
         current?.let {
             CopyableClientSettingValues(editor, networkLines(it), "Copy network settings") {
-                network === current && !loading && !applying
+                read.current === current && !read.loading && !applying
             }
         }
         if (current != null) restartNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val field = editing
         val plan = presetPlan
-        if (current != null && !loading && !applying) {
+        if (current != null && !read.loading && !applying) {
             if (plan != null) {
                 PresetReview(label, current, plan, restartNote, onCancel = { presetPlan = null }) {
                     var progress: ClientConnectionPresetRunner.Run? = null
-                    guard.start(scope, reviewedAuthority, stillReviewed = { presetPlan === plan && network === current },
+                    guard.start(scope, read.witness, stillReviewed = { presetPlan === plan && read.current === current },
                         begin = { applying = true },
                         edit = {
                             // Saved before the first change, so the way back survives a stop in the middle.
@@ -137,7 +115,7 @@ internal fun NativeNetworkSettings(
                             presetJournalKey?.let { ConnectionPresetJournal.record(it, beforePreset) }
                             presetSavedKey?.let { presetStore.write(it, beforePreset, wait = false) }
                             presetPlan = null
-                            refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                            read.refresh() // Every outcome is followed by a fresh read; nothing is re-sent.
                         },
                         release = { applying = false })
                 }
@@ -154,7 +132,7 @@ internal fun NativeNetworkSettings(
                                 editing = choice
                             }
                         }) {
-                        ownerCurrent() && network === current && !loading && !applying && editing == null && presetPlan == null
+                        ownerCurrent() && read.current === current && !read.loading && !applying && editing == null && presetPlan == null
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -193,19 +171,19 @@ internal fun NativeNetworkSettings(
                 }
             } else {
                 NetworkEditReview(label, current, field, restartNote, imported, onCancel = { editing = null; imported = null }) { target ->
-                    guard.start(scope, reviewedAuthority, stillReviewed = { editing == field && network === current },
+                    guard.start(scope, read.witness, stillReviewed = { editing == field && read.current === current },
                         begin = { applying = true }, edit = { editor.apply(current, field, target) },
                         settle = { outcome ->
                             result = networkOutcomeText(networkFieldName(field), outcome)
                             imported = null
                             editing = null
-                            refresh++ // Every outcome is followed by a fresh read; nothing is re-sent.
+                            read.refresh() // Every outcome is followed by a fresh read; nothing is re-sent.
                         },
                         release = { applying = false })
                 }
             }
         }
-        OutlinedButton(onClick = { editing = null; imported = null; presetPlan = null; loading = true; refresh++ }, enabled = !loading && !applying,
+        OutlinedButton(onClick = { editing = null; imported = null; presetPlan = null; read.refresh() }, enabled = !read.loading && !applying,
             modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh network settings") }
     }
 }
