@@ -19,6 +19,15 @@ import java.util.Locale
  * Source payload is never transferred, modified or deleted by this flow.
  */
 internal object TransferMove {
+    /** A closed or changed review cannot retire a reminder after the second independent read. */
+    fun mayClearUncertainReminder(
+        expected: Record,
+        savedNow: Record?,
+        selectedScopeDigest: String?,
+        sourceNow: Observation
+    ): Boolean = expected.stage == Stage.SOURCE_REMOVAL_UNCERTAIN &&
+        selectedScopeDigest == expected.serverScopeDigest && savedNow == expected && sourceNow == Observation.Absent
+
     enum class Direction {
         LOCAL_TO_SERVER, SERVER_TO_LOCAL,
         /** Two exact clients named by [Record.serverScopeDigest] (source) and [Record.targetScopeDigest]. */

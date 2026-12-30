@@ -14,6 +14,9 @@ import io.github.gamesbyian.chunks.model.TransferMove.Direction
 import io.github.gamesbyian.chunks.model.TransferMove.Observation
 import io.github.gamesbyian.chunks.model.TransferMove.Stage
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -42,6 +45,14 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
         }
     }
 
+    private fun checkButton() = rule.onNodeWithText("Check original job (read-only)")
+
+    private fun waitForJournal() {
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Check original job (read-only)").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     @Test fun noTorrentMutationAndTwoIndependentAbsenceReadsBeforeJournalCleanup() {
         val a = move(scopeA)
         val b = move(scopeB)
@@ -59,10 +70,10 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
                 )
             }
         }
-        rule.onNodeWithText("Unresolved Move records").assertExists()
+        waitForJournal()
         rule.onNodeWithText("Clear only this Move reminder").assertDoesNotExist()
         assertEquals(a, store.get(Direction.LOCAL_TO_SERVER, hash, a.serverScopeDigest))
-        rule.onNodeWithText("Check original job (read-only)").performClick()
+        checkButton().performClick()
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("Clear only this Move reminder").fetchSemanticsNodes().isNotEmpty()
         }
@@ -99,7 +110,8 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
                 )
             }
         }
-        rule.onNodeWithText("Check original job (read-only)").performClick()
+        waitForJournal()
+        checkButton().performClick()
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("Clear only this Move reminder").fetchSemanticsNodes().isNotEmpty()
         }
@@ -124,13 +136,55 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
                 )
             }
         }
-        rule.onNodeWithText("Check original job (read-only)").performClick()
+        waitForJournal()
+        checkButton().performClick()
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("Clear only this Move reminder").fetchSemanticsNodes().isNotEmpty()
         }
         rule.runOnUiThread { active.value = scopeB }
         rule.waitForIdle()
         rule.onNodeWithText("Clear only this Move reminder").assertDoesNotExist()
+        assertEquals(a, store.get(Direction.LOCAL_TO_SERVER, hash, a.serverScopeDigest))
+        assertEquals(b, store.get(Direction.LOCAL_TO_SERVER, hash, b.serverScopeDigest))
+    }
+
+    @Test fun lateSecondReadCannotClearAfterAccountChange() {
+        val a = move(scopeA)
+        val b = move(scopeB)
+        assertTrue(store.save(a))
+        assertTrue(store.save(b))
+        val active = mutableStateOf(scopeA)
+        val reads = AtomicInteger()
+        val release = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<Unit>()
+        rule.setContent {
+            MaterialTheme {
+                OrphanMoveRecoveryPanel(Direction.LOCAL_TO_SERVER, active.value, emptyList(), true, 0,
+                    observeSource = {
+                        if (reads.incrementAndGet() == 2) withContext(NonCancellable) {
+                            release.await()
+                            returned.complete(Unit)
+                        }
+                        Observation.Absent
+                    },
+                    onChanged = { error("A late read cannot retire a different review") })
+            }
+        }
+        try {
+            waitForJournal()
+            checkButton().performClick()
+            rule.waitUntil(10_000) {
+                rule.onAllNodesWithText("Clear only this Move reminder").fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithText("Clear only this Move reminder").performClick()
+            rule.waitUntil(10_000) { reads.get() == 2 }
+            rule.runOnUiThread { active.value = scopeB }
+            waitForJournal()
+            rule.onNodeWithText("Clear only this Move reminder").assertDoesNotExist()
+        } finally {
+            release.complete(Unit)
+        }
+        rule.waitUntil(10_000) { returned.isCompleted }
         assertEquals(a, store.get(Direction.LOCAL_TO_SERVER, hash, a.serverScopeDigest))
         assertEquals(b, store.get(Direction.LOCAL_TO_SERVER, hash, b.serverScopeDigest))
     }

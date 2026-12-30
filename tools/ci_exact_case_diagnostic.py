@@ -110,6 +110,14 @@ INSTALLED_GROUPS = {
         PKG + "InstalledPlexNamedLibraryCopyTest#publicationDeletionFailureStillRetiresItsNativeListenerAndScratch",
         PKG + "InstalledPlexNamedLibraryCopyTest#reviewedNamePublishesOneVerifiedCopyAndOldRegistrationCannotPublishAgain",
     ),
+    "move-reminder-recovery": tuple(
+        PKG + "OrphanMoveRecoveryPanelInstrumentedTest#" + case for case in (
+            "noTorrentMutationAndTwoIndependentAbsenceReadsBeforeJournalCleanup",
+            "reappearingOriginalJobPreventsJournalCleanupAndKeepsBothAccounts",
+            "changingAccountInvalidatesPriorAbsenceConfirmationEvenForSameHash",
+            "lateSecondReadCannotClearAfterAccountChange",
+        )
+    ),
 }
 INSTALLED_GROUPS["artwork-lifecycle-cohort"] = (
     *INSTALLED_GROUPS["artwork-cohort"], CASES["installed"]["artwork-recreation"],
