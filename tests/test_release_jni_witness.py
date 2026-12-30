@@ -35,14 +35,14 @@ class JniWitnessTests(unittest.TestCase):
     def test_native_references_are_found_in_every_expected_abi(self):
         data = b"\x00FindClass org/libtorrent4j/swig/session_handle\x00org/libtorrent4j/swig/x$Inner\x00"
         z = apk({"lib/arm64-v8a/liblibtorrent4j.so": data, "lib/x86_64/liblibtorrent4j.so": data})
-        refs, missing = witness.native_class_references(z, ["arm64-v8a", "x86_64"])
+        refs, missing, _ = witness.native_class_references(z, ["arm64-v8a", "x86_64"], set())
         self.assertEqual(missing, [])
         self.assertIn("org.libtorrent4j.swig.x$Inner", refs)
         self.assertEqual(len(refs["org.libtorrent4j.swig.session_handle"]), 2)
 
     def test_a_missing_abi_is_reported(self):
         z = apk({"lib/arm64-v8a/liblibtorrent4j.so": b"org/libtorrent4j/swig/session_handle"})
-        _, missing = witness.native_class_references(z, ["arm64-v8a", "x86_64"])
+        _, missing, _ = witness.native_class_references(z, ["arm64-v8a", "x86_64"], set())
         self.assertEqual(missing, ["x86_64"])
 
     def _build(self, native: bytes, abis=("arm64-v8a", "x86_64")) -> str:
@@ -82,7 +82,8 @@ class JniWitnessTests(unittest.TestCase):
         self.assertEqual(witness.unmangle("Java_org_libtorrent4j_swig_libtorrent_1jni_foo_1bar"),
                          "org.libtorrent4j.swig.libtorrent_jni.foo_bar")
         sym = b"Java_org_libtorrent4j_swig_torrent_1handle_1jni_new_1x\x00"
-        mapping = ("org.libtorrent4j.swig.torrent_handle_jni -> a.c:\n")
+        mapping = ("org.libtorrent4j.swig -> org.libtorrent4j.swig:\n"
+                   "org.libtorrent4j.swig.torrent_handle_jni -> a.c:\n")
         _, problems = witness.check(self._build(sym), mapping, "", ["arm64-v8a", "x86_64"])
         self.assertTrue(any("RENAMED" in p for p in problems), problems)
         _, problems = witness.check(self._build(sym), "", "", ["arm64-v8a", "x86_64"])
