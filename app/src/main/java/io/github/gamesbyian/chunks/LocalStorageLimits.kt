@@ -4,6 +4,8 @@ import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.io.File
+import java.nio.file.Path
+import kotlin.io.path.Path
 
 /**
  * Projects unfinished downloads against the folder and volume limits the person saved. It uses allocated
@@ -14,7 +16,8 @@ internal object LocalStorageLimits {
 
     /** One saved limit; [used] is null when its folders could not be measured completely. */
     data class Limit(val roots: List<File>, val cap: Long, val used: Long?) {
-        fun covers(path: String) = File(path).toPath().normalize().let { target -> roots.any { target.startsWith(it.toPath()) } }
+        private val rootPaths = roots.map(File::toPath)
+        fun covers(path: Path) = rootPaths.any { path.startsWith(it) }
     }
 
     /** [growth]: bytes this download can still add to the volume. */
@@ -25,16 +28,18 @@ internal object LocalStorageLimits {
      * A download that does not fit reserves nothing, so a smaller one can still run. No entry means unknown.
      */
     fun project(limits: List<Limit>, demands: List<Demand>, admitted: Set<String>): Map<String, Verdict> {
-        val room = limits.map { limit -> limit.used?.let { limit.cap - it } }.toMutableList()
+        val room = limits.map { limit -> limit.used?.let { (limit.cap - it).coerceAtLeast(0) } }.toMutableList()
         val verdicts = LinkedHashMap<String, Verdict>()
         demands.sortedWith(compareBy<Demand>({ !it.overridden }, { it.key !in admitted }, { it.growth }, { it.key }))
             .forEach { demand ->
-                val covering = limits.indices.filter { limits[it].covers(demand.path) }
+                val target = Path(demand.path).normalize()
+                val covering = limits.indices.filter { limits[it].covers(target) }
                 val over = demand.growth > 0 && covering.any { index -> room[index]?.let { demand.growth > it } == true }
                 if (over) verdicts[demand.key] = Verdict.OVER
                 else if (covering.all { room[it] != null }) verdicts[demand.key] = Verdict.FITS
                 if (!over || demand.overridden) covering.forEach { index ->
-                    room[index] = room[index]?.let { it - demand.growth }
+                    // Reservations only consume available room. Keep an exhausted limit at zero.
+                    room[index] = room[index]?.let { (it - demand.growth).coerceAtLeast(0) }
                 }
             }
         return verdicts
