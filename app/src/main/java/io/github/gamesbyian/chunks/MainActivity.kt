@@ -196,8 +196,7 @@ class MainActivity : ComponentActivity() {
         // A possible typed remote write that outlived the previous process stays unresolved.
         ProtocolOperationReceipts.install(applicationContext)
         // Read before the first frame so a saved light theme never flashes dark.
-        AppThemePreference.load(applicationContext)
-        ColourChoices.load(applicationContext)
+        AppearancePreferences.initialize(applicationContext)
         // An Android share is a one-shot event. After an Activity recreation,
         // the original launch Intent is still attached to this Activity, but
         // its source may already have been consumed or superseded. Replaying

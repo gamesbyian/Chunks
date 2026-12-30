@@ -8,8 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import io.github.gamesbyian.chunks.model.EnvironmentHue
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** The parts of the interface whose colours can be chosen, as Options shows them. */
 internal enum class ColourGroup(val title: String) {
@@ -87,30 +85,28 @@ internal object ColourChoices {
         fun without(roles: Collection<ColourRole>) = copy(hues = hues - roles.toSet())
     }
 
-    private const val FILE = "app-appearance"
     private const val HUES = "colours"
     private const val RATIO = "ratio-colours"
 
     var state by mutableStateOf(State())
         private set
 
-    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-
     /** Called once before the first frame. An unreadable value keeps the theme's colours. */
     fun load(context: Context) {
         state = try {
-            State(read(prefs(context).getString(HUES, null).orEmpty(), strict = false).orEmpty(), prefs(context).getBoolean(RATIO, true))
-        } catch (_: Exception) { State() }
+            val prefs = AppearancePreferences.preferences(context)
+            State(read(prefs.getString(HUES, null).orEmpty(), strict = false).orEmpty(), prefs.getBoolean(RATIO, true))
+        } catch (_: RuntimeException) { State() }
     }
 
     /** Applied only after it was saved, so a restart cannot quietly change the look. */
-    suspend fun choose(context: Context, next: State): Boolean {
-        val saved = withContext(Dispatchers.IO) {
-            prefs(context).edit().putString(HUES, write(next.hues)).putBoolean(RATIO, next.ratio).commit()
+    suspend fun choose(context: Context, next: State, reviewed: State = state): Boolean =
+        AppearancePreferences.commit(context, { state == reviewed }, {
+            putString(HUES, write(next.hues))
+            putBoolean(RATIO, next.ratio)
+        }) {
+            state = next
         }
-        if (saved) state = next
-        return saved
-    }
 
     /** "ROLE=HUE" pairs in their fixed order. */
     fun write(hues: Map<ColourRole, EnvironmentHue>): String =

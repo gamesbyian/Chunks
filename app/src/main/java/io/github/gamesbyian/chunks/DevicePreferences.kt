@@ -84,12 +84,10 @@ internal object DevicePreferences {
     private const val NOW_AND_LATER = "Applies now if the engine on this device is running, and at each later start."
 
     private val theme = PreferenceOwner(NOW, { AppThemePreference.current }) { context, reviewed, target ->
-        withContext(Dispatchers.Main.immediate) {
-            AppThemePreference.current == reviewed && AppThemePreference.choose(context, target)
-        }
+        withContext(Dispatchers.Main.immediate) { AppThemePreference.choose(context, target, reviewed) }
     }
     private val interfaceColours = PreferenceOwner(NOW, { ColourChoices.state }) { context, reviewed, target ->
-        withContext(Dispatchers.Main.immediate) { ColourChoices.state == reviewed && ColourChoices.choose(context, target) }
+        withContext(Dispatchers.Main.immediate) { ColourChoices.choose(context, target, reviewed) }
     }
     private val refresh = PreferenceOwner(NOW, { RemoteInventoryRefreshStore(it).read() }) { context, reviewed, target ->
         RemoteInventoryRefreshStore(context).let { it.read() == reviewed && it.save(target) }

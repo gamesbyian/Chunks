@@ -22,9 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Dark stays the default, so an update never changes an existing appearance. */
 internal enum class AppTheme(val label: String) {
@@ -35,27 +33,23 @@ internal enum class AppTheme(val label: String) {
 
 /** Owner of the app theme choice. The applied value is snapshot state; storage happens off the main thread. */
 internal object AppThemePreference {
-    private const val FILE = "app-appearance"
     private const val KEY = "theme"
 
     var current by mutableStateOf(AppTheme.DARK)
         private set
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-
     /** Called once before the first frame. An unknown or unreadable value keeps the default. */
     fun load(context: Context) {
-        val stored = try { prefs(context).getString(KEY, null) } catch (_: Exception) { null }
+        val stored = try { AppearancePreferences.preferences(context).getString(KEY, null) }
+            catch (_: RuntimeException) { null }
         current = AppTheme.entries.firstOrNull { it.name == stored } ?: AppTheme.DARK
     }
 
     /** Applied only after it was saved, so a restart cannot quietly change the look. */
-    suspend fun choose(context: Context, theme: AppTheme): Boolean {
-        val saved = withContext(Dispatchers.IO) { prefs(context).edit().putString(KEY, theme.name).commit() }
-        if (saved) current = theme
-        return saved
-    }
+    suspend fun choose(context: Context, theme: AppTheme, reviewed: AppTheme = current): Boolean =
+        AppearancePreferences.commit(context, { current == reviewed }, { putString(KEY, theme.name) }) {
+            current = theme
+        }
 }
 
 @Composable
@@ -64,16 +58,17 @@ internal fun AppThemeOptions(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    val reviewed = AppThemePreference.current
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(SettingsRegistry.appTheme.label, Modifier.semantics { heading() },
             style = MaterialTheme.typography.titleSmall)
         FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AppTheme.entries.forEach { theme ->
-                FilterChip(selected = AppThemePreference.current == theme, enabled = !saving, onClick = {
-                    if (theme != AppThemePreference.current) {
+                FilterChip(selected = reviewed == theme, enabled = !saving, onClick = {
+                    if (!saving && theme != reviewed) {
                         saving = true
                         scope.launch {
-                            try { failed = !AppThemePreference.choose(context, theme) } finally { saving = false }
+                            try { failed = !AppThemePreference.choose(context, theme, reviewed) } finally { saving = false }
                         }
                     }
                 }, label = { Text(theme.label) }, modifier = Modifier.heightIn(min = 48.dp))

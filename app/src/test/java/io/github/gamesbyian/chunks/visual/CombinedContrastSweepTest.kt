@@ -1,9 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
 import androidx.compose.material3.Surface
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -40,19 +37,9 @@ class CombinedContrastSweepTest {
         rule.waitForIdle()
         val h = rule.onRoot().fetchSemanticsNode().size.height
         val density = rule.activity.resources.displayMetrics.density
-        val nodes = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
-        var measured = 0
-        for (i in 0 until nodes.fetchSemanticsNodes().size) {
-            val n = nodes[i].fetchSemanticsNode()
-            val b = n.boundsInRoot
-            // Whole lines only: a line cut by the viewport edge has no text pixels to measure.
-            if (b.height < 12f * density || b.width < 4f || b.top < 0f || b.bottom > h) continue
-            val c = nodes[i].renderedContrast()
-            measured++
-            if (c < 4.5) failures += "$tag ${"%.2f".format(c)}:1 " +
-                n.config.getOrNull(SemanticsProperties.Text)?.joinToString()?.take(70)
-        }
-        assertTrue("$tag measured nothing", measured > 5)
+        val (measured, low) = rule.lowContrastText(tag, h, density)
+        failures += low
+        assertTrue("$tag measured $measured eligible text nodes", measured > 5)
     }
 
     @Test fun combined() {

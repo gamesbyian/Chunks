@@ -68,7 +68,7 @@ internal fun InterfaceColourOptions(onClients: (() -> Unit)?) {
     fun save(next: ColourChoices.State) {
         if (saving) return
         saving = true
-        scope.launch { try { failed = !ColourChoices.choose(context, next) } finally { saving = false } }
+        scope.launch { try { failed = !ColourChoices.choose(context, next, state) } finally { saving = false } }
     }
     SettingsCard {
         Text("Colours", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
