@@ -62,14 +62,6 @@ internal object ClipboardMagnetPrefill {
     }
 
     /**
-     * One text or URI-list item only, read while Add is foregrounded.
-     * Android browsers can copy a magnet or HTTPS link as ClipData.Item.uri
-     * with no text. Use only its URI string: never coerce a content:// URI,
-     * open a provider, visit a link or fetch bytes. A multi-item clip cannot
-     * silently nominate its first source; the user can choose one explicitly.
-     * The caller's decide() still validates any candidate before prefilling.
-     */
-    /**
      * Both fields on one Android ClipData.Item are independently asserted
      * representations. If they disagree, the clipboard is ambiguous. Never
      * let a text magnet override a different URI (including content://) or
@@ -107,17 +99,27 @@ internal object ClipboardMagnetPrefill {
         }
     }
 
-    fun readText(context: Context): String? = try {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val description = clipboard.primaryClipDescription
-        if (description == null || !(description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
-                description.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST) ||
-                description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML))) null
-        else clipboard.primaryClip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.let { item ->
+    /**
+     * One text or URI-list item only, read while Add is foregrounded.
+     * Android browsers can copy a magnet or HTTPS link as ClipData.Item.uri
+     * with no text. Use only its URI string: never coerce a content:// URI,
+     * open a provider, visit a link or fetch bytes. A multi-item clip cannot
+     * silently nominate its first source; the user can choose one explicitly.
+     * The caller's decide() still validates any candidate before prefilling.
+     */
+    fun readText(context: Context): String? {
+        return try {
+            val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return null
+            if (clip.itemCount != 1) return null
+            val description = clip.description
+            if (!description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) &&
+                !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST) &&
+                !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)) return null
+            val item = clip.getItemAt(0)
             exactClipboardSource(item.text?.toString(), item.uri?.toString())
+        } catch (_: RuntimeException) {
+            null
         }
-    } catch (_: Exception) {
-        null
     }
 }
 
