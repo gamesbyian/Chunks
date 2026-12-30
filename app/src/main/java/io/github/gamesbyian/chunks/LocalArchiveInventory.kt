@@ -163,7 +163,9 @@ internal object LocalArchiveInventory {
             if (cancelled()) return null
             val before = plan() ?: return null
             if (before.definition?.identity != full) return null
-            val files = before.pieces.flatMap { it.slices }.map { it.file }.distinct()
+            val files = buildSet {
+                for (piece in before.pieces) for (slice in piece.slices) add(slice.file)
+            }.toList()
             val reader = LocalCompletedMediaFiles(savePath, files)
             val captured = read(before, reader::openPieceBoundary) ?: return null
             var accepted = false

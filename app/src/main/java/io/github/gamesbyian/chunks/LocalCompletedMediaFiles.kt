@@ -23,10 +23,10 @@ import java.util.Locale
  */
 internal class LocalCompletedMediaFiles(private val savePath: String, private val files: List<LocalTransferFile>,
     private val io: LocalMediaReadPort = AndroidLocalMediaReadPort) {
-    private val byPath = eligible(files)
+    private val byPath by lazy { eligible(files) }
 
     /** Hints for recognition and cover discovery: every listed file, completed or not. */
-    val hints: List<MediaFileHint> = files.map { MediaFileHint(it.path, it.sizeBytes) }
+    val hints: List<MediaFileHint> by lazy { files.map { MediaFileHint(it.path, it.sizeBytes) } }
 
     private fun row(hint: MediaFileHint): LocalTransferFile? =
         byPath[hint.path]?.takeIf { hint.sizeBytes == null || hint.sizeBytes == it.sizeBytes }
@@ -66,14 +66,21 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
         return openPhysical(file)
     }
 
+    private val pieceBoundaryFiles by lazy {
+        val indices = files.groupingBy { it.index }.eachCount()
+        val paths = files.groupingBy { it.path }.eachCount()
+        buildMap {
+            for (file in files) {
+                if (file.wanted && file.sizeBytes > 0 && indices[file.index] == 1 && paths[file.path] == 1)
+                    put(file.index, file)
+            }
+        }
+    }
+
     /** Only for independently metainfo-hashed piece reads. A wanted
      * boundary file can be incomplete; physical identity is not verification. */
-    internal fun openPieceBoundary(file: LocalTransferFile): MediaByteSource? {
-        if (!file.wanted || file.sizeBytes <= 0 ||
-            files.singleOrNull { it.index == file.index } != file ||
-            files.count { it.path == file.path } != 1) return null
-        return openPhysical(file)
-    }
+    internal fun openPieceBoundary(file: LocalTransferFile): MediaByteSource? =
+        pieceBoundaryFiles[file.index]?.takeIf { it == file }?.let(::openPhysical)
 
     private fun openPhysical(file: LocalTransferFile): MediaByteSource? {
         val root = root() ?: return null
@@ -143,9 +150,10 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
     }
 
     /** Exact completed rows of formats the bounded header reader can inspect. */
-    val inspectableFiles: List<MediaFileHint> = byPath.values
-        .filter { it.wanted && it.path.substringAfterLast('.', "").lowercase(Locale.ROOT) in INSPECTABLE }
-        .map { MediaFileHint(it.path, it.sizeBytes) }
+    val inspectableFiles: List<MediaFileHint> by lazy {
+        byPath.values.filter { it.wanted && it.path.substringAfterLast('.', "").lowercase(Locale.ROOT) in INSPECTABLE }
+            .map { MediaFileHint(it.path, it.sizeBytes) }
+    }
 
     companion object {
         const val MAX_COVER_BYTES = 6 * 1024 * 1024
