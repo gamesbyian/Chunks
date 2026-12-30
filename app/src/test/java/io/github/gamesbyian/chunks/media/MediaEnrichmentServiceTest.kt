@@ -120,6 +120,28 @@ class MediaEnrichmentServiceTest {
         assertEquals(1, wire.requests.size)
     }
 
+    @Test fun resettingAProviderDoesNotWaitForOrInheritAnInFlightKeyRefusal() {
+        val query = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Galaxy Quest", 1999) as MediaQueryDecision.Allowed).query
+        lateinit var s: MediaEnrichmentService
+        var requests = 0
+        val wire = object : MediaHttp {
+            override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
+                when (++requests) {
+                    1 -> {
+                        CompletableFuture.runAsync { s.resetProviderPause("tmdb") }.get(5, TimeUnit.SECONDS)
+                        return MediaHttpResponse(401, emptyMap(), byteArrayOf(), url)
+                    }
+                    2 -> return MediaHttpResponse(200, emptyMap(), """{"results":[]}""".toByteArray(), url)
+                    else -> error("Unexpected request")
+                }
+            }
+        }
+        s = service(wire, TmdbProvider { "0123456789abcdef0123456789abcdef" })
+        s.lookup(query, consent, online)
+        assertEquals(MediaLookupStatus.NOT_FOUND, s.lookup(query, consent, online).status)
+        assertEquals(2, requests)
+    }
+
     @Test fun explicitlyDisabledOnlineLookupNeverSendsRequests() {
         val http = FakeMediaHttp()
         val r = service(http, TvMazeProvider()).lookup(rec("Babylon.5.S02E07.mkv"),

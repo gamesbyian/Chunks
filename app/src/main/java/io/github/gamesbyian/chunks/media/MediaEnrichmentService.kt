@@ -82,15 +82,48 @@ class MediaEnrichmentService(
         const val FAILURE_TTL_MS = 10L * 60_000
     }
 
-    // A lookup holds this service's lock across its requests. The artwork picker does not take that lock, so
-    // one slow lookup or provider cannot hold up the others; both share these per-provider limits.
-    private val lastCall = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private val cooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private val unauthorized: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    // Identification and the independently running artwork picker share each provider's admission state.
+    private val admission = providers.associate { it.info.id to ProviderAdmission(it.info.minIntervalMs) }
     private val revision = java.util.concurrent.atomic.AtomicLong(0L)
-    private val turnLock = Any()
     private val commitLock = Any()
     private var cacheEpoch = 0L
+
+    private class ProviderAdmission(private val intervalMs: Long) {
+        class Turn(val generation: Long, val waitMs: Long)
+        private var nextCall = intervalMs
+        private var retryAt = 0L
+        private var keyRefused = false
+        private var generation = 0L
+
+        @Synchronized fun reset() {
+            generation++
+            retryAt = 0L
+            keyRefused = false
+        }
+
+        @Synchronized fun keyWasRefused(): Boolean = keyRefused
+        @Synchronized fun coolingDown(now: Long): Long? = retryAt.takeIf { now < it }
+        @Synchronized fun available(now: Long): Boolean = !keyRefused && now >= retryAt
+        @Synchronized fun nextAllowed(): Long = nextCall
+        @Synchronized fun current(turn: Turn): Boolean = generation == turn.generation
+        @Synchronized fun maySend(turn: Turn, now: Long): Boolean = current(turn) && available(now)
+
+        @Synchronized fun reserve(now: Long, maxWaitMs: Long): Turn? {
+            if (!available(now)) return null
+            val at = maxOf(now, nextCall)
+            if (at - now > maxWaitMs) return null
+            nextCall = at + intervalMs
+            return Turn(generation, at - now)
+        }
+
+        @Synchronized fun coolDown(turn: Turn, retry: Long) {
+            if (current(turn)) retryAt = maxOf(retryAt, retry)
+        }
+
+        @Synchronized fun refuseKey(turn: Turn) {
+            if (current(turn)) keyRefused = true
+        }
+    }
 
     fun providerInfos(): List<MediaProviderInfo> = providers.map { it.info }
 
@@ -104,7 +137,7 @@ class MediaEnrichmentService(
         providers.any { it.info.id == id && it.info.providesArtwork &&
             preferences.providerOn(it.info) && it.isConfigured() }
 
-    @Synchronized fun resetProviderPause(provider: String) { unauthorized.remove(provider); cooldownUntil.remove(provider) }
+    fun resetProviderPause(provider: String) { admission[provider]?.reset() }
 
     /** Serializes a privacy purge with in-flight lookups and their response-cache commits. */
     fun clearLookupHistory() {
@@ -353,12 +386,19 @@ class MediaEnrichmentService(
                       key: MediaMetadataCacheKey, attempts: MutableList<ProviderAttempt>, requestHttp: MediaHttp,
                       requestAllowed: () -> Boolean, batch: CacheBatch, previous: CachedLookup?): FetchResult {
         val id = provider.info.id
-        if (id in unauthorized) { attempts.add(ProviderAttempt(id, "Paused: check provider key")); return FetchResult.KeyRefused }
-        val until = cooldownUntil[id]
-        if (until != null && clock() < until) { attempts.add(ProviderAttempt(id, "Cooling down")); return FetchResult.Cooldown(until) }
-        if (!waitTurn(provider)) { attempts.add(ProviderAttempt(id, "Rate limit; deferred")); return FetchResult.Cooldown(nextAllowed(provider)) }
-        val outcome = provider.search(query, requestHttp)
-        if (!requestAllowed()) return FetchResult.Nothing
+        val gate = admission.getValue(id)
+        val turn = waitTurn(gate)
+        if (turn == null) {
+            if (gate.keyWasRefused()) {
+                attempts.add(ProviderAttempt(id, "Paused: check provider key"))
+                return FetchResult.KeyRefused
+            }
+            val until = gate.coolingDown(clock())
+            attempts.add(ProviderAttempt(id, if (until == null) "Rate limit; deferred" else "Cooling down"))
+            return FetchResult.Cooldown(until ?: gate.nextAllowed())
+        }
+        val outcome = provider.search(query, guarded({ gate.maySend(turn, clock()) }, requestHttp))
+        if (!gate.current(turn) || !requestAllowed()) return FetchResult.Nothing
         val now = clock()
         fun store(state: MediaMetadataReceiptState, ttl: Long, retry: Long? = null, list: List<MediaCandidate> = emptyList()) =
             batch.put(CachedLookup(MediaMetadataCacheReceipt(key, revision.incrementAndGet(),
@@ -375,17 +415,17 @@ class MediaEnrichmentService(
             }
             is MediaProviderOutcome.RateLimited -> {
                 val retry = now + outcome.retryAfterMs
-                cooldownUntil.merge(id, retry, ::maxOf)
+                gate.coolDown(turn, retry)
                 store(MediaMetadataReceiptState.RATE_LIMITED, outcome.retryAfterMs, retry)
                 attempts.add(ProviderAttempt(id, "Rate limited")); FetchResult.Cooldown(retry)
             }
             MediaProviderOutcome.Unauthorized -> {
                 if (!provider.info.requiresUserKey) {
                     val retry = now + 10 * 60_000L
-                    cooldownUntil.merge(id, retry, ::maxOf)
+                    gate.coolDown(turn, retry)
                     attempts.add(ProviderAttempt(id, "Access refused; will retry later")); return FetchResult.Cooldown(retry)
                 }
-                unauthorized.add(id)
+                gate.refuseKey(turn)
                 attempts.add(ProviderAttempt(id, "Rejected key or access")); FetchResult.KeyRefused
             }
             is MediaProviderOutcome.Failed -> {
@@ -420,8 +460,7 @@ class MediaEnrichmentService(
     data class Explicit<T>(val value: T, val answered: Boolean)
 
     /** Not paused for a refused key and not cooling down after a rate limit or refusal. */
-    private fun available(p: MediaMetadataProvider): Boolean =
-        p.info.id !in unauthorized && cooldownUntil[p.info.id]?.let { clock() >= it } != false
+    private fun available(p: MediaMetadataProvider): Boolean = admission.getValue(p.info.id).available(clock())
 
     /** Whether [refreshDetails] can add details for this record now: its provider is enabled, configured, available and refines it. */
     fun refreshes(candidate: MediaCandidate, settings: MediaPrivacySettings? = null, season: Int? = candidate.season): Boolean =
@@ -537,15 +576,16 @@ class MediaEnrichmentService(
 
     private fun <T> fetchDetails(provider: MediaMetadataProvider, http: MediaHttp, fallback: T,
                                  fetch: (MediaHttp) -> T): Explicit<T>? {
-        if (!waitTurn(provider)) return null
-        val tracked = Tracked(http, clock)
+        val gate = admission.getValue(provider.info.id)
+        val turn = waitTurn(gate) ?: return null
+        val tracked = Tracked(guarded({ gate.maySend(turn, clock()) }, http), clock)
         val value = runCatching { fetch(tracked) }.getOrDefault(fallback)
-        val id = provider.info.id
+        if (!gate.current(turn)) return null
         val retry = tracked.retryUntil
         when {
-            retry != null -> cooldownUntil.merge(id, retry, ::maxOf)
-            tracked.refused && provider.info.requiresUserKey -> unauthorized.add(id)
-            tracked.refused -> cooldownUntil.merge(id, clock() + 10 * 60_000L, ::maxOf)
+            retry != null -> gate.coolDown(turn, retry)
+            tracked.refused && provider.info.requiresUserKey -> gate.refuseKey(turn)
+            tracked.refused -> gate.coolDown(turn, clock() + 10 * 60_000L)
         }
         return Explicit(value, tracked.answered)
     }
@@ -575,34 +615,24 @@ class MediaEnrichmentService(
             request { inner.postJson(url, hosts, body, headers, maxBytes) }
     }
 
-    private fun guarded(requestAllowed: () -> Boolean) = object : MediaHttp {
+    private fun guarded(requestAllowed: () -> Boolean, transport: MediaHttp = http) = object : MediaHttp {
         private fun checkPermission() {
             if (!requestAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Lookup is no longer authorized")
         }
         override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
             checkPermission()
-            return http.get(url, hosts.whileAllowed(requestAllowed), headers, maxBytes)
+            return transport.get(url, hosts.whileAllowed(requestAllowed), headers, maxBytes)
         }
         override fun postJson(url: String, hosts: MediaHostPolicy, body: String, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
             checkPermission()
-            return http.postJson(url, hosts.whileAllowed(requestAllowed), body, headers, maxBytes)
+            return transport.postJson(url, hosts.whileAllowed(requestAllowed), body, headers, maxBytes)
         }
     }
 
-    private fun nextAllowed(p: MediaMetadataProvider) = (lastCall[p.info.id] ?: 0L) + p.info.minIntervalMs
-
-    private fun waitTurn(p: MediaMetadataProvider): Boolean {
-        val wait = synchronized(turnLock) {
-            if (!available(p)) return false
-            val now = clock()
-            val at = maxOf(now, nextAllowed(p))
-            if (at - now > maxWaitMs) return false
-            // Reserved at once, so two callers never take the same turn.
-            lastCall[p.info.id] = at
-            at - now
-        }
-        if (wait > 0) sleeper(wait)
-        return available(p)
+    private fun waitTurn(gate: ProviderAdmission): ProviderAdmission.Turn? {
+        val turn = gate.reserve(clock(), maxWaitMs) ?: return null
+        if (turn.waitMs > 0) sleeper(turn.waitMs)
+        return turn.takeIf { gate.maySend(it, clock()) }
     }
 
     private fun refine(provider: MediaMetadataProvider, c: MediaCandidate, q: MediaLookupQuery, http: MediaHttp): MediaCandidate =
