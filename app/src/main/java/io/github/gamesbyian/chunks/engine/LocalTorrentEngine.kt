@@ -5364,6 +5364,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return SourceRegistration(LocalFolderOwner(native, token, handle.savePath()), bound)
     }
 
+    /** Observe queued source changes without sleeping while holding the engine monitor. */
+    private fun awaitSourceReadback(
+        key: String, handle: TorrentHandle, owner: SourceRegistration, timeoutMs: Long,
+        matches: (TorrentHandle) -> Boolean
+    ): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            try {
+                synchronized(this) {
+                    if (!started || handles[key] !== handle || !handle.isValid ||
+                        nativeReviewTokens[key] != owner.native.token) return false
+                    if (matches(handle)) return sourceRegistration(key, handle) == owner
+                }
+            } catch (_: Exception) {
+                // A failed native observation cannot confirm the edit.
+            }
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(25)
+        }
+    }
+
     /** A successful save alert alone does not establish which source list reached durable storage. */
     private fun saveAndVerifySources(
         handle: TorrentHandle, owner: SourceRegistration, verify: (AddTorrentParams) -> Boolean
@@ -5409,16 +5430,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
             }
         } catch (_: Exception) { return LocalWebSeedEditOutcome.UNCONFIRMED }
-        // url_seeds() is answered by the network thread after the queued change; poll for the exact set.
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
-            val readback = try {
-                synchronized(this) { handle.takeIf { handles[key] == it && it.isValid }?.urlSeeds()?.toSet() }
-            } catch (_: Exception) { null }
-            if (readback == expected) break
-            if (System.nanoTime() >= deadline) return LocalWebSeedEditOutcome.UNCONFIRMED
-            Thread.sleep(25)
-        }
+        if (!awaitSourceReadback(key, handle, owner, readbackTimeoutMs) { it.urlSeeds().toSet() == expected })
+            return LocalWebSeedEditOutcome.UNCONFIRMED
         if (config.stateDirectory == null) return LocalWebSeedEditOutcome.APPLIED
         val confirmed = saveAndVerifySources(handle, owner) { record ->
             val urls = record.swig().url_seeds
@@ -5846,15 +5859,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 handle.replaceTrackers(proposed.map { (address, tier) -> AnnounceEntry(address).also { it.tier(tier.toShort()) } })
             }
         } catch (_: Exception) { return LocalTrackerEditOutcome.UNCONFIRMED }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
-            val readback = try {
-                synchronized(this) { handle.takeIf { handles[key] == it && it.isValid }?.trackerRoster() }
-            } catch (_: Exception) { null }
-            if (readback == proposed) break
-            if (System.nanoTime() >= deadline) return LocalTrackerEditOutcome.UNCONFIRMED
-            Thread.sleep(25)
-        }
+        if (!awaitSourceReadback(key, handle, owner, readbackTimeoutMs) { it.trackerRoster() == proposed })
+            return LocalTrackerEditOutcome.UNCONFIRMED
         if (config.stateDirectory == null) return LocalTrackerEditOutcome.APPLIED
         val confirmed = saveAndVerifySources(handle, owner) { record ->
             val urls = record.trackers
