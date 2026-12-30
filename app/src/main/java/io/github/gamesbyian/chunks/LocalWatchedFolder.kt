@@ -74,11 +74,13 @@ internal class LocalWatchedFolder(
         return true
     }
 
-    suspend fun scan(folder: Uri, mayRead: () -> Boolean = { true }): Scan = directoryReads.execute { read ->
-        scanFolder(folder, mayRead, read)
-    } ?: Scan.Busy
+    suspend fun scan(folder: Uri, mayRead: () -> Boolean = { true }): Scan =
+        scan(folder, includePending = true, mayRead = mayRead)
 
-    private fun scanFolder(folder: Uri, mayRead: () -> Boolean, read: ProviderReadLane.Read): Scan {
+    private suspend fun scan(folder: Uri, includePending: Boolean, mayRead: () -> Boolean): Scan =
+        directoryReads.execute { read -> scanFolder(folder, includePending, mayRead, read) } ?: Scan.Busy
+
+    private fun scanFolder(folder: Uri, includePending: Boolean, mayRead: () -> Boolean, read: ProviderReadLane.Read): Scan {
         val generation = selectedGeneration(folder) ?: return Scan.Unavailable
         fun active(): Boolean {
             read.checkActive()
@@ -96,14 +98,16 @@ internal class LocalWatchedFolder(
                     !node.folder && node.name.endsWith(".torrent", ignoreCase = true) &&
                     readableName(node.name) &&
                     (node.size == null || node.size in 1L..TorrentLinkFetcher.MAX_BYTES.toLong())
-            }.map { Entry(Uri.parse(it.uri), it.name, it.size, generation) }
-                .sortedWith(compareBy<Entry, String>(String.CASE_INSENSITIVE_ORDER) { it.name })
-                .toList()
-            val visible = entries.take(MAX_MATCHES)
-            val waiting = synchronized(selectionLock) {
+            }.sortedWith(compareBy<MappedTree.Node, String>(String.CASE_INSENSITIVE_ORDER) { it.name })
+                .take(MAX_MATCHES + 1).toList()
+            val visible = entries.take(MAX_MATCHES).map { Entry(Uri.parse(it.uri), it.name, it.size, generation) }
+            val waiting = if (includePending) synchronized(selectionLock) {
                 if (backgroundEnabled()) preferences.getStringSet(WAITING, null).orEmpty().toSet() else emptySet()
+            } else emptySet()
+            val pending = if (waiting.isEmpty()) emptySet() else {
+                val digest = MessageDigest.getInstance("SHA-256")
+                visible.filterTo(mutableSetOf()) { digest.keyFor(it) in waiting }
             }
-            val pending = visible.filterTo(mutableSetOf()) { waiting.isNotEmpty() && digest(it) in waiting }
             if (!active()) Scan.Unavailable
             else Scan.Listed(
                 root.name.takeIf(::readableName).orEmpty(),
@@ -171,9 +175,9 @@ internal class LocalWatchedFolder(
         fun active() = mayRead() && synchronized(selectionLock) {
             generation == selectionGeneration && selected() == folder && backgroundEnabled()
         }
-        val scan = scan(folder, ::active)
+        val scan = scan(folder, includePending = false, mayRead = ::active)
         if (scan == Scan.Busy) return
-        val entries = (scan as? Scan.Listed)?.takeUnless { it.truncated }?.files?.map(::digest)?.toSet()
+        val entries = (scan as? Scan.Listed)?.takeUnless { it.truncated }?.files?.let(::digestKeys)
         val operation = currentCoroutineContext()
         synchronized(selectionLock) {
             operation.ensureActive()
@@ -205,7 +209,7 @@ internal class LocalWatchedFolder(
             !listing.files.containsAll(entries) || selectedGeneration(folder) != listing.generation ||
             !backgroundEnabled() || !AndroidTreeReadGrants.hasRead(app, folder)) return false
         val waiting = preferences.getStringSet(WAITING, null).orEmpty()
-        val keys = entries.map(::digest).toSet()
+        val keys = digestKeys(entries)
         if (keys.size != entries.size || !waiting.containsAll(keys)) return false
         val remaining = waiting - keys
         if (!preferences.edit().putStringSet(WAITING, remaining).commit()) return false
@@ -225,7 +229,7 @@ internal class LocalWatchedFolder(
         if (!mayRead()) return null
         val generation = selectedGeneration(folder) ?: return null
         if (entry.generation != generation) return null
-        val fresh = scan(folder) { mayRead() && selectedGeneration(folder) == generation } as? Scan.Listed ?: return null
+        val fresh = scan(folder, includePending = false) { mayRead() && selectedGeneration(folder) == generation } as? Scan.Listed ?: return null
         if (entry !in fresh.files || selectedGeneration(folder) != generation || !mayRead()) return null
         return try {
             val read = SharedTorrentDocument.readPickedLocal(app.contentResolver, entry.uri) {
@@ -257,8 +261,13 @@ internal class LocalWatchedFolder(
         name.length in 1..MAX_NAME &&
             name.none { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
 
-    private fun digest(entry: Entry): String = MessageDigest.getInstance("SHA-256")
-        .digest("${entry.uri}\u0000${entry.name}\u0000${entry.sizeBytes}".toByteArray(Charsets.UTF_8)).toHexString()
+    private fun digestKeys(entries: Collection<Entry>): Set<String> {
+        val digest = MessageDigest.getInstance("SHA-256")
+        return entries.mapTo(HashSet()) { digest.keyFor(it) }
+    }
+
+    private fun MessageDigest.keyFor(entry: Entry): String =
+        digest("${entry.uri}\u0000${entry.name}\u0000${entry.sizeBytes}".toByteArray(Charsets.UTF_8)).toHexString()
 
     private fun SharedPreferences.Editor.clearBackground() =
         remove(BACKGROUND).remove(NOTICES).remove(BASELINE).remove(WAITING).remove(CHECKED)
