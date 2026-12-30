@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks.media.ui
 
-import android.content.Context
-import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -26,6 +24,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import io.github.gamesbyian.chunks.ProviderDocumentRead
+import io.github.gamesbyian.chunks.rpc.readAtMost
 import io.github.gamesbyian.chunks.media.ChunksMedia
 import io.github.gamesbyian.chunks.media.LocalTransferMediaController
 import io.github.gamesbyian.chunks.media.MediaFileHint
@@ -162,7 +162,9 @@ internal fun TransferArtworkDialog(key: MediaTransferKey, originalName: String, 
     // The read belongs to the picker, not to this screen: it goes on while the photo picker is in front.
     val devicePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) controller.addImageToPicker(open, "Your image") {
-            withContext(Dispatchers.IO) { readBounded(context, uri, ArtworkBytesPolicy.MAX_BYTES + 1) }
+            ProviderDocumentRead.read<ByteArray?>(context.contentResolver, uri, { null }, { null }) { input, read ->
+                input.readAtMost(ArtworkBytesPolicy.MAX_BYTES + 1, read.checkActive)
+            }
         }
     }
     val cover = remember(files) { io.github.gamesbyian.chunks.media.LocalCoverFinder.pick(files) }
@@ -252,17 +254,3 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
         scope.launch { withContext(Dispatchers.IO) { media.controller.removeGroupImageNow(rule.group.ref.id) }; rulesRevision++ }
     }
 }
-
-/** Reads at most [limit] bytes; an over-limit image is passed on and rejected by the size policy. */
-private fun readBounded(context: Context, uri: Uri, limit: Int): ByteArray? = runCatching {
-    context.contentResolver.openInputStream(uri)?.use { input ->
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(64 * 1024)
-        while (out.size() < limit) {
-            val n = input.read(buf, 0, minOf(buf.size, limit - out.size()))
-            if (n < 0) break
-            out.write(buf, 0, n)
-        }
-        out.toByteArray()
-    }
-}.getOrNull()
