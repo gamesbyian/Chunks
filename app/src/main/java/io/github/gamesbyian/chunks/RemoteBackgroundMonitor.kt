@@ -91,7 +91,7 @@ internal object RemoteBackgroundMonitor {
         fun entriesOrNull(): List<Entry>? = synchronized(LOCK) {
             val encoded = try {
                 prefs.getString(K_ENTRIES, "[]") ?: "[]"
-            } catch (_: ClassCastException) {
+            } catch (_: RuntimeException) {
                 return@synchronized null
             }
             // Each write fence still observes the current value, including edits by a different Store.

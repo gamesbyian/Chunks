@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
@@ -68,7 +71,21 @@ class RemoteBackgroundMonitorTest {
     private fun entry() = RemoteBackgroundMonitor.Store(context).entries().single()
 
     @Test fun repeatedObservationsReuseDecodingAndSeeExternalEdits() {
-        val reader = RemoteBackgroundMonitor.Store(context)
+        val name = "chunks_remote_background_monitor_v1"
+        val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        var unavailable = false
+        val intermittentlyReadable = object : SharedPreferences by prefs {
+            override fun getString(key: String?, defValue: String?): String? {
+                if (unavailable) throw IllegalStateException("fixture read failure")
+                return prefs.getString(key, defValue)
+            }
+        }
+        val reader = RemoteBackgroundMonitor.Store(object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                if (name == "chunks_remote_background_monitor_v1") intermittentlyReadable
+                else super.getSharedPreferences(name, mode)
+        })
         val writer = RemoteBackgroundMonitor.Store(context)
         assertTrue(writer.set(profile.id, CompletionHandoff.clientBinding(profile)))
         val before = reader.entries()
@@ -78,7 +95,13 @@ class RemoteBackgroundMonitorTest {
         assertTrue(after.single().automation)
         assertTrue(after === reader.entries())
 
-        val prefs = context.getSharedPreferences("chunks_remote_background_monitor_v1", 0)
+        unavailable = true
+        assertNull(reader.entriesOrNull())
+        assertFalse(reader.setAutomation(profile.id, false))
+        assertTrue(writer.entries().single().automation)
+        unavailable = false
+        assertTrue(after === reader.entries())
+
         assertTrue(prefs.edit().putString("entries", "[").commit())
         assertNull(reader.entriesOrNull())
         assertFalse(reader.setAutomation(profile.id, false))
