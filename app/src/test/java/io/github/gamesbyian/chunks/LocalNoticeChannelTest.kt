@@ -49,6 +49,19 @@ class LocalNoticeChannelTest {
         LocalNoticeChannel.entries.forEach { assertEquals(NotificationManager.IMPORTANCE_NONE, importance(it)) }
     }
 
+    @Test fun existingEventChannelIsIndependentAndMissingChannelInheritsLegacyBlock() {
+        status(NotificationManager.IMPORTANCE_NONE)
+        val finished = LocalNoticeChannel.FINISHED
+        val problems = LocalNoticeChannel.PROBLEMS
+        manager.createNotificationChannel(NotificationChannel(finished.id, finished.label,
+            NotificationManager.IMPORTANCE_LOW))
+        assertTrue(LocalCompletionNotices.allowed(context, error = false))
+        assertNull(manager.getNotificationChannel(problems.id))
+        assertFalse(LocalCompletionNotices.allowed(context, error = true))
+        assertEquals(NotificationManager.IMPORTANCE_NONE, importance(problems))
+        assertTrue(LocalCompletionNotices.allowed(context))
+    }
+
     @Test fun blockingOneKindLeavesTheOther() {
         status(NotificationManager.IMPORTANCE_LOW)
         manager.createNotificationChannel(NotificationChannel(LocalNoticeChannel.PROBLEMS.id, "Download problems",

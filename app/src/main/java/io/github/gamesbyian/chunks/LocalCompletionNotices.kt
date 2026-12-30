@@ -600,7 +600,7 @@ internal object LocalCompletionNotices {
     fun allowed(context: Context, error: Boolean? = null): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
         activityVisible(context) && manager.areNotificationsEnabled() &&
-            LocalNoticeChannel.open(manager, error?.let(LocalNoticeChannel::of))
+            LocalNoticeChannel.canPost(manager, error?.let(LocalNoticeChannel::of))
     } catch (_: RuntimeException) {
         false
     }
@@ -1132,7 +1132,7 @@ internal fun LocalCompletionNoticePanel(
         OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = {
             val channel = runCatching {
                 val manager = host.getSystemService(NotificationManager::class.java)
-                LocalNoticeChannel.of(onError).takeIf { manager.areNotificationsEnabled() && !LocalNoticeChannel.open(manager, it) }?.id
+                LocalNoticeChannel.of(onError).takeIf { manager.areNotificationsEnabled() && !LocalNoticeChannel.canPost(manager, it) }?.id
             }.getOrNull()
             notice = openNotificationSettings(host, channel) ?: "Review this download again after checking Android settings."
         }) { Text("Open completion notification settings") }

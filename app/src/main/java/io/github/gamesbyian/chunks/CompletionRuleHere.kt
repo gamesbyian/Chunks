@@ -16,7 +16,7 @@ internal object CompletionRuleHere {
 
     fun available(context: Context, error: Boolean): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.areNotificationsEnabled() && LocalNoticeChannel.open(manager, LocalNoticeChannel.of(error))
+        manager.areNotificationsEnabled() && LocalNoticeChannel.canPost(manager, LocalNoticeChannel.of(error))
     } catch (_: RuntimeException) { false }
 
     /** One notification per rule, with the rule's own name and a count. It never names a transfer or a client. */

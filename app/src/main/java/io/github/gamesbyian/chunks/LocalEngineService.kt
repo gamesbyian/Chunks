@@ -548,7 +548,7 @@ class LocalEngineService : Service() {
     private fun postWatchdogNotice() {
         val manager = getSystemService(NotificationManager::class.java)
         if (stopping || privacyMode() != TransferLockMode.NEVER || !manager.areNotificationsEnabled() ||
-            !LocalNoticeChannel.open(manager, LocalNoticeChannel.PROBLEMS)) return
+            !LocalNoticeChannel.canPost(manager, LocalNoticeChannel.PROBLEMS)) return
         manager.notify(WATCHDOG_NOTICE_ID, Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Chunks stopped retrying")
