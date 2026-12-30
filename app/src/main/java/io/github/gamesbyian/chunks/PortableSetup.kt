@@ -37,10 +37,7 @@ import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.net.URI
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -62,7 +59,6 @@ internal object PortableSetup {
     const val VERSION = 1
     const val MAX_PROFILES = 24
     const val MAX_TEXT = 32_000
-    private const val MAX_DOCUMENT_BYTES = MAX_TEXT * 4
 
     data class Entry(val client: RemoteBackendKind, val label: String, val address: String) {
         override fun toString() = "PortableSetup.Entry(private)"
@@ -194,29 +190,13 @@ internal object PortableSetup {
 
     internal fun readStream(input: InputStream, cancelled: () -> Boolean = { false }): Parsed {
         return try {
-            input.use { stream ->
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(4096)
-                var emptyReads = 0
-                while (true) {
-                    if (cancelled()) throw CancellationException("Setup read cancelled")
-                    val count = stream.read(buffer)
-                    if (count == -1) break
-                    if (count == 0) {
-                        if (++emptyReads > 16) return Parsed.Refused("The selected setup file did not provide data")
-                        continue
-                    }
-                    emptyReads = 0
-                    if (count !in 1..buffer.size || count > MAX_DOCUMENT_BYTES - output.size())
-                        return Parsed.Refused("This setup is too large")
-                    output.write(buffer, 0, count)
-                }
+            when (val text = readPortableUtf8(input, MAX_TEXT) {
                 if (cancelled()) throw CancellationException("Setup read cancelled")
-                val text = Charsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(output.toByteArray())).toString()
-                parse(text)
+            }) {
+                is PortableTextInput.Text -> parse(text.value)
+                PortableTextInput.TooLarge -> Parsed.Refused("This setup is too large")
+                PortableTextInput.NoProgress -> Parsed.Refused("The selected setup file did not provide data")
+                PortableTextInput.InvalidUtf8 -> Parsed.Refused("The selected setup file is not readable UTF-8")
             }
         } catch (cancel: CancellationException) {
             throw cancel
