@@ -8446,6 +8446,34 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun completePolicyInventory(readTrackers: Boolean = false): List<LocalTransferStatus>? =
         completeRegistry { key, handle -> snapshot(key, handle, readTrackers, readAvailability = false) }
 
+    internal data class StoragePaths(val status: LocalTransferStatus, val paths: List<String>, val complete: Boolean)
+
+    /** Complete registrations with only the backing paths needed for allocated-space observation. */
+    internal fun completeStoragePaths(limit: Int, active: () -> Boolean): List<StoragePaths>? {
+        require(limit > 0)
+        var remaining = limit
+        return completeRegistry { key, handle ->
+            if (!active()) return null
+            val status = snapshot(key, handle, readTrackers = false, readAvailability = false) ?: return null
+            if (!status.metadataKnown || !status.savePath.startsWith("/"))
+                return@completeRegistry StoragePaths(status, emptyList(), complete = false)
+            val storage = handle.torrentFile()?.files() ?: return null
+            val paths = ArrayList<String>()
+            var complete = true
+            for (index in 0 until storage.numFiles()) {
+                if (!active()) return null
+                if (storage.padFileAt(index)) continue
+                if (remaining == 0) {
+                    complete = false
+                    break
+                }
+                paths.add(backingPath(key, storage, index))
+                remaining--
+            }
+            StoragePaths(status, paths, complete)
+        }?.filter { it.status.metadataKnown && it.status.savePath.startsWith("/") }
+    }
+
     private inline fun <T : Any> completeRegistry(read: (String, TorrentHandle) -> T?): List<T>? = synchronized(this) {
         if (!started || pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) return null
         val entries = synchronized(handles) { handles.toList() }

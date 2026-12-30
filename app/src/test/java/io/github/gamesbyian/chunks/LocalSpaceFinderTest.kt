@@ -41,7 +41,8 @@ class LocalSpaceFinderTest {
         progressPpm = progress, wantedBytes = 1_000, doneBytes = progress / 1_000L, payloadDownloadedBytes = 0,
         payloadUploadedBytes = uploaded, peers = 0, savePath = "/phone/$name", error = null, swarm = swarm, nativeReviewToken = "t$id")
 
-    private fun real(file: File): LocalSpaceFinder.Seen {
+    private fun real(file: File): LocalSpaceFinder.FileObservation {
+        if (Files.notExists(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return LocalSpaceFinder.FileObservation.Missing
         fun unix(name: String) = (Files.getAttribute(file.toPath(), "unix:$name", java.nio.file.LinkOption.NOFOLLOW_LINKS) as Number).toLong()
         return LocalSpaceFinder.Seen(unix("dev"), unix("ino"), file.length(), unix("nlink"))
     }
@@ -56,7 +57,7 @@ class LocalSpaceFinderTest {
             LocalSpaceFinder.Job(status(1, "small"), listOf(file("a", 30), both, File(folder.root, "not-there"))),
             LocalSpaceFinder.Job(status(2, "large"), listOf(file("b", 100), both, named, twice, again)),
             LocalSpaceFinder.Job(status(3, "odd"), listOf(file("c", 900))))
-        val found = requireNotNull(LocalSpaceFinder.find(jobs, look = { if (it.name == "c") null else real(it) }))
+        val found = requireNotNull(LocalSpaceFinder.find(jobs, look = { if (it.name == "c") LocalSpaceFinder.FileObservation.Unmeasured else real(it) }))
         assertEquals(listOf("large", "small", "odd"), found.map { it.status.name })
         assertEquals("both names of one file belong to this transfer", 140L, found[0].frees)
         assertEquals(570L, found[0].stays)
@@ -65,6 +66,14 @@ class LocalSpaceFinderTest {
         assertTrue(LocalSpaceFinder.space(found[1]).contains("“large” uses the same files"))
         assertNull("a file that could not be measured leaves no figure", found[2].frees)
         assertNull(LocalSpaceFinder.find(jobs, active = { false }, look = ::real))
+    }
+
+    @Test fun aBoundedNativePrefixCannotReportACompleteFreeSpaceEstimate() {
+        val file = folder.newFile("seen").apply { writeBytes(ByteArray(13)) }
+        val job = LocalSpaceFinder.Job(status(1, "limited"), listOf(file), complete = false)
+        val found = requireNotNull(LocalSpaceFinder.find(listOf(job), look = ::real)).single()
+        assertNull(found.frees)
+        assertEquals(0L, found.stays)
     }
 
     @Test fun sharingImpactSaysWhatEnds() {
