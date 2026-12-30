@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.ChunksSemantics
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.MainActivity
+import io.github.gamesbyian.chunks.LazyComposeActions
 import io.github.gamesbyian.chunks.LocalOptionsShortcut
 import io.github.gamesbyian.chunks.localOptionsRoutes
 import org.junit.Assert.assertEquals
@@ -46,8 +48,8 @@ class LocalOptionsSearchTest {
     }
 
     private fun search(text: String) {
-        rule.waitForIdle()
-        rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS),
+            scrollToTarget = false, allowTransientMissingRoot = true)
         rule.onNode(hasSetTextAction() and hasText("Search options")).performScrollTo().performTextInput(text)
         rule.waitForIdle()
     }

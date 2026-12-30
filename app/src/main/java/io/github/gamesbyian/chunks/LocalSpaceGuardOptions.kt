@@ -82,21 +82,33 @@ internal object LocalSpaceGuardText {
 @Composable
 internal fun LocalSpaceGuardOptions(
     storeFactory: (android.content.Context) -> LocalSpaceGuardStore = ::LocalSpaceGuardStore,
+    visible: Boolean = true,
     reviewVisible: () -> Boolean = { true }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<LocalSpaceGuardStore?>(null) }
     var state by remember { mutableStateOf<LocalSpaceGuardStore.State?>(null) }
+    var savedLimits by remember { mutableStateOf<Boolean?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var review by remember { mutableStateOf<LocalSpaceGuardStore.State?>(null) }
     var reading by remember { mutableStateOf(false) }
     var writesPending by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
         val s = withContext(Dispatchers.IO) { storeFactory(context) }
         store = s
         // The service updates holds on its own lane; reread while this panel is shown.
-        while (true) { state = withContext(Dispatchers.IO) { s.read() }; delay(5_000) }
+        while (true) {
+            val (observed, limits) = withContext(Dispatchers.IO) {
+                val guard = s.read()
+                val limits = try { LocalStorageLimits.anySaved(context) } catch (_: Exception) { null }
+                guard to limits
+            }
+            state = observed
+            savedLimits = limits
+            delay(5_000)
+        }
     }
     fun save(next: LocalSpaceGuardPolicy.Settings) {
         val s = store ?: return
@@ -143,7 +155,7 @@ internal fun LocalSpaceGuardOptions(
                 }
             }
         }
-        LocalStorageLimitSwitch(settings, current != null) { save(settings.copy(enforceLimits = it)) }
+        LocalStorageLimitSwitch(settings, current != null, savedLimits) { save(settings.copy(enforceLimits = it)) }
         current?.let(LocalSpaceGuardText::status)?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Yellow,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.options.space_guard.status"))
@@ -201,17 +213,9 @@ internal fun LocalSpaceGuardOptions(
 
 /** Enforcement of the limits saved in Storage; without one there is nothing to enforce. */
 @Composable
-private fun LocalStorageLimitSwitch(settings: LocalSpaceGuardPolicy.Settings, ready: Boolean, change: (Boolean) -> Unit) {
-    val context = LocalContext.current
-    var saved by remember { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(settings.enforceLimits) {
-        while (true) {
-            saved = withContext(Dispatchers.IO) {
-                try { LocalStorageLimits.anySaved(context) } catch (_: Exception) { null }
-            }
-            delay(5_000)
-        }
-    }
+private fun LocalStorageLimitSwitch(
+    settings: LocalSpaceGuardPolicy.Settings, ready: Boolean, saved: Boolean?, change: (Boolean) -> Unit
+) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
         value = settings.enforceLimits, enabled = ready, role = Role.Switch, onValueChange = change
     ).testTag("chunks.options.storage_limits"), verticalAlignment = Alignment.CenterVertically) {
