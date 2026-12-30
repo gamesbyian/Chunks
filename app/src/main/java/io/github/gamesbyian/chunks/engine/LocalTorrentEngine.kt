@@ -5457,24 +5457,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             visible.mapIndexed { index, entry ->
                 // libtorrent's is_working() only means "no failures", which an unused v1/v2 slot or an
                 // uncontacted tracker also reads; state comes from slots with real activity only.
-                val infos = entry.endpoints().filter { it.enabled() }
-                    .flatMap { listOf(it.infohashV1().swig(), it.infohashV2().swig()) }
-                    .filter { it.start_sent || it.updating || it.fails > 0 ||
-                        it.scrape_complete >= 0 || it.scrape_incomplete >= 0 || it.scrape_downloaded >= 0 }
+                val infos = buildList {
+                    entry.forEachTrackerTopic {
+                        if (it.start_sent || it.updating || it.fails > 0 ||
+                            it.scrape_complete >= 0 || it.scrape_incomplete >= 0 || it.scrape_downloaded >= 0) add(it)
+                    }
+                }
                 val state = trackerState(infos)
                 fun count(read: (org.libtorrent4j.swig.announce_infohash) -> Int) =
-                    infos.map(read).filter { it >= 0 }.maxOrNull()
+                    infos.maxOfOrNull(read)?.takeIf { it >= 0 }
                 // Only display a shared wait when every active protocol/endpoint agrees.
                 // A scrape alone is not evidence of an announce schedule.
                 val schedule = if (paused || infos.any { it.updating }) null else infos
                     .filter { it.start_sent || it.fails > 0 || it.triggered_manually }
                     .map { LocalTrackerSchedule.sample(now, it.get_next_announce(), it.get_min_announce()) }
                     .distinct().singleOrNull()
-                val (scheme, host) = redactedTracker(entry.url())
-                LocalTrackerEntry(entry.tier(), scheme, host, state, infos.maxOfOrNull { it.fails.toInt() } ?: 0,
+                val url = entry.url()
+                val tier = entry.tier()
+                val (scheme, host) = redactedTracker(url)
+                LocalTrackerEntry(tier, scheme, host, state, infos.maxOfOrNull { it.fails.toInt() } ?: 0,
                     count { it.scrape_complete }, count { it.scrape_incomplete }, count { it.scrape_downloaded },
                     announceRequested = infos.any { it.triggered_manually },
-                    token = trackerToken(index, entry.tier(), entry.url()), tierReview = witness, schedule = schedule)
+                    token = trackerToken(index, tier, url), tierReview = witness, schedule = schedule)
             }.sortedBy { it.tier }
             }
         }
@@ -5487,7 +5491,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         digest.update(trackerTokenSalt)
         digest.update("$index\u0000$tier\u0000$url".toByteArray(Charsets.UTF_8))
-        return digest.digest().take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return digest.digest().toHexString(0, 12)
     }
 
     /** O108: transfers this session announces to a browser signaling service; never restored at start. */
@@ -9637,12 +9641,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalCompletionEvidence.verifiedProgress(status.totalWantedDone(), wanted)
     }
 
+    private inline fun AnnounceEntry.forEachTrackerTopic(visit: (org.libtorrent4j.swig.announce_infohash) -> Unit) {
+        for (endpoint in endpoints()) if (endpoint.enabled()) {
+            visit(endpoint.infohashV1().swig())
+            visit(endpoint.infohashV2().swig())
+        }
+    }
+
     // An unused protocol slot has zero failures even when the other topic failed.
-    private fun trackerState(infos: List<org.libtorrent4j.swig.announce_infohash>) = when {
-        infos.any { it.updating } -> LocalTrackerState.CONTACTING
-        infos.any { it.fails > 0 } -> LocalTrackerState.FAILING
-        infos.any { it.start_sent } -> LocalTrackerState.WORKING
-        else -> LocalTrackerState.NOT_CONTACTED
+    private fun trackerState(infos: List<org.libtorrent4j.swig.announce_infohash>): LocalTrackerState {
+        var state = LocalTrackerState.NOT_CONTACTED
+        for (info in infos) {
+            if (info.updating) return LocalTrackerState.CONTACTING
+            if (state == LocalTrackerState.FAILING) continue
+            if (info.fails > 0) state = LocalTrackerState.FAILING
+            else if (state == LocalTrackerState.NOT_CONTACTED && info.start_sent) state = LocalTrackerState.WORKING
+        }
+        return state
     }
 
     private fun trackerSummary(handle: TorrentHandle): LocalTrackerSummary? = try {
@@ -9651,8 +9666,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         var updating = 0
         var failing = 0
         for (entry in entries) {
-            val infos = entry.endpoints().filter { it.enabled() }
-                .flatMap { listOf(it.infohashV1().swig(), it.infohashV2().swig()) }
+            val infos = buildList { entry.forEachTrackerTopic { add(it) } }
             when (trackerState(infos)) {
                 LocalTrackerState.WORKING -> working++
                 LocalTrackerState.CONTACTING -> updating++
