@@ -179,15 +179,14 @@ internal object LocalBep52Restore {
 
     /** Re-read every registration, including pending or hidden entries, while holding the engine monitor. */
     private fun inventory(engine: LocalTorrentEngine): Set<SnapshotRestorePreviewV1.LocalObservation>? {
-        val hashes = engine.completeIdentityInventory() ?: return null
-        if (hashes.size > 20_000) return null
-        return hashes.map { key ->
-            val status = engine.status(key) ?: return null
+        val rows = engine.completePolicyInventory() ?: return null
+        if (rows.size > 20_000) return null
+        return rows.map { status ->
             val observed = SnapshotRestorePreviewV1.observe(status)
-            val proof = engine.readVerifiedInfohashes(key) ?: return null
+            val proof = engine.readVerifiedInfohashes(status.infoHash) ?: return null
             if (observed.identity != proof.identity || observed.registration != proof.nativeRegistration) return null
             observed
-        }.toSet().takeIf { it.size == hashes.size }
+        }.toSet().takeIf { it.size == rows.size }
     }
 
     /** Separate confirmation. Only the already registered, unchanged owner can receive a local label. */
