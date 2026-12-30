@@ -85,6 +85,32 @@ internal object FolderDelivery {
 
     val emptyReadback = Held(0, MessageDigest.getInstance("SHA-256").digest().toHexString())
 
+    enum class Prefix { MATCHED, MISMATCH, INCOMPLETE }
+
+    /** Compare exactly the known prefix. The provider still owns its range and EOF checks. */
+    fun comparePrefix(source: InputStream, destination: InputStream, length: Long, blockSize: Int,
+                      checkActive: () -> Unit, progress: (Long) -> Unit): Prefix {
+        val ours = ByteArray(blockSize)
+        val theirs = ByteArray(blockSize)
+        var at = 0L
+        while (at < length) {
+            checkActive()
+            val requested = minOf(length - at, blockSize.toLong()).toInt()
+            val count = destination.read(theirs, 0, requested)
+            if (count !in 1..requested) return Prefix.INCOMPLETE
+            var filled = 0
+            while (filled < count) {
+                val read = source.read(ours, filled, count - filled)
+                if (read !in 1..(count - filled)) throw IOException("The file on this device changed")
+                filled += read
+            }
+            for (index in 0 until count) if (ours[index] != theirs[index]) return Prefix.MISMATCH
+            at += count
+            progress(at)
+        }
+        return Prefix.MATCHED
+    }
+
     /** Check freshly opened destination bytes. The provider owns the handle and its authorization. */
     fun readback(input: InputStream, blockSize: Int, checkActive: () -> Unit): Held {
         val digest = MessageDigest.getInstance("SHA-256")

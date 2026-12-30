@@ -136,29 +136,11 @@ internal class SftpFolderDelivery(
         null
     }
 
-    /** Reads the first [length] bytes from both sides, leaving [input] at that position. */
+    /** Compare the prefix on the same file handle that owns any resumed writes. */
     private fun same(file: net.schmizz.sshj.sftp.RemoteFile, input: InputStream, length: Long,
-                     progress: (Long) -> Unit): Boolean {
-        val remote = file.ReadAheadRemoteFileInputStream(READS)
-        val theirs = ByteArray(BLOCK)
-        val ours = ByteArray(BLOCK)
-        var at = 0L
-        while (at < length) {
-            active()
-            val count = remote.read(theirs, 0, minOf(length - at, BLOCK.toLong()).toInt())
-            if (count <= 0) return false
-            var filled = 0
-            while (filled < count) {
-                val read = input.read(ours, filled, count - filled)
-                if (read <= 0) throw IOException("The file on this device changed")
-                filled += read
-            }
-            for (index in 0 until count) if (theirs[index] != ours[index]) return false
-            at += count
-            progress(at)
-        }
-        return true
-    }
+                     progress: (Long) -> Unit): Boolean =
+        FolderDelivery.comparePrefix(input, file.ReadAheadRemoteFileInputStream(READS), length, BLOCK,
+            ::active, progress) == FolderDelivery.Prefix.MATCHED
 
     private fun parents(sftp: SFTPClient, member: Member, known: MutableSet<String>) {
         var path = folder

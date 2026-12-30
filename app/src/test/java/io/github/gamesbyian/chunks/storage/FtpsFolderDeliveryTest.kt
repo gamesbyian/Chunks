@@ -93,6 +93,29 @@ class FtpsFolderDeliveryTest {
         }
     }
 
+    @Test fun anUnfinishedFileThatGrewAfterItsSizeReadIsRestarted() {
+        val root = temp.newFolder("grown")
+        val disk = File(root, "disk").apply { mkdir() }
+        LocalFtps(temp.root, root).use { server ->
+            var saved = State()
+            server.cutAfter = 300_000
+            assertThrows(IOException::class.java) {
+                FtpsFolderDelivery(server::client, "/disk", "Film", { true }) { saved = it }.run(members, State()) {}
+            }
+            server.cutAfter = Long.MAX_VALUE
+            val part = File(disk, "Film/" + requireNotNull(saved.part))
+            assertTrue(part.length() in 1L until film.size.toLong())
+            server.beforeRead = { file -> if (file == part) file.appendBytes(byteArrayOf(0)) }
+            server.commands.clear()
+
+            val result = FtpsFolderDelivery(server::client, "/disk", "Film", { true }) {}.run(members, saved) {}
+
+            assertEquals(members.map { it.key }.toSet(), result.verified)
+            assertFalse(server.commands.any { it.startsWith("APPE ") })
+            assertDelivered(File(disk, "Film"))
+        }
+    }
+
     @Test fun filesOfOthersStayAndAnApprovedReplacementIsKeptUntilTheNewOneIsRead() {
         val root = temp.newFolder("server")
         val disk = File(root, "disk").apply { mkdir() }
