@@ -76,7 +76,7 @@ internal fun QBittorrentSnapshotExport(profile: CombinedReadOnlyProtocolProfile,
                         val rows = client.torrents()
                         require(rows.size <= SnapshotInventoryCaptureV1.MAX_LISTED)
                         if (v2) rows.mapNotNull { row -> row.reportedBep52?.identity?.snapshotLabel()?.let { it to row.name } }
-                        else SnapshotInventoryCaptureV1.qBittorrentChoices(rows, Instant.now())
+                        else SnapshotInventoryCaptureV1.qBittorrentChoices(rows)
                     }
                     if (!current()) progress = stale
                     else {
