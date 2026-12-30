@@ -1714,20 +1714,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * fresh native settings read shows the requested value. It affects connections and tracker
      * requests made afterwards; peers already connected keep what they were told.
      */
-    fun setAnonymousMode(on: Boolean): Boolean {
-        try {
-            synchronized(this) {
-                if (!started) return false
-                // O108: browser signaling would identify this device; end it before anonymous mode.
-                if (on && !endAllBrowserSharing()) return false
-                peerReview.invalidate()
-                session.applySettings(SettingsPack().apply {
-                    setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), on)
-                })
-            }
-        } catch (_: Exception) { return false }
-        return anonymousMode() == on
-    }
+    fun setAnonymousMode(on: Boolean): Boolean =
+        // O108: browser signaling would identify this device; end it before anonymous mode.
+        setBrowserSensitivePolicy(retireBrowser = on) {
+            session.applySettings(SettingsPack().apply {
+                setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), on)
+            })
+            anonymousMode() == on
+        }
 
     @Synchronized
     internal fun webSeedLimit(): Int? = if (started) session.settings()?.let(LocalWebSeedLimit::read) else null
@@ -1748,16 +1742,44 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } else null
     } catch (_: Exception) { null }
 
-    @Synchronized
     internal fun setAnnouncePolicy(policy: LocalAnnouncePolicy): Boolean {
-        if (!started || policy.bootstrap != config.announcePolicy.bootstrap) return false
+        if (policy.bootstrap != config.announcePolicy.bootstrap) return false
         // O108: browser signaling sits in its own tier and is reached only while every tier is announced.
-        if (!policy.allTiers && !endAllBrowserSharing()) return false
-        return try {
-            peerReview.invalidate()
+        return setBrowserSensitivePolicy(retireBrowser = !policy.allTiers) {
             session.applySettings(SettingsPack().also { policy.applyTo(it) })
             announcePolicy() == policy
-        } catch (_: Exception) { false }
+        }
+    }
+
+    /** The engine may serve reads and Stop while the exact Browser Peer retirements settle. */
+    private fun setBrowserSensitivePolicy(retireBrowser: Boolean, applyAndRead: () -> Boolean): Boolean {
+        val ticket = PeerNetworkReadback("Waiting for Chunks to verify peer privacy settings.")
+        try {
+            val pending = synchronized(this) {
+                if (!started || pendingPeerNetworkReadback != null) return false
+                if (!retireBrowser) {
+                    peerReview.invalidate()
+                    return applyAndRead()
+                }
+                pendingPeerNetworkReadback = ticket
+                beginBrowserRetirement() ?: return false
+            }
+            if (!awaitBrowserRetirement(pending) { pendingPeerNetworkReadback === ticket }) return false
+            return synchronized(this) {
+                if (pendingPeerNetworkReadback !== ticket) return false
+                peerReview.invalidate()
+                applyAndRead()
+            }
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
+        } catch (_: Exception) {
+            return false
+        } finally {
+            synchronized(this) {
+                if (pendingPeerNetworkReadback === ticket) pendingPeerNetworkReadback = null
+            }
+        }
     }
 
     @Synchronized
@@ -5701,9 +5723,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             Thread.sleep(25)
         }
     }
-
-    private fun endAllBrowserSharing(): Boolean =
-        beginBrowserRetirement()?.let { awaitBrowserRetirement(it) { true } } == true
 
     /** O108: browser sharing as read back now; null when this transfer is not announced to one. */
     internal fun browserSharing(infoHash: String): LocalBrowserShareStatus? = try {
