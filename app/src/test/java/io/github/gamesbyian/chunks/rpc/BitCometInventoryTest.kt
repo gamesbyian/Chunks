@@ -74,7 +74,7 @@ class BitCometInventoryTest {
                 val authorized = it.requestHeaders.getFirst("Authorization") == "Basic YWxpY2U6Zml4dHVyZQ=="
                 requests += Triple(it.requestMethod, it.requestURI.path, authorized)
                 if (!authorized) {
-                    it.responseHeaders.add("WWW-Authenticate", "Basic realm="inventory"")
+                    it.responseHeaders.add("WWW-Authenticate", "Basic realm=\"inventory\"")
                     it.sendResponseHeaders(401, -1)
                 } else {
                     it.responseHeaders.set("Content-Type", "text/xml; charset=UTF-8")
