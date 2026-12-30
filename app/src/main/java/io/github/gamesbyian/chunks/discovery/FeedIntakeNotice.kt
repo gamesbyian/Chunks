@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import io.github.gamesbyian.chunks.MainActivity
+import io.github.gamesbyian.chunks.canPostNotice
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 
 /** O027/O165: tells the person that a feed rule they asked about added something. Counts only, never names or sources. */
@@ -16,10 +17,7 @@ internal object FeedIntakeNotice {
     private const val ADDED = "chunks.added"
     private const val UNCONFIRMED = "chunks.unconfirmed"
 
-    fun available(context: Context): Boolean = try {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
-    } catch (_: RuntimeException) { false }
+    fun available(context: Context): Boolean = context.canPostNotice(CHANNEL)
 
     fun clear(context: Context) {
         try { context.getSystemService(NotificationManager::class.java).cancel(ID) }

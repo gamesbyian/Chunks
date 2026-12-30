@@ -12,10 +12,7 @@ internal object WatchedFolderNotice {
     const val CHANNEL = "watched_folder_arrivals"
     const val ID = 4112
 
-    fun available(context: Context): Boolean = try {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
-    } catch (_: RuntimeException) { false }
+    fun available(context: Context): Boolean = context.canPostNotice(CHANNEL)
 
     fun clear(context: Context) {
         try { context.getSystemService(NotificationManager::class.java).cancel(ID) }

@@ -582,7 +582,7 @@ internal object LocalCompletionNotices {
     fun allowed(context: Context, error: Boolean? = null): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
         activityVisible(context) && manager.areNotificationsEnabled() &&
-            LocalNoticeChannel.entries.any { (error == null || it == LocalNoticeChannel.of(error)) && LocalNoticeChannel.open(manager, it) }
+            LocalNoticeChannel.open(manager, error?.let(LocalNoticeChannel::of))
     } catch (_: RuntimeException) {
         false
     }
