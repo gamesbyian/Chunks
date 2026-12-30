@@ -42,6 +42,7 @@ internal fun CompletionWebhookDialog(
     var omitTime by remember(receipt) { mutableStateOf(false) }
     val enabled = !checking && !sending
     val review = reviewed
+    val preview = remember(receipt, omitTime) { CompletionWebhook.preview(receipt, omitTime) }
     ReviewableAlertDialog(
         onDismissRequest = { if (!sending) close() },
         title = { Text("Review completion webhook") },
@@ -64,8 +65,8 @@ internal fun CompletionWebhookDialog(
                 androidx.compose.material3.FilterChip(selected = !omitTime, enabled = enabled,
                     onClick = { omitTime = !omitTime; reviewed = null },
                     label = { Text("Include UTC event time") })
-                Text(CompletionWebhook.preview(receipt, omitTime))
-                TextButton(onClick = { clipboard.copy(CompletionWebhook.preview(receipt, omitTime)) }, enabled = enabled,
+                Text(preview)
+                TextButton(onClick = { clipboard.copy(preview) }, enabled = enabled,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy exact JSON without sending") }
                 status?.let { Text(it) }
                 if (checking) Text("Checking the destination’s address…")

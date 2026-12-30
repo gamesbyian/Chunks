@@ -38,8 +38,11 @@ internal class CompletionWebhook(
         return Review(name, uri, pins, omitTime)
     }
 
-    fun deliver(review: Review, receipt: Receipt, secret: String, current: () -> Boolean): Outcome =
-        post(review, eventId(receipt), preview(receipt, review.omitTime).toByteArray(Charsets.UTF_8), secret, current)
+    fun deliver(review: Review, receipt: Receipt, secret: String, current: () -> Boolean): Outcome {
+        val id = eventId(receipt)
+        val body = payload(receipt, review.omitTime, id).toByteArray(Charsets.UTF_8)
+        return post(review, id, body, secret, current)
+    }
 
     /** One POST of [body] with [eventId] as its idempotency key. BLOCKED means nothing was sent. */
     fun post(review: Review, eventId: String, body: ByteArray, secret: String, current: () -> Boolean): Outcome {
@@ -52,7 +55,7 @@ internal class CompletionWebhook(
             if (secret.isNotEmpty()) {
                 val mac = Mac.getInstance("HmacSHA256")
                 mac.init(SecretKeySpec(secret.toByteArray(Charsets.US_ASCII), "HmacSHA256"))
-                put("X-Chunks-Signature", "sha256=" + mac.doFinal(body).hex())
+                put("X-Chunks-Signature", "sha256=" + mac.doFinal(body).toHexString())
             }
         }
         return try {
@@ -71,8 +74,7 @@ internal class CompletionWebhook(
         val answer = resolve(review.uri.host)
         when {
             answer.isEmpty() -> null
-            answer.size > 16 || !HomeServices.admits(review.uri, answer, HomeServices.Use.WEBHOOK) -> false
-            else -> answer.toSet() == review.pins
+            else -> admittedAddresses(review.uri, answer) == review.pins
         }
     } catch (_: UnknownHostException) {
         null
@@ -81,24 +83,29 @@ internal class CompletionWebhook(
     }
 
     private fun addresses(uri: URI): Set<InetAddress>? = try {
-        resolve(uri.host).takeIf { it.size in 1..16 && HomeServices.admits(uri, it, HomeServices.Use.WEBHOOK) }?.toSet()
+        admittedAddresses(uri, resolve(uri.host))
     } catch (_: UnknownHostException) {
         null
     } catch (_: SecurityException) {
         null
     }
 
+    private fun admittedAddresses(uri: URI, answer: List<InetAddress>): Set<InetAddress>? =
+        answer.takeIf { it.size in 1..16 && HomeServices.admits(uri, it, HomeServices.Use.WEBHOOK) }?.toSet()
+
     companion object {
-        private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
         private fun eventId(receipt: Receipt) = MessageDigest.getInstance("SHA-256")
-            .digest("chunks.webhook.v1:${receipt.key}".toByteArray(Charsets.US_ASCII)).hex()
+            .digest("chunks.webhook.v1:${receipt.key}".toByteArray(Charsets.US_ASCII)).toHexString()
         fun receiptId(receipt: Receipt): String? = when (receipt.outcome) {
             Outcome.WEBHOOK_ACKNOWLEDGED, Outcome.WEBHOOK_UNACKNOWLEDGED, Outcome.WEBHOOK_UNCERTAIN -> eventId(receipt)
             else -> null
         }
 
-        fun preview(receipt: Receipt, omitTime: Boolean = receipt.omitTime): String = "{\"event\":\"selected_files_verified_complete\"," +
-            (if (omitTime) "" else "\"time\":\"${Instant.ofEpochMilli(receipt.recordedAt)}\",") + "\"id\":\"${eventId(receipt)}\"}"
+        fun preview(receipt: Receipt, omitTime: Boolean = receipt.omitTime): String =
+            payload(receipt, omitTime, eventId(receipt))
+
+        private fun payload(receipt: Receipt, omitTime: Boolean, id: String): String = "{\"event\":\"selected_files_verified_complete\"," +
+            (if (omitTime) "" else "\"time\":\"${Instant.ofEpochMilli(receipt.recordedAt)}\",") + "\"id\":\"$id\"}"
     }
 }
 

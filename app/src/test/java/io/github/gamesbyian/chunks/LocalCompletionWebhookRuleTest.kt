@@ -36,11 +36,15 @@ class LocalCompletionWebhookRuleTest {
             headers: Map<String, String>, body: ByteArray, current: () -> Boolean): TorrentLinkHop {
             check(current())
             // The receipt is durable and uncertain before the only request.
-            assertEquals(Outcome.WEBHOOK_UNCERTAIN, LocalCompletionHistoryStore(context).read().first().outcome)
-            assertEquals(CompletionWebhook.preview(LocalCompletionHistoryStore(context).read().first()), String(body, Charsets.UTF_8))
-            assertFalse(String(body, Charsets.UTF_8).contains("Synthetic") || headers.values.any { it.contains("rule-key") })
+            val receipt = LocalCompletionHistoryStore(context).read().first()
+            val payload = String(body, Charsets.UTF_8)
+            assertEquals(Outcome.WEBHOOK_UNCERTAIN, receipt.outcome)
+            assertEquals(CompletionWebhook.preview(receipt), payload)
+            assertEquals(CompletionWebhook.receiptId(receipt), headers.getValue("Idempotency-Key"))
+            assertEquals(org.json.JSONObject(payload).getString("id"), headers.getValue("Idempotency-Key"))
+            assertFalse(payload.contains("Synthetic") || headers.values.any { it.contains("rule-key") })
             assertTrue(headers.getValue("X-Chunks-Signature").matches(Regex("sha256=[0-9a-f]{64}")))
-            bodies += String(body, Charsets.UTF_8)
+            bodies += payload
             if (lose) throw IOException("Reply lost")
             return object : TorrentLinkHop {
                 override val status = 204
