@@ -77,26 +77,27 @@ object MediaTrackInspector {
     private const val MAX_VIDEO_CONFIGURATION_BYTES = 65_536
     private const val MP4_VISUAL_SAMPLE_CHILDREN = 86L
     private val avcExtendedProfiles = setOf(44, 83, 86, 100, 110, 118, 122, 128, 134, 135, 138, 139, 144, 244)
+    private val isoMediaFirstBoxes = setOf("ftyp", "moov", "mdat", "free", "wide")
     private val extendedLanguageTag = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}")
 
     fun inspect(src: MediaByteSource): MediaTechnicalInfo? = mediaObservation {
         val bounded = BudgetedMediaByteSource(src, READ_BUDGET)
         val head = bounded.read(0, 12)
+        val signature = if (head.size == 12) head.decodeToString(0, 4) else null
         when {
-            head.size == 12 && (head.decodeToString(0, 3) == "ID3" || head[0].toInt() == -1) -> Mp3Headers.inspect(bounded, head)
-            head.size == 12 && head.decodeToString(0, 4) == "OggS" -> OggAudioHeaders.inspect(bounded)
-            head.size == 12 && head.decodeToString(0, 4) == "fLaC" -> AudioHeaders.flac(bounded)
-            head.size == 12 && head.decodeToString(0, 4) == "FORM" && head.decodeToString(8, 12) == "AIFF" -> AudioHeaders.aiff(bounded, head)
-            head.size == 12 && head.decodeToString(0, 4) == "RIFF" && head.decodeToString(8, 12) == "WAVE" -> AudioHeaders.wave(bounded, head)
+            signature != null && (signature.startsWith("ID3") || head[0].toInt() == -1) -> Mp3Headers.inspect(bounded, head)
+            signature == "OggS" -> OggAudioHeaders.inspect(bounded)
+            signature == "fLaC" -> AudioHeaders.flac(bounded)
+            signature == "FORM" && head.decodeToString(8, 12) == "AIFF" -> AudioHeaders.aiff(bounded, head)
+            signature == "RIFF" && head.decodeToString(8, 12) == "WAVE" -> AudioHeaders.wave(bounded, head)
             head.size >= 4 && head[0] == 0x1A.toByte() && head[1] == 0x45.toByte() && head[2] == 0xDF.toByte() && head[3] == 0xA3.toByte() -> mkv(bounded)
-            head.size >= 8 && String(head, 4, 4, Charsets.ISO_8859_1) in setOf("ftyp", "moov", "mdat", "free", "wide") -> mp4(bounded)
+            head.size >= 8 && String(head, 4, 4, Charsets.ISO_8859_1) in isoMediaFirstBoxes -> mp4(bounded)
             else -> null
         }
     }
 
     // ------------------------------- Matroska / WebM -------------------------------
     private class Ebml(private val src: MediaByteSource) {
-        var budget = READ_BUDGET
         var elements = 0
         var partial = false
         private var bufStart = -1L
@@ -104,8 +105,8 @@ object MediaTrackInspector {
 
         fun byteAt(o: Long): Int {
             if (o < bufStart || o >= bufStart + buf.size) {
-                if (budget <= 0) { partial = true; throw IllegalStateException("budget") }
-                buf = src.read(o, 64 * 1024); bufStart = o; budget -= buf.size
+                buf = src.read(o, 64 * 1024)
+                bufStart = o
                 if (buf.isEmpty()) { partial = true; throw IllegalStateException("eof") }
             }
             return buf[(o - bufStart).toInt()].toInt() and 0xFF
