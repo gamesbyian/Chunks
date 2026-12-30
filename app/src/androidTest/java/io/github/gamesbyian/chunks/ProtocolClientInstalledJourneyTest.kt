@@ -52,6 +52,7 @@ import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.rpc.TransportFailure
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.BandwidthEditOutcome
 import io.github.gamesbyian.chunks.rpc.BandwidthField
@@ -487,6 +488,19 @@ class ProtocolClientInstalledJourneyTest {
             LazyComposeActions.activateOnce(rule, target)
         }
 
+        // The disposable connection can be lost during an independent queue observation.
+        // Keep polling the read-only predicate within its original deadline. Immediate evidence checks and writes still fail normally.
+        fun waitForQueue(what: String, observe: () -> Boolean) {
+            waitFor(what) {
+                try {
+                    observe()
+                } catch (failure: TransportFailure) {
+                    if (failure.stage != TransportFailure.Stage.CONNECTION_LOST) throw failure
+                    false
+                }
+            }
+        }
+
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             connect(kind, address, user, pass, ::mappingStage)
             val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
@@ -532,7 +546,7 @@ class ProtocolClientInstalledJourneyTest {
             assertEquals("Preview must not change the full daemon roster", before, runBlocking { queue.queueRoster() })
             activate("Confirm queue move")
             val atFront = requireNotNull(before.move(exact, QueueOrderMove.FRONT))
-            waitFor("confirmed front move") {
+            waitForQueue("confirmed front move") {
                 visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == atFront
             }
             assertTrue(atFront.allStopped)
@@ -541,7 +555,7 @@ class ProtocolClientInstalledJourneyTest {
             activate("Move to back…")
             assertEquals("The reverse preview must also be read-only", atFront, runBlocking { queue.queueRoster() })
             activate("Confirm queue move")
-            waitFor("confirmed back move") {
+            waitForQueue("confirmed back move") {
                 visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == before
             }
             assertTrue(before.allStopped)
@@ -560,18 +574,18 @@ class ProtocolClientInstalledJourneyTest {
                 states == fixtures.associate { it.infoHashV1 to
                     if (it.infoHashV1 in downloading) ClientRunState.DOWNLOADING else ClientRunState.STOPPED }
             }
-            waitFor("two independent active registrations") { matches(active) }
+            waitForQueue("two independent active registrations") { matches(active) }
             val start = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Start")
             LazyComposeActions.activateOnce(rule, start)
             activate("Select all for Stop")
             waitFor("both selected") { visible("2 selected of 2 active") }
             activate("Review Make room and start")
             activate("Cancel without changes")
-            waitFor("read-only cancellation") { visible("Review cancelled") && matches(active) }
+            waitForQueue("read-only cancellation") { visible("Review cancelled") && matches(active) }
             LazyComposeActions.activateOnce(rule, start)
             activate("Queue next")
             activate("Confirm Queue next")
-            waitFor("waiting without preemption") {
+            waitForQueue("waiting without preemption") {
                 visible("Queued next on qBittorrent") && runBlocking {
                     queue.torrents().associate { it.hash to it.runState } ==
                         active.associateWith { ClientRunState.DOWNLOADING } + (exact to ClientRunState.QUEUED)
@@ -581,7 +595,7 @@ class ProtocolClientInstalledJourneyTest {
             // A daemon-side Stop can precede the ticket readback and subsequent
             // inventory reload. Observe all three before looking for Start.
             waitFor("queued Stop confirmed") { visible("Stop: confirmed") }
-            waitFor("waiting cancelled without preemption") { matches(active) }
+            waitForQueue("waiting cancelled without preemption") { matches(active) }
             waitFor("Details ready to start again") {
                 rule.onAllNodes(start and isEnabled()).fetchSemanticsNodes().size == 1
             }
@@ -591,7 +605,7 @@ class ProtocolClientInstalledJourneyTest {
             assertTrue("No Stops before the final confirmation", matches(active))
             activate("Apply stops and start")
             try {
-                waitFor("daemon confirms two stopped bystanders and an active target") { matches(setOf(exact)) }
+                waitForQueue("daemon confirms two stopped bystanders and an active target") { matches(setOf(exact)) }
                 mappingStage("reviewed-queue-admission-daemon-verified")
                 waitFor("app confirms admission after both stops") {
                     visible("Download admitted on qBittorrent after 2 confirmed stops")
@@ -626,9 +640,9 @@ class ProtocolClientInstalledJourneyTest {
                 rule.onAllNodes(stop and isEnabled()).fetchSemanticsNodes().size == 1
             }
             LazyComposeActions.activateOnce(rule, stop)
-            waitFor("target Stop before mixed review") { visible("Stop: confirmed") && matches(emptySet()) }
+            waitForQueue("target Stop before mixed review") { visible("Stop: confirmed") && matches(emptySet()) }
             runBlocking { active.forEach { queue.setStarted(it, true) } }
-            waitFor("all bystanders active again") {
+            waitForQueue("all bystanders active again") {
                 matches(active) && rule.onAllNodes(start and isEnabled()).fetchSemanticsNodes().size == 1
             }
             val removed = fixtures.first()
@@ -645,7 +659,7 @@ class ProtocolClientInstalledJourneyTest {
             }
             assertTrue("The mixed preview is read-only", matches(active))
             activate("Remove, keep files and apply choices")
-            waitFor("one absence, one held, one admitted") {
+            waitForQueue("one absence, one held, one admitted") {
                 visible("Stopped · 1. Removed · 1. No data deletion requested.") && runBlocking {
                     queue.torrents().associate { it.hash to it.runState } == mapOf(
                         fixtures[1].infoHashV1 to ClientRunState.STOPPED, exact to ClientRunState.DOWNLOADING)
@@ -776,7 +790,7 @@ class ProtocolClientInstalledJourneyTest {
                     "verified"
                 } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
                     "timeout"
-                } catch (_: io.github.gamesbyian.chunks.rpc.TransportFailure) {
+                } catch (_: TransportFailure) {
                     "transport"
                 } catch (_: io.github.gamesbyian.chunks.rpc.RpcHttpStatusException) {
                     "http"
