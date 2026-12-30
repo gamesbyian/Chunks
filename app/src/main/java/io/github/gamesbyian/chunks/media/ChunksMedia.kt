@@ -174,7 +174,7 @@ class ChunksMedia private constructor(context: Context) {
         }
     }
 
-    // Metadata cache deletion shares the enrichment service lock with provider result writes.
+    // The service serializes cache deletion with cache commits, independently of provider I/O.
     fun clearAllMediaData() = controller.clearAllMediaData({ service.clearLookupHistory() },
         { artworkDisk.clear(); importedArtworkDisk.clear() })
 

@@ -14,6 +14,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class MediaEnrichmentServiceTest {
     private val consent = MediaPrivacySettings(onlineLookupConsent = true, automaticLookup = false)
@@ -90,7 +92,9 @@ class MediaEnrichmentServiceTest {
         lateinit var clearingService: MediaEnrichmentService
         val clearingWire = object : MediaHttp by wire {
             override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
-                if (url.contains("api.themoviedb.org")) clearingService.clearLookupHistory()
+                if (url.contains("api.themoviedb.org")) {
+                    CompletableFuture.runAsync { clearingService.clearLookupHistory() }.get(5, TimeUnit.SECONDS)
+                }
                 return wire.get(url, hosts, headers, maxBytes)
             }
         }
@@ -98,6 +102,22 @@ class MediaEnrichmentServiceTest {
         assertEquals(MediaLookupStatus.NOT_FOUND, clearingService.lookup(query, consent, online).status)
         assertEquals(0, cache.size)
         assertEquals(3, cache.saves)
+    }
+
+    @Test fun automaticRefinementStopsAndSharesTheProviderRetryDeadline() {
+        val wire = FakeMediaHttp()
+            .on("/shows/7/cast", status = 429, headers = mapOf("Retry-After" to "120"))
+            .on("/shows/7/episodebynumber", body = """{"name":"A test episode"}""")
+        val s = service(wire, TvMazeProvider())
+        val query = (MediaQuerySanitizer.fromRecognition(rec("Babylon.5.S02E07.mkv")) as MediaQueryDecision.Allowed).query
+        val candidate = MediaCandidate(MediaMetadataCacheKey("tvmaze", "show", "7"), MediaKind.TV_SERIES,
+            "Babylon 5", 1994, attribution = MediaAttribution("TVmaze", "test", null))
+
+        assertEquals(candidate, s.complete(candidate, query, consent, online))
+        assertFalse(s.refreshDetails(candidate, query, consent, online).answered)
+        clock.sleep(119_000)
+        assertEquals(MediaLookupStatus.PROVIDER_COOLDOWN, s.lookup(query, consent, online).status)
+        assertEquals(1, wire.requests.size)
     }
 
     @Test fun explicitlyDisabledOnlineLookupNeverSendsRequests() {

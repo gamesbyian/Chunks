@@ -107,7 +107,7 @@ class MediaEnrichmentService(
     @Synchronized fun resetProviderPause(provider: String) { unauthorized.remove(provider); cooldownUntil.remove(provider) }
 
     /** Serializes a privacy purge with in-flight lookups and their response-cache commits. */
-    @Synchronized fun clearLookupHistory() {
+    fun clearLookupHistory() {
         synchronized(commitLock) {
             cacheEpoch++
             cache.clear()
@@ -375,14 +375,14 @@ class MediaEnrichmentService(
             }
             is MediaProviderOutcome.RateLimited -> {
                 val retry = now + outcome.retryAfterMs
-                cooldownUntil[id] = retry
+                cooldownUntil.merge(id, retry, ::maxOf)
                 store(MediaMetadataReceiptState.RATE_LIMITED, outcome.retryAfterMs, retry)
                 attempts.add(ProviderAttempt(id, "Rate limited")); FetchResult.Cooldown(retry)
             }
             MediaProviderOutcome.Unauthorized -> {
                 if (!provider.info.requiresUserKey) {
                     val retry = now + 10 * 60_000L
-                    cooldownUntil[id] = retry
+                    cooldownUntil.merge(id, retry, ::maxOf)
                     attempts.add(ProviderAttempt(id, "Access refused; will retry later")); return FetchResult.Cooldown(retry)
                 }
                 unauthorized.add(id)
@@ -441,12 +441,7 @@ class MediaEnrichmentService(
         if (!settings.onlineLookupConsent || !network.online || !requestAllowed() || candidate.kind == MediaKind.ADULT) return none
         val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && it.offersMoreArtwork &&
             settings.providerOn(it.info) && it.isConfigured() }?.takeIf(::available) ?: return none
-        if (!waitTurn(provider)) return none
-        val tracked = Tracked(guarded(requestAllowed))
-        val images = runCatching { provider.moreArtwork(candidate, tracked) }.getOrDefault(emptyList())
-            .filter { it.provider == provider.info.id && it.url.startsWith("https://") }
-        record(provider, tracked)
-        return Explicit(images, tracked.answered)
+        return gallery(provider, candidate, guarded(requestAllowed)) ?: none
     }
 
     /** One provider's images for the artwork picker. [work] names the record when it isn't the identified one. */
@@ -510,19 +505,16 @@ class MediaEnrichmentService(
         var problem: String? = null
         records.forEachIndexed { i, record ->
             if (!requestAllowed()) return ProviderArtwork(images, "was stopped")
-            var known = record
-            if (network.online && record.artwork.isEmpty() && provider.refinesWithoutSeason && available(provider) && waitTurn(provider))
-                known = runCatching { provider.refine(record, query, http) }.getOrDefault(record)
+            val known = if (network.online && record.artwork.isEmpty() && provider.refinesWithoutSeason)
+                refine(provider, record, query, http) else record
             images += known.artwork.map { OfferedArtwork(it, known) }
             // The full gallery of one record only: the identified work, or the best title.
             if (i > 0 || !provider.offersMoreArtwork) return@forEachIndexed
             if (!network.online) { problem = "is offline"; return@forEachIndexed }
-            if (!available(provider) || !waitTurn(provider)) { problem = "is busy"; return@forEachIndexed }
-            val tracked = Tracked(http)
-            images += runCatching { provider.moreArtwork(known, tracked) }.getOrDefault(emptyList())
-                .filter { it.provider == providerId && it.url.startsWith("https://") }.map { OfferedArtwork(it, known) }
-            record(provider, tracked)
-            if (!tracked.answered) problem = "didn't answer"
+            val result = gallery(provider, known, http)
+            if (result == null) { problem = "is busy"; return@forEachIndexed }
+            images += result.value.map { OfferedArtwork(it, known) }
+            if (!result.answered) problem = "didn't answer"
         }
         return ProviderArtwork(images.distinctBy { it.image.url }, problem)
     }
@@ -535,38 +527,52 @@ class MediaEnrichmentService(
         if (!settings.onlineLookupConsent || !network.online || !requestAllowed()) return none
         val provider = providers.firstOrNull { it.info.id == candidate.ref.provider && settings.providerOn(it.info) &&
             it.isConfigured() }?.takeIf(::available) ?: return none
-        if (query.season == null && !provider.refinesWithoutSeason) return none
-        if (!waitTurn(provider)) return none
-        val tracked = Tracked(guarded(requestAllowed))
-        val refined = runCatching { provider.refine(candidate, query, tracked) }.getOrDefault(candidate)
-        record(provider, tracked)
-        return Explicit(refined, tracked.answered)
+        return refineDetails(provider, candidate, query, guarded(requestAllowed))
     }
 
-    /** Applies the same pause and cooldown rules as a lookup to what an explicit request met. */
-    private fun record(provider: MediaMetadataProvider, t: Tracked) {
-        val id = provider.info.id
-        when {
-            t.limited -> cooldownUntil[id] = clock() + 60_000L
-            t.refused && provider.info.requiresUserKey -> unauthorized.add(id)
-            t.refused -> cooldownUntil[id] = clock() + 10 * 60_000L
+    private fun gallery(provider: MediaMetadataProvider, candidate: MediaCandidate, http: MediaHttp): Explicit<List<ArtworkCandidate>>? =
+        fetchDetails(provider, http, emptyList()) { tracked ->
+            provider.moreArtwork(candidate, tracked).filter { it.provider == provider.info.id && it.url.startsWith("https://") }
         }
+
+    private fun <T> fetchDetails(provider: MediaMetadataProvider, http: MediaHttp, fallback: T,
+                                 fetch: (MediaHttp) -> T): Explicit<T>? {
+        if (!waitTurn(provider)) return null
+        val tracked = Tracked(http, clock)
+        val value = runCatching { fetch(tracked) }.getOrDefault(fallback)
+        val id = provider.info.id
+        val retry = tracked.retryUntil
+        when {
+            retry != null -> cooldownUntil.merge(id, retry, ::maxOf)
+            tracked.refused && provider.info.requiresUserKey -> unauthorized.add(id)
+            tracked.refused -> cooldownUntil.merge(id, clock() + 10 * 60_000L, ::maxOf)
+        }
+        return Explicit(value, tracked.answered)
     }
 
-    /** Notes whether any request was answered (2xx or a definite 404), rate limited (429) or refused (401/403). */
-    private class Tracked(private val inner: MediaHttp) : MediaHttp {
-        var answered = false; var limited = false; var refused = false
+    private class Tracked(private val inner: MediaHttp, private val clock: () -> Long) : MediaHttp {
+        var answered = false
+        var refused = false
+        var retryUntil: Long? = null
         private fun note(r: MediaHttpResponse) = r.also {
             when (it.status) {
                 in 200..299, 404 -> answered = true
-                429 -> limited = true
+                429, 503 -> {
+                    val now = clock()
+                    val delay = ProviderHttp.retryAfterMs(it.header("Retry-After"), now) ?: 60_000L
+                    retryUntil = maxOf(retryUntil ?: 0L, now + delay)
+                }
                 401, 403 -> refused = true
             }
         }
+        private fun request(read: () -> MediaHttpResponse): MediaHttpResponse {
+            if (retryUntil != null || refused) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Provider paused")
+            return note(read())
+        }
         override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int) =
-            note(inner.get(url, hosts, headers, maxBytes))
+            request { inner.get(url, hosts, headers, maxBytes) }
         override fun postJson(url: String, hosts: MediaHostPolicy, body: String, headers: Map<String, String>, maxBytes: Int) =
-            note(inner.postJson(url, hosts, body, headers, maxBytes))
+            request { inner.postJson(url, hosts, body, headers, maxBytes) }
     }
 
     private fun guarded(requestAllowed: () -> Boolean) = object : MediaHttp {
@@ -587,6 +593,7 @@ class MediaEnrichmentService(
 
     private fun waitTurn(p: MediaMetadataProvider): Boolean {
         val wait = synchronized(turnLock) {
+            if (!available(p)) return false
             val now = clock()
             val at = maxOf(now, nextAllowed(p))
             if (at - now > maxWaitMs) return false
@@ -595,13 +602,16 @@ class MediaEnrichmentService(
             at - now
         }
         if (wait > 0) sleeper(wait)
-        return true
+        return available(p)
     }
 
-    private fun refine(provider: MediaMetadataProvider, c: MediaCandidate, q: MediaLookupQuery, requestHttp: MediaHttp): MediaCandidate {
-        if (q.season == null && !provider.refinesWithoutSeason) return c
-        if (!waitTurn(provider)) return c
-        return runCatching { provider.refine(c, q, requestHttp) }.getOrDefault(c)
+    private fun refine(provider: MediaMetadataProvider, c: MediaCandidate, q: MediaLookupQuery, http: MediaHttp): MediaCandidate =
+        refineDetails(provider, c, q, http).value
+
+    private fun refineDetails(provider: MediaMetadataProvider, c: MediaCandidate, q: MediaLookupQuery,
+                              http: MediaHttp): Explicit<MediaCandidate> {
+        if (q.season == null && !provider.refinesWithoutSeason) return Explicit(c, false)
+        return fetchDetails(provider, http, c) { provider.refine(c, q, it) } ?: Explicit(c, false)
     }
 
     /** Ask the provider which of the tied shows actually has this exact episode (bounded to 3). */
