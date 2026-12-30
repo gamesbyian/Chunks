@@ -23,7 +23,6 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferQueryResult
 import io.github.gamesbyian.chunks.model.LocalQueueFilter
 import io.github.gamesbyian.chunks.model.LocalQueueOrder
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -93,55 +92,6 @@ internal fun rememberMatchingFileIndices(paths: List<String>, rawQuery: String):
 internal fun TransferSearchPending() {
     Text("Searching transfers…", style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-}
-
-/** Drop previous names immediately when confirmed owners or stored aliases change. */
-@Composable
-internal fun rememberLocalTransferAliases(
-    transfers: List<LocalTransferStatus>,
-    aliasStore: TransferAliasStore,
-    aliasRevision: Int
-): Map<String, String> {
-    val aliasRequests = remember(transfers) {
-        transfers.mapNotNullTo(linkedSetOf()) { transfer ->
-            localTransferKey(transfer)?.let { CombinedAliasRequest(it, TransferCollectionStore.LOCAL_ENGINE_SCOPE) }
-        }
-    }
-    val localAliases = remember(aliasRequests, aliasRevision, TransferAliasStore.revision) {
-        mutableStateOf(emptyMap<String, String>())
-    }
-    LaunchedEffect(aliasRequests, aliasRevision, TransferAliasStore.revision) {
-        localAliases.value = withContext(Dispatchers.IO) {
-            try {
-                aliasStore.getBatch(aliasRequests).mapKeys { it.key.key.storedIdentity() }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) { emptyMap() }
-        }
-    }
-    return localAliases.value
-}
-
-/** Read each exact alias once for this account and set of inventory identities. */
-@Composable
-internal fun rememberRemoteTransferAliases(
-    aliasStore: TransferAliasStore,
-    scope: String,
-    identities: Set<String>,
-    editRevision: Int
-): Map<String, String>? {
-    if (scope.isBlank() || identities.isEmpty()) return emptyMap()
-    val revision = TransferAliasStore.revision
-    val aliases = remember(aliasStore, scope, identities, editRevision, revision) {
-        mutableStateOf<Map<String, String>?>(null)
-    }
-    LaunchedEffect(aliases) {
-        aliases.value = withContext(Dispatchers.IO) {
-            val worker = currentCoroutineContext()
-            aliasStore.getBatch(scope, identities) { worker.ensureActive() }
-        }
-    }
-    return aliases.value
 }
 
 @Composable
