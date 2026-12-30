@@ -79,8 +79,7 @@ private fun readVolumeLimit(context: Context, selected: File, checkCurrent: () -
     val free = LocalVolumeSpace.read(selected)?.available
     if (folders != LocalVolumeFolders.read(context, selected)) return null
     val store = LocalCapPreferenceStore(context)
-    val cap = store.volume(folders.id)
-    val percent = store.volumePercent(folders.id)
+    val (cap, percent) = store.volumeLimit(folders.id)
     val used = measured.allocatedBytes.takeIf { measured.complete }
     val assessment = StorageBudgetAdvisor.assess(StorageBudget(folders.id.toString(), cap, used, free))
     checkCurrent()
@@ -161,8 +160,9 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
                         val store = LocalCapPreferenceStore(context)
                         val id = reading.folders.id
                         LocalVolumeFolders.read(context, selected) == reading.folders &&
-                            store.volume(id) == reading.cap && store.volumePercent(id) == reading.percent &&
-                            store.setVolume(id, bytes, percent.takeIf { bytes != null })
+                            store.replaceVolumeLimit(id,
+                                LocalCapPreferenceStore.Limit(reading.cap, reading.percent),
+                                LocalCapPreferenceStore.Limit(bytes, percent.takeIf { bytes != null }))
                     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { false }
                 }
                 message = if (!ok) "Could not confirm the change. Review the volume again."

@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** No permissions, background scans, invented torrent usage or filesystem writes. */
@@ -161,17 +163,17 @@ private fun LocalStorageReadings(
     val context = LocalContext.current
     var capacity by remember { mutableStateOf<Pair<DeviceSpaceSnapshot, LocalVolumeSpace?>?>(null) }
     var store by remember { mutableStateOf<LocalCapPreferenceStore?>(null) }
-    var savedPercent by remember { mutableStateOf<Int?>(null) }
-    var savedCap by remember { mutableStateOf<Long?>(null) }
+    var savedLimit by remember { mutableStateOf(LocalCapPreferenceStore.Limit(null, null)) }
+    var savingLimit by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(context, readSpace, readVolume, revision) {
         if (store == null) {
             val initial = withContext(Dispatchers.IO) {
                 val caps = LocalCapPreferenceStore(context)
-                Triple(caps, caps.get(downloadRoot), caps.percent(downloadRoot))
+                caps to caps.folderLimit(downloadRoot)
             }
             store = initial.first
-            savedCap = initial.second
-            savedPercent = initial.third
+            savedLimit = initial.second
         }
         capacity = withContext(Dispatchers.IO) {
             val internal = readSpace?.invoke(context) ?: DeviceSpaceProbe.read(context)
@@ -180,6 +182,7 @@ private fun LocalStorageReadings(
         }
     }
     val capStore = store ?: return
+    val (savedCap, savedPercent) = savedLimit
     val (snapshot, volume) = capacity ?: return
     var capDraft by remember(context, downloadRoot) {
         mutableStateOf(savedCap?.let(LocalCapInput::formatGiB) ?: "")
@@ -192,6 +195,34 @@ private fun LocalStorageReadings(
     var folderUsage by remember(context, readFolder) { mutableStateOf<LocalFolderInventory?>(null) }
     var allocationUsage by remember(context, readAllocated, revision, advancedStorageOpen) {
         mutableStateOf<LocalAllocatedInventory?>(null)
+    }
+    fun saveLimit(bytes: Long?, warningPercent: Int?) {
+        if (savingLimit) return
+        val expected = savedLimit
+        val target = LocalCapPreferenceStore.Limit(bytes, warningPercent)
+        savingLimit = true
+        scope.launch {
+            try {
+                val (saved, observed) = withContext(Dispatchers.IO) {
+                    val committed = capStore.replaceFolderLimit(downloadRoot, expected, target)
+                    committed to if (committed) target else capStore.folderLimit(downloadRoot)
+                }
+                savedLimit = observed
+                if (saved) {
+                    storageReviewOpen = false
+                    if (bytes == null) {
+                        capDraft = ""
+                        warningDraft = ""
+                        newNotice = null
+                    }
+                    capMessage = if (bytes == null) "Advisory limit cleared. Existing files are untouched."
+                        else "Advisory limit saved on this device. Downloading and sharing continue unchanged."
+                } else {
+                    capMessage = if (bytes == null) "Could not clear that limit."
+                        else "Could not save that limit. Nothing changed."
+                }
+            } finally { savingLimit = false }
+        }
     }
     suspend fun surveyAllocation() = withContext(Dispatchers.IO) {
         try {
@@ -305,39 +336,23 @@ private fun LocalStorageReadings(
                 value = capDraft,
                 onValueChange = { capDraft = it; capMessage = null },
                 label = { Text("Advisory limit (GiB)") },
+                enabled = !savingLimit,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("local-advisory-cap-input")
             )
-            CustomStorageWarning("Folder", warningDraft, true) { warningDraft = it; capMessage = null }
+            CustomStorageWarning("Folder", warningDraft, !savingLimit) { warningDraft = it; capMessage = null }
             val percent = LocalCapInput.warningPercent(warningDraft)
             val capCandidate = LocalCapInput.parseGiB(capDraft)
             OutlinedButton(
-                onClick = {
-                    val chosen = capCandidate
-                    if (chosen != null && capStore.set(downloadRoot, chosen, percent)) {
-                        storageReviewOpen = false
-                        savedCap = chosen
-                        savedPercent = percent
-                        capMessage = "Advisory limit saved on this device. Downloading and sharing continue unchanged."
-                    } else capMessage = "Could not save that limit. Nothing changed."
-                },
-                enabled = capCandidate != null && downloadRoot != null && (warningDraft.isBlank() || percent != null),
+                onClick = { capCandidate?.let { saveLimit(it, percent) } },
+                enabled = !savingLimit && capCandidate != null && downloadRoot != null && (warningDraft.isBlank() || percent != null),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text("Save advisory limit") }
             if (savedCap != null) {
                 OutlinedButton(
-                    onClick = {
-                        if (capStore.set(downloadRoot, null)) {
-                            storageReviewOpen = false
-                            savedCap = null
-                            savedPercent = null
-                            warningDraft = ""
-                            capDraft = ""
-                            newNotice = null
-                            capMessage = "Advisory limit cleared. Existing files are untouched."
-                        } else capMessage = "Could not clear that limit."
-                    },
+                    onClick = { saveLimit(null, null) },
+                    enabled = !savingLimit,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) { Text("Clear advisory limit") }
             }

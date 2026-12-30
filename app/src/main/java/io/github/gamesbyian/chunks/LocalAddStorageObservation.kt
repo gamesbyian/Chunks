@@ -88,16 +88,17 @@ internal object LocalAddStorageObservation {
                           store: LocalCapPreferenceStore, checkCurrent: () -> Unit): LocalAddStoragePreflight.VolumeProjection? {
         val manager = context.getSystemService(android.os.storage.StorageManager::class.java) ?: return null
         val id = manager.getUuidForPath(target)
-        val limit = store.volume(id) ?: return null
+        val setting = store.volumeLimit(id)
+        val limit = setting.bytes ?: return null
         // The target may be the parent of a not-yet-created Place. It supplies
         // the volume ID only. Never scan it unless it is already a listed root.
         fun scope() = LocalVolumeFolders.readAll(context, LocalDownloadPlaces.storageFolders(context).map { it.root })
             .singleOrNull { it.id == id }
         val folders = scope()
         val measurement = folders?.let { LocalAllocatedFolderProbe.measureRoots(it.roots, checkCurrent = checkCurrent) }
-        if (manager.getUuidForPath(target) != id || store.volume(id) != limit) return null
+        if (manager.getUuidForPath(target) != id || store.volumeLimit(id) != setting) return null
         val used = measurement?.takeIf { it.complete && scope() == folders }?.allocatedBytes
-        return LocalAddStoragePreflight.VolumeProjection(limit, used, store.volumePercent(id))
+        return LocalAddStoragePreflight.VolumeProjection(limit, used, setting.warningPercent)
     }
 }
 

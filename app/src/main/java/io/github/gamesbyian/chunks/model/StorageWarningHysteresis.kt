@@ -4,7 +4,7 @@ package io.github.gamesbyian.chunks.model
  * Pure, state-driven alert deduplication for an OPTIONAL device-volume quota.
  * Never generates a notification, runs a timer, writes files or pauses torrents.
  *
- * Persist the latch by stable volume identity in the eventual settings layer.
+ * The preference owner persists the latch by the exact folder or volume.
  * Unknown/stale measurements preserve it to avoid repeated alerts on reconnect.
  */
 data class StorageWarningDecision(
@@ -19,7 +19,7 @@ object StorageWarningHysteresis {
         val used = budget.allocatedBytes
             ?: return StorageWarningDecision(previousLatch, null)
 
-        val current = StorageBudgetAdvisor.assess(budget).warning
+        val current = StorageBudgetAdvisor.warning(cap, used)
         val oldRank = rank(previousLatch)
         val currentRank = rank(current)
         if (currentRank > oldRank) {
@@ -35,7 +35,7 @@ object StorageWarningHysteresis {
                 StorageWarning.OVER_CAP -> 95
                 else -> 0
             }
-            if (used < percentageCeiling(cap, lowerThreshold)) {
+            if (used < StorageBudgetAdvisor.percentageCeiling(cap, lowerThreshold)) {
                 return StorageWarningDecision(current, null)
             }
         }
@@ -49,8 +49,4 @@ object StorageWarningHysteresis {
         StorageWarning.NINETY_FIVE -> 3
         StorageWarning.OVER_CAP -> 4
     }
-
-    // ceil(cap * p / 100), without overflowing cap*p.
-    private fun percentageCeiling(cap: Long, p: Int): Long =
-        (cap / 100) * p + ((cap % 100) * p + 99) / 100
 }
