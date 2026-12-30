@@ -143,7 +143,7 @@ class RuTorrentSourceMetainfoTest {
             }
         }
         val failure = runCatching {
-            RuTorrentSourceMetainfo.readBoundedSource(stalled)
+            stalled.readTorrentDefinition()
         }.exceptionOrNull()
         assertTrue(failure is IOException)
         assertEquals(17, stalled.calls)
@@ -171,10 +171,10 @@ class RuTorrentSourceMetainfoTest {
                 else -> -1
             }
         }
-        assertArrayEquals(torrent, RuTorrentSourceMetainfo.readBoundedSource(stream))
+        assertArrayEquals(torrent, stream.readTorrentDefinition())
         val oversized = ByteArray(TorrentMetainfoReader.MAX_BYTES + 1)
         assertTrue(runCatching {
-            RuTorrentSourceMetainfo.readBoundedSource(ByteArrayInputStream(oversized))
+            ByteArrayInputStream(oversized).readTorrentDefinition()
         }.exceptionOrNull() is IOException)
     }
 
@@ -182,12 +182,11 @@ class RuTorrentSourceMetainfoTest {
         val original = ByteArray(TorrentMetainfoReader.MAX_BYTES) { index ->
             (index and 0xff).toByte()
         }
-        assertArrayEquals(original, RuTorrentSourceMetainfo.readBoundedSource(
-            ByteArrayInputStream(original)))
+        assertArrayEquals(original, ByteArrayInputStream(original).readTorrentDefinition())
         // The same reader must refuse a single additional byte when the
         // transport omits Content-Length; no prefix is accepted as complete.
         assertTrue(runCatching {
-            RuTorrentSourceMetainfo.readBoundedSource(ByteArrayInputStream(original + byteArrayOf(1)))
+            ByteArrayInputStream(original + byteArrayOf(1)).readTorrentDefinition()
         }.exceptionOrNull() is IOException)
     }
 
