@@ -23,17 +23,37 @@ internal class EnvironmentColourStore(context: Context) {
         "chunks-environment-colours-v1", Context.MODE_PRIVATE
     )
 
-    private fun read(prefix: String): Map<EnvironmentId, EnvironmentHue> =
-        preferences.all.mapNotNull { (key, value) ->
-            if (!key.startsWith(prefix)) return@mapNotNull null
-            val id = key.removePrefix(prefix).takeIf { TransferListSortStore.validEnvironment(it) }
-                ?: return@mapNotNull null
-            val hue = EnvironmentHue.entries.firstOrNull { it.name == value } ?: return@mapNotNull null
-            EnvironmentId(id) to hue
-        }.toMap()
-
     fun load(): EnvironmentPalette.State = synchronized(persistenceLock) {
-        EnvironmentPalette.State(read("auto_"), read("user_"))
+        val automatic = mutableMapOf<EnvironmentId, EnvironmentHue>()
+        val chosen = mutableMapOf<EnvironmentId, EnvironmentHue>()
+        for ((key, value) in preferences.all) {
+            val target = when {
+                key.startsWith("auto_") -> automatic
+                key.startsWith("user_") -> chosen
+                else -> continue
+            }
+            val id = key.substringAfter('_').takeIf { TransferListSortStore.validEnvironment(it) } ?: continue
+            val hue = EnvironmentHue.entries.firstOrNull { it.name == value } ?: continue
+            target[EnvironmentId(id)] = hue
+        }
+        EnvironmentPalette.State(automatic, chosen)
+    }
+
+    /** A badge observes the visibility and the effective hue for just its own environment. */
+    fun badgeAppearance(environment: EnvironmentId?): Pair<Boolean, EnvironmentHue?> = synchronized(persistenceLock) {
+        val enabled = showEnvironmentColours()
+        if (!enabled || environment == null || !TransferListSortStore.validEnvironment(environment.value))
+            return@synchronized enabled to null
+
+        fun savedHue(prefix: String): EnvironmentHue? {
+            val name = try {
+                preferences.getString(prefix + environment.value, null)
+            } catch (_: ClassCastException) {
+                null
+            }
+            return EnvironmentHue.entries.firstOrNull { it.name == name }
+        }
+        enabled to (savedHue("user_") ?: savedHue("auto_"))
     }
 
     /** Global presentation preference, independent of per-profile saved hues. */
