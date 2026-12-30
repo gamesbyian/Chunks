@@ -108,11 +108,7 @@ internal class LocalTorrentClient(
     override suspend fun torrents(): List<ClientTorrent> = withContext(io) {
         val running = engine() ?: throw IOException(ENGINE_UNAVAILABLE)
         // A dropped native handle must never look like an absent transfer.
-        val identities = running.completeIdentityInventory()
-            ?: throw IOException("The local inventory is not complete right now")
-        val rows = running.list()
-        if (rows.map { it.infoHash }.toSet() != identities.toSet())
-            throw IOException("The local inventory changed during the read")
+        val rows = running.completePolicyInventory() ?: throw IOException("The local inventory is not complete right now")
         rows.map(::torrentOf)
     }
 

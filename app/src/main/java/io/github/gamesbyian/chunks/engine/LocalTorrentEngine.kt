@@ -8294,7 +8294,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return buildList {
             if (pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) add(null)
             for ((key, handle) in roster) {
-                val row = try { snapshot(key, handle) } catch (_: Exception) { null }
+                val row = try { snapshot(key, handle, readTrackers = false, readAvailability = false) } catch (_: Exception) { null }
                 add(row?.takeIf { it.infoHash == key && it.nativeReviewToken.isNotBlank() })
             }
         }

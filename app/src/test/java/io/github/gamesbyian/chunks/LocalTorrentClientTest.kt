@@ -189,8 +189,10 @@ class LocalTorrentClientTest {
         val d = device()
         val hash = "ab".repeat(20)
         assertNull(d.client.torrent(hash))
+        assertTrue(d.client.torrents().isEmpty())
         d.engine.close()
         assertTrue(runCatching { d.client.torrent(hash) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(runCatching { d.client.torrents() }.exceptionOrNull() is java.io.IOException)
     }
 
     @Test fun unconfirmedSpeedCalendarBlocksStartAndStartingAddWhileAllowingStop() = runBlocking {
