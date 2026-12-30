@@ -41,6 +41,7 @@ internal suspend fun shareReviewedPrivateDocument(
     context: Context, filename: String, reviewedBytes: () -> ByteArray?,
     prepare: (Context, String, ByteArray) -> OwnedDiagnosticExportProvider.PreparedExport =
         { ctx, name, bytes -> OwnedDiagnosticExportProvider.prepare(ctx, name, bytes) },
+    mayHandoff: () -> Boolean = { true },
     handoff: (Uri) -> Unit
 ): Boolean {
     var prepared: OwnedDiagnosticExportProvider.PreparedExport? = null
@@ -52,6 +53,7 @@ internal suspend fun shareReviewedPrivateDocument(
         }
         if (!stillReviewed) return false
         currentCoroutineContext().ensureActive()
+        if (!mayHandoff()) return false
         val export = requireNotNull(prepared)
         handoff(export.uri)
         export.handoff()

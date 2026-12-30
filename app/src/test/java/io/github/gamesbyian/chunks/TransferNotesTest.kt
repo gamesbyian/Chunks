@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.shareReviewedPrivateDocument
 import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -350,6 +351,24 @@ class TransferNotesTest {
         assertEquals(baseline, requireNotNull(folder.list()).toSet())
         assertArrayEquals(byteArrayOf(1, 2), canary.readBytes())
         assertEquals(note, store.read(remote, hash).text)
+    }
+
+    @Test fun privateExportChecksTheLiveReviewAfterTheProviderHasPreparedTheFile() = runBlocking {
+        val folder = OwnedDiagnosticExportProvider.folder(context)
+        val canary = publishOwnedExportFixture(context, "previous-report.txt", byteArrayOf(1, 2))
+        val baseline = requireNotNull(folder.list()).toSet()
+        val bytes = "Reviewed change report".toByteArray()
+        var checked = false
+        assertFalse(shareReviewedPrivateDocument(context, "transfer-changes.txt", { bytes },
+            mayHandoff = {
+                assertEquals(1, requireNotNull(folder.list()).toSet().minus(baseline).size)
+                checked = true
+                false
+            }
+        ) { fail("A retired review entered the Android chooser") })
+        assertTrue(checked)
+        assertEquals(baseline, requireNotNull(folder.list()).toSet())
+        assertArrayEquals(byteArrayOf(1, 2), File(folder, requireNotNull(canary.lastPathSegment)).readBytes())
     }
 
     @Test fun corruptNotesAreNotSilentlyClearedOrOverwritten() {
