@@ -159,7 +159,6 @@ class ClientProxyTest {
         val source = ClientTrusts.source
         val routes = ClientTrusts.routes
         val signIns = ProxySignIns.source
-        val authenticator = Authenticator.getDefault()
         Authenticator.setDefault(ProxySignIns.authenticator)
         try {
             for (socks in listOf(false, true)) TunnelProxy(socks, login = "gate:pa ss:wörd").use { proxy ->
@@ -202,7 +201,7 @@ class ClientProxyTest {
                 }
             }
         } finally {
-            Authenticator.setDefault(authenticator)
+            Authenticator.setDefault(null)
             ClientTrusts.source = source
             ClientTrusts.routes = routes
             ProxySignIns.source = signIns
