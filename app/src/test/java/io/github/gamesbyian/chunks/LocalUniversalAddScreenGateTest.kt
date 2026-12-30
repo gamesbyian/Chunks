@@ -100,7 +100,7 @@ class LocalUniversalAddScreenGateTest {
         // attempted write or replay Add. Make the contradictory sample explicit
         // instead of racing the native observation pump in this UI fixture.
         assertEquals(UniversalAddCoordinator.Readback.NOT_OBSERVED,
-            session.reconcileInventory(emptyList(), 12_000L))
+            session.reconcileFixtureInventory(emptyList(), 12_000L))
         assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED,
             session.coordinator.phase)
         assertFalse(session.acknowledgeObservedJob())
@@ -143,7 +143,7 @@ class LocalUniversalAddScreenGateTest {
         // the peerless Start-unverified case above. The screen must never
         // show an acknowledgement for an obsolete confirmed session.
         assertEquals(UniversalAddCoordinator.Readback.NOT_OBSERVED,
-            session.reconcileInventory(emptyList(), 12_000L))
+            session.reconcileFixtureInventory(emptyList(), 12_000L))
         assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED,
             session.coordinator.phase)
         assertFalse(session.finishReviewedAttempt())
