@@ -30,7 +30,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.discovery.ProwlarrClient
 import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.media.MediaManagerCheckResult
 import io.github.gamesbyian.chunks.media.MediaManagerConnectionCheck
@@ -158,7 +157,7 @@ internal fun MediaManagerSetupDialog(kind: MediaManagerKind, existing: MediaMana
             else "This could not be stored securely on this device, so nothing was changed."
         if (address.isBlank()) return store(null, null)
         if (keep) return store(existing?.address, null)
-        val base = ProwlarrClient.normalBase(address) ?: return MediaManagerCheckResult.Refused.ADDRESS.message(kind) + " Nothing was saved."
+        val base = normalServiceBase(address) ?: return MediaManagerCheckResult.Refused.ADDRESS.message(kind) + " Nothing was saved."
         val checked = try { check(base, typed) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
         return when (checked) {
             is MediaManagerCheckResult.Checked -> store(base, typed.trim())

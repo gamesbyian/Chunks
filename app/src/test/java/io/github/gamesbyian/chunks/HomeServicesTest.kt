@@ -8,8 +8,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.HomeServices.Use
-import io.github.gamesbyian.chunks.discovery.PinnedServiceHttp
-import io.github.gamesbyian.chunks.discovery.ProwlarrClient
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
@@ -77,14 +75,14 @@ class HomeServicesTest {
 
     @Test fun theProductionTransportReachesAnAllowedAddressAndNoOther() {
         val reached = mutableListOf<String>()
-        fun http(use: Use) = PinnedServiceHttp(resolve = { lan }, use = use,
+        fun http(use: Use) = PinnedServiceHttp(traffic = WebTraffic.PROWLARR, resolve = { lan }, use = use,
             transport = PinnedTorrentLinkTransport(proxies = { listOf(Proxy.NO_PROXY) }, homeUse = use,
                 beforeConnect = { reached += "${it.address.hostAddress}:${it.port}"; throw IOException("stop before TCP") }))
-        fun attempt(use: Use) = runCatching { http(use).get(uri, mapOf("X-Api-Key" to "k")) }.exceptionOrNull()?.message
-        assertEquals(ProwlarrClient.LOCAL_NETWORK, attempt(Use.SOURCES))
+        fun attempt(use: Use) = runCatching { http(use).get(uri, mapOf("X-Api-Key" to "k")) }.exceptionOrNull()
+        assertEquals(ServiceHttpProblem.PRIVATE_ADDRESS, (attempt(Use.SOURCES) as? ServiceHttpFailure)?.problem)
         HomeServices.allow(origin, Use.SOURCES)
-        assertEquals("stop before TCP", attempt(Use.SOURCES))
-        assertEquals(ProwlarrClient.LOCAL_NETWORK, attempt(Use.MEDIA))
+        assertEquals("stop before TCP", attempt(Use.SOURCES)?.message)
+        assertEquals(ServiceHttpProblem.PRIVATE_ADDRESS, (attempt(Use.MEDIA) as? ServiceHttpFailure)?.problem)
         assertEquals(listOf("192.168.1.5:6969"), reached.distinct())
     }
 
@@ -96,10 +94,37 @@ class HomeServicesTest {
             observe = { assertTrue(HomeServices.forget(origin, Use.SOURCES)) },
             beforeConnect = { throw IOException("offline test witness") }
         )
-        val http = PinnedServiceHttp(resolve = { lan }, transport = transport, use = Use.SOURCES)
+        val http = PinnedServiceHttp(traffic = WebTraffic.PROWLARR, resolve = { lan }, transport = transport, use = Use.SOURCES)
         val refused = runCatching { http.get(uri, mapOf("X-Api-Key" to "fixture")) }.exceptionOrNull()
         assertEquals(TorrentLinkResult.LOCAL_NETWORK, refused?.message)
         assertTrue(HomeServices.isAllowed(origin, Use.MEDIA))
+    }
+
+    @Test fun mediaServiceRevocationStillReachesTheFinalPostBoundary() {
+        val publicPeer = ip("93.184.216.34")
+        var authorized = true
+        var prepared = 0
+        var connected = false
+        val transport = PinnedTorrentLinkTransport(
+            proxies = { listOf(Proxy.NO_PROXY) },
+            homeUse = Use.MEDIA,
+            observe = { request ->
+                assertEquals("POST", request.method)
+                prepared++
+                authorized = false
+            },
+            beforeConnect = { connected = true; throw IOException("Unexpected network dispatch") }
+        )
+        val http = PinnedServiceHttp(resolve = { listOf(publicPeer) }, transport = transport, use = Use.MEDIA,
+            traffic = WebTraffic.SONARR)
+        val refused = runCatching {
+            http.postJson(URI("https://manager.example/api/v3/command"), mapOf("X-Api-Key" to "fixture"),
+                byteArrayOf()) { authorized }
+        }.exceptionOrNull()
+        assertTrue(refused is ServiceRequestNotSent)
+        assertEquals(SOURCE_AUTHORITY_CHANGED, refused?.message)
+        assertEquals(1, prepared)
+        assertFalse(connected)
     }
 
     @Test fun aTorrentLinkStaysOnItsAllowedSourceAndARedirectCannotReachHome() {

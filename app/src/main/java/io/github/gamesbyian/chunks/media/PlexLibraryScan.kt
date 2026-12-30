@@ -1,8 +1,10 @@
 package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.managerHttp
-import io.github.gamesbyian.chunks.discovery.ServiceHttp
-import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
+import io.github.gamesbyian.chunks.ServiceHttpFailure
+import io.github.gamesbyian.chunks.ServiceHttpProblem
+import io.github.gamesbyian.chunks.ServiceHttp
+import io.github.gamesbyian.chunks.ServiceRequestNotSent
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import java.io.IOException
 import java.net.URI
@@ -151,9 +153,9 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
     }
 
     /** Only Chunks' own reasons are shown, in Plex's terms; anything else reads as unreachable. */
-    private fun reason(e: IOException) = when (e.message) {
-        io.github.gamesbyian.chunks.discovery.ProwlarrClient.LOCAL_NETWORK -> PRIVATE
-        io.github.gamesbyian.chunks.discovery.ProwlarrClient.NOT_HTTPS -> "Enter Plex's https:// address."
+    private fun reason(e: IOException) = when ((e as? ServiceHttpFailure)?.problem) {
+        ServiceHttpProblem.PRIVATE_ADDRESS -> PRIVATE
+        ServiceHttpProblem.INVALID_ADDRESS -> "Enter Plex's https:// address."
         else -> UNREACHABLE
     }
 

@@ -1,9 +1,10 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.managerHttp
-import io.github.gamesbyian.chunks.discovery.ProwlarrClient
-import io.github.gamesbyian.chunks.discovery.ServiceHttp
-import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
+import io.github.gamesbyian.chunks.ServiceHttp
+import io.github.gamesbyian.chunks.ServiceHttpProblem
+import io.github.gamesbyian.chunks.ServiceRequestNotSent
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactFileInteger
 import java.io.IOException
@@ -11,6 +12,7 @@ import java.net.URI
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
@@ -164,7 +166,7 @@ internal class MediaManagerImport(
     /** [onDispatch] runs immediately before the command leaves the device; earlier failures sent nothing. */
     suspend fun request(address: String, apiKey: String, managerPath: String, infoHash: String?,
                         current: () -> Boolean = { true }, onDispatch: () -> Unit = {}): Outcome {
-        val base = ProwlarrClient.normalBase(address) ?: return refused(MediaManagerCheckResult.Refused.ADDRESS)
+        val base = normalServiceBase(address) ?: return refused(MediaManagerCheckResult.Refused.ADDRESS)
         val key = apiKey.trim().takeIf(API_KEY::matches) ?: return refused(MediaManagerCheckResult.Refused.KEY)
         val path = normalPath(managerPath) ?: return Outcome.Refused(PATH, item = true)
         val hash = infoHash?.lowercase(Locale.ROOT)?.also { if (!V1_HASH.matches(it)) return Outcome.Refused(HASH, item = true) }
@@ -199,11 +201,19 @@ internal class MediaManagerImport(
             return Outcome.Refused("The handoff changed.")
         }
         onDispatch()
+        val execution = currentCoroutineContext()
         val reply = try {
-            runInterruptible(Dispatchers.IO) { http.postJson(URI("$base/api/v3/command"), signed(key), body) }
+            runInterruptible(Dispatchers.IO) {
+                http.postJson(URI("$base/api/v3/command"), signed(key), body) { execution.isActive && current() }
+            }
         } catch (notSent: ServiceRequestNotSent) {
             io { receipts.releaseUnsent(receipt) }
-            return Outcome.Refused(notSent.message ?: MediaManagerCheckResult.Refused.REACHABILITY.message(kind))
+            return when (notSent.problem) {
+                ServiceHttpProblem.INVALID_ADDRESS -> refused(MediaManagerCheckResult.Refused.ADDRESS)
+                ServiceHttpProblem.PRIVATE_ADDRESS -> Outcome.Refused(
+                    "That ${kind.title} address is on a private network or this device. Check Home services access.")
+                else -> Outcome.Refused(notSent.message ?: MediaManagerCheckResult.Refused.REACHABILITY.message(kind))
+            }
         } catch (_: IOException) {
             return Outcome.Uncertain
         }
@@ -226,7 +236,7 @@ internal class MediaManagerImport(
     /** Read one previously acknowledged automatic scan. Never settle or release the import claim here. */
     suspend fun observedScan(address: String, apiKey: String, id: Long,
                              expectedPath: (String) -> Boolean, current: () -> Boolean): CommandState? {
-        val base = ProwlarrClient.normalBase(address) ?: return null
+        val base = normalServiceBase(address) ?: return null
         val key = apiKey.trim().takeIf(API_KEY::matches) ?: return null
         if (id <= 0 || !current()) return null
         return try {
@@ -243,7 +253,7 @@ internal class MediaManagerImport(
 
     /** Read-only: this command's current state, or the matching command after an uncertain request. */
     suspend fun check(address: String, apiKey: String, managerPath: String): Outcome {
-        val base = ProwlarrClient.normalBase(address) ?: return refused(MediaManagerCheckResult.Refused.ADDRESS)
+        val base = normalServiceBase(address) ?: return refused(MediaManagerCheckResult.Refused.ADDRESS)
         val key = apiKey.trim().takeIf(API_KEY::matches) ?: return refused(MediaManagerCheckResult.Refused.KEY)
         val path = normalPath(managerPath) ?: return Outcome.Refused(PATH)
         val receipt = receiptKey(base, path)

@@ -32,7 +32,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.discovery.ProwlarrClient
 import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.media.MediaManagerCheckResult
 import io.github.gamesbyian.chunks.media.MediaManagerConnectionCheck
@@ -432,7 +431,7 @@ private suspend fun saveHere(saving: HandoffSaving, context: android.content.Con
 private suspend fun saveManager(saving: HandoffSaving, kind: MediaManagerKind, profile: HandoffClient,
                                 address: String, apiKey: String, clientRoot: String, managerRoot: String,
                                 conditions: LocalCompletionWatches.Rule?, match: CompletionHandoff.Match?, managed: String?): String? {
-    val base = ProwlarrClient.normalBase(address) ?: return "Enter the manager's HTTPS address."
+    val base = normalServiceBase(address) ?: return "Enter the manager's HTTPS address."
     val checked = try { MediaManagerConnectionCheck(kind).read(base, apiKey) } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (_: Exception) { null }
@@ -463,7 +462,7 @@ private suspend fun saveWebhook(saving: HandoffSaving, profile: HandoffClient, l
 /** Checks the token, finds the one library containing [managerRoot], then seals and saves. Returns a problem, or null. */
 private suspend fun savePlex(saving: HandoffSaving, profile: HandoffClient, address: String, token: String,
                              clientRoot: String, managerRoot: String, conditions: LocalCompletionWatches.Rule?, match: CompletionHandoff.Match?): String? {
-    val base = ProwlarrClient.normalBase(address) ?: return "Enter Plex's HTTPS address."
+    val base = normalServiceBase(address) ?: return "Enter Plex's HTTPS address."
     val listed = try { PlexLibraryScan().sections(base, token) } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (_: Exception) { PlexLibraryScan.Sections.Refused(PlexLibraryScan.UNREACHABLE) }

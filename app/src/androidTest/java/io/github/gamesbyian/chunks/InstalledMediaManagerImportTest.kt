@@ -84,7 +84,9 @@ class InstalledMediaManagerImportTest {
             }
 
             override fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
-                                        headers: Map<String, String>, body: ByteArray): TorrentLinkHop {
+                                        headers: Map<String, String>, body: ByteArray,
+                                        current: () -> Boolean): TorrentLinkHop {
+                if (!current()) throw TorrentLinkTransportRefusal(SOURCE_AUTHORITY_CHANGED)
                 check(uri.rawPath == "/api/v3/command" && headers["X-Api-Key"] == fixtureKey)
                 posts += body.decodeToString()
                 return relay(uri, timeoutMs, headers, body)
@@ -100,6 +102,7 @@ class InstalledMediaManagerImportTest {
                 rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
             }
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
+            LazyComposeActions.activateOnce(rule, hasTestTag(ConnectionTool.MANAGERS.tag))
             press("Import to $manager")
             set("$manager HTTPS address", "https://192.0.2.1")
             set("$manager API key", fixtureKey)

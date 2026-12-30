@@ -2571,8 +2571,8 @@
     {
       "id": "service-http-reaches-private-address",
       "invariant": "The service transport refuses private and loopback addresses before any request",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
-      "old": "        if (!addresses.all(TorrentLinkAddressPolicy::allowed)) notSent(ProwlarrClient.LOCAL_NETWORK)\n",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/ServiceHttp.kt",
+      "old": "        if (!HomeServices.admits(check.uri, addresses, use)) notSent(ServiceHttpProblem.PRIVATE_ADDRESS)\n",
       "new": "",
       "tests": [
         "*ProwlarrConnectTest"

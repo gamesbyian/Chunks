@@ -17,6 +17,7 @@ FAMILIES = {
     },
     "prowlarr": {
         APP + "discovery/ProwlarrConnect.kt",
+        APP + "ServiceHttp.kt",
         TESTS + "discovery/ProwlarrInteropTest.kt",
         "tools/interop/start_prowlarr.sh",
         "tools/interop/fake_torznab.py",

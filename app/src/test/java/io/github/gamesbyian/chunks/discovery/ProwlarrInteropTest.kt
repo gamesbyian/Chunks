@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ServiceHttp
+import io.github.gamesbyian.chunks.normalServiceBase
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.SealingKeys
@@ -74,7 +76,7 @@ class ProwlarrInteropTest {
         assertEquals(ProwlarrCheck.Stopped, ProwlarrClient(DiscoveryGate(Gate(false)), http, allowHttpForInterop = true).check(base, key))
         assertTrue("Discovery off: no request at all", requests.isEmpty())
 
-        val root = ProwlarrClient.normalBase(base, allowHttp = true)!!
+        val root = normalServiceBase(base, allowHttp = true)!!
         val search = FeedSubscription("p", "Fixture · Prowlarr", ProwlarrClient.torznabUrl(root, fixture), 0,
             FeedSubscription.Kind.TORZNAB, key).searchUrl("ubuntu")!!
         val (code, body) = http.get(URI(search), emptyMap())

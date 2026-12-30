@@ -35,20 +35,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.SOURCE_AUTHORITY_CHANGED
-import io.github.gamesbyian.chunks.IncompletePinnedBody
-import io.github.gamesbyian.chunks.requireCompleteBody
 import io.github.gamesbyian.chunks.HomeServiceAccess
 import io.github.gamesbyian.chunks.HomeServices
-import io.github.gamesbyian.chunks.TorrentLinkCheck
-import io.github.gamesbyian.chunks.TorrentLinkTransport
-import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
 import io.github.gamesbyian.chunks.WebTraffic
-import io.github.gamesbyian.chunks.defaultTorrentLinkRoute
+import io.github.gamesbyian.chunks.PinnedServiceHttp
+import io.github.gamesbyian.chunks.ServiceHttp
+import io.github.gamesbyian.chunks.ServiceHttpFailure
+import io.github.gamesbyian.chunks.ServiceHttpProblem
+import io.github.gamesbyian.chunks.normalServiceBase
 import java.io.IOException
-import java.net.InetAddress
 import java.net.URI
-import java.net.UnknownHostException
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -130,87 +126,14 @@ sealed class ProwlarrCheck {
     object Stopped : ProwlarrCheck()
 }
 
-/** One bounded GET with headers; no redirects are followed. */
-fun interface ServiceHttp {
-    /** Status and body, or throws [IOException] with a person-readable message. */
-    fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray>
-
-    fun get(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> {
-        if (!current()) throw ServiceRequestNotSent(SOURCE_AUTHORITY_CHANGED)
-        return get(uri, headers)
-    }
-
-    /**
-     * One signed JSON POST, never retried. [ServiceRequestNotSent] proves nothing left the
-     * device; any other [IOException] means the request may have been received.
-     */
-    fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> =
-        throw ServiceRequestNotSent("This service connection cannot send requests. Nothing was sent.")
-
-    /**
-     * One GET that asks the service to act (such as a Plex library scan), never retried. Like [postJson],
-     * [ServiceRequestNotSent] proves nothing left the device; any other [IOException] means it may have been received.
-     */
-    fun sendGet(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> =
-        throw ServiceRequestNotSent("This service connection cannot send requests. Nothing was sent.")
-}
-
-/** Refused before any connection was opened: nothing was sent. */
-class ServiceRequestNotSent(message: String) : IOException(message)
-
-/** The production [ServiceHttp]: HTTPS only, public or allowed in [HomeServices], DNS pinned and checked per request, the pinned transport. */
-internal class PinnedServiceHttp(
-    resolve: ((String) -> List<InetAddress>)? = null,
-    transport: TorrentLinkTransport? = null,
-    private val timeoutMs: Int = 15_000,
-    private val use: HomeServices.Use = HomeServices.Use.SOURCES,
-    traffic: WebTraffic = WebTraffic.PROWLARR
-) : ServiceHttp {
-    private val route = defaultTorrentLinkRoute(traffic, use, resolve, transport)
-
-    override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> = exchange(uri, headers, null)
-
-    override fun get(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> =
-        exchange(uri, headers, null, current)
-
-    override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> =
-        exchange(uri, headers, body)
-
-    override fun sendGet(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> =
-        exchange(uri, headers, null, current, write = true)
-
-    private fun exchange(uri: URI, headers: Map<String, String>, body: ByteArray?,
-                         current: () -> Boolean = { true }, write: Boolean = body != null): Pair<Int, ByteArray> {
-        // Every refusal before the transport connects proves the request was not sent.
-        fun notSent(reason: String): Nothing =
-            if (!write) throw IOException(reason) else throw ServiceRequestNotSent(reason)
-        if (!current()) notSent(SOURCE_AUTHORITY_CHANGED)
-        val check = TorrentLinkCheck.inspect(uri.toString()) as? TorrentLinkCheck.Fetchable
-            ?: notSent(ProwlarrClient.NOT_HTTPS)
-        val host = check.uri.host ?: notSent(ProwlarrClient.NOT_HTTPS)
-        val addresses = try { route.resolve(host) } catch (_: UnknownHostException) { notSent(ProwlarrClient.NO_HOST) }
-        if (!current()) notSent(SOURCE_AUTHORITY_CHANGED)
-        if (addresses.isEmpty()) notSent(ProwlarrClient.NO_HOST)
-        if (!HomeServices.admits(check.uri, addresses, use)) notSent(ProwlarrClient.LOCAL_NETWORK)
-        try {
-            (if (body == null) route.transport.getSigned(check.uri, addresses, timeoutMs, headers, current)
-                else route.transport.postJsonSigned(check.uri, addresses, timeoutMs, headers, body)).use { hop ->
-                return hop.status to hop.requireCompleteBody(ProwlarrClient.MAX_BYTES, current)
-            }
-        } catch (invalid: IncompletePinnedBody) {
-            if (invalid.exceedsLimit) throw IOException(ProwlarrClient.TOO_LARGE)
-            throw invalid
-        } catch (refused: TorrentLinkTransportRefusal) { notSent(refused.reason) }
-    }
-}
-
+/** Verifies a Prowlarr instance and reads its advertised indexers. */
 class ProwlarrClient internal constructor(
     private val gate: DiscoveryGate,
     private val http: ServiceHttp,
     /** Loopback interop with a disposable Prowlarr only; the production transport refuses plain HTTP anyway. */
     private val allowHttpForInterop: Boolean = false
 ) {
-    internal constructor(gate: DiscoveryGate) : this(gate, PinnedServiceHttp())
+    internal constructor(gate: DiscoveryGate) : this(gate, PinnedServiceHttp(traffic = WebTraffic.PROWLARR))
 
     /** Read Prowlarr's identity, then its indexers; nothing is written anywhere. */
     fun check(base: String, apiKey: String): ProwlarrCheck = check(base, apiKey, source = null)
@@ -224,7 +147,7 @@ class ProwlarrClient internal constructor(
     }
 
     private fun check(base: String, apiKey: String, source: FeedSubscriptionStore.SourceTicket?, active: () -> Boolean = { true }): ProwlarrCheck {
-        val root = normalBase(base, allowHttpForInterop) ?: return ProwlarrCheck.Refused(NOT_HTTPS)
+        val root = normalServiceBase(base, allowHttpForInterop) ?: return ProwlarrCheck.Refused(NOT_HTTPS)
         val key = apiKey.trim()
         if (!FeedSubscription.validApiKey(key)) return ProwlarrCheck.Refused(FeedSubscriptionStore.API_KEY)
         val headers = mapOf("X-Api-Key" to key, "Accept" to "application/json")
@@ -258,7 +181,14 @@ class ProwlarrClient internal constructor(
 
     private fun call(uri: URI, headers: Map<String, String>, current: () -> Boolean): Any {
         val (code, body) = try { http.get(uri, headers, current) } catch (e: IOException) {
-            return ProwlarrCheck.Refused(e.message?.takeIf { it in MESSAGES } ?: OFFLINE)
+            val reason = when ((e as? ServiceHttpFailure)?.problem) {
+                ServiceHttpProblem.INVALID_ADDRESS -> NOT_HTTPS
+                ServiceHttpProblem.HOST_UNAVAILABLE -> NO_HOST
+                ServiceHttpProblem.PRIVATE_ADDRESS -> LOCAL_NETWORK
+                ServiceHttpProblem.REPLY_TOO_LARGE -> TOO_LARGE
+                null -> OFFLINE
+            }
+            return ProwlarrCheck.Refused(reason)
         }
         return when (code) {
             200 -> Reply(runCatching { val text = String(body, Charsets.UTF_8).trim()
@@ -271,7 +201,6 @@ class ProwlarrClient internal constructor(
     }
 
     companion object {
-        const val MAX_BYTES = 1024 * 1024
         const val MAX_INDEXERS = 200
         const val NOT_HTTPS = "Enter the https:// address of your Prowlarr, as you open it in a browser."
         const val NO_HOST = "That Prowlarr address could not be found."
@@ -283,18 +212,6 @@ class ProwlarrClient internal constructor(
         const val NOT_PROWLARR = "That address did not answer as Prowlarr."
         const val UNEXPECTED = "Prowlarr gave an unexpected answer. Nothing was added."
         const val SOURCE_CHANGED = "The saved Prowlarr sign-in changed. Choose a current sign-in and review the indexers again."
-        private val MESSAGES = setOf(NOT_HTTPS, NO_HOST, LOCAL_NETWORK, TOO_LARGE)
-
-        /** `scheme://host[:port][/base]` without a trailing slash; no query, fragment or sign-in in the address. */
-        fun normalBase(raw: String, allowHttp: Boolean = false): String? {
-            val uri = try { URI(raw.trim()) } catch (_: Exception) { return null }
-            val scheme = uri.scheme?.lowercase(Locale.ROOT)
-            if (!(scheme == "https" || (allowHttp && scheme == "http")) || uri.host.isNullOrEmpty() ||
-                uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
-            val path = uri.rawPath.orEmpty().trimEnd('/')
-            if (path.split('/').any { it == ".." || it == "." }) return null
-            return "$scheme://${uri.host.lowercase(Locale.ROOT)}" + (if (uri.port == -1) "" else ":${uri.port}") + path
-        }
 
         /** Prowlarr's own Torznab endpoint for one indexer. */
         fun torznabUrl(base: String, indexer: ProwlarrIndexer) = "$base/${indexer.id}/api"

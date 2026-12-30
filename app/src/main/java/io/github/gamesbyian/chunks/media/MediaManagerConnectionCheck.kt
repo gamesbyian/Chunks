@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.managerHttp
-import io.github.gamesbyian.chunks.discovery.ProwlarrClient
-import io.github.gamesbyian.chunks.discovery.ServiceHttp
+import io.github.gamesbyian.chunks.ServiceHttp
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactFileInteger
 import io.github.gamesbyian.chunks.model.isBidiFormattingOrLineSeparator
@@ -55,7 +55,7 @@ internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, p
     suspend fun readLibraryFolders(address: String, apiKey: String): MediaManagerCheckResult = read(address, apiKey, library = true)
 
     private suspend fun read(address: String, apiKey: String, library: Boolean): MediaManagerCheckResult {
-        val base = ProwlarrClient.normalBase(address) ?: return MediaManagerCheckResult.Refused.ADDRESS
+        val base = normalServiceBase(address) ?: return MediaManagerCheckResult.Refused.ADDRESS
         val key = apiKey.trim().takeIf(API_KEY::matches) ?: return MediaManagerCheckResult.Refused.KEY
         val invalid = if (library) MediaManagerCheckResult.Refused.LIBRARY_RECEIPT else MediaManagerCheckResult.Refused.RECEIPT
         val statusUri = URI("$base/api/v3/system/status")

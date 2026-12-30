@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.normalServiceBase
 import android.content.Context
 import android.util.Base64
 import androidx.compose.runtime.mutableIntStateOf
@@ -44,7 +45,7 @@ internal data class FeedSubscription(
         fun validApiKey(key: String) = key.length in 1..200 && key.all { it in '!'..'~' }
 
         internal fun prowlarrBaseFor(base: String, url: String, kind: Kind): String? {
-            if (kind != Kind.TORZNAB || ProwlarrClient.normalBase(base) != base || !url.startsWith("$base/")) return null
+            if (kind != Kind.TORZNAB || normalServiceBase(base) != base || !url.startsWith("$base/")) return null
             val id = url.removePrefix("$base/").removeSuffix("/api").toIntOrNull()?.takeIf { it > 0 } ?: return null
             return base.takeIf { url == "$base/$id/api" }
         }

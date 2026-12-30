@@ -87,10 +87,6 @@ internal fun interface TorrentLinkTransport {
      * [getSigned]. Never retried or redirected. A transport without it refuses before connecting.
      */
     fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
-                       body: ByteArray): TorrentLinkHop = throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
-
-    /** A mutation must keep checking the current grant through the final network boundary. */
-    fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                        body: ByteArray, current: () -> Boolean): TorrentLinkHop =
         throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
@@ -186,12 +182,6 @@ internal class PinnedTorrentLinkTransport(
 
     override fun getSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
                            current: () -> Boolean): TorrentLinkHop = exchange(uri, addresses, timeoutMs, headers, null, current)
-
-    override fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int, headers: Map<String, String>,
-                                body: ByteArray): TorrentLinkHop {
-        if (headers.isEmpty() || body.size > MAX_POST_BYTES) throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
-        return exchange(uri, addresses, timeoutMs, headers, body.copyOf())
-    }
 
     override fun inspectDavCollection(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
                                       authorization: String, current: () -> Boolean): TorrentLinkHop =
