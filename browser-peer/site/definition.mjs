@@ -131,17 +131,19 @@ async function scanCopies(plan, files, active, accept, retained) {
   let firstGap
   for (let index = 0, start = 0; start < plan.length; index++, start += plan.chunk) {
     const end = Math.min(plan.length, start + plan.chunk)
-    let piece = retained?.get(index)
-    if (piece) {
-      requireValid(piece.length === end - start)
-    } else {
-      for (const [donor, file] of files.entries()) {
-        if (file.size < end) continue
-        piece = await matchingPiece(plan, file, start, end, active)
-        if (!piece) continue
-        used[donor]++
-        break
-      }
+    requireValid(active())
+    const known = retained?.(index)
+    if (known) {
+      requireValid(known.length === end - start)
+      continue
+    }
+    let piece
+    for (const [donor, file] of files.entries()) {
+      if (file.size < end) continue
+      piece = await matchingPiece(plan, file, start, end, active)
+      if (!piece) continue
+      used[donor]++
+      break
     }
     requireValid(active())
     if (piece) {
@@ -165,14 +167,18 @@ export async function resumePieces(plan, file, active, additional = []) {
   return { pieces, reused, used }
 }
 
-// A disconnected snapshot is immutable. Never offer additional local bytes to the peer store.
-export async function completeFromCopy(plan, pieces, file, active, additional = []) {
-  const offline = new Map()
-  const { missingBytes, firstGap } = await scanCopies(plan, [file, ...additional], active,
-    (piece, index) => offline.set(index, piece), pieces)
-  if (missingBytes) return { missing: missingBytes, firstGap, offline }
+// Verified peer pieces remain immutable. A donor batch contributes only its new offline pieces.
+export async function completeFromCopy(plan, peerPieces, offlinePieces, files, active) {
+  const added = new Map()
+  const { missingBytes, firstGap } = await scanCopies(plan, files, active,
+    (piece, index) => added.set(index, piece),
+    index => peerPieces.get(index) ?? offlinePieces?.get(index))
+  if (missingBytes) return { missing: missingBytes, firstGap, added }
   const data = new Uint8Array(plan.length)
-  for (const [index, piece] of offline) data.set(piece, index * plan.chunk)
+  for (const pieces of [peerPieces, offlinePieces, added]) {
+    if (!pieces) continue
+    for (const [index, piece] of pieces) data.set(piece, index * plan.chunk)
+  }
   const digest = await verify(plan, data, active)
   return { data, digest }
 }

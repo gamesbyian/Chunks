@@ -508,13 +508,12 @@ ui.completeLocal.onclick = async () => {
   ui.finishLocal.disabled = ui.start.disabled = true
   report('Checking remaining pieces offline…')
   try {
-    const [first, ...others] = ui.lastCopy.files
-    const result = await completeFromCopy(s.plan, s.offline ?? s.partial.pieces, first, current, others)
+    const result = await completeFromCopy(s.plan, s.partial.pieces, s.offline, Array.from(ui.lastCopy.files), current)
     if (s !== session) return
     if (!current()) return stop('Session expired.')
     if (result.missing) {
-      // This map must never become part of the original, peer-authorized snapshot.
-      s.offline = result.offline
+      s.offline ??= new Map()
+      for (const [index, piece] of result.added) s.offline.set(index, piece)
       return report(byteCount(result.missing, 'missing') + '. First gap at bytes ' +
         result.firstGap.join('–') + ' (from zero). Checked pieces kept offline. ' +
         'Check another copy here. Reconnecting clears offline additions.')
