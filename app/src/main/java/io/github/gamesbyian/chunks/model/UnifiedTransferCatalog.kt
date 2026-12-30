@@ -178,7 +178,8 @@ data class EnvironmentTransferSnapshot(
         require(transfers.all { it.key.environment == environment }) {
             "One source cannot report another environment's transfer"
         }
-        require(transfers.map { it.key }.toSet().size == transfers.size) {
+        val seen = HashSet<UnifiedTransferKey>()
+        require(transfers.all { seen.add(it.key) }) {
             "Duplicate same-environment transfer identity is ambiguous"
         }
     }
@@ -366,20 +367,22 @@ object UnifiedTransferCatalog {
               /** Confirmed media match title for an exact transfer, searchable like a name. */
               mediaTitle: (UnifiedTransferKey) -> String? = { null }):
         UnifiedTransferQueryResult {
-        require(snapshots.map { it.environment }.toSet().size == snapshots.size) {
+        val seen = HashSet<EnvironmentId>()
+        require(snapshots.all { seen.add(it.environment) }) {
             "Duplicate environment snapshots cannot be merged by guessing"
         }
         val selection = pending(snapshots, query.scope)
         val selected = selection.sources
         val missing = selection.missingSelectedEnvironments
         val matcher = LocalSearchQuery(query.search, LocalSearchQuery.Domain.TRANSFERS)
-        val filtered = selected.flatMap { it.transfers }.filter { item ->
-            val matches = searchMatches?.contains(item.key)
-                ?: matcher.matchesTransfer(item.key.identity.v1 ?: item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) {
-                    item.searchableWith(item.privateRecordKey?.let(mediaTitle))
-                }
-            matches && include?.invoke(item.key) != false &&
-                query.filter.includes(item)
+        val filtered = buildList {
+            for (snapshot in selected) for (item in snapshot.transfers) {
+                val matches = searchMatches?.contains(item.key)
+                    ?: matcher.matchesTransfer(item.key.identity.v1 ?: item.key.infoHash, item.displayName, item.originalName, v2 = item.key.identity.v2) {
+                        item.searchableWith(item.privateRecordKey?.let(mediaTitle))
+                    }
+                if (matches && include?.invoke(item.key) != false && query.filter.includes(item)) add(item)
+            }
         }
         // Normalize only the selected, filtered names, once per distinct spelling.
         // Query-local storage cannot survive an alias change or a client/scope change.

@@ -122,9 +122,8 @@ internal class TransferShortcuts(context: Context) {
                 val ambiguous = mutableSetOf<UnifiedTransferKey>()
                 for (environment in wanted.mapTo(mutableSetOf()) { it.environment }) {
                     val source = byEnvironment[environment]?.singleOrNull() ?: continue
-                    if (!source.canClaimCompleteLiveInventory || source.observedAtEpochMillis?.let {
-                            it < 0L || it > now || now - it > EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS
-                        } != false) continue
+                    if (!source.canClaimCompleteLiveInventory ||
+                        EnvironmentSnapshots.serverInventoryIsOutOfDate(source.observedAtEpochMillis, now)) continue
                     for (row in source.transfers) {
                         val key = row.privateRecordKey ?: continue
                         if (key in wanted && row.metadataPending != true) {
