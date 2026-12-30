@@ -28,9 +28,10 @@ class LocalRequiredRouteEngineTest {
     @After fun stop() { closers.reversed().forEach { runCatching { it.close() } } }
 
     private fun engine(listen: String, route: LocalRequiredRoute? = null, proxy: LocalPeerProxy? = null,
-                       rateLimitLocal: Boolean = false) =
+                       rateLimitLocal: Boolean = false, enablePortMapping: Boolean = false) =
         LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "$listen:0", allowMultipleConnectionsPerIp = true,
-            minReconnectSeconds = 1, requiredRoute = route, peerProxy = proxy, rateLimitLocalPeers = rateLimitLocal))
+            minReconnectSeconds = 1, requiredRoute = route, peerProxy = proxy, rateLimitLocalPeers = rateLimitLocal,
+            enablePortMapping = enablePortMapping))
             .also { it.start(); closers += AutoCloseable { it.close() } }
 
     private fun wait(timeoutMs: Long, what: () -> String = { "" }, condition: () -> Boolean) {
@@ -128,7 +129,13 @@ class LocalRequiredRouteEngineTest {
         // A peer proxy and a required route are never composed, in either order.
         val proxy = LocalPeerProxy("127.0.0.5", 1)
         assertFalse("a route is refused while a proxy is set", engine("127.0.0.3", proxy = proxy).setRequiredRoute(route("127.0.0.3")))
-        assertFalse("a proxy is refused while a route is required", engine("127.0.0.1", route("127.0.0.4")).setPeerProxy(proxy))
+        val bound = engine("127.0.0.1", route("127.0.0.4"), enablePortMapping = true)
+        assertFalse("a proxy is refused while a route is required", bound.setPeerProxy(proxy))
+        val boundHash = (bound.addStopped(torrent, temp.newFolder("bound")) as LocalAddResult.AddedStopped).status.infoHash
+        assertTrue(bound.setPeerProxy(null))
+        assertEquals(route("127.0.0.4"), bound.requiredRoute())
+        assertFalse("clearing an absent proxy must leave VPN port mapping off",
+            requireNotNull(bound.reachability(boundHash)).portMappingEnabled)
         assertTrue(runCatching { LocalEngineConfig(requiredRoute = LocalRequiredRoute.HELD, peerProxy = proxy) }.isFailure)
 
         // Clearing the requirement reads back and listens on the device's own address again.

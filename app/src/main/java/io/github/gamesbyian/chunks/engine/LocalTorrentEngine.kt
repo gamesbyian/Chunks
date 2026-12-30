@@ -603,6 +603,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         fun libraryBootstrap(): String = defaultDhtBootstrapNodes()
     }
     private val peerReview = LocalPeerReview(this)
+    private val peerNetwork = LocalPeerNetworkSettings(config)
 
     internal fun reviewPeerDefinition(
         request: LocalPeerDefinition, cache: File, peers: List<InetSocketAddress> = emptyList(),
@@ -1493,28 +1494,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             requireNotNull(config.stateDirectory), resumeFiles) else null
         resumeEvents = store
         sslListening = config.sslListen
-        val pack = SettingsPack().listenInterfaces(listenValue(config.listenInterfaces))
+        val pack = peerNetwork.initial(listenValue(peerNetwork.listenBase(config.requiredRoute)))
         if (!config.allowListenPortFallback) {
             pack.setInteger(settings_pack.int_types.max_retry_port_bind.swigValue(), 0)
             pack.setBoolean(settings_pack.bool_types.listen_system_port_fallback.swigValue(), false)
         }
-        pack.setEnableDht(config.enableDht && config.peerProxy == null)
-        pack.setEnableLsd(config.enableLsd)
-        pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), config.enablePortMapping)
-        pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), config.enablePortMapping)
         val effectivePeers = config.minReconnectSeconds?.let { config.peerTuning.copy(reconnectSeconds = it) }
             ?: config.peerTuning
         effectivePeers.applyTo(pack)
         config.queuePolicy.applyTo(pack)
         if (config.countSlowTransfers)
             pack.setBoolean(settings_pack.bool_types.dont_count_slow_torrents.swigValue(), false)
-        config.transports.applyTo(pack)
         // O108: browser (WebRTC) peers only through an explicit per-transfer opt-in, and never ask a STUN
         // server (upstream default) for this device's public address unless that opt-in names one.
         pack.setWebtorrentStunServer("")
-        // Last, so nothing above re-enables a direct path.
-        config.peerProxy?.let { proxyPack(pack, it) }
-        config.requiredRoute?.let { routePack(pack, it) }
         pack.setBoolean(settings_pack.bool_types.allow_multiple_connections_per_ip.swigValue(),
             config.allowMultipleConnectionsPerIp)
         pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), config.anonymousMode)
@@ -1543,7 +1536,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             appliedPeerProxy = wanted
             if (!proxyReadsBack(wanted)) {
                 // A start-time proxy that did not read back is replaced by one nothing answers: never direct.
-                session.applySettings(proxyPack(SettingsPack(), LocalPeerProxy.UNREACHABLE))
+                session.applySettings(peerNetwork.proxy(LocalPeerProxy.UNREACHABLE))
                 appliedPeerProxy = LocalPeerProxy.UNREACHABLE
             }
         }
@@ -1778,58 +1771,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalTransportStatus(config.transports, proxied, LocalPeerTransports.read(settings))
     }
 
-    private fun proxyPack(pack: SettingsPack, proxy: LocalPeerProxy?): SettingsPack {
-        pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), proxyType(proxy).swigValue())
-        pack.setString(settings_pack.string_types.proxy_hostname.swigValue(), proxy?.host ?: "")
-        pack.setInteger(settings_pack.int_types.proxy_port.swigValue(), proxy?.port ?: 0)
-        pack.setString(settings_pack.string_types.proxy_username.swigValue(), proxy?.username ?: "")
-        pack.setString(settings_pack.string_types.proxy_password.swigValue(), proxy?.password ?: "")
-        pack.setBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue(), proxy?.carries?.peers ?: true)
-        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), proxy?.carries?.trackers ?: true)
-        pack.setBoolean(settings_pack.bool_types.proxy_hostnames.swigValue(), true)
-        // uTP and DHT are UDP: off while proxied, so no datagram leaves directly.
-        config.transports.constrained(proxy != null).applyTo(pack)
-        // Local discovery multicasts info-hashes on the network and port mapping talks to the router: both direct.
-        pack.setEnableLsd(proxy == null && config.enableLsd)
-        pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), proxy == null && config.enablePortMapping)
-        pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), proxy == null && config.enablePortMapping)
-        if (proxy != null) pack.setEnableDht(false)
-        return pack
-    }
-
-    private fun proxyType(proxy: LocalPeerProxy?) = when {
-        proxy == null -> settings_pack.proxy_type_t.none
-        proxy.kind == LocalPeerProxy.Kind.HTTP ->
-            if (proxy.username != null) settings_pack.proxy_type_t.http_pw else settings_pack.proxy_type_t.http
-        proxy.username != null -> settings_pack.proxy_type_t.socks5_pw
-        else -> settings_pack.proxy_type_t.socks5
-    }
-
-    /** The proxy and its constrained peer transports must agree in the same fresh native settings snapshot. */
-    private fun proxyReadsBack(proxy: LocalPeerProxy): Boolean {
-        val expectedType = proxyType(proxy).swigValue()
-        val expectedTransports = config.transports.constrained(proxy = true)
-        val deadline = System.nanoTime() + 3_000_000_000L
-        while (true) {
-            val s = session.settings()
-            val type = s.getInteger(settings_pack.int_types.proxy_type.swigValue())
-            val ok = type == expectedType &&
-                s.getString(settings_pack.string_types.proxy_hostname.swigValue()) == proxy.host &&
-                s.getInteger(settings_pack.int_types.proxy_port.swigValue()) == proxy.port &&
-                s.getString(settings_pack.string_types.proxy_username.swigValue()) == (proxy.username ?: "") &&
-                s.getBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue()) == proxy.carries.peers &&
-                s.getBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue()) == proxy.carries.trackers &&
-                !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
-                !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
-                !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
-                LocalPeerTransports.read(s) == expectedTransports &&
-                !session.isDhtRunning &&
-                // With direct peers libtorrent keeps its listen socket but cannot accept incoming peers.
-                (!proxy.carries.peers || listenPort() == 0 && sslListenPort() == 0)
-            if (ok) return true
-            if (System.nanoTime() >= deadline) return false
-            Thread.sleep(25)
-        }
+    private fun proxyReadsBack(proxy: LocalPeerProxy): Boolean = awaitPeerNetworkReadback(3_000) {
+        peerNetwork.matchesProxy(session.settings(), proxy) &&
+            !session.isDhtRunning &&
+            // With direct peers libtorrent keeps its listen socket but cannot accept incoming peers.
+            (!proxy.carries.peers || listenPort() == 0 && sslListenPort() == 0)
     }
 
     /**
@@ -1841,18 +1787,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(started) { "Engine not started" }
         if (proxy != null && hasRunningOrQueuedTransfers()) return false
         // O074: a VPN-required route and a peer proxy are not composed; refuse rather than guess.
-        if (proxy != null && appliedRoute != null) return false
+        if (appliedRoute != null) return proxy == null
         // O108: WebRTC does not use the proxy; a later Start must not resume browser signaling.
         if (proxy != null && !endAllBrowserSharing()) return false
         peerReview.invalidate()
         dhtReadbackGeneration++
-        session.applySettings(proxyPack(SettingsPack(), proxy))
+        session.applySettings(peerNetwork.proxy(proxy))
         if (proxy == null) {
             val settings = session.settings()
-            val type = settings.getInteger(settings_pack.int_types.proxy_type.swigValue())
-            if (type != settings_pack.proxy_type_t.none.swigValue()) return false
+            if (!peerNetwork.isDirect(settings)) return false
             appliedPeerProxy = null
-            return LocalPeerTransports.read(settings) == config.transports
+            return peerNetwork.matchesProxy(settings, null)
         }
         // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
         appliedPeerProxy = proxy
@@ -1868,33 +1813,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun effectiveStartHold(): String? = config.startHold() ?: if (appliedRoute?.held == true)
         "Waiting for a VPN. VPN required is on, and Android does not report a VPN as Chunks' network." else null
 
-    private fun routePack(pack: SettingsPack, route: LocalRequiredRoute?): SettingsPack {
-        val port = LocalRequiredRoute.portOf(config.listenInterfaces)
-        pack.setString(settings_pack.string_types.listen_interfaces.swigValue(),
-            listenValue(route?.listenInterfaces(port) ?: config.listenInterfaces))
-        pack.setString(settings_pack.string_types.outgoing_interfaces.swigValue(), route?.outgoingInterfaces ?: "")
-        // Local discovery multicasts on, and port mapping talks to, the physical network directly.
-        pack.setEnableLsd(route == null && config.enableLsd)
-        pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), route == null && config.enablePortMapping)
-        pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), route == null && config.enablePortMapping)
-        return pack
-    }
-
-    /** Every route setting reads back; a held route is paused with nothing listening, a bound one listens. */
-    private fun routeReadsBack(route: LocalRequiredRoute, timeoutMs: Long): Boolean {
-        val port = LocalRequiredRoute.portOf(config.listenInterfaces)
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000
-        while (true) {
-            val s = session.settings()
-            val ok = s.getString(settings_pack.string_types.listen_interfaces.swigValue()) ==
-                listenValue(route.listenInterfaces(port)) &&
-                s.getString(settings_pack.string_types.outgoing_interfaces.swigValue()) == route.outgoingInterfaces &&
-                !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
-                !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
-                !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
+    private fun routeReadsBack(route: LocalRequiredRoute, timeoutMs: Long): Boolean =
+        awaitPeerNetworkReadback(timeoutMs) {
+            peerNetwork.matchesRoute(session.settings(), route, listenValue(peerNetwork.listenBase(route))) &&
                 session.isPaused == route.held &&
                 (if (route.held) listenPort() == 0 && sslListenPort() == 0 else listenPort() > 0)
-            if (ok) return true
+        }
+
+    private inline fun awaitPeerNetworkReadback(timeoutMs: Long, matches: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+        while (true) {
+            if (matches()) return true
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
         }
@@ -1903,7 +1832,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Fail closed: pause first, then leave no listening socket and no address an outgoing socket can use. */
     private fun holdRoute() {
         session.pause()
-        session.applySettings(routePack(SettingsPack(), LocalRequiredRoute.HELD))
+        session.applySettings(peerNetwork.route(LocalRequiredRoute.HELD,
+            listenValue(peerNetwork.listenBase(LocalRequiredRoute.HELD))))
         appliedRoute = LocalRequiredRoute.HELD
     }
 
@@ -1922,13 +1852,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // O108: WebRTC is not bound to the VPN; pausing above already closed browser connections.
         val browserEnded = route == null || endAllBrowserSharing()
         peerReview.invalidate()
-        session.applySettings(routePack(SettingsPack(), route))
+        val listen = listenValue(peerNetwork.listenBase(route))
+        session.applySettings(peerNetwork.route(route, listen))
         if (!browserEnded) { holdRoute(); return false }
         if (route == null) {
-            val s = session.settings()
-            val cleared = s.getString(settings_pack.string_types.outgoing_interfaces.swigValue()) == "" &&
-                s.getString(settings_pack.string_types.listen_interfaces.swigValue()) == listenValue(config.listenInterfaces)
-            if (!cleared) { holdRoute(); return false }
+            if (!peerNetwork.matchesRoute(session.settings(), null, listen)) { holdRoute(); return false }
             appliedRoute = null
             session.resume()
             return true
@@ -1965,22 +1893,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private val sslInstallCommands = Any()
 
-    private fun currentListenBase(): String = appliedRoute
-        ?.listenInterfaces(LocalRequiredRoute.portOf(config.listenInterfaces)) ?: config.listenInterfaces
-
     /** Called under the engine monitor, using the current VPN binding in the requested value. */
     private fun enableSslListening() {
         if (sslListening) return
         session.applySettings(SettingsPack().also {
             it.setString(settings_pack.string_types.listen_interfaces.swigValue(),
-                LocalSslTorrents.withSslListeners(currentListenBase()))
+                LocalSslTorrents.withSslListeners(peerNetwork.listenBase(appliedRoute)))
         })
         sslListening = true
     }
 
     private fun sslListenerVerified(): Boolean =
         session.settings().getString(settings_pack.string_types.listen_interfaces.swigValue()) ==
-            listenValue(currentListenBase()) &&
+            listenValue(peerNetwork.listenBase(appliedRoute)) &&
             (appliedPeerProxy != null || appliedRoute?.held == true || session.isPaused || sslListenPort() > 0)
 
     private fun applySslCredential(handle: TorrentHandle, credential: LocalSslCredential): Boolean = try {
@@ -9007,7 +8932,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // The old alert thread is joined. An unresolved receipt stays unknown
         // forever and cannot consume an alert belonging to a later session.
         pendingNativeDeletions.clear()
-        effectiveMaps.clear()
         pendingVerifiedAdds.clear()
         unresolvedVerifiedRestores.clear()
         resumeEvents?.close()
