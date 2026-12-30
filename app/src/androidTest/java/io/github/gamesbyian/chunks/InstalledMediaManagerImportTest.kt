@@ -102,6 +102,7 @@ class InstalledMediaManagerImportTest {
                 rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
             }
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
+            LazyComposeActions.activateOnce(rule, hasTestTag(ConnectionTool.MANAGERS.tag))
             press("Import to $manager")
             set("$manager HTTPS address", "https://192.0.2.1")
             set("$manager API key", fixtureKey)
