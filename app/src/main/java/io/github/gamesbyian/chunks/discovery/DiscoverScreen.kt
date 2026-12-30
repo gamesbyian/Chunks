@@ -128,7 +128,6 @@ internal fun DiscoverScreen(
     var searchWatchReview by remember(enabled, queryText, searchIds, subscriptions, savedSearches) { mutableStateOf<Pair<FeedSubscription, String>?>(null) }
     var lastWatchCheck by remember { mutableStateOf<Long?>(null) }
     var watchStates by remember { mutableStateOf<Map<String, DiscoveryWatchPolicy.FeedState>>(emptyMap()) }
-    val jobs = DiscoveryResults.foregroundJobs
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
@@ -210,13 +209,6 @@ internal fun DiscoverScreen(
         }
     }
 
-    fun clearWatchedSearch(id: String) {
-        val checked = DiscoveryResults.watchedSearches.remove(id) ?: return
-        if (DiscoveryResults.searchStates[id] === checked.update) {
-            DiscoveryResults.clearSearch()
-        }
-    }
-
     fun changeSavedSearch(add: Boolean, text: String) {
         val s = searchStore ?: return
         scope.launch {
@@ -238,7 +230,7 @@ internal fun DiscoverScreen(
             watch = settings
             if (!add) {
                 val queryId = DiscoveryWatchPolicy.filterIdentity(text)
-                DiscoveryResults.watchedSearches.filterValues { ScheduledIndexerSearch.parse(it.queryId)?.wordsId == queryId }.keys.forEach(::clearWatchedSearch)
+                DiscoveryResults.watchedSearches.filterValues { ScheduledIndexerSearch.parse(it.queryId)?.wordsId == queryId }.keys.forEach(DiscoveryResults::clearWatchedSearch)
             }
             notice = status
         }
@@ -265,7 +257,7 @@ internal fun DiscoverScreen(
                     saved to watchStore.settings()
                 }
                 watch = settings
-                clearWatchedSearch(sub.id)
+                DiscoveryResults.clearWatchedSearch(sub.id)
                 searchWatchReview = null
                 notice = if (saved) null else "The saved search check could not be confirmed."
             } finally { watchSourceChanging = false }
@@ -315,8 +307,7 @@ internal fun DiscoverScreen(
     fun request(
         sub: FeedSubscription,
         url: String,
-        jobKey: String,
-        states: MutableMap<String, FeedRefreshState>,
+        requests: DiscoveryRequests,
         previous: FeedRefreshState.Updated? = null,
         query: String? = null, category: Int? = null
     ) {
@@ -325,7 +316,7 @@ internal fun DiscoverScreen(
         val source = store?.ticket(sub) ?: return
         val filters = filterStore
         val reviewed = seen
-        scope.launchDiscoveryRequest(g, jobs, jobKey, states, sub.id, previous, source, restore = { result ->
+        requests.start(scope, g, sub.id, previous, source, restore = { result ->
             if (filters == null || reviewed == null) emptySet() else withContext(Dispatchers.IO) {
                 DiscoveryWatchStore(context).foregroundMatches(sub, query, result, filters::list, category, reviewed::isSeen)
             }
@@ -335,18 +326,13 @@ internal fun DiscoverScreen(
     }
 
     fun refresh(sub: FeedSubscription) {
-        if (sub.id in signInUpdating || jobs[sub.id]?.isActive == true) return
+        if (sub.id in signInUpdating || DiscoveryResults.feeds.isRunning(sub.id)) return
         val previous = when (val s = DiscoveryResults.states[sub.id].fromCurrentSource(sub)) {
             is FeedRefreshState.Updated -> s
             is FeedRefreshState.Failed -> s.previous
             else -> null
         }
-        request(sub, sub.url, sub.id, DiscoveryResults.states, previous)
-    }
-
-    fun clearSearch() {
-        jobs.keys.filter { it.startsWith(SEARCH) }.forEach { jobs.remove(it)?.cancel() }
-        DiscoveryResults.clearSearch()
+        request(sub, sub.url, DiscoveryResults.feeds, previous)
     }
 
     val subs = subscriptions.orEmpty()
@@ -358,12 +344,10 @@ internal fun DiscoverScreen(
         if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return
         if (savingSearchIds || selectedIndexers.isEmpty() || selectedNow() != selectedIndexers) return
         if (page != null && selectedIndexers.any { page.request(it, query) == null }) return
-        clearSearch()
-        DiscoveryResults.requestedPage.value = page
-        DiscoveryResults.searchQuery.value = query.trim()
+        DiscoveryResults.startSearch(query.trim(), page)
         selectedIndexers.forEach { sub ->
             val url = (if (page == null) sub.searchUrl(query) else page.request(sub, query)) ?: return@forEach
-            request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates, query = query.trim().takeIf { page == null })
+            request(sub, url, DiscoveryResults.searches, query = query.trim().takeIf { page == null })
         }
     }
 
@@ -457,16 +441,14 @@ internal fun DiscoverScreen(
             }
         }
         item(key = "section:feeds") {
-            FeedsSection(subs, enabled, jobs.keys, signInUpdating, watch, watchSourceChanging, ::setSourceWatched,
+            FeedsSection(subs, enabled, signInUpdating, watch, watchSourceChanging, ::setSourceWatched,
                 savedFilters, ::setSourceAlertFilter, gate = gate,
                 sourceTicket = { source -> if (source.id in signInUpdating) null else store?.ticket(source) },
                 onRefresh = ::refresh, onRemove = { sub ->
                 val s = store ?: return@FeedsSection
-                jobs.remove(sub.id)?.cancel()
-                jobs.remove(SEARCH + sub.id)?.cancel()
-                clearWatchedSearch(sub.id)
-                DiscoveryResults.states.remove(sub.id)
-                DiscoveryResults.searchStates.remove(sub.id)
+                DiscoveryResults.clearWatchedSearch(sub.id)
+                DiscoveryResults.feeds.retire(sub.id)
+                DiscoveryResults.searches.retire(sub.id)
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     withContext(NonCancellable) {
                         val (removed, current, settings) = withContext(Dispatchers.IO) {
@@ -485,8 +467,7 @@ internal fun DiscoverScreen(
                 }
             }, onAdd = ::saveSource, onReplaceKey = { sub, key, done ->
                 val s = store ?: return@FeedsSection
-                jobs.remove(SEARCH + sub.id)?.cancel()
-                DiscoveryResults.searchStates.remove(sub.id)
+                DiscoveryResults.searches.retire(sub.id)
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     withContext(NonCancellable) {
                         val (saved, current, settings) = withContext(Dispatchers.IO) {
@@ -495,7 +476,7 @@ internal fun DiscoverScreen(
                             syncWatch(context)
                             Triple(result, s.list(), watches.settings())
                         }
-                        clearWatchedSearch(sub.id)
+                        DiscoveryResults.clearWatchedSearch(sub.id)
                         watch = settings
                         notice = when (saved) {
                             is FeedSubscriptionStore.Saved.Persisted -> "The key for ${sub.label} was replaced."
@@ -513,8 +494,7 @@ internal fun DiscoverScreen(
                 val s = store ?: return@FeedsSection
                 if (sub.id in signInUpdating) return@FeedsSection
                 signInUpdating = signInUpdating + sub.id
-                jobs.remove(sub.id)?.cancel()
-                DiscoveryResults.states.remove(sub.id)
+                DiscoveryResults.feeds.retire(sub.id)
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     withContext(NonCancellable) {
                         try {
@@ -566,9 +546,8 @@ internal fun DiscoverScreen(
                                 s.list(), watchStore.settings())
                         }
                         if (result != FeedSubscriptionStore.DisconnectResult.CHANGED) review.sources.forEach { source ->
-                            jobs.remove(SEARCH + source.id)?.cancel()
-                            clearWatchedSearch(source.id)
-                            DiscoveryResults.searchStates.remove(source.id)
+                            DiscoveryResults.clearWatchedSearch(source.id)
+                            DiscoveryResults.searches.retire(source.id)
                         }
                         subscriptions = current
                         watch = settings
@@ -604,7 +583,7 @@ internal fun DiscoverScreen(
                             val ids = selectedNow().map { it.id }
                             searchIds = ArrayList(if (sub.id in ids) ids - sub.id else ids + sub.id)
                             searchScopeMessage = null
-                            clearSearch()
+                            DiscoveryResults.clearSearch()
                         }, enabled = !changingEnabled && !savingSearchIds, label = { Text("${sub.label} · ${sub.host}") },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.search_source"))
                     }
@@ -681,10 +660,8 @@ internal fun DiscoverScreen(
                                 OutlinedButton(onClick = {
                                     if (gate?.enabled == true && sub in selectedNow() && DiscoveryResults.watchedSearches[sub.id] === checked &&
                                         checked.update.authority?.current != false) {
-                                        clearSearch()
                                         queryText = scheduled
-                                        DiscoveryResults.searchQuery.value = scheduled
-                                        DiscoveryResults.requestedPage.value = schedule.page
+                                        DiscoveryResults.startSearch(scheduled, schedule.page)
                                         DiscoveryResults.searchStates[sub.id] = checked.update
                                     }
                                 }, enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -695,11 +672,9 @@ internal fun DiscoverScreen(
                                     if (sub !in selectedNow() || watch?.searches?.get(sub.id) != queryId ||
                                         scheduled !in savedSearches || gate?.enabled != true || savingSearchIds) return@OutlinedButton
                                     val url = schedule.request(sub, scheduled) ?: return@OutlinedButton
-                                    clearSearch()
                                     queryText = scheduled
-                                    DiscoveryResults.searchQuery.value = scheduled
-                                    DiscoveryResults.requestedPage.value = schedule.page
-                                    request(sub, url, SEARCH + sub.id, DiscoveryResults.searchStates, query = scheduled, category = schedule.category)
+                                    DiscoveryResults.startSearch(scheduled, schedule.page)
+                                    request(sub, url, DiscoveryResults.searches, query = scheduled, category = schedule.category)
                                 }, enabled = !watchSourceChanging, modifier = Modifier.heightIn(min = 48.dp)) {
                                     Text("Check this search on ${sub.label} now")
                                 }
@@ -1003,7 +978,6 @@ private fun SavedFiltersRow(
 private fun FeedsSection(
     subs: List<FeedSubscription>,
     enabled: Boolean,
-    refreshing: Set<String>,
     signInUpdating: Set<String>,
     watch: DiscoveryWatchStore.Settings?,
     watchSourceChanging: Boolean,
@@ -1112,9 +1086,9 @@ private fun FeedsSection(
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (!indexer) Button(onClick = { onRefresh(sub) },
-                                enabled = enabled && sub.id !in refreshing && sub.id !in signInUpdating && !expired && !needsSignIn,
+                                enabled = enabled && state !== FeedRefreshState.Refreshing && sub.id !in signInUpdating && !expired && !needsSignIn,
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.refresh")) {
-                                Text(if (sub.id in refreshing) "Refreshing…" else "Refresh")
+                                Text(if (state === FeedRefreshState.Refreshing) "Refreshing…" else "Refresh")
                             }
                             if (confirmRemove == sub.id) {
                                 OutlinedButton(onClick = { confirmRemove = null; onRemove(sub) }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -1303,8 +1277,6 @@ private class SourceStatusReview(
             owner.current && ticket(subscription) === owner &&
             DiscoveryResults.states[subscription.id].fromCurrentSource(subscription) === state
 }
-
-private const val SEARCH = "search:"
 
 private fun searchStatus(state: FeedRefreshState?): String = when (state) {
     null -> "not searched"
