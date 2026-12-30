@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.annotation.MainThread
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -39,6 +40,7 @@ internal object AppearancePreferences {
         withContext(NonCancellable) {
             val saved = withContext(Dispatchers.IO) {
                 try { preferences(context).edit().apply(edit).commit() }
+                catch (cancel: CancellationException) { throw cancel }
                 catch (_: RuntimeException) { false }
             }
             if (saved) apply()
