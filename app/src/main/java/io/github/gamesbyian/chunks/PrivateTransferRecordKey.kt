@@ -23,6 +23,27 @@ internal fun LocalTransferStatus.pauseJournalKey(): String = when {
     else -> infoHash
 }
 
+/**
+ * Match a planned pause to a unique full owner and native locator. No inventory index is needed
+ * when neither data nor storage policy has a pause to request.
+ */
+internal fun reviewedPauseTargets(
+    inventory: List<LocalTransferStatus>, requested: List<String>
+): List<LocalTransferStatus> {
+    if (requested.isEmpty()) return emptyList()
+    val owners = requested.toSet()
+    val matched = HashMap<String, LocalTransferStatus?>()
+    for (row in inventory) {
+        val owner = row.pauseJournalKey()
+        if (owner in owners) matched[owner] = if (owner in matched) null else row
+    }
+    val targets = owners.mapNotNull { matched[it]?.takeIf { row -> row.nativeReviewToken.isNotBlank() } }
+    if (targets.isEmpty()) return targets
+    val locators = targets.mapTo(HashSet()) { it.infoHash }
+    val counts = inventory.asSequence().map { it.infoHash }.filter { it in locators }.groupingBy { it }.eachCount()
+    return targets.filter { counts[it.infoHash] == 1 }
+}
+
 private val singleDigest = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 
 /**

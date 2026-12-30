@@ -124,7 +124,7 @@ internal object LocalDataBudgetPolicy {
      */
     fun plan(settings: Settings, usage: Usage?, marks: Map<String, Mark>, observed: List<LocalTransferStatus>,
         metered: Boolean?): Plan {
-        val byOwner = observed.associateBy { it.pauseJournalKey() }
+        val byOwner = if (marks.isEmpty()) emptyMap() else observed.associateBy { it.pauseJournalKey() }
         val next = LinkedHashMap<String, Mark>()
         marks.forEach { (hash, mark) ->
             val t = byOwner[hash] ?: return@forEach
@@ -135,7 +135,9 @@ internal object LocalDataBudgetPolicy {
         }
         val reached = usage != null && usage.usedBytes >= settings.limitBytes
         val enforce = settings.enabled && reached && (!settings.meteredOnly || metered == true)
-        val hold = if (!enforce) emptyList() else observed.filter { holdable(it) && it.pauseJournalKey() !in next }.map { it.pauseJournalKey() }
+        val hold = if (!enforce) emptyList() else observed.mapNotNull { row ->
+            if (holdable(row)) row.pauseJournalKey().takeUnless { it in next } else null
+        }
         return Plan(hold, next)
     }
 }
@@ -280,15 +282,7 @@ internal object LocalDataBudget {
         val priorMarks = if (newPeriod) emptyMap() else state.marks
         val plan = LocalDataBudgetPolicy.plan(settings, usage, priorMarks, observed, metered)
         val marks = LinkedHashMap(plan.marks)
-        // A full identity selects the journal entry. A non-unique native locator
-        // must still refuse dispatch, even if each full identity is unique.
-        val byOwner = observed.groupBy { it.pauseJournalKey() }
-        val locators = observed.groupingBy { it.infoHash }.eachCount()
-        val targets = plan.hold.distinct().mapNotNull { hash ->
-            byOwner[hash]?.singleOrNull()?.takeIf {
-                it.nativeReviewToken.isNotBlank() && locators[it.infoHash] == 1
-            }
-        }
+        val targets = reviewedPauseTargets(observed, plan.hold)
         if (targets.isEmpty()) {
             // The meter is sampled per observation. Keep a changed baseline even for an
             // unmetered read so a later metered poll cannot charge its already observed bytes.

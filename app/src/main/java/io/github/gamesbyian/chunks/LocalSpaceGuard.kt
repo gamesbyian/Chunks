@@ -54,7 +54,7 @@ internal object LocalSpaceGuardPolicy {
     ): Plan {
         val next = LinkedHashMap<String, Mark>()
         val hold = ArrayList<String>()
-        val byOwner = observed.associateBy { it.pauseJournalKey() }
+        val byOwner = if (marks.isEmpty()) emptyMap() else observed.associateBy { it.pauseJournalKey() }
         marks.forEach { (hash, mark) ->
             val t = byOwner[hash] ?: return@forEach
             if (!incomplete(t)) return@forEach
@@ -69,10 +69,12 @@ internal object LocalSpaceGuardPolicy {
             }
         }
         if (settings.enabled || settings.enforceLimits) observed.forEach { t ->
-            if (!holdable(t) || t.pauseJournalKey() in next) return@forEach
+            if (!holdable(t)) return@forEach
+            val key = t.pauseJournalKey()
+            if (key in next) return@forEach
             val free = if (settings.enabled) freeBytes(t.savePath) else null
-            val over = settings.enforceLimits && limits[t.pauseJournalKey()] == LocalStorageLimits.Verdict.OVER
-            if (over || (free != null && free < settings.floorBytes)) hold += t.pauseJournalKey()
+            val over = settings.enforceLimits && limits[key] == LocalStorageLimits.Verdict.OVER
+            if (over || (free != null && free < settings.floorBytes)) hold += key
         }
         return Plan(hold, next)
     }
@@ -165,19 +167,14 @@ internal object LocalSpaceGuard {
         val state = store.read()
         if (!state.settings.enabled && !state.settings.enforceLimits && state.marks.isEmpty()) return TickResult(0, null)
         val cache = HashMap<String, Long?>()
-        val cachedFree = { path: String -> cache.getOrPut(path) { free(path) } }
-        val plan = LocalSpaceGuardPolicy.plan(state.settings, state.marks, observed, limits, cachedFree)
+        fun cachedFree(path: String): Long? {
+            if (!cache.containsKey(path)) cache[path] = free(path)
+            return cache[path]
+        }
+        val plan = LocalSpaceGuardPolicy.plan(state.settings, state.marks, observed, limits, ::cachedFree)
         val lowest = cache.values.filterNotNull().minOrNull()
         val marks = LinkedHashMap(plan.marks)
-        // A full identity selects the journal entry. A non-unique native locator
-        // must still refuse dispatch, even if each full identity is unique.
-        val byOwner = observed.groupBy { it.pauseJournalKey() }
-        val locators = observed.groupingBy { it.infoHash }.eachCount()
-        val targets = plan.hold.distinct().mapNotNull { hash ->
-            byOwner[hash]?.singleOrNull()?.takeIf {
-                it.nativeReviewToken.isNotBlank() && locators[it.infoHash] == 1
-            }
-        }
+        val targets = reviewedPauseTargets(observed, plan.hold)
         if (targets.isEmpty()) {
             if (marks != state.marks || lowest != state.lastFreeBytes) store.writeMarks(marks.toMap(), lowest)
             return TickResult(0, lowest)
