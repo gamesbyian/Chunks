@@ -23,11 +23,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.exports.shareReviewedPrivateDocument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -43,36 +41,6 @@ internal suspend fun shareReviewedTransferNote(
     handoff: (Uri) -> Unit
 ): Boolean = shareReviewedPrivateDocument(context, "transfer-note.txt",
     { store.reviewedShareBytes(scope, hash, saved) }, prepare, handoff)
-
-internal suspend fun shareReviewedPrivateDocument(
-    context: Context, filename: String, reviewedBytes: () -> ByteArray?,
-    prepare: (Context, String, ByteArray) -> OwnedDiagnosticExportProvider.PreparedExport =
-        { ctx, name, bytes -> OwnedDiagnosticExportProvider.prepare(ctx, name, bytes) },
-    handoff: (Uri) -> Unit
-): Boolean {
-    var prepared: OwnedDiagnosticExportProvider.PreparedExport? = null
-    try {
-        val stillReviewed = withContext(Dispatchers.IO) {
-            val bytes = reviewedBytes() ?: return@withContext false
-            prepared = prepare(context, filename, bytes)
-            reviewedBytes()?.contentEquals(bytes) == true
-        }
-        if (!stillReviewed) return false
-        currentCoroutineContext().ensureActive()
-        val export = requireNotNull(prepared)
-        handoff(export.uri)
-        export.handoff()
-        return true
-    } finally {
-        prepared?.let { export ->
-            withContext(NonCancellable + Dispatchers.IO) {
-                try { export.close() } catch (_: java.io.IOException) {
-                    android.util.Log.w("ChunksNoteShare", "Pending private export cleanup could not be confirmed")
-                }
-            }
-        }
-    }
-}
 
 /** The caller displays only a confirmed saved note under the exact unlocked owner. */
 @Composable

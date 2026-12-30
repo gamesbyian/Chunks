@@ -47,9 +47,6 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
             else -> null
         }
 
-        /** Creates a new, isolated read-only share; never adopts an existing name. */
-        fun publish(context: Context, name: String, bytes: ByteArray): Uri = prepare(context, name, bytes).handoff()
-
         internal fun prepare(context: Context, name: String, bytes: ByteArray): PreparedExport {
             require(VALID_NAME.matches(name) && bytes.isNotEmpty() && bytes.size <= MAX_BYTES) {
                 "Invalid diagnostic export"

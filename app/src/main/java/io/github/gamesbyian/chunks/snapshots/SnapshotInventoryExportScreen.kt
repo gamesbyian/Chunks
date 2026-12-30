@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.exports.SaveFile
 import io.github.gamesbyian.chunks.exports.SaveFileNotice
@@ -271,10 +270,11 @@ internal fun SnapshotInventoryExportScreen(
                             savedName = name
                             SaveFile.start(context, name, "application/octet-stream", bytes)
                         } else {
-                            val uri = withContext(Dispatchers.IO) { OwnedDiagnosticExportProvider.publish(context, name, bytes) }
-                            check(stillCurrent()) { "The connected remote inventory changed." }
-                            OwnedDiagnosticShare.openChooser(context, uri,
-                                "application/octet-stream", "transfer snapshot")
+                            OwnedDiagnosticShare.shareReviewed(context, name, bytes,
+                                "application/octet-stream", "transfer snapshot") {
+                                check(stillCurrent()) { "The connected remote inventory changed." }
+                                true
+                            }
                         }
                         val handedOver = if (toFile) "" else "The receiving app has not saved it yet. "
                         result = if (enriched != null)

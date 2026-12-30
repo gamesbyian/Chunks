@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
@@ -318,7 +319,7 @@ class TransferNotesTest {
         val note = "Exact previously reviewed private text"
         assertEquals(TransferNotesStore.SaveStatus.VERIFIED, store.save(remote, hash, "", note).status)
         val folder = OwnedDiagnosticExportProvider.folder(context)
-        val canaryUri = OwnedDiagnosticExportProvider.publish(context, "earlier-share.txt", byteArrayOf(1, 2))
+        val canaryUri = publishOwnedExportFixture(context, "earlier-share.txt", byteArrayOf(1, 2))
         val canary = File(folder, requireNotNull(canaryUri.lastPathSegment))
         val baseline = requireNotNull(folder.list()).toSet()
         fun prepare(ctx: Context, name: String, bytes: ByteArray) =

@@ -22,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.BatchMagnetHandoff
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import java.time.Instant
 import java.time.ZoneOffset
@@ -161,15 +160,13 @@ internal fun BatchMagnetExportPanel(
                                 .withZone(ZoneOffset.UTC).format(Instant.now())
                             scope.launch {
                                 try {
-                                    val uri = withContext(Dispatchers.IO) {
+                                    withContext(Dispatchers.IO) {
                                         check(local.all { currentLocal?.invoke(it) == true }) {
                                             "A Local registration changed or a v2 definition is private or unavailable"
                                         }
-                                        OwnedDiagnosticExportProvider.publish(context,
-                                            "chunks-magnet-handoff-${stamp}.txt", report.bytes)
                                     }
-                                    OwnedDiagnosticShare.openChooser(context, uri,
-                                        "text/plain", "magnet identity handoff")
+                                    OwnedDiagnosticShare.shareReviewed(context, "chunks-magnet-handoff-$stamp.txt",
+                                        report.bytes, "text/plain", "magnet identity handoff") { true }
                                     verified = true
                                     feedback = "Prepared ${report.exported} trackerless magnets from " +
                                         sourceLabel + " for sharing. ${report.unsupported} unsupported " +

@@ -25,9 +25,9 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.core.app.ActivityOptionsCompat
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.RemoteFolderPicker
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteDirectoryLookup
@@ -386,7 +386,7 @@ class RemoteSnapshotSelectedPlaceInstalledTest {
                     SnapshotManifestV1.Recovery.METAINFO)
             }.sortedBy { it.infoHashV1 })
         val bytes = SnapshotManifestV1.encode(manifest, archiveItems.toMap())
-        val uri = OwnedDiagnosticExportProvider.publish(
+        val uri = publishOwnedExportFixture(
             context, "disposable-ui-stopped-batch.chunksnap", bytes)
         val picker = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {

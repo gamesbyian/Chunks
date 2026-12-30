@@ -31,7 +31,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.LocalEngineHolder
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.exports.SaveFile
 import io.github.gamesbyian.chunks.exports.SaveFileNotice
@@ -135,12 +134,11 @@ internal fun LocalInventorySnapshotPanel(
                     resultVerified = true
                     return@launch
                 }
-                val uri = withContext(Dispatchers.IO) {
-                    OwnedDiagnosticExportProvider.publish(context, filename, bytes)
+                OwnedDiagnosticShare.shareReviewed(context, filename, bytes,
+                    "application/octet-stream", "local snapshot") {
+                    check(stillCurrent()) { "Source became stale. Preview again before saving" }
+                    true
                 }
-                check(stillCurrent()) { "Source became stale. Preview again before saving" }
-                OwnedDiagnosticShare.openChooser(context, uri,
-                    "application/octet-stream", "local snapshot")
                 result = if (definitions > 0) {
                     "Prepared $definitions verified torrent definitions in a " +
                         "read-only share. This may include private-tracker passkeys. " +
