@@ -78,6 +78,30 @@ class RemoteLabelsTest {
         assertTrue(change(raced, "tag", "new", true) is RemotePeerBans.Result.NotConfirmed)
     }
 
+    @Test fun retiredOwnerCannotSendAfterFreshReadOrConfirmAnAttemptedWrite() = runBlocking {
+        var current = true
+        val client = Client()
+        val shown = client.labels(hash).single { it.word == "tag" }
+        val retiredDuringRead = object : TorrentClient by client {
+            override suspend fun labels(hash: String): List<ClientLabelField> {
+                current = false
+                return client.labels(hash)
+            }
+        }
+        val refused = RemoteLabels.change(retiredDuringRead, null, hash, shown, "new", true, waitMs = 1) { current }
+        assertTrue(refused is RemotePeerBans.Result.Refused)
+        assertEquals(0, client.writes)
+
+        current = true
+        client.write = {
+            client.tags = listOf("new")
+            current = false
+        }
+        assertEquals(RemotePeerBans.Result.Uncertain,
+            RemoteLabels.change(client, null, hash, shown, "new", true, waitMs = 1) { current })
+        assertEquals(1, client.writes)
+    }
+
     @Test fun qBittorrentConfirmsTheExactTagWithoutReadingGlobalChoicesAgain() = runBlocking {
         val calls = mutableListOf<String>()
         var tags = "keep"
@@ -122,7 +146,7 @@ class RemoteLabelsTest {
 
     @Test fun detailsShowTheClientsLabelsAndSendOneChange() {
         val client = Client(category = "tv")
-        rule.setContent { ChunksTheme { Column { RemoteDetailsLabels(hash, "Studio", null, true, client) } } }
+        rule.setContent { ChunksTheme { Column { RemoteDetailsLabels(hash, "Studio", null, true, client) { true } } } }
         fun wait(text: String) = rule.waitUntil(10_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag(LABELS_TAG).performClick()
         wait("This transfer has no tag on Studio.")

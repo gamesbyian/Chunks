@@ -86,7 +86,9 @@ internal object BatchLabels {
                 break
             }
             val result = withContext(Dispatchers.IO) {
-                RemoteLabels.change(step.client, step.target.id, step.hash, step.field, plan.label, plan.on, waitMs)
+                RemoteLabels.change(step.client, step.target.id, step.hash, step.field, plan.label, plan.on, waitMs) {
+                    current() && step.target.ownerCurrent()
+                }
             }
             if (result == RemotePeerBans.Result.Verified) { confirmed++; continue }
             problems += step.name + ": " + RemotePeerBans.describe(result, step.target.label, "")

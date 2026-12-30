@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -24,24 +25,19 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferActionKind
-import io.github.gamesbyian.chunks.model.TransferActionLog
-import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.rpc.AssignedClientLabels
 import io.github.gamesbyian.chunks.rpc.ClientLabelField
-import io.github.gamesbyian.chunks.rpc.ClientLabelRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientLabelText
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** O014: one change of a transfer's own label on its client: a fresh equal read, one write, then a read that must show it. */
 internal object RemoteLabels {
     suspend fun change(client: TorrentClient, environment: String?, hash: String, shown: ClientLabelField, label: String,
-                       on: Boolean, waitMs: Long = 500): RemotePeerBans.Result {
+                       on: Boolean, waitMs: Long = 500, ownerCurrent: (() -> Boolean)? = null): RemotePeerBans.Result {
         val fresh = read(client, hash, shown.word)
             ?: return RemotePeerBans.Result.Refused("The labels could not be read, so nothing was changed.")
         if (fresh.single != shown.single || fresh.values.toSet() != shown.values.toSet())
@@ -49,47 +45,15 @@ internal object RemoteLabels {
         fresh.locked?.let { return RemotePeerBans.Result.Refused(it) }
         if (on) ClientLabelText.problem(fresh, label)?.let { return RemotePeerBans.Result.Refused(it) }
         if (on == (label in fresh.values)) return RemotePeerBans.Result.Refused("It is already set that way. Nothing was changed.")
-        val wanted = fresh.with(label, on).toSet()
-        return TransferActionLog.remote(environment, hash, TransferActionKind.LABELS, ::recorded) { beforeWrite ->
-            beforeWrite()
-            val lost = try {
-                client.changeLabel(hash, fresh, label, on)
-                false
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (refused: ClientLabelRefusedException) {
-                return@remote RemotePeerBans.Result.Refused(refused.reason)
-            } catch (_: ClientRefusedException) {
-                return@remote RemotePeerBans.Result.Refused("The remote client refused the change.")
-            } catch (_: Exception) {
-                true
+        return ReviewedRemoteMetadataEdit.send(
+            environment, hash, TransferActionKind.LABELS, ownerCurrent,
+            fresh.values.toSet(), fresh.with(label, on).toSet(), waitMs,
+            read = {
+                val values = if (client is AssignedClientLabels) client.assignedLabelValues(hash, fresh.word)
+                    else read(client, hash, fresh.word)?.values
+                values?.toSet()
             }
-            confirm(client, hash, fresh, wanted, lost, waitMs)
-        }
-    }
-
-    private suspend fun confirm(client: TorrentClient, hash: String, before: ClientLabelField, wanted: Set<String>, lost: Boolean,
-                                waitMs: Long): RemotePeerBans.Result {
-        var last: Set<String>? = null
-        repeat(8) { attempt ->
-            if (attempt > 0) delay(waitMs)
-            last = try {
-                val values = if (client is AssignedClientLabels) client.assignedLabelValues(hash, before.word)
-                    else read(client, hash, before.word)?.values
-                values?.toSet() ?: last
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                last
-            }
-            if (last == wanted) return RemotePeerBans.Result.Verified
-        }
-        val unchanged = last == before.values.toSet()
-        return when {
-            last == null || lost && unchanged -> RemotePeerBans.Result.Uncertain
-            unchanged -> RemotePeerBans.Result.NotConfirmed("The remote client answered, but its labels have not changed.")
-            else -> RemotePeerBans.Result.NotConfirmed("The labels changed, but not in exactly the way that was asked. Check them again.")
-        }
+        ) { client.changeLabel(hash, fresh, label, on) }
     }
 
     private suspend fun read(client: TorrentClient, hash: String, word: String): ClientLabelField? = try {
@@ -99,20 +63,14 @@ internal object RemoteLabels {
     } catch (_: Exception) {
         null
     }
-
-    private fun recorded(result: RemotePeerBans.Result) = when (result) {
-        RemotePeerBans.Result.Verified -> TransferActionResult.VERIFIED
-        is RemotePeerBans.Result.NotConfirmed -> TransferActionResult.ACCEPTED
-        RemotePeerBans.Result.Uncertain -> TransferActionResult.UNCERTAIN
-        is RemotePeerBans.Result.Refused -> TransferActionResult.REFUSED
-    }
 }
 
 /** Details on a remote client: the client's own category, tags or label for this transfer, on request. */
 @Composable
-internal fun RemoteDetailsLabels(hash: String, clientLabel: String, environment: String?, current: Boolean, client: TorrentClient) {
+internal fun RemoteDetailsLabels(hash: String, clientLabel: String, environment: String?, current: Boolean, client: TorrentClient, ownerCurrent: () -> Boolean) {
     if (!client.reportsLabels) return
     val scope = rememberCoroutineScope()
+    val owner by rememberUpdatedState(ownerCurrent)
     var request by remember(hash, client) { mutableIntStateOf(0) }
     var busy by remember(hash, client) { mutableStateOf(false) }
     var fields by remember(hash, client) { mutableStateOf<List<ClientLabelField>?>(null) }
@@ -130,7 +88,7 @@ internal fun RemoteDetailsLabels(hash: String, clientLabel: String, environment:
     fun change(field: ClientLabelField, label: String, on: Boolean) {
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { RemoteLabels.change(client, environment, hash, field, label, on) }
+            val result = withContext(Dispatchers.IO) { RemoteLabels.change(client, environment, hash, field, label, on, ownerCurrent = { owner() }) }
             message = RemotePeerBans.describe(result, clientLabel, "$clientLabel now shows the ${field.word} as you set it.")
             request++
         }

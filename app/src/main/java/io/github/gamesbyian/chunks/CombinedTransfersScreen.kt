@@ -1858,7 +1858,8 @@ internal fun CombinedTransfersScreen(
                         }
                         RemoteDetailsSources(boundRow.hash,
                             labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
-                            serverId?.value, current = !operationsStale, client = peerClient)
+                            serverId?.value, current = !operationsStale, client = peerClient,
+                            ownerCurrent = { copyOwner?.current() == true })
                         InSection(DetailsSection.PEERS) {
                             RemoteAnnounceControl(boundRow.hash,
                                 labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",

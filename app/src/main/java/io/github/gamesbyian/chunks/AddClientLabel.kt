@@ -48,9 +48,9 @@ internal object AddClientLabel {
         }
         if (field == null) return not("The $word was not set: $clientLabel does not report labels now.")
         val done = Outcome(true, "$clientLabel shows the $word “$label”.")
-        if (label in field.values) return done
         if (!current()) return not("The $word was not set, because the connection changed. Set it in Details.")
-        val result = withContext(Dispatchers.IO) { RemoteLabels.change(client, environment, hash, field, label, true, waitMs) }
+        if (label in field.values) return done
+        val result = withContext(Dispatchers.IO) { RemoteLabels.change(client, environment, hash, field, label, true, waitMs, current) }
         return if (result == RemotePeerBans.Result.Verified) done
             else not("The $word is not confirmed. " + RemotePeerBans.describe(result, clientLabel, ""))
     }

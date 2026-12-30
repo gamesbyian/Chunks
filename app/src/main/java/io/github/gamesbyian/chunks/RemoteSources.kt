@@ -11,10 +11,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -27,18 +29,13 @@ import io.github.gamesbyian.chunks.RemotePeerBans.Result
 import io.github.gamesbyian.chunks.engine.SourceAddresses
 import io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome
 import io.github.gamesbyian.chunks.model.TransferActionKind
-import io.github.gamesbyian.chunks.model.TransferActionLog
-import io.github.gamesbyian.chunks.model.TransferActionResult
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientSource
 import io.github.gamesbyian.chunks.rpc.ClientSourceKind
 import io.github.gamesbyian.chunks.rpc.ClientSourceText
 import io.github.gamesbyian.chunks.rpc.ClientSources
-import io.github.gamesbyian.chunks.rpc.ClientWriteUncertainException
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -64,7 +61,7 @@ internal object RemoteSources {
     }
 
     suspend fun change(client: TorrentClient, environment: String?, hash: String, kind: ClientSourceKind, shown: ClientSources,
-                       add: String?, remove: ClientSource?, waitMs: Long = 500): Result {
+                       add: String?, remove: ClientSource?, waitMs: Long = 500, ownerCurrent: (() -> Boolean)? = null): Result {
         require((add == null) != (remove == null))
         if (add != null) problem(kind, add)?.let { return Result.Refused(it) }
         privacyRefusal(client, hash)?.let { return it }
@@ -83,14 +80,14 @@ internal object RemoteSources {
         val action = if (kind == ClientSourceKind.TRACKER) TransferActionKind.TRACKERS else TransferActionKind.WEB_SEEDS
         fun addresses(list: ClientSources) = list.entries.map { ClientSourceText.canonical(it.address) }.sorted()
         val wanted = addresses(fresh).let { if (add != null) (it + named).sorted() else it - named }
-        return send(client, environment, hash, kind, action, fresh, wanted, ::addresses, waitMs) {
+        return send(client, environment, hash, kind, action, fresh, wanted, ::addresses, waitMs, ownerCurrent) {
             client.changeSource(hash, kind, fresh, add, matches.firstOrNull())
         }
     }
 
     /** Exchange one whole tier with the one before it. The trackers themselves stay exactly the same. */
     suspend fun promote(client: TorrentClient, environment: String?, hash: String, shown: ClientSources, tier: Int,
-                        waitMs: Long = 500): Result {
+                        waitMs: Long = 500, ownerCurrent: (() -> Boolean)? = null): Result {
         privacyRefusal(client, hash)?.let { return it }
         val fresh = read(client, hash, ClientSourceKind.TRACKER) ?: return UNREAD
         if (!fresh.same(shown)) return CHANGED
@@ -99,14 +96,14 @@ internal object RemoteSources {
         // A client may number its tiers anew, so only which trackers share a tier and the order of the tiers count.
         fun tiers(list: List<List<ClientSource>>) = list.map { t -> t.map { ClientSourceText.canonical(it.address) }.sorted() }
         fun ranked(list: ClientSources) = tiers(list.entries.groupBy { it.tier ?: -1 }.toSortedMap().values.toList())
-        return send(client, environment, hash, ClientSourceKind.TRACKER, TransferActionKind.TRACKERS, fresh, tiers(order), ::ranked, waitMs) {
+        return send(client, environment, hash, ClientSourceKind.TRACKER, TransferActionKind.TRACKERS, fresh, tiers(order), ::ranked, waitMs, ownerCurrent) {
             client.orderTrackers(hash, order)
         }
     }
 
     /** Stop using one tracker without losing its address, or use it again. */
     suspend fun switch(client: TorrentClient, environment: String?, hash: String, shown: ClientSources, listed: ClientSource,
-                       on: Boolean, waitMs: Long = 500): Result {
+                       on: Boolean, waitMs: Long = 500, ownerCurrent: (() -> Boolean)? = null): Result {
         privacyRefusal(client, hash)?.let { return it }
         val fresh = read(client, hash, ClientSourceKind.TRACKER) ?: return UNREAD
         if (!fresh.same(shown)) return CHANGED
@@ -118,7 +115,7 @@ internal object RemoteSources {
         if (match.enabled != !on) return Result.Refused("That tracker is already ${if (on) "on" else "off"}. Nothing was changed.")
         fun states(list: ClientSources) = list.entries.map { ClientSourceText.canonical(it.address) to it.enabled }.sortedBy { it.first }
         val wanted = states(fresh).map { if (it.first == named) named to on else it }
-        return send(client, environment, hash, ClientSourceKind.TRACKER, TransferActionKind.TRACKERS, fresh, wanted, ::states, waitMs) {
+        return send(client, environment, hash, ClientSourceKind.TRACKER, TransferActionKind.TRACKERS, fresh, wanted, ::states, waitMs, ownerCurrent) {
             client.switchSource(hash, match, on)
         }
     }
@@ -133,40 +130,14 @@ internal object RemoteSources {
             false -> null
         }
 
-    private suspend fun <T> send(client: TorrentClient, environment: String?, hash: String, kind: ClientSourceKind,
-                                 action: TransferActionKind, before: ClientSources, wanted: T, view: (ClientSources) -> T,
-                                 waitMs: Long, write: suspend () -> Unit): Result =
-        TransferActionLog.remote(environment, hash, action, ::recorded) { beforeWrite ->
-            beforeWrite()
-            val lost = try {
-                write(); false
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: ClientRefusedException) {
-                return@remote Result.Refused("The remote client refused the change.")
-            } catch (_: ClientWriteUncertainException) {
-                true
-            } catch (_: Exception) {
-                true
-            }
-            confirm(client, hash, kind, view(before), wanted, view, lost, waitMs)
-        }
-
-    private suspend fun <T> confirm(client: TorrentClient, hash: String, kind: ClientSourceKind, before: T, wanted: T,
-                                    view: (ClientSources) -> T, lost: Boolean, waitMs: Long): Result {
-        var last: T? = null
-        repeat(8) { attempt ->
-            if (attempt > 0) delay(waitMs)
-            last = read(client, hash, kind)?.let(view) ?: last
-            if (last == wanted) return Result.Verified
-        }
-        val seen = last
-        return when {
-            seen == null || lost && seen == before -> Result.Uncertain
-            seen == before -> Result.NotConfirmed("The remote client answered, but its list has not changed.")
-            else -> Result.NotConfirmed("The list changed, but not in exactly the way that was asked. Check it again.")
-        }
-    }
+    private suspend fun <T : Any> send(
+        client: TorrentClient, environment: String?, hash: String, kind: ClientSourceKind,
+        action: TransferActionKind, before: ClientSources, wanted: T, view: (ClientSources) -> T,
+        waitMs: Long, ownerCurrent: (() -> Boolean)?, write: suspend () -> Unit
+    ): Result = ReviewedRemoteMetadataEdit.send(
+        environment, hash, action, ownerCurrent, view(before), wanted, waitMs,
+        read = { read(client, hash, kind)?.let(view) }, write = write
+    )
 
     private suspend fun read(client: TorrentClient, hash: String, kind: ClientSourceKind): ClientSources? = try {
         client.sources(hash, kind)
@@ -174,13 +145,6 @@ internal object RemoteSources {
         throw cancel
     } catch (_: Exception) {
         null
-    }
-
-    private fun recorded(result: Result) = when (result) {
-        Result.Verified -> TransferActionResult.VERIFIED
-        is Result.NotConfirmed -> TransferActionResult.ACCEPTED
-        Result.Uncertain -> TransferActionResult.UNCERTAIN
-        is Result.Refused -> TransferActionResult.REFUSED
     }
 
     /** Scheme and host only: the rest can be a passkey. */
@@ -191,18 +155,24 @@ internal object RemoteSources {
 
 /** Details on a remote client: the transfer's labels, trackers and web seeds on request, with the exact changes that client takes. */
 @Composable
-internal fun RemoteDetailsSources(hash: String, clientLabel: String, environment: String?, current: Boolean, client: TorrentClient) {
-    InSection(DetailsSection.COLLECTIONS) { RemoteDetailsLabels(hash, clientLabel, environment, current, client) }
-    InSection(DetailsSection.PEERS) { for (kind in ClientSourceKind.entries) if (kind in client.sourceKinds)
-        RemoteSourceList(kind, hash, clientLabel, environment, current, client) }
+internal fun RemoteDetailsSources(
+    hash: String, clientLabel: String, environment: String?, current: Boolean, client: TorrentClient,
+    ownerCurrent: () -> Boolean
+) {
+    key(hash, environment, client, current) {
+        InSection(DetailsSection.COLLECTIONS) { RemoteDetailsLabels(hash, clientLabel, environment, current, client, ownerCurrent) }
+        InSection(DetailsSection.PEERS) { for (kind in ClientSourceKind.entries) if (kind in client.sourceKinds)
+            RemoteSourceList(kind, hash, clientLabel, environment, current, client, ownerCurrent) }
+    }
 }
 
 @Composable
 private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: String, environment: String?, current: Boolean,
-                             client: TorrentClient) {
+                             client: TorrentClient, ownerCurrent: () -> Boolean) {
     val noun = if (kind == ClientSourceKind.TRACKER) "tracker" else "web seed"
     val tag = "${ChunksSemantics.PROTOCOL_SOURCES}.${kind.name.lowercase(java.util.Locale.ROOT)}"
     val scope = rememberCoroutineScope()
+    val owner by rememberUpdatedState(ownerCurrent)
     var request by remember(hash, client) { mutableIntStateOf(0) }
     var busy by remember(hash, client) { mutableStateOf(false) }
     var list by remember(hash, client) { mutableStateOf<ClientSources?>(null) }
@@ -223,7 +193,7 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
         busy = true
         removing = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) { RemoteSources.change(client, environment, hash, kind, shown, add, remove) }
+            val result = withContext(Dispatchers.IO) { RemoteSources.change(client, environment, hash, kind, shown, add, remove, ownerCurrent = { owner() }) }
             message = RemotePeerBans.describe(result, clientLabel, done)
             request++
         }
@@ -233,7 +203,7 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
         busy = true
         removing = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) { RemoteSources.promote(client, environment, hash, shown, tier) }
+            val result = withContext(Dispatchers.IO) { RemoteSources.promote(client, environment, hash, shown, tier, ownerCurrent = { owner() }) }
             message = RemotePeerBans.describe(result, clientLabel, "$clientLabel now lists that tier one place earlier.")
             request++
         }
@@ -243,7 +213,7 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
         busy = true
         removing = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) { RemoteSources.switch(client, environment, hash, shown, source, on) }
+            val result = withContext(Dispatchers.IO) { RemoteSources.switch(client, environment, hash, shown, source, on, ownerCurrent = { owner() }) }
             message = RemotePeerBans.describe(result, clientLabel, "$clientLabel now lists ${RemoteSources.name(source)} as ${if (on) "on" else "off"}.")
             request++
         }
