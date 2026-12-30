@@ -52,24 +52,28 @@ internal class TransferAliasStore(context: Context) {
      * can hash thousands of keys, so callers MUST run it off the UI thread.
      * Malformed persisted aliases are ignored rather than displayed.
      */
-    fun getBatch(requests: Set<CombinedAliasRequest>): Map<CombinedAliasRequest, String> {
+    fun getBatch(requests: Set<CombinedAliasRequest>, checkActive: () -> Unit = {}): Map<CombinedAliasRequest, String> =
+        readBatch(requests, checkActive) { stored, request ->
+            storedAlias(stored, request.aliasScope, request.key.storedIdentity())
+        }
+
+    /** One view of the stored aliases for an authenticated inventory, keyed by its original hash spellings. */
+    fun getBatch(scope: String, hashes: Set<String>, checkActive: () -> Unit): Map<String, String> {
+        if (scope.isBlank()) return emptyMap()
+        return readBatch(hashes, checkActive) { stored, hash -> storedAlias(stored, scope, hash) }
+    }
+
+    private fun <K> readBatch(
+        requests: Set<K>,
+        checkActive: () -> Unit,
+        aliasOf: (Map<String, *>, K) -> String?
+    ): Map<K, String> {
         if (requests.isEmpty()) return emptyMap()
         val stored = preferences.all
         return buildMap {
             requests.forEach { request ->
-                storedAlias(stored, request.aliasScope, request.key.storedIdentity())?.let { put(request, it) }
-            }
-        }
-    }
-
-    /** One view of the stored aliases for an authenticated inventory, keyed by its original hash spellings. */
-    fun getBatch(scope: String, hashes: Set<String>, checkActive: () -> Unit): Map<String, String> {
-        if (scope.isBlank() || hashes.isEmpty()) return emptyMap()
-        val stored = preferences.all
-        return buildMap {
-            hashes.forEach { hash ->
                 checkActive()
-                storedAlias(stored, scope, hash)?.let { put(hash, it) }
+                aliasOf(stored, request)?.let { put(request, it) }
             }
         }
     }

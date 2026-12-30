@@ -122,13 +122,6 @@ internal fun connectedServerFriendlyLabel(
 
 /** The connected server's latest accepted list, as the server screen holds it. */
 /** Ephemeral selection owner. Never save credentials, sessions or selections to instance state. */
-/** A completed off-main-thread read, valid only for this exact privacy/session view. */
-private data class CombinedAliasLoad(
-    val witness: CombinedBatchViewIdentity,
-    val requests: Set<CombinedAliasRequest>,
-    val revision: Int,
-    val values: Map<CombinedAliasRequest, String>
-)
 
 private data class CombinedBatchViewIdentity(
     val signedInServer: EnvironmentId?,
@@ -2829,26 +2822,7 @@ private fun rememberCombinedObservedInventory(
     val aliasRequests = remember(rawSources, aliasScopes) {
         CombinedAliasProjection.requests(rawSources, aliasScopes)
     }
-    val aliasRevision = TransferAliasStore.revision
-    var loadedAliases by remember { mutableStateOf<CombinedAliasLoad?>(null) }
-    LaunchedEffect(context, aliasRequests, aliasRevision, batchIdentity) {
-        loadedAliases = null
-        if (aliasRequests.isEmpty()) return@LaunchedEffect
-        try {
-            val found = withContext(Dispatchers.IO) {
-                TransferAliasStore(context).getBatch(aliasRequests)
-            }
-            loadedAliases = CombinedAliasLoad(batchIdentity, aliasRequests, aliasRevision, found)
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // Raw observed torrent titles remain readable; never use stale
-            // aliases or accidentally import a different account's labels.
-        }
-    }
-    val currentAliases = loadedAliases?.takeIf {
-        it.witness == batchIdentity && it.requests == aliasRequests && it.revision == aliasRevision
-    }?.values.orEmpty()
+    val currentAliases = rememberCombinedInventoryAliases(context, aliasRequests, batchIdentity)
     val sources = remember(rawSources, aliasScopes, currentAliases) {
         CombinedAliasProjection.apply(rawSources, aliasScopes, currentAliases)
     }
