@@ -253,7 +253,7 @@ internal object SnapshotManifestV1 {
             source.inventoryOnly || originals.isNotEmpty() || manifest.items.any {
                 it.recovery == Recovery.MAGNET || it.settings?.displayAlias != null
             },
-            originals.mapValues { (_, bytes) -> SnapshotArchiveV1.digest(bytes) }, mappings)
+            contents.metainfoDigests, mappings)
     }
 
     private fun readSettings(value: Any?): Settings {

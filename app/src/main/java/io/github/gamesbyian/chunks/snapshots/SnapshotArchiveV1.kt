@@ -37,7 +37,8 @@ internal object SnapshotArchiveV1 {
     data class Contents(
         val manifestJson: ByteArray,
         /** Keys are lower-case v1 or v2 candidates, not proof of metainfo identity. */
-        val metainfoByHash: Map<String, ByteArray>
+        val metainfoByHash: Map<String, ByteArray>,
+        val metainfoDigests: Map<String, String>
     )
 
     private fun text(bytes: ByteArray): String {
@@ -64,13 +65,12 @@ internal object SnapshotArchiveV1 {
     }
 
     internal fun digest(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
+        MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
     /** Deterministic checksum receipt covers manifest AND every metainfo file. */
-    private fun receipt(members: Map<String, ByteArray>): ByteArray {
+    private fun receipt(members: Map<String, ByteArray>, digests: Map<String, String>): ByteArray {
         val files = members.entries.sortedBy { it.key }.joinToString(",") { (name, bytes) ->
-            """{"name":"$name","bytes":${bytes.size},"sha256":"${digest(bytes)}"}"""
+            """{"name":"$name","bytes":${bytes.size},"sha256":"${digests.getValue(name)}"}"""
         }
         return """{"format":"chunksnap-v1","files":[$files]}""".toByteArray(StandardCharsets.UTF_8)
     }
@@ -94,7 +94,7 @@ internal object SnapshotArchiveV1 {
         require(members.values.sumOf { it.size.toLong() } <= MAX_TOTAL_UNCOMPRESSED) {
             "Snapshot payload is too large"
         }
-        val checksums = receipt(members)
+        val checksums = receipt(members, members.mapValues { (_, bytes) -> digest(bytes) })
         return ByteArrayOutputStream().use { output ->
             ZipOutputStream(output).use { zip ->
                 for ((path, bytes) in members + (CHECKSUM_NAME to checksums)) {
@@ -180,10 +180,12 @@ internal object SnapshotArchiveV1 {
         checkManifest(manifest)
         val actualReceipt = members.remove(CHECKSUM_NAME)
             ?: throw IllegalArgumentException("Missing snapshot checksums")
-        require(actualReceipt.contentEquals(receipt(members))) {
+        val digests = members.mapValues { (_, bytes) -> digest(bytes) }
+        require(actualReceipt.contentEquals(receipt(members, digests))) {
             "Snapshot archive checksum or membership mismatch"
         }
         val torrents = linkedMapOf<String, ByteArray>()
+        val torrentDigests = linkedMapOf<String, String>()
         for ((name, bytes) in members) {
             if (name == MANIFEST_NAME) continue
             require(bytes.isNotEmpty()) { "Empty torrent metadata" }
@@ -191,7 +193,8 @@ internal object SnapshotArchiveV1 {
             require(identity.matches(hash) && torrents.put(hash, bytes) == null) {
                 "Untrusted torrent entry"
             }
+            torrentDigests[hash] = digests.getValue(name)
         }
-        return Contents(manifest.copyOf(), torrents.mapValues { it.value.copyOf() })
+        return Contents(manifest, torrents, torrentDigests)
     }
 }
