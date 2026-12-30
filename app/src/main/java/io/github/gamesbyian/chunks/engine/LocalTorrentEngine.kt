@@ -7948,10 +7948,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    fun status(infoHash: String): LocalTransferStatus? = status(infoHash, readAvailability = true)
+
     @Synchronized
-    fun status(infoHash: String): LocalTransferStatus? {
+    internal fun status(infoHash: String, readAvailability: Boolean): LocalTransferStatus? {
         val key = normal(infoHash)
-        return snapshot(key, handles[key] ?: return null)
+        return snapshot(key, handles[key] ?: return null, readAvailability = readAvailability)
     }
 
     private fun transferState(state: TorrentStatus.State?): LocalTransferState = when (state) {
@@ -8092,7 +8094,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Read a full BEP 52 identity after its native registration and resume binding agree. */
     @Synchronized
-    internal fun exactStatus(reviewed: TorrentIdentity): LocalTransferStatus? {
+    internal fun exactStatus(reviewed: TorrentIdentity, readAvailability: Boolean = true): LocalTransferStatus? {
         val fullV2 = requireNotNull(reviewed.v2) { "A full v2 digest is required" }
         if (!started) throw java.io.IOException("The local engine is not running")
         val store = resumeEvents as? LocalResumeDatabase
@@ -8121,7 +8123,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (store.boundIdentity(key) != reviewed || store.retainedMetainfo(key) == null)
             throw java.io.IOException("The local transfer does not have the reviewed resume identity")
         requireReviewedNativeIdentity(handle, reviewed)
-        return snapshot(key, handle) ?: throw java.io.IOException("The local transfer is not observable")
+        return snapshot(key, handle, readAvailability = readAvailability)
+            ?: throw java.io.IOException("The local transfer is not observable")
     }
 
     private fun requireReviewedNativeIdentity(handle: TorrentHandle, reviewed: TorrentIdentity) {

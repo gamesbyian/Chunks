@@ -2577,6 +2577,10 @@ class LocalTorrentEngineTest {
             assertNull(light.swarm?.availabilityThousandths)
             assertEquals(status.nativeReviewToken, light.nativeReviewToken)
             assertEquals(status.swarm?.connectedSeeds, light.swarm?.connectedSeeds)
+            val detail = requireNotNull(io.github.gamesbyian.chunks.EngineLocalDetailsPort(instance).status(status.infoHash))
+            assertEquals(status.trackers, detail.trackers)
+            assertEquals(status.nativeReviewToken, detail.nativeReviewToken)
+            assertNull(detail.swarm?.availabilityThousandths)
             assertNull(instance.screenInventory(LocalInventoryDetailDemand(
                 trackerRegistrations = setOf(status.infoHash to "stale-registration"))).single().trackers)
             assertEquals(status.trackers, instance.screenInventory(LocalInventoryDetailDemand(
