@@ -15,17 +15,18 @@ import kotlin.coroutines.coroutineContext
 /** Theme and colour edits share a file and one reviewed commit boundary. */
 internal object AppearancePreferences {
     private val edits = Mutex()
-    private var loaded = false
+    private var initializedFor: Context? = null
 
     fun preferences(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences("app-appearance", Context.MODE_PRIVATE)
 
     @MainThread
     fun initialize(context: Context) {
-        if (loaded) return
-        AppThemePreference.load(context)
-        ColourChoices.load(context)
-        loaded = true
+        val application = context.applicationContext
+        if (initializedFor === application) return
+        AppThemePreference.load(application)
+        ColourChoices.load(application)
+        initializedFor = application
     }
 
     suspend fun commit(
