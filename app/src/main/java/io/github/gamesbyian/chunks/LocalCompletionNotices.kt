@@ -223,6 +223,11 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
     private val centreState = MutableStateFlow<List<Entry>>(emptyList())
     val centre = centreState.asStateFlow()
 
+    /** Only fields used by the count-only checkpoint and terminal receipt writer. */
+    data class History(val activeIds: List<Long> = emptyList(), val terminal: List<Entry> = emptyList())
+    private val historyState = MutableStateFlow(History())
+    val history: History get() = historyState.value
+
     private val watches = LinkedHashMap<Key, Watch>()
     private val state = MutableStateFlow<Map<Key, Outcome>>(emptyMap())
     val outcomes = state.asStateFlow()
@@ -459,7 +464,10 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     private fun publish() {
         state.value = watches.mapValues { it.value.outcome }
-        centreState.value = watches.values.filter { it.outcome == Outcome.WATCHING }.map { it.entry() } + terminal
+        val active = watches.values.mapNotNull { it.takeIf { watch -> watch.outcome == Outcome.WATCHING }?.entry() }
+        val recorded = terminal.filter { it.recordedAt > 0 }
+        historyState.value = History(active.map { it.id }, recorded)
+        centreState.value = active + terminal
     }
 
     companion object {
@@ -500,8 +508,7 @@ internal object LocalCompletionNotices {
     private val sessionId = UUID.randomUUID().toString()
     private val historyChanges = MutableStateFlow(0L)
     val historyRevision = historyChanges.asStateFlow()
-    private var recordedEntries: List<LocalCompletionWatches.Entry> = emptyList()
-    private var recordedActive = emptyList<Long>()
+    private var recordedHistory = LocalCompletionWatches.History()
     private var retryHistoryAt = 0L
 
     private fun liveEntry(receipt: LocalCompletionHistoryStore.Receipt) = watches.centre.value.firstOrNull {
@@ -550,21 +557,17 @@ internal object LocalCompletionNotices {
         }
 
     fun publishHistory(context: Context) = synchronized(historyLock) {
-        val snapshot = watches.centre.value
-        val entries = snapshot.filter { it.recordedAt > 0 }
-        val active = snapshot.filter { it.outcome == LocalCompletionWatches.Outcome.WATCHING }.map { it.id }
-        if ((entries == recordedEntries && active == recordedActive && retryHistoryAt == 0L) ||
-            SystemClock.elapsedRealtime() < retryHistoryAt)
-            return@synchronized
+        if (SystemClock.elapsedRealtime() < retryHistoryAt) return@synchronized
+        val snapshot = watches.history
+        if (snapshot == recordedHistory && retryHistoryAt == 0L) return@synchronized
         try {
-            val receipts = entries.map {
+            val receipts = snapshot.terminal.map {
                 LocalCompletionHistoryStore.Receipt("$sessionId.${it.id}", it.recordedAt, it.outcome, it.omitTime)
             }
             val saved = LocalCompletionHistoryStore(context).append(receipts,
                 retryUnconfirmedWrite = retryHistoryAt != 0L,
-                checkpoint = LocalCompletionHistoryStore.Checkpoint(sessionId, System.currentTimeMillis(), active.size))
-            recordedActive = active
-            recordedEntries = entries
+                checkpoint = LocalCompletionHistoryStore.Checkpoint(sessionId, System.currentTimeMillis(), snapshot.activeIds.size))
+            recordedHistory = snapshot
             retryHistoryAt = 0L
             if (saved) historyChanges.value++
         } catch (_: Exception) {
@@ -583,8 +586,7 @@ internal object LocalCompletionNotices {
         if (!activityVisible(context)) return@synchronized false
         if (!LocalCompletionHistoryStore(context).clear()) return@synchronized false
         watches.clearHistory()
-        recordedEntries = emptyList()
-        recordedActive = emptyList()
+        recordedHistory = LocalCompletionWatches.History()
         retryHistoryAt = 0L
         historyChanges.value++
         true
