@@ -204,6 +204,7 @@ class TemporarySpeedModeTest {
         val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
         val limits = TimedLimits.Store(context)
         val bans = TimedPeerBans.Store(context)
+        fun latency() = requireNotNull(scheduler.getPendingJob(TemporarySpeedMode.JOB_ID)).minLatencyMillis
         val start = System.currentTimeMillis()
         val later = start + 300_000L
         val speed = override(later)
@@ -215,13 +216,13 @@ class TemporarySpeedModeTest {
         assertTrue(bans.put(TimedPeerBans.Ban(profile.id, speed.binding, "192.0.2.1", start)))
 
         assertTrue(TemporarySpeedMode.sync(context))
-        assertEquals(TemporarySpeedMode.MIN_DELAY_MS, scheduler.getPendingJob(TemporarySpeedMode.JOB_ID).minLatencyMillis)
+        assertEquals(TemporarySpeedMode.MIN_DELAY_MS, latency())
         assertTrue(bans.reset())
         assertTrue(TemporarySpeedMode.sync(context))
-        assertTrue(scheduler.getPendingJob(TemporarySpeedMode.JOB_ID).minLatencyMillis in 120_000L..180_000L)
+        assertTrue(latency() in 120_000L..180_000L)
         assertTrue(limits.forget(profile.id, BandwidthField.DOWNLOAD))
         assertTrue(TemporarySpeedMode.sync(context))
-        assertTrue(scheduler.getPendingJob(TemporarySpeedMode.JOB_ID).minLatencyMillis in 240_000L..300_000L)
+        assertTrue(latency() in 240_000L..300_000L)
         assertTrue(store.reset())
         assertTrue(TemporarySpeedMode.sync(context))
         assertNull(scheduler.getPendingJob(TemporarySpeedMode.JOB_ID))
