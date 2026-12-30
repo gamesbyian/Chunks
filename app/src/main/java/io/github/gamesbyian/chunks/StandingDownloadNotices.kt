@@ -20,12 +20,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.storage.sha256
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -96,9 +96,7 @@ internal sealed class StandingDownloadRule(private val errors: Boolean, private 
     private fun save(context: Context, state: State): Boolean {
         val storage = file(context)
         return try {
-            val stream = storage.startWrite()
-            try {
-                val out = DataOutputStream(stream.buffered())
+            storage.writeDurableRecord { out ->
                 out.writeInt(FORMAT)
                 out.writeLong(state.since)
                 out.writeUTF(PortableCompletionTemplate.encode(state.rule))
@@ -106,12 +104,6 @@ internal sealed class StandingDownloadRule(private val errors: Boolean, private 
                 state.last?.let { out.writeLong(it.at); out.writeInt(it.count); out.writeUTF(it.result.name) }
                 out.writeInt(state.jobs.size)
                 state.jobs.forEach { (job, waiting) -> out.writeUTF(job); out.writeBoolean(waiting) }
-                out.flush()
-                stream.fd.sync()
-                storage.finishWrite(stream)
-            } catch (failure: Exception) {
-                storage.failWrite(stream)
-                throw failure
             }
             read(context) == Reading.On(state)
         } catch (_: Exception) { false } finally { revision.value++ }

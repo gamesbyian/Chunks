@@ -3,8 +3,8 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.util.AtomicFile
 import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -99,57 +99,53 @@ internal object LocalCompletionTemplates {
     private fun replace(context: Context, expected: List<Template>, next: List<Template>) = guarded(context) {
         val file = file(context)
         if (readFile(file) != expected || !LocalCompletionNotices.activityVisible(context)) return@guarded null
-        val stream = file.startWrite()
-        var finished = false
+        var started = false
         try {
-            val out = DataOutputStream(stream)
-            val timed = next.any { it.rule.hours != null }
-            val ranged = timed || next.any { it.rule.maximumSelectedMiB != null }
-            val sized = ranged || next.any { it.rule.minimumSelectedMiB != null }
-            val scoped = sized || next.any { it.selection != null }
-            val withEvent = scoped || next.any { it.rule.onError }
-            out.writeInt(when {
-                timed -> HOURS_FORMAT
-                ranged -> RANGE_FORMAT
-                sized -> SIZE_FORMAT
-                next.distinctBy { it.rule }.size != next.size -> MULTIPLE_FORMAT
-                scoped -> SCOPED_FORMAT
-                withEvent -> EVENT_FORMAT
-                else -> FORMAT
-            })
-            out.writeByte(next.size)
-            for ((id, rule, selection) in next) {
-                out.writeLong(id.mostSignificantBits)
-                out.writeLong(id.leastSignificantBits)
-                out.writeByte(when (rule.match) {
-                    Rule.Match.ALL -> 0
-                    Rule.Match.ANY -> 1
-                    Rule.Match.NONE -> 2
+            file.writeDurableRecord { out ->
+                started = true
+                val timed = next.any { it.rule.hours != null }
+                val ranged = timed || next.any { it.rule.maximumSelectedMiB != null }
+                val sized = ranged || next.any { it.rule.minimumSelectedMiB != null }
+                val scoped = sized || next.any { it.selection != null }
+                val withEvent = scoped || next.any { it.rule.onError }
+                out.writeInt(when {
+                    timed -> HOURS_FORMAT
+                    ranged -> RANGE_FORMAT
+                    sized -> SIZE_FORMAT
+                    next.distinctBy { it.rule }.size != next.size -> MULTIPLE_FORMAT
+                    scoped -> SCOPED_FORMAT
+                    withEvent -> EVENT_FORMAT
+                    else -> FORMAT
                 })
-                out.writeBoolean(rule.requireCharging)
-                out.writeBoolean(rule.requireUnmetered)
-                out.writeBoolean(rule.requireWifi)
-                out.writeByte(rule.minimumBatteryPercent ?: 0)
-                out.writeBoolean(rule.offerHandoff)
-                if (withEvent) out.writeBoolean(rule.onError)
-                if (sized) out.writeInt(rule.minimumSelectedMiB ?: 0)
-                if (ranged) out.writeInt(rule.maximumSelectedMiB ?: 0)
-                if (timed) {
-                    out.writeBoolean(rule.hours != null)
-                    rule.hours?.let { out.write(it.toString().toByteArray(Charsets.US_ASCII)) }
-                }
-                if (scoped) {
-                    out.writeBoolean(selection != null)
-                    if (selection != null) out.write(selection.toByteArray(Charsets.US_ASCII))
+                out.writeByte(next.size)
+                for ((id, rule, selection) in next) {
+                    out.writeLong(id.mostSignificantBits)
+                    out.writeLong(id.leastSignificantBits)
+                    out.writeByte(when (rule.match) {
+                        Rule.Match.ALL -> 0
+                        Rule.Match.ANY -> 1
+                        Rule.Match.NONE -> 2
+                    })
+                    out.writeBoolean(rule.requireCharging)
+                    out.writeBoolean(rule.requireUnmetered)
+                    out.writeBoolean(rule.requireWifi)
+                    out.writeByte(rule.minimumBatteryPercent ?: 0)
+                    out.writeBoolean(rule.offerHandoff)
+                    if (withEvent) out.writeBoolean(rule.onError)
+                    if (sized) out.writeInt(rule.minimumSelectedMiB ?: 0)
+                    if (ranged) out.writeInt(rule.maximumSelectedMiB ?: 0)
+                    if (timed) {
+                        out.writeBoolean(rule.hours != null)
+                        rule.hours?.let { out.write(it.toString().toByteArray(Charsets.US_ASCII)) }
+                    }
+                    if (scoped) {
+                        out.writeBoolean(selection != null)
+                        if (selection != null) out.write(selection.toByteArray(Charsets.US_ASCII))
+                    }
                 }
             }
-            out.flush()
-            stream.fd.sync()
-            file.finishWrite(stream)
-            finished = true
         } finally {
-            if (!finished) file.failWrite(stream)
-            revision.value++
+            if (started) revision.value++
         }
         readFile(file).takeIf { it == next }
     }
@@ -171,7 +167,7 @@ internal object LocalCompletionTemplates {
             if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) throw missing
             return emptyList()
         }
-        return DataInputStream(stream).use { input ->
+        return DataInputStream(stream.buffered()).use { input ->
             val version = input.readInt()
             val ranged = version == HOURS_FORMAT || version == RANGE_FORMAT
             val sized = version == SIZE_FORMAT || ranged

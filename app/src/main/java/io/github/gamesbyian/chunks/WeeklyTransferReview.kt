@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.*
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.*
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -57,7 +58,7 @@ internal data class WeeklyTransferReview(
         @Synchronized fun readAll(context: Context): List<WeeklyTransferReview> {
             val file = storage(context)
             if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return emptyList()
-            return DataInputStream(file.openRead()).use { input ->
+            return DataInputStream(file.openRead().buffered()).use { input ->
                 val version = input.readInt()
                 check(version in 1..5)
                 val count = input.readUnsignedByte()
@@ -95,9 +96,7 @@ internal data class WeeklyTransferReview(
             if (!current() || updated.size > LIMIT || updated.distinctBy { it.id }.size != updated.size ||
                 readAll(context) != expected) return false
             val file = storage(context)
-            val stream = file.startWrite()
-            try {
-                val out = DataOutputStream(stream)
+            file.writeDurableRecord(beforeCommit = { check(current()) }) { out ->
                 out.writeInt(5)
                 out.writeByte(updated.size)
                 for (after in updated) {
@@ -117,13 +116,6 @@ internal data class WeeklyTransferReview(
                         out.writeBoolean(it.requested)
                     }
                 }
-                out.flush()
-                stream.fd.sync()
-                check(current())
-                file.finishWrite(stream)
-            } catch (failure: Exception) {
-                file.failWrite(stream)
-                throw failure
             }
             return readAll(context) == updated
         }

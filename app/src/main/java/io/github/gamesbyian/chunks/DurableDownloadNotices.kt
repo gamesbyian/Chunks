@@ -5,8 +5,8 @@ import android.util.AtomicFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.storage.sha256
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,7 +99,7 @@ internal object DurableDownloadNotices {
     @Synchronized fun read(context: Context): List<Entry>? = try {
         val storage = file(context)
         if (!storage.baseFile.exists() && !File(storage.baseFile.path + ".bak").exists()) emptyList()
-        else DataInputStream(storage.openRead()).use { input ->
+        else DataInputStream(storage.openRead().buffered()).use { input ->
             val format = input.readInt().also { require(it in 1..FORMAT) }
             val count = input.readInt().also { require(it in 0..LIMIT) }
             List(count) {
@@ -130,9 +130,7 @@ internal object DurableDownloadNotices {
     private fun save(context: Context, rows: List<Entry>): Boolean {
         val storage = file(context)
         return try {
-            val stream = storage.startWrite()
-            try {
-                val out = DataOutputStream(stream)
+            storage.writeDurableRecord { out ->
                 val grouped = rows.any { it.either }
                 val named = grouped || rows.any { it.nickname != null }
                 val evidence = named || rows.any { it.trigger != null }
@@ -165,12 +163,6 @@ internal object DurableDownloadNotices {
                     if (named) out.writeUTF(item.nickname.orEmpty())
                     if (grouped) out.writeBoolean(item.either)
                 }
-                out.flush()
-                stream.fd.sync()
-                storage.finishWrite(stream)
-            } catch (failure: Exception) {
-                storage.failWrite(stream)
-                throw failure
             }
             revision.value++
             read(context) == rows
