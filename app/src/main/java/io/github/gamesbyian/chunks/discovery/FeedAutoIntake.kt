@@ -165,7 +165,7 @@ internal object FeedAutoIntake {
     fun recordKey(feedId: String, hash: String): String = sha256("auto-intake-item-v1\u0000$feedId\u0000$hash")
 
     private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        .digest(text.toByteArray(Charsets.UTF_8)).toHexString()
 
     /**
      * An item with no magnet but one HTTPS .torrent link and a stated v1 hash. The downloaded file is added only if it
@@ -701,7 +701,7 @@ internal object FeedAutoIntake {
                 filterText in filters() && active()
             if (!selected()) return 0
             val entries = result.parse.entries
-            val digests = entries.map { DiscoveryWatchPolicy.digest(it.magnetIdentity ?: it.key) }
+            val digests = entries.map { feedItemDigest(it.magnetIdentity ?: it.key) }
             val baseline = rule.baseline
             val now = clock()
             if (baseline == null) {

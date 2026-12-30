@@ -9,7 +9,6 @@ import io.github.gamesbyian.chunks.SealedBlob
 import io.github.gamesbyian.chunks.SealingKeys
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
@@ -386,17 +385,19 @@ class DiscoverySeenStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("chunks_discovery_seen_v1", Context.MODE_PRIVATE)
     @Volatile private var cache: LinkedHashSet<String>? = null
 
-    private fun load(): LinkedHashSet<String> = cache ?: LinkedHashSet(
-        prefs.getString(K, "").orEmpty().split(',').filter { it.length == 16 }).also { cache = it }
+    private fun load(): LinkedHashSet<String> = cache ?: synchronized(this) {
+        cache ?: LinkedHashSet(prefs.getString(K, "").orEmpty().split(',').filter { it.length == 16 })
+            .also { cache = it }
+    }
 
-    fun isSeen(key: String): Boolean = digest(key) in load()
+    fun isSeen(key: String): Boolean = feedItemDigest(key) in load()
 
     @Synchronized fun markSeen(keys: Collection<String>) {
         if (keys.isEmpty()) return
         // Compose can be reading the prior snapshot while the IO lane records a review.
         val set = LinkedHashSet(load())
         // Re-inserting moves a mark to the newest end, so eviction drops the oldest.
-        keys.forEach { val d = digest(it); set.remove(d); set.add(d) }
+        keys.forEach { val d = feedItemDigest(it); set.remove(d); set.add(d) }
         while (set.size > MAX) set.remove(set.first())
         prefs.edit().putString(K, set.joinToString(",")).apply()
         cache = set
@@ -405,9 +406,6 @@ class DiscoverySeenStore(context: Context) {
     @Synchronized fun clear() { cache = LinkedHashSet(); prefs.edit().remove(K).commit() }
     val size: Int get() = load().size
 
-    private fun digest(key: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(key.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
-
     private companion object { const val K = "seen"; const val MAX = 5000 }
 }
 
@@ -415,6 +413,7 @@ class DiscoverySeenStore(context: Context) {
 object DiscoveryRuntime {
     @Volatile private var gate: DiscoveryGate? = null
     @Volatile private var sources: FeedSubscriptionStore? = null
+    @Volatile private var seen: DiscoverySeenStore? = null
     fun gate(context: Context): DiscoveryGate = gate ?: synchronized(this) {
         gate ?: DiscoveryGate(DiscoveryGate.PreferencesStore(context)).also { gate = it }
     }
@@ -423,8 +422,12 @@ object DiscoveryRuntime {
         sources ?: FeedSubscriptionStore(context.applicationContext).also { sources = it }
     }
 
+    internal fun seen(context: Context): DiscoverySeenStore = seen ?: synchronized(this) {
+        seen ?: DiscoverySeenStore(context).also { seen = it }
+    }
+
     /** Test seam only. */
-    internal fun resetForTest() { gate = null; sources = null }
+    internal fun resetForTest() { gate = null; sources = null; seen = null }
 }
 
 /**

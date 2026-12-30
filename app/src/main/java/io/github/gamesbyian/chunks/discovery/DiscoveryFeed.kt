@@ -8,11 +8,16 @@ import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
+import java.security.MessageDigest
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.time.OffsetDateTime
 import java.util.Locale
 import java.util.TimeZone
+
+/** The existing 8-byte digest stored for a feed's item key, without its source text. */
+internal fun feedItemDigest(key: String): String = MessageDigest.getInstance("SHA-256")
+    .digest(key.toByteArray(Charsets.UTF_8)).toHexString(0, 8)
 
 private fun discoveryMagnetTopics(magnet: String): TorrentMagnetTopics? = try {
     TorrentMagnetTopics.parse(magnet)
