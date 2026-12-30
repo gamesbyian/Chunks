@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.ContentResolver
+import android.content.res.AssetFileDescriptor
 import android.net.Uri
 import android.os.CancellationSignal
 import java.io.InputStream
@@ -76,19 +77,26 @@ internal object ProviderDocumentRead {
 
     suspend fun <T> read(
         resolver: ContentResolver, uri: Uri, unavailable: () -> T, busy: () -> T,
-        inspect: (InputStream, ProviderReadLane.Read) -> T
+        exactRaw: Boolean = false, inspect: (InputStream, ProviderReadLane.Read) -> T
     ): T {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) return unavailable()
         val result = reads.execute { read ->
             val signal = read.documentSignal()
+            fun inspectAsset(asset: AssetFileDescriptor?): T {
+                if (asset == null) return unavailable()
+                return asset.use { descriptor ->
+                    descriptor.createInputStream().use { input -> inspect(input, read) }
+                }
+            }
             val value = try {
-                val provider = resolver.acquireUnstableContentProviderClient(uri)
-                    ?: return@execute Result.success(unavailable())
-                provider.use {
-                    val asset = it.openAssetFile(uri, "r", signal) ?: return@execute Result.success(unavailable())
-                    asset.use { descriptor ->
-                        descriptor.createInputStream().use { input -> inspect(input, read) }
-                    }
+                if (exactRaw) {
+                    val provider = resolver.acquireUnstableContentProviderClient(uri)
+                        ?: return@execute Result.success(unavailable())
+                    provider.use { inspectAsset(it.openAssetFile(uri, "r", signal)) }
+                } else {
+                    // Preserve the resolver’s ordinary document representation, including a
+                    // provider that serves read-only content through openTypedAssetFile.
+                    inspectAsset(resolver.openAssetFileDescriptor(uri, "r", signal))
                 }
             } catch (_: java.io.IOException) { unavailable() }
             catch (_: android.os.RemoteException) { unavailable() }

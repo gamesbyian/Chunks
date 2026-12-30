@@ -16,7 +16,8 @@ internal object LocalChecksumManifestDocument {
         inventory: List<LocalTransferFile>
     ): LocalChecksumManifest.ReviewResult = withTimeoutOrNull(TIMEOUT_MILLIS) {
         ProviderDocumentRead.read<LocalChecksumManifest.ReviewResult>(context.contentResolver, uri, ::unavailable,
-            { LocalChecksumManifest.ReviewResult.Refused("Earlier document reads are still waiting for their providers.") }) { input, read ->
+            { LocalChecksumManifest.ReviewResult.Refused("Earlier document reads are still waiting for their providers.") },
+            exactRaw = true) { input, read ->
             LocalChecksumManifest.review(input, algorithm, inventory) { !read.active }
         }
     } ?: LocalChecksumManifest.ReviewResult.Refused("The checksum document's provider took too long to respond.")
@@ -24,7 +25,7 @@ internal object LocalChecksumManifestDocument {
     suspend fun deliveryDigest(context: Context, uri: Uri, expectedSize: Long, current: () -> Boolean): String? {
         if (!current() || uri.scheme != "content" || uri.authority.isNullOrBlank()) return null
         return withTimeoutOrNull(TIMEOUT_MILLIS) {
-            ProviderDocumentRead.read<String?>(context.contentResolver, uri, { null }, { null }) { stream, read ->
+            ProviderDocumentRead.read<String?>(context.contentResolver, uri, { null }, { null }, exactRaw = true) { stream, read ->
                 deliveryDocumentDigest(stream, expectedSize) { read.active && current() }
             }
         }
