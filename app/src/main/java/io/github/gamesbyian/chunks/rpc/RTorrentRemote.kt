@@ -900,7 +900,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 single[0]
             }
         }
-        if (getters == EXACT_TRANSFER_GETTERS || getters.containsAll(EXACT_TRANSFER_GETTERS))
+        if (!exactBatchObserved && getters.containsAll(EXACT_TRANSFER_GETTERS))
             exactBatchObserved = true
         return rows
     }
