@@ -11,6 +11,7 @@ import java.io.IOException
 import java.util.UUID
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -170,8 +171,9 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
                 .rows.single { it.operationId == id }
             assertEquals(recorded, discovered.recorded)
             assertEquals(receipt.publishedName, discovered.recorded?.requestedName)
-            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED,
-                OwnedMediaStorePublicationJournal.assess(context, id).verdict)
+            val verified = OwnedMediaStorePublicationJournal.assess(context, id)
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED, verified.verdict)
+            assertEquals(recorded, verified.publishedEvidence)
             requireNotNull(resolver.openFileDescriptor(receipt.uri, "rw")).use {
                 val corrupt = byteArrayOf(99, 88)
                 assertEquals(corrupt.size,
@@ -408,8 +410,9 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
                 }
                 it.bytesSynced()
             }
-            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING,
-                OwnedMediaStorePublicationJournal.assess(context, operationId).verdict)
+            val pending = OwnedMediaStorePublicationJournal.assess(context, operationId)
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING, pending.verdict)
+            assertNull(pending.publishedEvidence)
             // This is a disposable test-created row only. A wrong digest must
             // never be promoted into either a pending or published receipt.
             requireNotNull(resolver.openFileDescriptor(row, "rw")).use {
@@ -418,8 +421,9 @@ class OwnedMediaStoreDocumentPublicationInstrumentedTest {
                     android.system.Os.pwrite(it.fileDescriptor, bad, 0, bad.size, 0L))
                 android.system.Os.fsync(it.fileDescriptor)
             }
-            assertEquals(OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION,
-                OwnedMediaStorePublicationJournal.assess(context, operationId).verdict)
+            val changed = OwnedMediaStorePublicationJournal.assess(context, operationId)
+            assertEquals(OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION, changed.verdict)
+            assertNull(changed.publishedEvidence)
         } finally {
             val direct = if (Build.VERSION.SDK_INT == 29)
                 MediaStore.setIncludePending(row) else row

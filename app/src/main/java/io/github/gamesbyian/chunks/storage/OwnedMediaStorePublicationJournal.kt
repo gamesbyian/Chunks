@@ -47,7 +47,13 @@ internal class OwnedMediaStorePublicationJournal private constructor(
         val rowUri: String?
     )
 
-    data class Assessment(val verdict: Verdict, val phase: Phase?, val operationId: String)
+    data class Assessment(
+        val verdict: Verdict,
+        val phase: Phase?,
+        val operationId: String,
+        /** The exact receipt whose published row and bytes were just verified. */
+        val publishedEvidence: Evidence? = null
+    )
 
     companion object {
         private const val VERSION = "CHUNKS_MS1"
@@ -199,14 +205,15 @@ internal class OwnedMediaStorePublicationJournal private constructor(
                         if (c.moveToNext() || !same) false
                         else if (!readback(resolver.openFileDescriptor(uri, "r"), e.expectedSize,
                                 e.expectedSha256, cancelled)) false
-                        else return Assessment(
-                            when {
-                                pending == 0 && e.phase >= Phase.PUBLISH_REQUESTED ->
-                                    Verdict.VERIFIED_PUBLISHED
-                                pending == 1 && e.phase == Phase.BYTES_SYNCED ->
-                                    Verdict.VERIFIED_PENDING
+                        else {
+                            val verdict = when {
+                                pending == 0 && e.phase >= Phase.PUBLISH_REQUESTED -> Verdict.VERIFIED_PUBLISHED
+                                pending == 1 && e.phase == Phase.BYTES_SYNCED -> Verdict.VERIFIED_PENDING
                                 else -> Verdict.NEEDS_ATTENTION
-                            }, e.phase, operationId)
+                            }
+                            return Assessment(verdict, e.phase, operationId,
+                                e.takeIf { verdict == Verdict.VERIFIED_PUBLISHED })
+                        }
                     }
                 }
                 // No clean-up even if the row disappeared, fields changed, or

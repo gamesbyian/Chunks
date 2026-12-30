@@ -211,10 +211,8 @@ internal object OwnedMediaStoreCopyRemoval {
         }
         if (recorded.size >= MAX_ATTEMPTS)
             return Review.Blocked("Chunks has already tried to remove this copy $MAX_ATTEMPTS times.")
-        val checked = OwnedMediaStorePublicationJournal.assess(context, operationId, cancelled)
-        val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, operationId)
-        if (checked.verdict != OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED ||
-            evidence?.rowUri == null)
+        val evidence = OwnedMediaStorePublicationJournal.assess(context, operationId, cancelled).publishedEvidence
+        if (evidence?.rowUri == null)
             return Review.Blocked("Chunks couldn't confirm this exact copy and its bytes, so it can't be removed here.")
         val uri = Uri.parse(evidence.rowUri)
         val observed = observe(context, uri, evidence.expectedSize)
