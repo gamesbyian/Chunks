@@ -81,7 +81,7 @@ class FinishInOrderAfterAddInstrumentedTest {
         try {
             assertEquals(identity, added.status.verifiedV2Identity)
             assertTrue(store.requestAfterMetadata(added.status.infoHash))
-            FinishInOrderController.tick(context, shared.list())
+            FinishInOrderController.tick(context, shared, shared.policyInventory())
             assertNotNull("policy created once metadata is known", store.get(identity.encode()))
             assertNull(store.get(added.status.infoHash))
             assertTrue(store.afterMetadataRequests().isEmpty())

@@ -6981,8 +6981,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // monitor has already been released, avoiding nested lock order.
             seedingFactsBestEffort(snapshot) { (key, handle) ->
                 if (!handle.isValid) null else {
-                    val status = handle.status()
-                    val row = snapshot(key, handle) ?: return@seedingFactsBestEffort null
+                    val status = handle.status(TorrentHandle.QUERY_NAME)
+                    val row = projectTransferStatus(key, handle, status, readTrackers = false, readAvailability = false)
                     val owner = row.seedingIdentity()?.takeIf { handles[key] === handle && registrationCurrent(row) }
                     if (owner != null) onVerified(owner, row)
                     // Include pending rows in the dry run without looking up a legacy assignment.
@@ -8277,11 +8277,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     fun list(): List<LocalTransferStatus> =
-        screenInventory(LocalInventoryDetailDemand(allTrackers = true, allAvailability = true))
+        readInventory(LocalInventoryDetailDemand(allTrackers = true, allAvailability = true))
 
-    /** The screen roster remains fresh even when no view needs expensive row facts. */
+    internal fun screenInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> = readInventory(details)
+
+    /** The service policies consume exact registration, activity and progress fields. */
+    internal fun policyInventory(): List<LocalTransferStatus> = readInventory(LocalInventoryDetailDemand())
+
     @Synchronized
-    internal fun screenInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> =
+    private fun readInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> =
         synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) ->
             val trackers = details.allTrackers ||
                 (details.trackerRegistrations.isNotEmpty() &&
@@ -9472,6 +9476,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val fields = TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES)
             try { handle.status(fields) } finally { fields.delete() }
         }
+        return projectTransferStatus(hash, handle, status, readTrackers, readAvailability)
+    }
+
+    private fun projectTransferStatus(
+        hash: String,
+        handle: TorrentHandle,
+        status: TorrentStatus,
+        readTrackers: Boolean,
+        readAvailability: Boolean
+    ): LocalTransferStatus {
         val flags = status.flags()
         val paused = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
         val automaticallyManaged = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
