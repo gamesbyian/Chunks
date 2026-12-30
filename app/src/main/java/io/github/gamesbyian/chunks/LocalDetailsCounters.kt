@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferCounters
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -34,9 +35,9 @@ import kotlinx.coroutines.withContext
  * selectable text so they can be copied; nothing here names a peer, address or tracker.
  */
 @Composable
-internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPort?,
-                                  expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation? = null,
-                                  copyOwner: DetailCopyOwner? = null) {
+internal fun LocalDetailsCounters(expected: UnifiedTransferObservation, engine: () -> LocalDetailsPort?,
+                                  copyOwner: DetailCopyOwner?) {
+    val infoHash = expected.key.infoHash
     val startOpen = startsOpen()
     var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
@@ -58,7 +59,11 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
                 for (line in lines) CounterLine(line)
             }
         }
-        view?.let { CopyDetailValue(copyOwner, "Copy exact transfer statistics", exactTransferStatistics(it)) }
+        val observation = view
+        if (copyOwner != null && observation != null) {
+            val exact = remember(observation) { exactTransferStatistics(observation) }
+            CopyDetailValue(copyOwner, "Copy exact transfer statistics", exact)
+        }
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH)
         ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh statistics") }

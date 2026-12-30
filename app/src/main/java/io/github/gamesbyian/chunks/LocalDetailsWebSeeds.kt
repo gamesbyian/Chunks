@@ -39,21 +39,21 @@ internal fun LocalDetailsPort.verifiedWebSeeds(expected: UnifiedTransferObservat
  */
 @Composable
 internal fun LocalDetailsWebSeeds(
-    infoHash: String,
+    expected: UnifiedTransferObservation,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
-    change: (block: (LocalDetailsPort) -> String?) -> Unit,
-    expected: UnifiedTransferObservation? = null
+    change: (block: (LocalDetailsPort) -> String?) -> Unit
 ) {
+    val infoHash = expected.key.identity.legacyLocator()
     val startOpen = startsOpen()
     var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
     var view by remember(infoHash) { mutableStateOf<LocalWebSeedView?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
-    val revision = LocalDetailsRuns.revisions[expected?.key?.infoHash ?: infoHash] ?: 0
+    val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
     LaunchedEffect(infoHash, expanded, revision, refresh) {
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
-            try { if (expected == null) engine()?.webSeedView(infoHash) else engine()?.verifiedWebSeeds(expected) }
+            try { engine()?.verifiedWebSeeds(expected) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
@@ -86,17 +86,18 @@ internal fun LocalDetailsWebSeeds(
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REFRESH)
         ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh web seeds") }
-        val lines = localWebSeedLines(current)
+        val lines = remember(current) { localWebSeedLines(current) }
         if (current == null || current.seeds.isEmpty() || current.tokens.size != current.seeds.size) {
             for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall)
         } else {
             Text(lines.first(), style = MaterialTheme.typography.bodySmall)
+            val occurrences = remember(current.seeds) { current.seeds.groupingBy { it }.eachCount() }
             for ((index, seed) in current.seeds.withIndex()) {
                 val token = current.tokens[index]
                 Text(lines[index + 1], style = MaterialTheme.typography.bodySmall)
                 val name = localWebSeedName(seed)
                 if (roster == null) continue
-                if (seed.first.isEmpty() || current.seeds.count { it == seed } != 1) {
+                if (seed.first.isEmpty() || occurrences[seed] != 1) {
                     Text("Removal needs a readable, distinct server label.")
                     continue
                 }
@@ -118,17 +119,17 @@ internal fun LocalDetailsWebSeeds(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS_REMOVE)
                 ) { Text("Remove $name…") }
                 if (witness != null && confirming == null && seed.first.isNotEmpty() &&
-                    current.seeds.count { it == seed } == 1) {
+                    occurrences[seed] == 1) {
                     OutlinedButton(onClick = { adding = false; replacing = token }, enabled = !locked,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Replace $name…") }
                 }
             }
             for (line in lines.drop(current.seeds.size + 1)) Text(line, style = MaterialTheme.typography.bodySmall)
-            if (witness == null || current.seeds.distinct().size != current.seeds.size)
+            if (witness == null || occurrences.size != current.seeds.size)
                 Text("Replacement needs a stopped public transfer with verified identity, a distinct server label and fewer than 20 web seeds.",
                     style = MaterialTheme.typography.bodySmall)
         }
-        if (expected != null && roster == null)
+        if (roster == null)
             Text("Check the full registration and refresh after stopping outside the automatic queue.")
         if (current != null && roster == null)
             Text("Changes need a complete list from a public transfer with metadata. Refresh to check again.")
