@@ -1952,24 +1952,25 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun listenValue(base: String) = if (sslListening) LocalSslTorrents.withSslListeners(base) else base
 
-    /** Turn on SSL listening and read the exact listen value back; never widens a held route or a proxy. */
-    private fun ensureSslListening(): Boolean {
-        if (sslListening) return true
-        sslListening = true
-        val port = LocalRequiredRoute.portOf(config.listenInterfaces)
-        val wanted = listenValue(appliedRoute?.listenInterfaces(port) ?: config.listenInterfaces)
+    private val sslInstallCommands = Any()
+
+    private fun currentListenBase(): String = appliedRoute
+        ?.listenInterfaces(LocalRequiredRoute.portOf(config.listenInterfaces)) ?: config.listenInterfaces
+
+    /** Called under the engine monitor, using the current VPN binding in the requested value. */
+    private fun enableSslListening() {
+        if (sslListening) return
         session.applySettings(SettingsPack().also {
-            it.setString(settings_pack.string_types.listen_interfaces.swigValue(), wanted)
+            it.setString(settings_pack.string_types.listen_interfaces.swigValue(),
+                LocalSslTorrents.withSslListeners(currentListenBase()))
         })
-        val deadline = System.nanoTime() + 3_000_000_000L
-        while (System.nanoTime() < deadline) {
-            if (session.settings().getString(settings_pack.string_types.listen_interfaces.swigValue()) == wanted &&
-                (appliedPeerProxy != null || appliedRoute?.held == true || session.isPaused || sslListenPort() > 0))
-                return true
-            Thread.sleep(25)
-        }
-        return false
+        sslListening = true
     }
+
+    private fun sslListenerVerified(): Boolean =
+        session.settings().getString(settings_pack.string_types.listen_interfaces.swigValue()) ==
+            listenValue(currentListenBase()) &&
+            (appliedPeerProxy != null || appliedRoute?.held == true || session.isPaused || sslListenPort() > 0)
 
     private fun applySslCredential(handle: TorrentHandle, credential: LocalSslCredential): Boolean = try {
         handle.swig().set_ssl_certificate_buffer_ex(LocalSslTorrents.toVector(credential.certificatePem),
@@ -1994,8 +1995,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
             } finally { stored.wipe() }
         }
+        val port = sslListenPort()
         return LocalSslStatus(root, key in sslNeedsCertificate, sslInstalled[key] == handle.swig().id(),
-            sslListening && sslListenPort() > 0, sslListenPort())
+            sslListening && port > 0, port)
     }
 
     /**
@@ -2003,21 +2005,38 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * caller has checked that the certificate chains to [expectedRoot]; this checks the live root
      * and registration again. libtorrent cannot read a certificate back, so INSTALLED means given.
      */
-    @Synchronized
-    fun installSslCertificate(row: LocalTransferStatus, expectedRoot: String, credential: LocalSslCredential): LocalSslOutcome {
-        if (!started) return LocalSslOutcome.UNAVAILABLE
+    fun installSslCertificate(
+        row: LocalTransferStatus, expectedRoot: String, credential: LocalSslCredential
+    ): LocalSslOutcome = synchronized(sslInstallCommands) {
         val key = normal(row.infoHash)
-        val handle = handles[key] ?: return LocalSslOutcome.NOT_FOUND
-        val live = status(key) ?: return LocalSslOutcome.NOT_FOUND
-        if (live.nativeReviewToken != row.nativeReviewToken || live.savePath != row.savePath)
-            return LocalSslOutcome.CHANGED
-        val root = LocalSslTorrents.rootCertificate(handle.torrentFile()) ?: return LocalSslOutcome.NOT_SSL
-        if (root != expectedRoot) return LocalSslOutcome.CHANGED
-        if (!ensureSslListening()) return LocalSslOutcome.NOT_LISTENING
-        if (handles[key] != handle || !applySslCredential(handle, credential)) return LocalSslOutcome.UNAVAILABLE
-        sslInstalled[key] = handle.swig().id()
-        sslNeedsCertificate.remove(key)
-        return LocalSslOutcome.INSTALLED
+        val handle = synchronized(this) {
+            if (!started) return LocalSslOutcome.UNAVAILABLE
+            val current = handles[key] ?: return LocalSslOutcome.NOT_FOUND
+            val live = status(key) ?: return LocalSslOutcome.NOT_FOUND
+            if (live.nativeReviewToken != row.nativeReviewToken || live.savePath != row.savePath)
+                return LocalSslOutcome.CHANGED
+            val root = LocalSslTorrents.rootCertificate(current.torrentFile()) ?: return LocalSslOutcome.NOT_SSL
+            if (root != expectedRoot) return LocalSslOutcome.CHANGED
+            enableSslListening()
+            current
+        }
+        val deadline = System.nanoTime() + 3_000_000_000L
+        do {
+            synchronized(this) {
+                if (!started || handles[key] !== handle || !handle.isValid) return LocalSslOutcome.UNAVAILABLE
+                if (nativeReviewTokens[key] != row.nativeReviewToken || handle.savePath() != row.savePath)
+                    return LocalSslOutcome.CHANGED
+                if (sslListenerVerified()) {
+                    if (!applySslCredential(handle, credential)) return LocalSslOutcome.UNAVAILABLE
+                    sslInstalled[key] = handle.swig().id()
+                    sslNeedsCertificate.remove(key)
+                    return LocalSslOutcome.INSTALLED
+                }
+            }
+            if (System.nanoTime() >= deadline) break
+            Thread.sleep(25)
+        } while (true)
+        LocalSslOutcome.NOT_LISTENING
     }
 
     /** F04.11: the exact addresses the session's IP filter blocks, as last applied and read back. */
