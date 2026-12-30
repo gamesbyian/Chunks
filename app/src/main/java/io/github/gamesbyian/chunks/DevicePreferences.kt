@@ -94,12 +94,7 @@ internal object DevicePreferences {
         RemoteInventoryRefreshStore(context).let { it.read() == reviewed && it.save(target) }
     }
     private val media = PreferenceOwner(NOW, { ChunksMedia.get(it).loadSettings() }) { context, reviewed, target ->
-        ChunksMedia.get(context).let { owner ->
-            if (owner.loadSettings() != reviewed) false else {
-                owner.updateSettings(target)
-                owner.settingsStore.load() == target
-            }
-        }
+        ChunksMedia.get(context).updateReviewedSettings(reviewed, target)
     }
     private val tuning = PreferenceOwner(NEXT_START, { LocalEngineHolder.peerTuningReview(it).saved }) { context, reviewed, target ->
         LocalEngineHolder.peerTuningReview(context).let {

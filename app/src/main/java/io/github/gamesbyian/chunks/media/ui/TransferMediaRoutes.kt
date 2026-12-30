@@ -57,10 +57,11 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     val media = remember(context) { ChunksMedia.get(context) }
     val controller = LocalTransferMediaController.current ?: media.controller
     val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
-    var settings by remember { mutableStateOf(MediaPrivacySettings()) }
+    val loadedSettings by media.observedSettings.collectAsState()
+    val settings = loadedSettings ?: MediaPrivacySettings()
     val scope = rememberCoroutineScope()
     var ruleVersion by remember { mutableStateOf(0) }
-    LaunchedEffect(media) { settings = withContext(Dispatchers.IO) { media.loadSettings() } }
+    LaunchedEffect(media) { withContext(Dispatchers.IO) { media.loadSettings() } }
     val shown = remember(key) { java.util.concurrent.atomic.AtomicBoolean(true) }
     androidx.compose.runtime.DisposableEffect(key) { shown.set(true); onDispose { shown.set(false) } }
 
@@ -85,11 +86,7 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     }
     MediaIdentifyPanel(state, settings,
         onEnableLookup = {
-            scope.launch {
-                settings = withContext(Dispatchers.IO) {
-                    media.loadSettings().copy(onlineLookupConsent = true).also { media.updateSettings(it) }
-                }
-            }
+            scope.launch { media.enableOnlineLookup() }
         },
         onLookup = { controller.lookup(key) },
         onSearch = { kind, text, year -> controller.search(key, kind, text, year) },
@@ -216,7 +213,7 @@ fun TransferMediaSummaryRoute(key: MediaTransferKey, originalName: String, files
 fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = true) {
     val context = LocalContext.current
     val media = remember(context) { ChunksMedia.get(context) }
-    var loaded by remember { mutableStateOf<MediaPrivacySettings?>(null) }
+    val loaded by media.observedSettings.collectAsState()
     var summary by remember { mutableStateOf("") }
     val storageMessage by media.controller.assignmentStorageMessage.collectAsState()
     var keySet by remember { mutableStateOf(false) }
@@ -224,7 +221,7 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
     val scope = rememberCoroutineScope()
     LaunchedEffect(media, generation) {
         withContext(Dispatchers.IO) {
-            loaded = media.loadSettings()
+            media.loadSettings()
             summary = media.cacheSummary()
             keySet = media.settingsStore.tmdbCredential()?.let { TmdbProvider.isPlausibleCredential(it) } == true
         }
@@ -233,10 +230,7 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
     val settings = loaded ?: return
     MediaPrivacySettingsPanel(settings, media.providers.map { it.info },
         configured = { id -> id == TmdbProvider.ID && keySet },
-        onChange = { next ->
-            loaded = next
-            scope.launch(Dispatchers.IO) { media.updateSettings(next) }
-        },
+        onChange = { media.submitOptionsSettings(it) },
         onSetProviderKey = { id, value -> scope.launch(Dispatchers.IO) { media.setProviderKey(id, value); generation++ } },
         cacheSummary = storageMessage ?: summary,
         onClearData = { scope.launch { media.clearAllMediaData().join(); generation++ } },

@@ -583,7 +583,7 @@ private fun CustomTileFocus(state: TransferMediaUiState, wide: Boolean, onChoose
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AutomaticFamilyChips(settings: MediaPrivacySettings, onChange: (MediaPrivacySettings) -> Unit) {
+private fun AutomaticFamilyChips(settings: MediaPrivacySettings, onChange: ((MediaPrivacySettings) -> MediaPrivacySettings) -> Unit) {
     Text("Identify automatically for", style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
     Text("Turned-off categories can still be looked up from a transfer's details.",
         style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
@@ -591,8 +591,12 @@ private fun AutomaticFamilyChips(settings: MediaPrivacySettings, onChange: (Medi
         MediaPrivacySettings.AUTOMATIC_FAMILIES.forEach { (family, label) ->
             val on = family !in settings.automaticOffFamilies
             androidx.compose.material3.FilterChip(selected = on, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp),
-                onClick = { onChange(settings.copy(automaticOffFamilies =
-                    if (on) settings.automaticOffFamilies + family else settings.automaticOffFamilies - family)) })
+                onClick = {
+                    onChange { current ->
+                        val off = current.automaticOffFamilies
+                        current.copy(automaticOffFamilies = if (on) off + family else off - family)
+                    }
+                })
         }
     }
 }
@@ -907,7 +911,7 @@ fun MediaPrivacySettingsPanel(
     settings: MediaPrivacySettings,
     providers: List<MediaProviderInfo>,
     configured: (String) -> Boolean,
-    onChange: (MediaPrivacySettings) -> Unit,
+    onChange: ((MediaPrivacySettings) -> MediaPrivacySettings) -> Unit,
     onSetProviderKey: ((String, String?) -> Unit)?,
     cacheSummary: String,
     onClearData: () -> Unit,
@@ -919,31 +923,35 @@ fun MediaPrivacySettingsPanel(
     var keyText by remember { mutableStateOf("") }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (showHeading) Text("Media artwork & info", style = MaterialTheme.typography.titleMedium, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
-        SettingSwitch("Online lookup", "Send cleaned-up media titles to enabled providers. On by default; turn off anytime.", settings.onlineLookupConsent) {
-            onChange(settings.copy(onlineLookupConsent = it))
-        }
+        SettingSwitch("Online lookup", "Send cleaned-up media titles to enabled providers. On by default; turn off anytime.",
+            settings.onlineLookupConsent) { checked -> onChange { it.copy(onlineLookupConsent = checked) } }
         // Identification and online lookup are independently reversible preferences.
         SettingSwitch("Identify automatically", "Identify eligible transfers automatically while online lookup is enabled.",
-            settings.automaticLookup) { onChange(settings.copy(automaticLookup = it)) }
+            settings.automaticLookup) { checked -> onChange { it.copy(automaticLookup = checked) } }
         if (settings.automaticLookup) AutomaticFamilyChips(settings, onChange)
-        SettingSwitch("Show artwork", "Off shows built-in category art everywhere.", settings.showArtwork) { onChange(settings.copy(showArtwork = it)) }
-        SettingSwitch("Download artwork", "Metadata can be used without downloading images.", settings.downloadArtwork) { onChange(settings.copy(downloadArtwork = it)) }
+        SettingSwitch("Show artwork", "Off shows built-in category art everywhere.", settings.showArtwork) { checked ->
+            onChange { it.copy(showArtwork = checked) }
+        }
+        SettingSwitch("Download artwork", "Metadata can be used without downloading images.", settings.downloadArtwork) { checked ->
+            onChange { it.copy(downloadArtwork = checked) }
+        }
         SettingSwitch("Artwork on mobile data", "Download images on metered networks.", settings.artworkOnMeteredNetwork,
-            enabled = settings.downloadArtwork) { onChange(settings.copy(artworkOnMeteredNetwork = it)) }
+            enabled = settings.downloadArtwork) { checked -> onChange { it.copy(artworkOnMeteredNetwork = checked) } }
         SettingSwitch("Larger artwork in lists", "Increase cover height where space allows. Narrow cards still protect room for text.",
-            settings.largeListArtwork) { onChange(settings.copy(largeListArtwork = it)) }
+            settings.largeListArtwork) { checked -> onChange { it.copy(largeListArtwork = checked) } }
         SettingSwitch("Similar transfers in details", "Related transfers by confirmed identity; never from names alone.",
-            settings.showSimilarTransfers) { onChange(settings.copy(showSimilarTransfers = it)) }
+            settings.showSimilarTransfers) { checked -> onChange { it.copy(showSimilarTransfers = checked) } }
         SettingSwitch("Similar transfers: this client only", "Off searches every client you have set up.",
-            settings.similarSameEnvironmentOnly, enabled = settings.showSimilarTransfers) {
-            onChange(settings.copy(similarSameEnvironmentOnly = it)) }
+            settings.similarSameEnvironmentOnly, enabled = settings.showSimilarTransfers) { checked ->
+            onChange { it.copy(similarSameEnvironmentOnly = checked) }
+        }
         if (settings.showSimilarTransfers) {
             Text("Similar transfers shown before expanding", style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 io.github.gamesbyian.chunks.media.MediaSettingsStore.SIMILAR_COUNTS.forEach { count ->
                     androidx.compose.material3.FilterChip(
                         selected = count == settings.similarPreviewCount,
-                        onClick = { onChange(settings.copy(similarPreviewCount = count)) },
+                        onClick = { onChange { it.copy(similarPreviewCount = count) } },
                         label = { Text(count.toString()) },
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
@@ -960,9 +968,16 @@ fun MediaPrivacySettingsPanel(
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SettingSwitch(p.displayName, p.kinds.map { it.label }.distinct().joinToString(", ") +
                     (if (p.requiresUserKey) (if (configured(p.id)) " · your key is set" else " · needs your own key") else "") +
-                    (if (!p.enabledByDefault) " · off unless you turn it on" else ""), on) {
-                    onChange(if (p.enabledByDefault) settings.copy(disabledProviders = if (it) settings.disabledProviders - p.id else settings.disabledProviders + p.id)
-                        else settings.copy(enabledProviders = if (it) settings.enabledProviders + p.id else settings.enabledProviders - p.id))
+                    (if (!p.enabledByDefault) " · off unless you turn it on" else ""), on) { checked ->
+                    onChange { current ->
+                        if (p.enabledByDefault) {
+                            val disabled = current.disabledProviders
+                            current.copy(disabledProviders = if (checked) disabled - p.id else disabled + p.id)
+                        } else {
+                            val enabled = current.enabledProviders
+                            current.copy(enabledProviders = if (checked) enabled + p.id else enabled - p.id)
+                        }
+                    }
                 }
                 Text(p.attribution, style = MaterialTheme.typography.labelSmall, color = ChunksColors.TextSecondary)
                 if (p.requiresUserKey && onSetProviderKey != null) {

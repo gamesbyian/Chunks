@@ -17,6 +17,8 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.ChunksTheme
 import io.github.gamesbyian.chunks.MediaSettingsScreen
 import io.github.gamesbyian.chunks.visual.smallTouchTargets
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,6 +39,21 @@ class MediaSettingsScreenTest {
     private val media get() = ChunksMedia.get(ApplicationProvider.getApplicationContext())
 
     @Before fun reset() { media.updateSettings(MediaPrivacySettings()) }
+
+    @Test fun submittedEditsKeepTheLatestPrivacyChoiceAndRejectAnOlderImport() = runBlocking {
+        val original = media.loadSettings()
+        val hideArtwork = original.copy(showArtwork = false)
+        val withdrawConsent = hideArtwork.copy(onlineLookupConsent = false)
+        joinAll(media.submitOptionsSettings { it.copy(showArtwork = false) },
+            media.submitOptionsSettings { it.copy(onlineLookupConsent = false) })
+        assertEquals(withdrawConsent, media.loadSettings())
+        assertEquals(withdrawConsent, media.settingsStore.load())
+        assertFalse(media.updateReviewedSettings(original, original.copy(automaticLookup = false)))
+        assertEquals(withdrawConsent, media.settingsStore.load())
+        media.enableOnlineLookup()
+        assertEquals(hideArtwork, media.loadSettings())
+        assertEquals(hideArtwork, media.settingsStore.load())
+    }
 
     @Test fun settingsAreReachableConsentGatedAndPersisted() {
         var back = 0
