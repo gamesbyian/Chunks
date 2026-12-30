@@ -402,10 +402,8 @@ internal object RemoteBackgroundMonitor {
                 if (CompletionHandoff.finished(transfer, client.kind)) completeHashes.add(transfer.hash)
                 if (transfer.runState == ClientRunState.ERROR) errorHashes.add(transfer.hash)
             }
-            val complete = completeHashes.toList()
-            val errors = errorHashes.toList()
-            val newComplete = entry.complete?.toHashSet()?.let { seen -> complete.count { it !in seen } } ?: 0
-            val newErrors = entry.errors?.toHashSet()?.let { seen -> errors.count { it !in seen } } ?: 0
+            val (complete, newComplete) = completeHashes.observeAgainst(entry.complete)
+            val (errors, newErrors) = errorHashes.observeAgainst(entry.errors)
             val summary = "${listed.size} transfers, ${complete.size} complete" +
                 if (profile.backend != RemoteBackendKind.RTORRENT) ", ${errors.size} with errors" else ", ${errors.size} with a failed file check"
             // Add to a notification the person has not dismissed yet, rather than replacing its count.
@@ -471,6 +469,17 @@ internal object RemoteBackgroundMonitor {
         }
         sync(context)
         return found
+    }
+
+    /** Idle checks preserve the exact stored order and do not need an index of the previous roster. */
+    private fun LinkedHashSet<String>.observeAgainst(previous: List<String>?): Pair<List<String>, Int> {
+        if (previous == null || isEmpty()) return toList() to 0
+        if (previous.size == size) {
+            val current = iterator()
+            if (previous.all { it == current.next() }) return previous to 0
+        }
+        val known = previous.toHashSet()
+        return toList() to count { it !in known }
     }
 
     /** One read of the client's own counters into its traffic history. A failed read leaves a gap, nothing else. */
