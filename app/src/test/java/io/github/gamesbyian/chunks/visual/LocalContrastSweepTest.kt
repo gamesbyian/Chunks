@@ -37,9 +37,11 @@ class LocalContrastSweepTest {
     private val failures = ArrayList<String>()
 
     private fun sweep(tag: String) {
-        rule.waitForIdle()
-        val h = rule.onRoot().fetchSemanticsNode().size.height
         val density = rule.activity.resources.displayMetrics.density
+        fun height() = rule.onRoot().fetchSemanticsNode().size.height
+        // Recreated and newly opened panes settle their first viewport independently of Compose idleness.
+        rule.waitUntil(10_000) { rule.contrastTextNodes(height(), density).size > 3 }
+        val h = height()
         val (measured, low) = rule.lowContrastText(tag, h, density)
         failures += low
         assertTrue("$tag measured $measured eligible text nodes", measured > 3)
