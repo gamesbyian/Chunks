@@ -237,7 +237,7 @@ internal object TemporarySpeedMode {
         val bans = TimedPeerBans.Store(context)
         return speed.overridesOrNull().orEmpty().map { Change(speed, it) } +
             bans.bansOrNull().orEmpty().map { TimedPeerBans.Change(bans, it) } +
-            TimedLimits.Store(context).limitsOrNull().orEmpty().filterNot { it.rTorrent }.map { TimedLimits.Change(context, it) }
+            remoteTimedLimits(context).map { TimedLimits.Change(context, it) }
     }
 
     /** One foreground pass for an exact saved client, from the policy loop. */
@@ -275,9 +275,14 @@ internal object TemporarySpeedMode {
         if (jobOwner != null) return true
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
         return try {
-            val next = changes(context).minOfOrNull { it.nextTryMillis }
             synchronized(jobOwnerLock) {
                 if (jobOwner != null) return true
+                // Read inside the scheduling lock so a late caller cannot install an older deadline.
+                val next = listOfNotNull(
+                    Store(context).overridesOrNull()?.minOfOrNull { it.nextTryMillis },
+                    TimedPeerBans.Store(context).bansOrNull()?.minOfOrNull { it.nextTryMillis },
+                    remoteTimedLimits(context).minOfOrNull { it.nextTryMillis }
+                ).minOrNull()
                 if (next == null) { scheduler.cancel(JOB_ID); return true }
                 // Never back to back, even if a pass could not record its next try.
                 val delay = (next - System.currentTimeMillis()).coerceAtLeast(MIN_DELAY_MS)
@@ -290,6 +295,9 @@ internal object TemporarySpeedMode {
             }
         } catch (_: RuntimeException) { false }
     }
+
+    private fun remoteTimedLimits(context: Context): Sequence<TimedLimits.Timed> =
+        TimedLimits.Store(context).limitsOrNull().orEmpty().asSequence().filterNot { it.rTorrent }
 
     private fun readableProfiles(context: Context): List<RememberedRemoteProtocolProfiles.Profile>? =
         synchronized(RemoteCredentialLock.monitor) {
