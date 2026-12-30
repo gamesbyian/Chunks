@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import java.io.File
-import java.util.Locale
 
 /**
  * User-triggered, engine-read-only inspection of previous stopped Local
@@ -19,7 +18,6 @@ import java.util.Locale
 internal object SnapshotLocalBatchRecoveryV1 {
     private const val MAX_ITEMS = 512
     private val v1 = Regex("[0-9a-f]{40}")
-    private val targetHash = Regex("[0-9a-f]{40}([0-9a-f]{24})?")
     private val fingerprint = Regex("[0-9a-f]{64}")
 
     enum class State {
@@ -83,20 +81,13 @@ internal object SnapshotLocalBatchRecoveryV1 {
         if (independentPlace != verifiedPlaceFingerprint)
             return blocked(Blocker.INVALID_REVIEW)
 
-        fun canonicalInventory(values: List<String>?): Set<String>? {
-            if (values == null || values.size > 20_000) return null
-            val normalized = values.map { it.lowercase(Locale.ROOT) }
-            if (normalized.any { !targetHash.matches(it) } ||
-                normalized.size != normalized.toSet().size) return null
-            return normalized.toSet()
-        }
-        val frozen = canonicalInventory(frozenTargetHashes)
+        val frozen = SnapshotTargetInventory.read(frozenTargetHashes)
             ?: return blocked(Blocker.INVALID_REVIEW)
         if (!mayContinue()) return blocked(Blocker.CANCELLED)
-        val current = canonicalInventory(try { target.completeHashes() }
+        val current = SnapshotTargetInventory.read(try { target.completeHashes() }
             catch (_: Exception) { null })
             ?: return blocked(Blocker.TARGET_CHANGED)
-        if (current != frozen) return blocked(Blocker.TARGET_CHANGED)
+        if (current.hashes != frozen.hashes) return blocked(Blocker.TARGET_CHANGED)
 
         val statuses = ArrayList<Item>(hashes.size)
         for (hash in hashes.sorted()) {
@@ -139,7 +130,7 @@ internal object SnapshotLocalBatchRecoveryV1 {
                     // hash, without re-enumerating 512 whole-engine lists.
                     // Final inventory is checked again before any aggregate
                     // result is accepted. No hash-only proof is sufficient.
-                    val actualPlace = if (hash in current) {
+                    val actualPlace = if (hash in current.hashes) {
                         try { target.observedStoppedPlace(hash)?.canonicalPath }
                         catch (_: Exception) { null }
                     } else null
@@ -148,10 +139,7 @@ internal object SnapshotLocalBatchRecoveryV1 {
                     } else {
                         if (entry.phase != SnapshotRestoreJournalV1.Phase.VERIFIED) {
                             try {
-                                journal.reconcileWithCompleteTarget(
-                                    current.toList(),
-                                    targetInventoryComplete = true,
-                                    stoppedAtReviewedPlaceHashes = listOf(hash))
+                                journal.reconcileWithStoppedProof(current, listOf(hash))
                             } catch (_: Exception) {
                                 // A failed journal CAS leaves uncertainty in
                                 // place, rather than manufacturing a receipt.
@@ -170,13 +158,13 @@ internal object SnapshotLocalBatchRecoveryV1 {
         // summary; any earlier durable exact-item VERIFIED receipts remain
         // independently justified, but stale aggregate claims are withheld.
         if (!mayContinue()) return blocked(Blocker.CANCELLED)
-        val final = canonicalInventory(try { target.completeHashes() }
+        val final = SnapshotTargetInventory.read(try { target.completeHashes() }
             catch (_: Exception) { null })
             ?: return blocked(Blocker.TARGET_CHANGED)
         // Known later proofs can add hashes during recovery only when another
         // caller concurrently mutated the engine. This check must not silently
         // present a coherent batch if that happened.
-        if (final != current) return blocked(Blocker.TARGET_CHANGED)
+        if (final.hashes != current.hashes) return blocked(Blocker.TARGET_CHANGED)
         return Report(statuses)
     }
 }

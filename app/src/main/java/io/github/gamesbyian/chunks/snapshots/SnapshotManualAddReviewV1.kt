@@ -87,14 +87,9 @@ internal object SnapshotManualAddReviewV1 {
      * check to both original-metainfo and magnet-only manual Add drafts.
      */
     private fun verifiedTargetHashes(hashes: List<String>): Set<String> {
-        require(hashes.size <= 20_000) { "Target inventory exceeds comparison limit" }
-        val normalized = hashes.map { it.lowercase(Locale.ROOT) }
-        require(normalized.all { TARGET_HASH.matches(it) } &&
-            normalized.size == normalized.toSet().size) {
+        require(hashes.size <= SnapshotTargetInventory.MAX_ROWS) { "Target inventory exceeds comparison limit" }
+        return requireNotNull(SnapshotTargetInventory.read(hashes)) {
             "Target inventory contains unsupported or duplicated identities"
-        }
-        return normalized.toSet()
+        }.hashes
     }
-
-    private val TARGET_HASH = Regex("[0-9a-f]{40}([0-9a-f]{24})?")
 }

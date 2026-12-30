@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks.snapshots
 
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.util.Locale
 
 /**
  * Crash-safe state ledger for an explicitly reviewed missing-only snapshot import.
@@ -83,33 +82,19 @@ internal class SnapshotRestoreJournalV1 private constructor(
      * never upgrade an in-flight Add to VERIFIED, even after process death.
      * Neither this readback nor opening the journal issues a retry.
      */
-    fun reconcileWithCompleteTarget(
-        targetObservedHashes: Collection<String>,
-        targetInventoryComplete: Boolean,
+    fun reconcileWithStoppedProof(
+        target: SnapshotTargetInventory,
         stoppedAtReviewedPlaceHashes: Collection<String>
     ) {
-        require(targetInventoryComplete) { "Cannot reconcile against partial inventory" }
-        require(targetObservedHashes.size <= 20_000) { "Target inventory is unbounded" }
-        val normalized = targetObservedHashes.map { it.lowercase(Locale.ROOT) }
-        require(normalized.all { TARGET_HASH.matches(it) } &&
-            normalized.size == normalized.toSet().size) {
-            "Invalid or duplicated target v1 identities"
-        }
-        val observed = normalized.toSet()
-        require(stoppedAtReviewedPlaceHashes.size <= 20_000) {
+        require(stoppedAtReviewedPlaceHashes.size <= SnapshotTargetInventory.MAX_ROWS) {
             "Stopped-place evidence is unbounded"
         }
-        val stoppedAtReviewedPlace = stoppedAtReviewedPlaceHashes.map {
-            it.lowercase(Locale.ROOT)
-        }
-        require(stoppedAtReviewedPlace.all { TARGET_HASH.matches(it) } &&
-            stoppedAtReviewedPlace.size == stoppedAtReviewedPlace.toSet().size &&
-            observed.containsAll(stoppedAtReviewedPlace)) {
+        val proven = SnapshotTargetInventory.read(stoppedAtReviewedPlaceHashes)?.hashes
+        require(proven != null && target.hashes.containsAll(proven)) {
             "Stopped-place proof must belong to this complete target inventory"
         }
-        val proven = stoppedAtReviewedPlace.toSet()
         val changed = state.entries.map {
-            if (it.infoHashV1 in observed && it.infoHashV1 in proven &&
+            if (it.infoHashV1 in proven &&
                 it.phase in setOf(Phase.IN_FLIGHT, Phase.ACK_UNVERIFIED)) {
                 it.copy(phase = Phase.VERIFIED)
             } else it
@@ -126,11 +111,9 @@ internal class SnapshotRestoreJournalV1 private constructor(
     ) {
         require(userApproved) { "Explicit retry approval is required" }
         require(targetInventoryComplete) { "Partial inventory cannot prove absence" }
-        require(targetObservedHashes.size <= 20_000) { "Target inventory is unbounded" }
-        val normalized = targetObservedHashes.map { it.lowercase(Locale.ROOT) }
-        require(normalized.all { TARGET_HASH.matches(it) } &&
-            normalized.size == normalized.toSet().size &&
-            infoHashV1 !in normalized) {
+        require(targetObservedHashes.size <= SnapshotTargetInventory.MAX_ROWS) { "Target inventory is unbounded" }
+        val observed = SnapshotTargetInventory.read(targetObservedHashes)?.hashes
+        require(observed != null && infoHashV1 !in observed) {
             "Identity present or target inventory untrustworthy"
         }
         change(infoHashV1, setOf(Phase.IN_FLIGHT, Phase.ACK_UNVERIFIED)) {
@@ -175,7 +158,6 @@ internal class SnapshotRestoreJournalV1 private constructor(
         private const val MAX_ENTRIES = 512
         private const val MAX_STORED_CHARS = 100_000
         private val V1_HASH = Regex("[0-9a-f]{40}")
-        private val TARGET_HASH = Regex("[0-9a-f]{40}([0-9a-f]{24})?")
         private val FINGERPRINT = Regex("[0-9a-f]{64}")
 
         /**

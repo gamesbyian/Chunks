@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.snapshots.AndroidSnapshotRestoreJournalStore
+import io.github.gamesbyian.chunks.snapshots.SnapshotTargetInventory
 import io.github.gamesbyian.chunks.snapshots.SnapshotRestoreJournalV1
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,17 +40,17 @@ class SnapshotRestoreJournalInstrumentedTest {
             assertFalse(serialized.contains("passkey"))
             // Neither absence nor hash-only presence can turn an uncertain
             // stopped restore into success without independent Place proof.
-            afterProcessReopen.reconcileWithCompleteTarget(emptyList(), true, emptyList())
+            afterProcessReopen.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(emptyList()), emptyList())
             assertEquals(SnapshotRestoreJournalV1.Phase.IN_FLIGHT,
                 SnapshotRestoreJournalV1.open(
                     AndroidSnapshotRestoreJournalStore(context), archive, target,
                     listOf(hash)).entries().single().phase)
-            afterProcessReopen.reconcileWithCompleteTarget(listOf(hash), true, emptyList())
+            afterProcessReopen.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(listOf(hash)), emptyList())
             assertEquals(SnapshotRestoreJournalV1.Phase.IN_FLIGHT,
                 afterProcessReopen.entries().single().phase)
             // A caller that has independently verified the exact stopped
             // transfer at the reviewed Place may acknowledge this hash.
-            afterProcessReopen.reconcileWithCompleteTarget(listOf(hash), true, listOf(hash))
+            afterProcessReopen.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(listOf(hash)), listOf(hash))
             assertEquals(SnapshotRestoreJournalV1.Phase.VERIFIED,
                 SnapshotRestoreJournalV1.open(
                     AndroidSnapshotRestoreJournalStore(context), archive, target,

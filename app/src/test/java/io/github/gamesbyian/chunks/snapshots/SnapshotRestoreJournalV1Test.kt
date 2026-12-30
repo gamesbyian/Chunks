@@ -86,7 +86,7 @@ class SnapshotRestoreJournalV1Test {
         journal = open(store)
         assertEquals(SnapshotRestoreJournalV1.Phase.IN_FLIGHT, journal.entries()[0].phase)
         reject { journal.beforeAdd(one, place) }
-        journal.reconcileWithCompleteTarget(emptyList(), true, emptyList())
+        journal.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(emptyList()), emptyList())
         assertEquals(SnapshotRestoreJournalV1.Phase.IN_FLIGHT, open(store).entries()[0].phase)
         reject { journal.explicitlyRetryAfterAbsence(one, emptyList(), true, false) }
         reject { journal.explicitlyRetryAfterAbsence(one, listOf(one), true, true) }
@@ -96,7 +96,7 @@ class SnapshotRestoreJournalV1Test {
         reject { journal.beforeAdd(one, alternatePlace) }
         journal.beforeAdd(one, place)
         journal.acknowledged(one)
-        journal.reconcileWithCompleteTarget(listOf(one), true, listOf(one))
+        journal.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(listOf(one)), listOf(one))
         assertEquals(SnapshotRestoreJournalV1.Phase.VERIFIED, open(store).entries()[0].phase)
         reject { journal.beforeAdd(one, place) }
         reject { journal.explicitlyRetryAfterAbsence(one, emptyList(), true, true) }
@@ -143,21 +143,21 @@ class SnapshotRestoreJournalV1Test {
         val journal = open(store)
         journal.prepare(one, place)
         journal.beforeAdd(one, place)
-        reject { journal.reconcileWithCompleteTarget(listOf(one), false, emptyList()) }
-        reject { journal.reconcileWithCompleteTarget(listOf("bad"), true, emptyList()) }
-        reject { journal.reconcileWithCompleteTarget(listOf(one, one.uppercase()), true, emptyList()) }
+        reject { SnapshotTargetInventory.requireValid(listOf("bad")) }
+        val letters = "a".repeat(40)
+        reject { SnapshotTargetInventory.requireValid(listOf(letters, letters.uppercase())) }
         assertEquals(SnapshotRestoreJournalV1.Phase.IN_FLIGHT,
             journal.entries()[0].phase)
-        journal.reconcileWithCompleteTarget(listOf(two), true, emptyList())
+        journal.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(listOf(two)), emptyList())
         assertEquals(SnapshotRestoreJournalV1.Phase.IN_FLIGHT,
             journal.entries()[0].phase)
         // A matching hash from another Add is NOT evidence of a stopped
         // restore to the selected destination. Preserve the uncertain ticket.
-        journal.reconcileWithCompleteTarget(listOf(one.uppercase()), true, emptyList())
+        journal.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(listOf(one.uppercase())), emptyList())
         assertEquals(SnapshotRestoreJournalV1.Phase.IN_FLIGHT, journal.entries()[0].phase)
-        reject { journal.reconcileWithCompleteTarget(listOf(two), true, listOf(one)) }
-        reject { journal.reconcileWithCompleteTarget(listOf(one), true, listOf("bad")) }
-        journal.reconcileWithCompleteTarget(listOf(one.uppercase()), true, listOf(one.uppercase()))
+        reject { journal.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(listOf(two)), listOf(one)) }
+        reject { journal.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(listOf(one)), listOf("bad")) }
+        journal.reconcileWithStoppedProof(SnapshotTargetInventory.requireValid(listOf(one.uppercase())), listOf(one.uppercase()))
         assertEquals(SnapshotRestoreJournalV1.Phase.VERIFIED,
             journal.entries()[0].phase)
     }
@@ -169,10 +169,12 @@ class SnapshotRestoreJournalV1Test {
         journal.prepare(two, alternatePlace)
         journal.beforeAdd(one, place)
         journal.beforeAdd(two, alternatePlace)
-        journal.reconcileWithCompleteTarget(listOf(one, two), true, listOf(one))
+        val observed = SnapshotTargetInventory.requireValid(listOf(one, two, "A".repeat(64)))
+        reject { journal.reconcileWithStoppedProof(observed, listOf("3".repeat(40))) }
+        journal.reconcileWithStoppedProof(observed, listOf(one))
         assertEquals(SnapshotRestoreJournalV1.Phase.VERIFIED, journal.entries()[0].phase)
         assertEquals(SnapshotRestoreJournalV1.Phase.IN_FLIGHT, journal.entries()[1].phase)
-        journal.reconcileWithCompleteTarget(listOf(one, two), true, listOf(two))
+        journal.reconcileWithStoppedProof(observed, listOf(two))
         assertEquals(SnapshotRestoreJournalV1.Phase.VERIFIED, journal.entries()[1].phase)
     }
 

@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks.snapshots
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +73,6 @@ internal class SnapshotRemoteBatchStoppedRestore(
         const val MAX_ITEMS = 32
         private const val MAX_TOTAL_METAINFO_BYTES = 24 * 1024 * 1024
         private val v1 = Regex("[0-9a-f]{40}")
-        private val observedHash = Regex("[0-9a-f]{40}([0-9a-f]{24})?")
     }
 
     /**
@@ -101,7 +99,7 @@ internal class SnapshotRemoteBatchStoppedRestore(
             } != selected.size) return@readOrNull null
 
         val initial = currentRoster() ?: return@readOrNull null
-        if (!sameRoster(initial, comparedHashes)) return@readOrNull null
+        if (SnapshotTargetInventory.read(comparedHashes)?.hashes != initial) return@readOrNull null
         val scope = remote.addAccountScope()
 
         // Freeze and validate ALL originals, capability and destination before
@@ -229,20 +227,8 @@ internal class SnapshotRemoteBatchStoppedRestore(
         }
     }
 
-    private suspend fun currentRoster(): Set<String>? {
-        val rows = remote.listCompleteSessionTransfers()
-        val identities = rows.map { it.hash.lowercase(Locale.ROOT) }
-        if (rows.size > 20_000 || identities.size != identities.toSet().size ||
-            identities.any { !observedHash.matches(it) }) return null
-        return identities.toSet()
-    }
-
-    private fun sameRoster(observed: Set<String>, frozen: List<String>): Boolean {
-        val normalized = frozen.map { it.lowercase(Locale.ROOT) }
-        return normalized.size == observed.size &&
-            normalized.size == normalized.toSet().size &&
-            normalized.toSet() == observed
-    }
+    private suspend fun currentRoster(): Set<String>? =
+        SnapshotTargetInventory.read(remote.listCompleteSessionTransfers()) { it.hash }?.hashes
 
     private fun safeJournal(
         journal: SnapshotRestoreJournalV1,

@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
-import java.util.Locale
 
 /**
  * One explicitly approved, bounded group of stopped Local restores.
@@ -22,7 +21,6 @@ internal object SnapshotLocalBatchRestoreV1 {
     // not exhaust an older Android device before the first native Add.
     const val MAX_TOTAL_METAINFO_BYTES = 24 * 1024 * 1024
     private val v1 = Regex("[0-9a-f]{40}")
-    private val targetIdentity = Regex("[0-9a-f]{40}([0-9a-f]{24})?")
 
     data class Result(
         val total: Int,
@@ -72,19 +70,13 @@ internal object SnapshotLocalBatchRestoreV1 {
         } catch (_: Exception) {
             return fail(SnapshotRestoreOnceV1.Outcome.REFUSED)
         }
-        val normalized = frozenHashes.map { it.lowercase(Locale.ROOT) }
-        if (normalized.size > 20_000 ||
-            normalized.any { !targetIdentity.matches(it) } ||
-            normalized.size != normalized.toSet().size ||
-            prepared.any { it.infoHashV1 in normalized })
+        val normalized = SnapshotTargetInventory.read(frozenHashes)?.hashes
+            ?: return fail(SnapshotRestoreOnceV1.Outcome.STALE_TARGET)
+        if (prepared.any { it.infoHashV1 in normalized })
             return fail(SnapshotRestoreOnceV1.Outcome.STALE_TARGET)
         val actual = try { target.completeHashes() }
             catch (_: Exception) { null }
-        val checked = actual?.map { it.lowercase(Locale.ROOT) }
-        if (checked == null || checked.size > 20_000 ||
-            checked.any { !targetIdentity.matches(it) } ||
-            checked.size != checked.toSet().size ||
-            checked.toSet() != normalized.toSet())
+        if (SnapshotTargetInventory.read(actual)?.hashes != normalized)
             return fail(SnapshotRestoreOnceV1.Outcome.STALE_TARGET)
 
         // Review EVERY per-item journal before the first native write. A
