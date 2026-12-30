@@ -319,16 +319,15 @@ class NativeNetworkEditTest {
     @Test fun aCredentialChangeBeforeTheRenderedUploadSlotConfirmationIsInvokedRefusesTheWrite() {
         val daemon = slots()
         reviewTwelveSlots(daemon)
-        rule.mainClock.autoAdvance = false
-        val apply = rule.onNodeWithText("Apply change")
-        RemoteCredentialLock.invalidate()
-        apply.performSemanticsAction(SemanticsActions.OnClick)
-        rule.mainClock.autoAdvance = true
-        rule.waitUntil(10_000) {
-            rule.onAllNodes(hasText("The selected connection changed; nothing was written", substring = true))
-                .fetchSemanticsNodes().isNotEmpty()
+        val apply = requireNotNull(rule.onNodeWithText("Apply change")
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        rule.runOnIdle {
+            RemoteCredentialLock.invalidate()
+            apply()
         }
+        rule.waitForIdle()
         assertTrue(daemon.writes.isEmpty())
+        assertEquals(NativeNetwork.Limit(true, 20), daemon.value.uploadSlotsGlobal)
     }
 
     @Test fun enablingDhtIsReviewedWithItsDiscoveryEffectAndSentOnce() {

@@ -239,7 +239,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      */
     internal suspend fun setGlobalRateKiB(download: Boolean, kib: Long) {
         require(kib in 0..Int.MAX_VALUE.toLong())
-        call(if (download) "throttle.global_down.max_rate.set_kb" else "throttle.global_up.max_rate.set_kb",
+        call(if (download) RTorrentNetworkMethod.DOWNLOAD_RATE.setter else RTorrentNetworkMethod.UPLOAD_RATE.setter,
             listOf("", kib))
     }
 
@@ -272,14 +272,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val (ports, bound) = bindingValues()
         val earlier = bound.ifEmpty { "0.0.0.0" }
         try {
-            if (port != null) call("network.port_range.set", listOf("", "$port-$port"))
+            if (port != null) call(RTorrentNetworkMethod.PORT_RANGE.setter, listOf("", "$port-$port"))
             call("network.bind_address.set", listOf("", address ?: earlier))
             if (port == null || number(call("network.listen.port")) == port) return
         } catch (fault: RpcFault) {
             if (fault.isUnsupportedOptionalGetter()) throw ClientRefusedException("This rTorrent cannot change its peer port or address")
         }
         try {
-            if (port != null) call("network.port_range.set", listOf("", ports))
+            if (port != null) call(RTorrentNetworkMethod.PORT_RANGE.setter, listOf("", ports))
             call("network.bind_address.set", listOf("", earlier))
         } catch (_: RpcFault) {
             throw ClientRefusedException("rTorrent could not open that port and address, or its earlier ones, so it accepts no peers now. " +
@@ -292,40 +292,47 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     internal suspend fun nativeNetwork(): NativeNetwork? {
         val reply = call("system.multicall", listOf(NETWORK_GETTERS)) as? List<*> ?: return null
         if (reply.size != NETWORK_GETTERS.size) return null
-        fun single(row: Any?) = (row as? List<*>)?.singleOrNull()
-        val pex = when (single(reply[0]) as? Long) { 0L -> false; 1L -> true; else -> return null }
-        val peers = (single(reply[1]) as? Long)?.takeIf { it in 1..Int.MAX_VALUE.toLong() } ?: return null
-        val port = (single(reply[2]) as? String)?.split('-')?.takeIf { it.size == 2 && it[0] == it[1] }
+        fun value(method: RTorrentNetworkMethod) = (reply[method.ordinal] as? List<*>)?.singleOrNull()
+        fun number(method: RTorrentNetworkMethod) = value(method) as? Long
+        val pex = when (number(RTorrentNetworkMethod.PEER_EXCHANGE)) { 0L -> false; 1L -> true; else -> return null }
+        val peers = number(RTorrentNetworkMethod.NORMAL_PEERS)?.takeIf { it in 1..Int.MAX_VALUE.toLong() } ?: return null
+        val port = (value(RTorrentNetworkMethod.PORT_RANGE) as? String)?.split('-')?.takeIf { it.size == 2 && it[0] == it[1] }
             ?.get(0)?.toLongOrNull()?.takeIf { it in 0..65_535 }
-        val minimum = when (val seed = single(reply[6]) as? Long) {
-            -1L -> single(reply[7]) as? Long
-            else -> seed
-        }?.takeIf { it in 0..ClientNetworkEditor.MAX_PEERS }
-        val seedPeers = (single(reply[5]) as? Long)?.takeIf {
+        val seedMinimum = number(RTorrentNetworkMethod.SEED_MINIMUM)
+        val normalMinimum = number(RTorrentNetworkMethod.NORMAL_MINIMUM)
+        val minimum = (if (seedMinimum == -1L) normalMinimum else seedMinimum)
+            ?.takeIf { it in 0..ClientNetworkEditor.MAX_PEERS }
+        val seedPeers = number(RTorrentNetworkMethod.SEED_PEERS)?.takeIf {
             minimum != null && (it == -1L || it in maxOf(1L, minimum)..ClientNetworkEditor.MAX_PEERS)
         }
-        fun slots(index: Int) = (single(reply[index]) as? Long)?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
+        fun slots(method: RTorrentNetworkMethod) = number(method)?.takeIf { it in 1..ClientNetworkEditor.MAX_PEERS }
             ?.let { NativeNetwork.Limit(true, it) }
-        fun floor(index: Int) = (single(reply[index]) as? Long)?.takeIf { it in 0..ClientNetworkEditor.MAX_PEERS }
+        fun floor(method: RTorrentNetworkMethod) = number(method)?.takeIf { it in 0..ClientNetworkEditor.MAX_PEERS }
             ?.let { NativeNetwork.Limit(true, it) }
-        val uploadFloor = floor(8)?.takeIf { it.count <= (slots(3)?.count ?: -1L) }
-        val downloadFloor = floor(9)?.takeIf { it.count <= (slots(4)?.count ?: -1L) }
+        val upload = slots(RTorrentNetworkMethod.UPLOAD_SLOTS)
+        val download = slots(RTorrentNetworkMethod.DOWNLOAD_SLOTS)
+        val uploadFloor = floor(RTorrentNetworkMethod.MINIMUM_UPLOAD_SLOTS)?.takeIf { it.count <= (upload?.count ?: -1L) }
+        val downloadFloor = floor(RTorrentNetworkMethod.MINIMUM_DOWNLOAD_SLOTS)?.takeIf { it.count <= (download?.count ?: -1L) }
         // Both adjust_*_throttle calls divide the rate by 1024 and multiply it back.
-        fun rate(index: Int) = (single(reply[index]) as? Long)?.takeIf {
+        fun rate(method: RTorrentNetworkMethod) = number(method)?.takeIf {
             it in 0L..Int.MAX_VALUE.toLong() && it % 1024L == 0L
         }?.div(1024L)
-        val rates = rate(12)?.let { up -> rate(13)?.let { down -> up to down } }
-        val ceilings = rates != null && floor(10) != null && floor(11) != null
+        val rates = rate(RTorrentNetworkMethod.UPLOAD_RATE)?.let { up ->
+            rate(RTorrentNetworkMethod.DOWNLOAD_RATE)?.let { down -> up to down }
+        }
+        val globalUpload = floor(RTorrentNetworkMethod.GLOBAL_UPLOAD_CEILING)
+        val globalDownload = floor(RTorrentNetworkMethod.GLOBAL_DOWNLOAD_CEILING)
+        val ceilings = rates != null && globalUpload != null && globalDownload != null
         return NativeNetwork(port, null, null, pex, null, null, null, NativeNetwork.Limit(true, peers),
             unlimitedPeersExpressible = false,
-            uploadSlotsPerTorrent = slots(3)?.takeIf { uploadFloor != null },
-            downloadSlotsPerTorrent = slots(4)?.takeIf { downloadFloor != null },
-            globalUploadCeiling = floor(10)?.takeIf { ceilings },
-            globalDownloadCeiling = floor(11)?.takeIf { ceilings },
+            uploadSlotsPerTorrent = upload?.takeIf { uploadFloor != null },
+            downloadSlotsPerTorrent = download?.takeIf { downloadFloor != null },
+            globalUploadCeiling = globalUpload?.takeIf { ceilings },
+            globalDownloadCeiling = globalDownload?.takeIf { ceilings },
             slotRatesKiB = rates?.takeIf { ceilings },
             minimumUploadSlots = uploadFloor, minimumDownloadSlots = downloadFloor,
             seedPeerLimit = seedPeers, seedPeerMinimum = minimum,
-            normalMinimum = slots(7), seedInheritsMinimum = single(reply[6]) == -1L,
+            normalMinimum = slots(RTorrentNetworkMethod.NORMAL_MINIMUM), seedInheritsMinimum = seedMinimum == -1L,
             transferDefaults = true)
     }
 
@@ -390,9 +397,9 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     /** ONE write of peer exchange or the per-transfer peer limit; never replayed. */
     internal suspend fun setNetworkValue(pex: Boolean?, peersPerTorrent: Long?) {
         when {
-            pex != null && peersPerTorrent == null -> call("protocol.pex.set", listOf("", if (pex) 1L else 0L))
+            pex != null && peersPerTorrent == null -> call(RTorrentNetworkMethod.PEER_EXCHANGE.setter, listOf("", if (pex) 1L else 0L))
             pex == null && peersPerTorrent != null && peersPerTorrent in 1..Int.MAX_VALUE.toLong() ->
-                call("throttle.max_peers.normal.set", listOf("", peersPerTorrent))
+                call(RTorrentNetworkMethod.NORMAL_PEERS.setter, listOf("", peersPerTorrent))
             else -> throw IllegalArgumentException("Exactly one rTorrent network value")
         }
     }
@@ -3363,13 +3370,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         private const val MAX_RPC_REPLY = 4_194_304L
         private val TRAFFIC_GETTERS = listOf("throttle.global_down.total", "throttle.global_up.total")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
-        private val BANDWIDTH_GETTERS = listOf("throttle.global_down.max_rate", "throttle.global_up.max_rate")
+        private val BANDWIDTH_GETTERS = listOf(RTorrentNetworkMethod.DOWNLOAD_RATE.getter, RTorrentNetworkMethod.UPLOAD_RATE.getter)
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         /** rTorrent 0.9.8 has getters for these; DHT mode and encryption have setters only, so they are not offered. */
-        private val NETWORK_GETTERS = listOf("protocol.pex", "throttle.max_peers.normal", "network.port_range", "throttle.max_uploads", "throttle.max_downloads",
-            "throttle.max_peers.seed", "throttle.min_peers.seed", "throttle.min_peers.normal", "throttle.min_uploads", "throttle.min_downloads",
-            "throttle.max_uploads.global", "throttle.max_downloads.global", "throttle.global_up.max_rate", "throttle.global_down.max_rate")
-            .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
+        private val NETWORK_GETTERS = RTorrentNetworkMethod.entries
+            .map { mapOf("methodName" to it.getter, "params" to emptyList<Any>()) }
         private val DOWNLOAD_GETTERS = listOf("directory.default", "system.file.allocate")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }
         private val ADVANCED_GETTERS = AdvancedSetting.rTorrent.map { mapOf("methodName" to it.key, "params" to emptyList<Any>()) }

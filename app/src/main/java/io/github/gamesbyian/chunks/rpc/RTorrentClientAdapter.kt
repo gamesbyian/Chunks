@@ -122,7 +122,7 @@ internal class RTorrentClientAdapter(
                 field == NetworkField.PEX && target is NetworkTarget.Switch -> remote.setNetworkValue(target.on, null)
                 field == NetworkField.NORMAL_MINIMUM && target is NetworkTarget.Count &&
                     ClientNetworkEditor.representable(reviewed, field, target) == null ->
-                    remote.call("throttle.min_peers.normal.set", listOf("", target.count))
+                    remote.call(RTorrentNetworkMethod.NORMAL_MINIMUM.setter, listOf("", target.count))
                 field == NetworkField.PEERS_PER_TORRENT && target is NetworkTarget.Count &&
                     ClientNetworkEditor.representable(reviewed, field, target) == null ->
                     remote.setNetworkValue(null, target.count)
@@ -132,19 +132,19 @@ internal class RTorrentClientAdapter(
                         is NetworkTarget.Count -> target.count
                         else -> throw ClientRefusedException("Choose a peer count or inherit")
                     }
-                    val setter = if (field == NetworkField.SEED_MINIMUM) "throttle.min_peers.seed.set"
-                        else "throttle.max_peers.seed.set"
+                    val setter = if (field == NetworkField.SEED_MINIMUM) RTorrentNetworkMethod.SEED_MINIMUM.setter
+                        else RTorrentNetworkMethod.SEED_PEERS.setter
                     remote.call(setter, listOf("", count))
                 }
                 reviewed.transferDefaults && target is NetworkTarget.Count &&
                     ClientNetworkEditor.representable(reviewed, field, target) == null -> {
                     val setter = when (field) {
-                        NetworkField.GLOBAL_UPLOAD_CEILING -> "throttle.max_uploads.global.set"
-                        NetworkField.GLOBAL_DOWNLOAD_CEILING -> "throttle.max_downloads.global.set"
-                        NetworkField.MIN_DOWNLOAD_SLOTS -> "throttle.min_downloads.set"
-                        NetworkField.MIN_UPLOAD_SLOTS -> "throttle.min_uploads.set"
-                        NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "throttle.max_downloads.set"
-                        NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "throttle.max_uploads.set"
+                        NetworkField.GLOBAL_UPLOAD_CEILING -> RTorrentNetworkMethod.GLOBAL_UPLOAD_CEILING.setter
+                        NetworkField.GLOBAL_DOWNLOAD_CEILING -> RTorrentNetworkMethod.GLOBAL_DOWNLOAD_CEILING.setter
+                        NetworkField.MIN_DOWNLOAD_SLOTS -> RTorrentNetworkMethod.MINIMUM_DOWNLOAD_SLOTS.setter
+                        NetworkField.MIN_UPLOAD_SLOTS -> RTorrentNetworkMethod.MINIMUM_UPLOAD_SLOTS.setter
+                        NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> RTorrentNetworkMethod.DOWNLOAD_SLOTS.setter
+                        NetworkField.UPLOAD_SLOTS_PER_TORRENT -> RTorrentNetworkMethod.UPLOAD_SLOTS.setter
                         else -> throw ClientRefusedException("Choose a supported slot setting")
                     }
                     remote.call(setter, listOf("", target.count))
