@@ -190,7 +190,9 @@ private fun LocalStorageReadings(
     var storageReviewOpen by remember { mutableStateOf(false) }
     var newNotice by remember(context, downloadRoot) { mutableStateOf<StorageWarning?>(null) }
     var folderUsage by remember(context, readFolder) { mutableStateOf<LocalFolderInventory?>(null) }
-    var allocationUsage by remember(context, readAllocated) { mutableStateOf<LocalAllocatedInventory?>(null) }
+    var allocationUsage by remember(context, readAllocated, revision, advancedStorageOpen) {
+        mutableStateOf<LocalAllocatedInventory?>(null)
+    }
     suspend fun surveyAllocation() = withContext(Dispatchers.IO) {
         try {
             readAllocated?.invoke(context) ?: LocalAllocatedFolderProbe.measure(downloadRoot) { ensureActive() }
@@ -211,7 +213,9 @@ private fun LocalStorageReadings(
         }
     }
     LaunchedEffect(context, readFolder, revision) { folderUsage = surveyFolder() }
-    LaunchedEffect(context, readAllocated, revision) { allocationUsage = surveyAllocation() }
+    LaunchedEffect(context, readAllocated, revision, advancedStorageOpen) {
+        if (advancedStorageOpen) allocationUsage = surveyAllocation()
+    }
     // Record a threshold crossing only after a complete, bounded observation.
     // Never mutate preferences during Compose rendering or show a precise
     // quota status for a partial/unknown logical file inventory.
