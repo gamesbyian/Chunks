@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -61,7 +62,7 @@ class ServerToolsRouteTest {
             rule.setContent { ChunksTheme { ServerToolsEntry("fixture", "Fixture") } }
             rule.onNodeWithText("Server tools").performClick()
             fun await(text: String) = rule.waitUntil(10_000) {
-                runCatching { rule.onNodeWithText(text).assertExists() }.isSuccess
+                rule.onAllNodesWithText(text).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
             }
             await("Direct HTTPS")
             rule.onNodeWithText("Switch to Monit service status").performScrollTo().performClick()
