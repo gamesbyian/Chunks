@@ -2,6 +2,7 @@
 # Opt-in Android 15+ dataSync foreground-service timeout on a DISPOSABLE
 # emulator. Guard the exact witness and restore any temporary device_config.
 set -euo pipefail
+tool_dir="$(cd "$(dirname "$0")" && pwd -P)"
 # Bound every Android instrumentation phase independently; timeouts are failures.
 pkg=io.github.gamesbyian.chunks
 config=activity_manager
@@ -115,20 +116,16 @@ echo 'CHUNKS_FGS_TIMEOUT config verified=15000'
 adb logcat -c || true
 cls=io.github.gamesbyian.chunks.LocalEngineServiceTimeoutInstrumentedTest
 runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
-# Do not mistake a successful adb process exit or skipped test for a proof.
-one_passing_test() {
-  local result="$1"
-  [[ "$(grep -Fxc 'OK (1 test)' <<< "$result" || true)" == 1 ]] &&
-    ! grep -Eq 'AssumptionViolatedException|^INSTRUMENTATION_STATUS_CODE: -[1-9]|^FAILURES!!!|^FAILURES:' <<< "$result"
-}
+phase_a_case=shortenedDataSyncLimitPausesWithNoticeAndKeepsBytes
+phase_b_case=coldRestoreAfterTimeoutRechecksSeedsAndKeepsPayload
 if ! phase_a="$(timeout --signal=TERM --kill-after=15s 10m adb shell am instrument -w -r \
-  -e class "$cls#shortenedDataSyncLimitPausesWithNoticeAndKeepsBytes" \
+  -e class "$cls#$phase_a_case" \
   -e chunksFgsTimeout 1 \
   "$runner")"; then
   echo 'CHUNKS_FGS_TIMEOUT: first instrumentation command failed' >&2; exit 1
 fi
 printf '%s\n' "$phase_a"
-if ! one_passing_test "$phase_a"; then
+if ! python3 "$tool_dir/parse_instrumentation_stream.py" --exact-recovery-case "$cls" "$phase_a_case" <<< "$phase_a"; then
   echo 'CHUNKS_FGS_TIMEOUT: timed-out pause and byte evidence failed' >&2; exit 1
 fi
 log_a="$(adb logcat -d -s ChunksFgsTimeout:I ActivityManager:W)"
@@ -142,13 +139,13 @@ fi
 adb shell am force-stop "$pkg"
 adb logcat -c || true
 if ! phase_b="$(timeout --signal=TERM --kill-after=15s 10m adb shell am instrument -w -r \
-  -e class "$cls#coldRestoreAfterTimeoutRechecksSeedsAndKeepsPayload" \
+  -e class "$cls#$phase_b_case" \
   -e chunksFgsTimeout 1 -e chunksFgsColdRestore 1 \
   "$runner")"; then
   echo 'CHUNKS_FGS_TIMEOUT: cold-restore instrumentation command failed' >&2; exit 1
 fi
 printf '%s\n' "$phase_b"
-if ! one_passing_test "$phase_b"; then
+if ! python3 "$tool_dir/parse_instrumentation_stream.py" --exact-recovery-case "$cls" "$phase_b_case" <<< "$phase_b"; then
   echo 'CHUNKS_FGS_TIMEOUT: post-timeout cold restore and seeding failed' >&2; exit 1
 fi
 log_b="$(adb logcat -d -s ChunksFgsTimeout:I)"

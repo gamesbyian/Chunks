@@ -33,8 +33,8 @@ case "$1" in
         elif [[ "$2" == instrument ]]; then
           phase=unknown
           case "$*" in
-            *phaseA_publishOneThenPersistStoppedBatchBeforeForceStop*) phase=a ;;
-            *phaseB_coldProcessRecoveryShowsWarningWithoutCreatingAnotherRow*) phase=b ;;
+            *phaseA_publishOneThenPersistStoppedBatchBeforeForceStop*) phase=a; method=phaseA_publishOneThenPersistStoppedBatchBeforeForceStop ;;
+            *phaseB_coldProcessRecoveryShowsWarningWithoutCreatingAnotherRow*) phase=b; method=phaseB_coldProcessRecoveryShowsWarningWithoutCreatingAnotherRow ;;
           esac
           [[ "$phase" != unknown ]] || exit 35
           run_id=""
@@ -61,6 +61,11 @@ case "$1" in
             echo 'INSTRUMENTATION_STATUS_CODE: -2'
             echo 'FAILURES!!!'
           fi
+          if [[ "$MOCK_WRONG_CASE" == "$phase" ]]; then method=otherCase; fi
+          for code in 1 0; do
+            printf '%s\n' 'INSTRUMENTATION_STATUS: class=io.github.gamesbyian.chunks.LocalZipBatchColdRestoreInstrumentedTest' \
+              "INSTRUMENTATION_STATUS: test=$method" 'INSTRUMENTATION_STATUS: numtests=1' "INSTRUMENTATION_STATUS_CODE: $code"
+          done
           echo 'OK (1 test)'
           if [[ "$MOCK_DUPLICATE" == "$phase" ]]; then
             echo 'OK (1 test)'
@@ -135,6 +140,7 @@ reset; bad env MOCK_WRONG_API=1
 reset; bad env MOCK_INSTRUMENT_FAIL=a
 reset; bad env MOCK_SKIP=a
 reset; bad env MOCK_DUPLICATE=a
+reset; bad env MOCK_WRONG_CASE=b
 reset; bad env MOCK_NO_MARKER=a
 reset; bad env MOCK_STOP_FAIL=1
 reset; bad env MOCK_FAIL=b

@@ -79,17 +79,25 @@ case "$1 $2" in
     if [[ "$*" == *coldRestoreAfterTimeoutRechecksSeedsAndKeepsPayload* ]]; then
       printf 'b\n' > "$MOCK_DIR/last-phase"
       : > "$MOCK_DIR/cold-instrument-called"
+      method=coldRestoreAfterTimeoutRechecksSeedsAndKeepsPayload
     else
       printf 'a\n' > "$MOCK_DIR/last-phase"
       : > "$MOCK_DIR/timeout-instrument-called"
+      method=shortenedDataSyncLimitPausesWithNoticeAndKeepsBytes
     fi
-    printf 'INSTRUMENTATION_STATUS: test=realTest\nOK (1 test)\n'
+    echo 'OK (1 test)'
     if [[ "${MOCK_SKIP:-0}" == 1 ]]; then echo 'INSTRUMENTATION_STATUS_CODE: -3'; fi
     if [[ "${MOCK_TEST_FAILURE:-0}" == 1 ]]; then echo 'INSTRUMENTATION_STATUS_CODE: -1'; fi
     if [[ "${MOCK_COLD_FAILURE:-0}" == 1 &&
           "$(cat "$MOCK_DIR/last-phase")" == b ]]; then
       echo 'INSTRUMENTATION_STATUS_CODE: -2'
     fi
+    if [[ "${MOCK_WRONG_CASE:-0}" == 1 ]]; then method=otherCase; fi
+    for code in 1 0; do
+      printf '%s\n' 'INSTRUMENTATION_STATUS: class=io.github.gamesbyian.chunks.LocalEngineServiceTimeoutInstrumentedTest' \
+        "INSTRUMENTATION_STATUS: test=$method" 'INSTRUMENTATION_STATUS: numtests=1' "INSTRUMENTATION_STATUS_CODE: $code"
+    done
+    echo 'INSTRUMENTATION_CODE: -1'
     if [[ "${MOCK_ADB_FAILURE:-0}" == 1 ]]; then exit 25; fi
     ;;
   'am force-stop')
@@ -167,6 +175,7 @@ run_bad env MOCK_ADB_FAILURE=1
 [[ ! -e "$MOCK_DIR/timeout" && -e "$MOCK_DIR/timeout-instrument-called" ]]
 reset
 run_bad env MOCK_SKIP=1
+run_bad env MOCK_WRONG_CASE=1
 [[ ! -e "$MOCK_DIR/timeout" ]]
 reset
 run_bad env MOCK_TEST_FAILURE=1
