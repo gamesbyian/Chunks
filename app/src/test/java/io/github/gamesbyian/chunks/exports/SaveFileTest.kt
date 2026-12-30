@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.NativeSettingsGroup
 import io.github.gamesbyian.chunks.PortableSetup
 import io.github.gamesbyian.chunks.PortableSetupPanel
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
@@ -117,6 +118,17 @@ class SaveFileTest {
         val parsed = kotlinx.coroutines.runBlocking { PortableSetup.readDocument(resolver, uri(fixture)) }
         assertEquals(PortableSetup.Parsed.Ok(listOf(entry), 0), parsed)
         assertEquals(contents, fixture.readText())
+    }
+
+    @Test fun nativeReportsReadOnlyTheSelectedAsciiDocument() {
+        val report = "CHUNKS-NATIVE-GROUP-V1\r\nreport"
+        val fixture = temp.newFile("native-report.txt").apply { writeText(report) }
+        provider.beforeWrite = { error("Native settings import is read-only") }
+        kotlinx.coroutines.runBlocking {
+            assertEquals(report, NativeSettingsGroup.readDocument(resolver, uri(fixture)))
+            fixture.writeText("non-ASCII report: é")
+            assertNull(NativeSettingsGroup.readDocument(resolver, uri(fixture)))
+        }
     }
 
     @Test fun aSetupIsSavedWhereThePersonChoosesAndCancellingIsTold() {

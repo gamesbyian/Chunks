@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ContentResolver
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.ui.platform.LocalContext
@@ -17,9 +18,7 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.exports.SaveFile
 import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Every section is still a standalone, allowlisted numeric report. No profiles or transfer overrides. */
 internal object NativeSettingsGroup {
@@ -43,15 +42,22 @@ internal object NativeSettingsGroup {
     fun read(kind: String, input: java.io.InputStream): Map<Client, Map<String, Long>>? =
         readText(input)?.let { decode(kind, it) }
 
-    fun readText(input: java.io.InputStream): String? = input.use {
+    suspend fun readDocument(resolver: ContentResolver, uri: Uri): String? =
+        ProviderDocumentRead.read<String?>(resolver, uri, { null }, { null }) { input, read ->
+            readText(input, read.checkActive)
+        }
+
+    private fun readText(input: java.io.InputStream, checkActive: () -> Unit = {}): String? = input.use {
         val bytes = ByteArray(PortableNativeSettings.MAX_CHARS + 1)
         var size = 0
         while (size < bytes.size) {
+            checkActive()
             val count = it.read(bytes, size, bytes.size - size)
             if (count == -1) break
             if (count !in 1..(bytes.size - size)) return null
             size += count
         }
+        checkActive()
         if (size == bytes.size || (0 until size).any { i ->
                 bytes[i].toInt() !in 32..126 && bytes[i].toInt() != 10 && bytes[i].toInt() != 13
             }) return null
@@ -136,10 +142,7 @@ private fun GroupDocumentPicker(group: GroupState) {
             group.notice = "Reading settings…"
             group.imported = emptyMap()
             try {
-                val reports = withContext(Dispatchers.IO) {
-                    require(document.scheme == "content")
-                    resolver.openInputStream(document)?.let { NativeSettingsGroup.read(group.kind, it) }
-                }
+                val reports = NativeSettingsGroup.readDocument(resolver, document)?.let { NativeSettingsGroup.decode(group.kind, it) }
                 if (group.current()) {
                     group.imported = reports.orEmpty()
                     group.notice = if (reports == null) "Choose a complete ${group.kind} grouped settings file." else ""
