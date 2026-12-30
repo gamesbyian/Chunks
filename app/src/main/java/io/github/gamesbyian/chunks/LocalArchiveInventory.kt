@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.LocalVerifiedFileInventory
 import io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.MediaFileHint
@@ -29,10 +30,14 @@ internal object LocalArchiveInventory {
         val full: TorrentIdentity? = null
     )
 
-    fun review(engine: LocalTorrentEngine, infoHash: String): Review? {
+    /** Candidate discovery uses one bounded native observation. Each capture takes fresh piece evidence. */
+    fun observe(engine: LocalTorrentEngine, infoHash: String): LocalVerifiedFileInventory? =
+        engine.readVerifiedFileInventory(infoHash, RarVolumeCandidates.MAX_FILES)
+
+    fun review(engine: LocalTorrentEngine, infoHash: String): Review? = observe(engine, infoHash)?.let(::review)
+
+    fun review(inventory: LocalVerifiedFileInventory): Review? {
         return try {
-            val inventory = engine.readVerifiedFileInventory(infoHash, RarVolumeCandidates.MAX_FILES)
-                ?: return null
             val status = inventory.status
             val candidates = RarVolumeCandidates.identify(inventory.files) ?: return null
             Review(status.infoHash, status.nativeReviewToken, status.savePath,

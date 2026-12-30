@@ -55,7 +55,7 @@ internal object LocalArchiveAutomaticRunner {
                         .mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER
                 if (!canRun()) return@pass
                 // ZIP and 7z do not need the optional RAR worker.
-                val rar = LocalRarAndroidWorker.packaged(app)
+                val rar by lazy(LazyThreadSafetyMode.NONE) { LocalRarAndroidWorker.packaged(app) }
                 for (observed in inventory) {
                     if (!canRun()) break
                     if (!observed.metadataKnown || observed.error != null) continue
@@ -63,7 +63,8 @@ internal object LocalArchiveAutomaticRunner {
                         observed.seedingIdentity())
                         ?: continue
                     if (!approval.values.early && observed.progressPpm != 1_000_000) continue
-                    val review = LocalArchiveInventory.review(engine, observed.infoHash) ?: continue
+                    val observedFiles = LocalArchiveInventory.observe(engine, observed.infoHash) ?: continue
+                    val review = LocalArchiveInventory.review(observedFiles) ?: continue
                     if (review.full != observed.verifiedV2Identity || review.nativeToken != observed.nativeReviewToken || review.savePath != observed.savePath ||
                         !approval.values.allows(review)) continue
                     fun authorized() = settings.stillApproved(approval) && canRun() &&
@@ -117,8 +118,7 @@ internal object LocalArchiveAutomaticRunner {
                         return@pass
                     }
                     // ZIPs of the same approved transfer, under the same timing decision.
-                    val zips = LocalZipTransferExtraction.review(engine, observed.infoHash) ?: continue
-                    if (zips.token != review.nativeToken || zips.place != review.savePath || zips.full != review.full) continue
+                    val zips = LocalZipTransferExtraction.review(observedFiles)
                     val packed = mutableSetOf<LocalTransferFile>()
                     if (approval.values.nestedSets) for (first in zips.zips.distinctBy { it.path.substringBeforeLast('/', "") }) {
                         if (!authorized()) break
@@ -165,8 +165,7 @@ internal object LocalArchiveAutomaticRunner {
                         return@pass
                     }
                     // Complete unencrypted 7z sets, likewise.
-                    val sevens = LocalSevenZipInventory.review(engine, observed.infoHash) ?: continue
-                    if (sevens.token != review.nativeToken || sevens.place != review.savePath || sevens.full != review.full) continue
+                    val sevens = LocalSevenZipInventory.review(observedFiles) ?: continue
                     for (group in sevens.groups) {
                         if (!authorized()) break
                         if (!group.canExtract) continue
