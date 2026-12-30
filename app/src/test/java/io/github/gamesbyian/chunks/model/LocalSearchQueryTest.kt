@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.model
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -31,6 +32,15 @@ class LocalSearchQueryTest {
         assertNull(query.cost("The.Office", "Elsewhere"))
         assertNotNull(LocalSearchQuery("C++", files).cost("Books/C++ Guide.pdf"))
         assertNull(LocalSearchQuery("C++", files).cost("Books/C Guide.pdf"))
+    }
+
+    @Test fun fuzzyPrefixAndTranspositionKeepTheirCostsAcrossDifferentCandidates() {
+        val query = LocalSearchQuery("abcdefghij subttitles", options)
+        val candidate = "zzzzzzzzzz abcedfghixuffix subtitles"
+        assertEquals(10, query.cost(candidate))
+        assertEquals(10, query.cost("subtitles", "abcedfghixuffix", "zzzzzzzzzz"))
+        assertNull(query.cost("xbcdefghijuffix subtitles"))
+        assertNull(query.cost("abcedfghixuffix unrelated"))
     }
 
     @Test fun episodeAndExtensionTokensNeverMatchByApproximation() {
