@@ -54,52 +54,86 @@ internal class SftpReadTree(
     private var active = 0
     private var use = 0L
     private var idleClose: ScheduledFuture<*>? = null
-    private var closed = false
+    @Volatile private var closed = false
+    private val connecting = Any()
 
-    @Synchronized private fun begin(): Session {
-        if (closed || !current()) throw IOException("SFTP sign-in ended")
-        idleClose?.cancel(false)
-        idleClose = null
-        use++
-        val live = session?.takeIf { it.ssh.isConnected && it.ssh.isAuthenticated } ?: run {
-            drop()
-            val ssh = SftpDelivery.connect(place.host, place.port, place.user, place.pin, route, login, { current() }, false)
-            try {
-                val client = if (strict) SFTPClient(RecoveryEngine(ssh).init()) else ssh.newSFTPClient()
-                Session(ssh, client).also { session = it }
+    private fun authorized() = !closed && current()
+
+    private fun begin(): Session {
+        // Readers share one connection attempt. Revocation and idle retirement only take the state monitor.
+        synchronized(connecting) {
+            val retired = synchronized(this) {
+                if (!authorized()) throw IOException("SFTP sign-in ended")
+                idleClose?.cancel(false)
+                idleClose = null
+                use++
+                session?.takeIf { it.ssh.isConnected && it.ssh.isAuthenticated }?.let {
+                    active++
+                    return it
+                }
+                detach()
             }
-            catch (failure: Exception) { ssh.close(); throw failure }
+            retired?.closeConnection()
+            val opened = connect()
+            var adopted = false
+            try {
+                synchronized(this) {
+                    if (authorized()) {
+                        session = opened
+                        active++
+                        adopted = true
+                        return opened
+                    }
+                }
+                throw IOException("SFTP sign-in ended")
+            } finally {
+                if (!adopted) opened.closeConnection()
+            }
         }
-        active++
-        return live
+    }
+
+    private fun connect(): Session {
+        val ssh = SftpDelivery.connect(place.host, place.port, place.user, place.pin, route, login, ::authorized, false)
+        return try {
+            val client = if (strict) SFTPClient(RecoveryEngine(ssh).init()) else ssh.newSFTPClient()
+            Session(ssh, client)
+        } catch (failure: Exception) {
+            ssh.close()
+            throw failure
+        }
     }
 
     @Synchronized private fun end() {
         active--
         val seen = ++use
         if (active == 0 && !closed) idleClose = idle.schedule({
-            synchronized(this) {
+            val expired = synchronized(this) {
                 if (active == 0 && use == seen) {
                     idleClose = null
-                    drop()
-                }
+                    detach()
+                } else null
             }
+            expired?.closeConnection()
         }, IDLE_SECONDS, TimeUnit.SECONDS)
     }
 
-    private fun drop() {
-        val old = session ?: return
-        session = null
-        runCatching { old.sftp.close() }
-        runCatching { old.ssh.close() }
+    /** Called with the state monitor held. Closing the detached sockets does not hold it. */
+    private fun detach(): Session? = session.also { session = null }
+
+    private fun Session.closeConnection() {
+        runCatching { sftp.close() }
+        runCatching { ssh.close() }
     }
 
-    @Synchronized override fun close() {
-        closed = true
-        use++
-        idleClose?.cancel(false)
-        idleClose = null
-        drop()
+    override fun close() {
+        val retired = synchronized(this) {
+            closed = true
+            use++
+            idleClose?.cancel(false)
+            idleClose = null
+            detach()
+        }
+        retired?.closeConnection()
     }
 
     /** Reads have no effect on the server, so one lost connection is retried once. */
