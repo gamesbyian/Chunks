@@ -150,12 +150,12 @@ internal fun TransferActionHistoryOptions(modifier: Modifier = Modifier) {
 /** Shows the exact text before it can be copied. */
 @Composable
 private fun ActionHistoryReview(actions: List<TransferAction>, open: Boolean, onOpen: (Boolean) -> Unit) {
-    val report = remember(actions) { actionReport(actions) } ?: return
     OutlinedButton(onClick = { onOpen(!open) },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$ACTION_HISTORY_TAG.review")) {
         Text(if (open) "Close command history" else "Review command history (${actions.size})")
     }
     if (!open) return
+    val report = remember(actions) { actionReport(actions) } ?: return
     val clipboard = rememberInformationClipboard(report, sensitive = true) { true }
     SelectableInformation(clipboard) { Text(report, style = MaterialTheme.typography.bodyMedium) }
     ActionHistorySharing(report) { clipboard.copy(report) }
