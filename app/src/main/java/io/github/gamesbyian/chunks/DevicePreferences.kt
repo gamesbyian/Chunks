@@ -214,8 +214,8 @@ internal object DevicePreferences {
         EnvironmentColourStore(context).let { it.showEnvironmentColours() == reviewed && it.setShowEnvironmentColours(target) }
     }
     private val rolling = PreferenceOwner("$NOW Turning it off, or changing which networks it counts, clears its history.",
-        { LocalRollingBudget.read(it).first }) { context, reviewed, target ->
-        LocalRollingBudget.read(context).first == reviewed && LocalRollingBudget.save(context, target)
+        { LocalRollingBudget.readSettings(it) }) { context, reviewed, target ->
+        LocalRollingBudget.saveReviewed(context, reviewed, target)
     }
     private val slotCounts = PreferenceOwner(NEXT_START, { LocalEngineHolder.savedQueueSlots(it) }) { context, reviewed, target ->
         LocalEngineHolder.saveQueueSlots(context, reviewed, target)
