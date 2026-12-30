@@ -39,8 +39,8 @@ internal enum class ColourRole(val group: ColourGroup, val label: String, privat
     PROGRESS_WAITING(ColourGroup.PROGRESS, "Waiting or unknown", { ChunksColors.TextSecondary }),
     RATE_DOWN(ColourGroup.RATES, "Download", { ChunksColors.Cyan }),
     RATE_UP(ColourGroup.RATES, "Upload", { ChunksColors.Pink }),
-    RATIO_REACHED(ColourGroup.RATIO, "1.00 or more", { readable(ChunksColors.Green) }),
-    RATIO_BELOW(ColourGroup.RATIO, "Below 1.00", { readable(ChunksColors.Red) }),
+    RATIO_REACHED(ColourGroup.RATIO, "1.00 or more", { ChunksColors.palette.readableHue(EnvironmentHue.GREEN) }),
+    RATIO_BELOW(ColourGroup.RATIO, "Below 1.00", { ChunksColors.palette.readableHue(EnvironmentHue.RED) }),
     PIECE_VERIFIED(ColourGroup.PIECES, "Downloaded", { ChunksColors.Green }),
     PIECE_RECEIVED(ColourGroup.PIECES, "Partly received", { ChunksColors.Blue }),
     PIECE_REQUESTED(ColourGroup.PIECES, "Downloading", { ChunksColors.Purple }),
@@ -69,23 +69,8 @@ internal enum class ColourRole(val group: ColourGroup, val label: String, privat
         hue == null -> usual()
         // This card is yellow with dark ink in both themes, so its colours don't follow the theme either.
         group == ColourGroup.STORAGE -> Color(hue.argb)
-        else -> readable(hue.displayColor)
+        else -> ChunksColors.palette.readableHue(hue)
     }
-}
-
-/**
- * [color], moved toward the theme's text colour only as far as it needs to be read as text on every surface. The theme's
- * own accents were chosen for where they are used; a chosen hue can end up anywhere.
- */
-private fun readable(color: Color): Color {
-    val grounds = listOf(ChunksColors.Background, ChunksColors.Surface, ChunksColors.SurfaceRaised)
-    var share = 0f
-    while (share < 1f) {
-        val shown = lerp(color, ChunksColors.Text, share)
-        if (grounds.all { contrast(shown, it) >= 4.5f }) return shown
-        share += .05f
-    }
-    return ChunksColors.Text
 }
 
 internal fun contrast(a: Color, b: Color): Float {
