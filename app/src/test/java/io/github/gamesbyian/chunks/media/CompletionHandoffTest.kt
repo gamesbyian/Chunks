@@ -612,6 +612,28 @@ class CompletionHandoffTest {
         assertNull(store.rules().single().lastIssue)
     }
 
+    @Test fun deviceInventoryIsOnlyRequestedForACurrentEligibleRule() {
+        val worker = runner()
+        var reads = 0
+        fun check() = worker.tickDevice({ reads++; emptyList() }, { true }) { false }
+        val otherStore = CompletionHandoff.Store(context, keys)
+        assertEquals(0, check())
+        assertEquals(0, reads)
+        val hook = CompletionHandoff.Rule("device-hook", CompletionHandoff.DEVICE, CompletionHandoff.DEVICE,
+            null, "https://hooks.example/chunks", "", "", label = "Home", pins = listOf("93.184.216.34"))
+        assertTrue(otherStore.add(hook, "test-secret"))
+        val saved = otherStore.rules().single { it.device }
+        assertTrue(otherStore.advance(saved, saved.copy(nextDueMillis = now + 1)))
+        assertEquals(0, check())
+        assertEquals(0, reads)
+        now++
+        assertEquals(0, check())
+        assertEquals(1, reads)
+        assertTrue(otherStore.remove(hook.id))
+        assertEquals(0, check())
+        assertEquals(1, reads)
+    }
+
     @Test fun aDeviceWebhookAnnouncesEachVerifiedDownloadOnceAcrossRestarts() {
         val receiver = Receiver()
         val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ listOf(java.net.InetAddress.getByName("93.184.216.34")) }, receiver)
@@ -624,8 +646,8 @@ class CompletionHandoffTest {
         var running = true
         // A new store and runner each time, as after a restart.
         fun pass(vararg rows: Pair<Int, Boolean>) = CompletionHandoff.Runner(CompletionHandoff.Store(context, keys),
-            { error("No manager") }, { now }, webhook).tickDevice(rows.map { (n, done) ->
-                CompletionHandoff.Runner.DeviceTransfer(hash(n), done, !done) }, { running }) { verified }
+            { error("No manager") }, { now }, webhook).tickDevice({ rows.map { (n, done) ->
+                CompletionHandoff.Runner.DeviceTransfer(hash(n), done, !done) } }, { running }) { verified }
         fun saved() = store.rules().single { it.device }
         pass(1 to true, 2 to false)
         assertEquals("Finished before setup", listOf(hash(1)), saved().known)
@@ -673,8 +695,8 @@ class CompletionHandoffTest {
         var confirmed = true
         // A new store and runner each time, as after a restart.
         fun pass(failing: Set<Int>, working: Set<Int> = emptySet()) = CompletionHandoff.Runner(CompletionHandoff.Store(context, keys),
-            { error("No manager") }, { now }, webhook).tickDevice((failing + working).map { n ->
-                CompletionHandoff.Runner.DeviceTransfer(hash(n), false, n in working, failing = n in failing) },
+            { error("No manager") }, { now }, webhook).tickDevice({ (failing + working).map { n ->
+                CompletionHandoff.Runner.DeviceTransfer(hash(n), false, n in working, failing = n in failing) } },
             { true }, { confirmed }) { error("Completion is not read for an error rule") }
         pass(setOf(1), setOf(2, 3))
         assertEquals("Already failing at setup", 0, pass(setOf(1), setOf(2, 3)))
@@ -817,7 +839,7 @@ class CompletionHandoffTest {
             label = "Music", here = CompletionHandoff.Here.COLLECTION, match = CompletionHandoff.Match("flac")), ""))
         val members = mutableListOf<String>()
         fun row(n: Int, name: String, done: Boolean) = CompletionHandoff.Runner.DeviceTransfer(hash(n), done, !done, 1, name = name, identity = "$n".repeat(64))
-        fun tick(done: Boolean) = hereRunner(mutableListOf(), members).tickDevice(listOf(row(1, "Album FLAC", done), row(2, "Album MP3", done)), { true }) { true }
+        fun tick(done: Boolean) = hereRunner(mutableListOf(), members).tickDevice({ listOf(row(1, "Album FLAC", done), row(2, "Album MP3", done)) }, { true }) { true }
         tick(false); tick(true); tick(true)
         assertEquals(listOf("Music:" + "1".repeat(64)), members)
         assertThrows(IllegalArgumentException::class.java) { store.rules().single().copy(match = CompletionHandoff.Match(label = "x")) }
@@ -897,7 +919,7 @@ class CompletionHandoffTest {
             "", "", label = review.label, pins = review.pins.map { it.hostAddress!! },
             conditions = LocalCompletionWatches.Rule.DEFAULT.copy(minimumSelectedMiB = 5)), ""))
         fun pass(vararg rows: Pair<Int, Long?>) = CompletionHandoff.Runner(store, { error("No manager") }, { now }, webhook)
-            .tickDevice(rows.map { (n, bytes) -> CompletionHandoff.Runner.DeviceTransfer(hash(n), true, false, bytes) }, { true }) { true }
+            .tickDevice({ rows.map { (n, bytes) -> CompletionHandoff.Runner.DeviceTransfer(hash(n), true, false, bytes) } }, { true }) { true }
         pass()
         assertEquals(1, pass(1 to 1L, 2 to (5L shl 20), 3 to null))
         assertEquals(0, pass(1 to (9L shl 20), 2 to (5L shl 20), 3 to (9L shl 20)))
