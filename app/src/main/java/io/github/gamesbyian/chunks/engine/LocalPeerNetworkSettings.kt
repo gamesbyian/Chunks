@@ -6,6 +6,8 @@ import org.libtorrent4j.swig.settings_pack.int_types
 import org.libtorrent4j.swig.settings_pack.proxy_type_t
 import org.libtorrent4j.swig.settings_pack.string_types
 
+internal enum class LocalPeerProxyChange { VERIFIED, ACTIVE_TRANSFERS, REFUSED, UNCONFIRMED }
+
 /** Native setting values for direct, VPN-bound and proxied peer traffic. */
 internal class LocalPeerNetworkSettings(private val config: LocalEngineConfig) {
     private val listenPort = LocalRequiredRoute.portOf(config.listenInterfaces)

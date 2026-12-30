@@ -26,9 +26,9 @@ internal sealed interface LocalArchiveRoot {
     fun ready(): Boolean
     fun current(engine: LocalTorrentEngine): Boolean
     fun groupId(context: Context, hashes: List<String>): String
-    /** The receipt of [member], one of the archive's whole [contents]. */
-    fun operationId(context: Context, hashes: List<String>, contents: List<LocalArchiveOutputManifest.Member>,
-                    member: LocalArchiveOutputManifest.Member): String
+    /** Resolve member receipts against one verified group. */
+    fun memberId(context: Context, hashes: List<String>, groupId: () -> String,
+                 member: LocalArchiveOutputManifest.Member, onlyMember: Boolean): String
 
     data class Rar(val inventory: LocalArchiveInventory.Review, val candidate: RarVolumeCandidates.Candidate) : LocalArchiveRoot {
         override val files get() = candidate.volumes.map { it.file }
@@ -45,9 +45,9 @@ internal sealed interface LocalArchiveRoot {
         }
         override fun groupId(context: Context, hashes: List<String>) =
             LocalRarDownloadsExtraction.operationId(context, inventory, candidate, hashes)
-        override fun operationId(context: Context, hashes: List<String>, contents: List<LocalArchiveOutputManifest.Member>,
-                                 member: LocalArchiveOutputManifest.Member) = LocalRarMember(inventory.nativeToken, groupId(context, hashes),
-            LocalArchiveOutputManifest.Manifest(contents, contents.sumOf { it.size }), contents.indexOf(member)).operationId
+        override fun memberId(context: Context, hashes: List<String>, groupId: () -> String,
+                              member: LocalArchiveOutputManifest.Member, onlyMember: Boolean) =
+            LocalRarMember.operationId(groupId(), member, onlyMember)
     }
 
     data class SevenZip(val inventory: LocalSevenZipInventory.Review, val group: SevenZipVolumeReview.Group) : LocalArchiveRoot {
@@ -58,8 +58,8 @@ internal sealed interface LocalArchiveRoot {
         override fun current(engine: LocalTorrentEngine) = LocalSevenZipInventory.matches(engine, inventory, group)
         override fun groupId(context: Context, hashes: List<String>) =
             LocalSevenZipDownloadsPublication.groupId(context, inventory, group, hashes)
-        override fun operationId(context: Context, hashes: List<String>, contents: List<LocalArchiveOutputManifest.Member>,
-                                 member: LocalArchiveOutputManifest.Member) =
+        override fun memberId(context: Context, hashes: List<String>, groupId: () -> String,
+                              member: LocalArchiveOutputManifest.Member, onlyMember: Boolean) =
             LocalSevenZipDownloadsPublication.operationId(context, inventory, group, member, hashes)
     }
 
@@ -74,9 +74,9 @@ internal sealed interface LocalArchiveRoot {
             files.sumOf { it.sizeBytes } <= LocalZipTransferExtraction.MAX_ZIP_BYTES
         override fun current(engine: LocalTorrentEngine) = LocalZipPack.current(engine, this)
         override fun groupId(context: Context, hashes: List<String>) = LocalZipPack.groupId(context, hash, place, full, files, hashes)
-        override fun operationId(context: Context, hashes: List<String>, contents: List<LocalArchiveOutputManifest.Member>,
-                                 member: LocalArchiveOutputManifest.Member) =
-            LocalZipTransferExtraction.digest("local-zip-pack-member-v1", groupId(context, hashes), member.path, member.size.toString(), member.sha256)
+        override fun memberId(context: Context, hashes: List<String>, groupId: () -> String,
+                              member: LocalArchiveOutputManifest.Member, onlyMember: Boolean) =
+            LocalZipTransferExtraction.digest("local-zip-pack-member-v1", groupId(), member.path, member.size.toString(), member.sha256)
     }
 
     /** A ZIP cut into volumes. They are joined into one private copy, which is then read as any ZIP is. */
@@ -93,9 +93,9 @@ internal sealed interface LocalArchiveRoot {
         override fun groupId(context: Context, hashes: List<String>) =
             LocalZipTransferExtraction.digest("local-split-zip-v1", context.packageName, full?.encode() ?: hash, place,
                 *files.flatMap { listOf(it.index.toString(), it.path) }.toTypedArray(), *hashes.toTypedArray())
-        override fun operationId(context: Context, hashes: List<String>, contents: List<LocalArchiveOutputManifest.Member>,
-                                 member: LocalArchiveOutputManifest.Member) =
-            LocalZipTransferExtraction.digest("local-split-zip-member-v1", groupId(context, hashes), member.path, member.size.toString(), member.sha256)
+        override fun memberId(context: Context, hashes: List<String>, groupId: () -> String,
+                              member: LocalArchiveOutputManifest.Member, onlyMember: Boolean) =
+            LocalZipTransferExtraction.digest("local-split-zip-member-v1", groupId(), member.path, member.size.toString(), member.sha256)
     }
 
     companion object {

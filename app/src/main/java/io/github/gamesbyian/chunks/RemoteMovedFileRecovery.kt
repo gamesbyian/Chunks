@@ -52,17 +52,18 @@ internal class RemoteMovedFileRecovery(
             return@withContext Search(emptyList(), "This file connection cannot search for moved files.")
         val definition = binding.definition()
             ?: return@withContext Search(emptyList(), "The original torrent definition is unavailable.")
-        val layout = definitionLayout(definition)
+        val reviewed = reviewDefinition(definition)
             ?: return@withContext Search(emptyList(), "This torrent’s layout is outside the supported recovery limits.")
-        val multi = TorrentMetainfoReader.preview(definition).files.isNotEmpty()
-        val stopped = binding.stopped(multi, name)?.takeIf {
-            RemotePaths.below(root, it.directory) != null && binding.layoutMatches(it, name, layout)
+        val layout = reviewed.layout
+        val stopped = binding.stopped(reviewed.multiFile, name)?.takeIf {
+            it.multiFile == reviewed.multiFile && RemotePaths.below(root, it.directory) != null &&
+                binding.layoutMatches(it, name, layout)
         } ?: return@withContext Search(emptyList(), "The client could not confirm the exact stopped transfer and its file layout in this authorized folder.")
         val scan = RecoveryDirectoryScan(tree, root, authorized)
         val missing = scan.missingOriginalCount(stopped.directory, layout)
         if (missing == 0)
             return@withContext Search(emptyList(), "Files still exist at the reported location. Use Recheck to diagnose them.")
-        val sampleCost = minOf(sizeBytes, TorrentMetainfoReader.preview(definition).pieceLength * RemotePathMapper.MAX_PIECES,
+        val sampleCost = minOf(sizeBytes, reviewed.pieceLength * RemotePathMapper.MAX_PIECES,
             RemotePathMapper.MAX_SAMPLE_BYTES)
         val candidates = if (missing == layout.size) scan.candidates(stopped, name, layout) else emptyList()
         val plans = ArrayList<Plan>()
@@ -75,7 +76,7 @@ internal class RemoteMovedFileRecovery(
             }
             progress("Screening folder ${at + 1} of ${candidates.size}")
             proofBudget -= sampleCost
-            val sample = verify(definition, folder, full = false)
+            val sample = verify(stopped, definition, folder, full = false)
             if (sample is MappingCheck.Refused && sample.reason == MappingCheck.Reason.HASH_DIFFERS) continue
             if (sizeBytes > proofBudget) {
                 exhausted = true
@@ -83,7 +84,7 @@ internal class RemoteMovedFileRecovery(
             }
             proofBudget -= sizeBytes
             progress("Verifying folder ${at + 1} of ${candidates.size} over SFTP")
-            val check = verify(definition, folder, full = true) as? MappingCheck.Verified ?: continue
+            val check = verify(stopped, definition, folder, full = true) as? MappingCheck.Verified ?: continue
             plans += Plan(stopped, folder, check.pieces, check.files.size, definition)
         }
         val limitNotice = "The search reached its limits. Some possible matches remain unchecked."
@@ -151,20 +152,25 @@ internal class RemoteMovedFileRecovery(
         return Search(listOf(Plan(stopped, folder, pieces, members.size, definition, MemberCopy(staging, members), missingFiles)), null)
     }
 
-    private fun definitionLayout(definition: ByteArray): List<Pair<List<String>, Long>>? {
+    private data class DefinitionReview(val layout: List<Pair<List<String>, Long>>, val multiFile: Boolean,
+                                        val pieceLength: Long)
+
+    private fun reviewDefinition(definition: ByteArray): DefinitionReview? {
         val preview = TorrentMetainfoReader.preview(definition)
         if (!preview.infoHashV1.equals(hash, true) || preview.name != name ||
             preview.sizeBytes != sizeBytes || preview.sizeBytes !in 1..budget.bytes) return null
-        if (preview.files.isEmpty()) return listOf(listOf(preview.name) to preview.sizeBytes)
-        return preview.files.filterNot { it.padding }.map {
+        if (preview.files.isEmpty())
+            return DefinitionReview(listOf(listOf(preview.name) to preview.sizeBytes), false, preview.pieceLength)
+        val layout = preview.files.filterNot { it.padding }.map {
             it.path.substringAfter('/').split('/') to it.sizeBytes
-        }.takeIf { it.size in 1..512 && it.all { (parts, _) -> parts.all(RemotePaths::safeSegment) } }
+        }
+        if (layout.size !in 1..512 || layout.any { (parts, _) -> !parts.all(RemotePaths::safeSegment) }) return null
+        return DefinitionReview(layout, true, preview.pieceLength)
     }
 
     /** The exact definition describes the completed layout to prove, regardless of the broken job's counter. */
-    private suspend fun verify(definition: ByteArray, folder: String, full: Boolean): MappingCheck {
-        val multi = TorrentMetainfoReader.preview(definition).files.isNotEmpty()
-        val base = if (multi) folder.substringBeforeLast('/') else folder
+    private suspend fun verify(stopped: RecoveryRegistration, definition: ByteArray, folder: String, full: Boolean): MappingCheck {
+        val base = if (stopped.multiFile) folder.substringBeforeLast('/') else folder
         return RemotePathMapper.check(root, tree, expected(base), definition, allPieces = full,
             allPiecesLimit = budget.bytes, current = authorized)
     }
@@ -220,7 +226,7 @@ internal class RemoteMovedFileRecovery(
             sftp.copyRecoveryMember(member.source, target, copy.stagingRoot, requireNotNull(member.source.size), mayWrite)
             staged += member.copy(source = member.source.copy(id = target))
         }
-        if (plan.missingFiles.isEmpty()) return verify(plan.definition, plan.folder, full = true) is MappingCheck.Verified
+        if (plan.missingFiles.isEmpty()) return verify(plan.old, plan.definition, plan.folder, full = true) is MappingCheck.Verified
         progress("Verifying copied files before updating the transfer")
         return staged.all { verifyIndependentMember(plan.old, plan.definition, it) != null }
     }
@@ -240,12 +246,14 @@ internal class RemoteMovedFileRecovery(
 
     private suspend fun prepareRestore(plan: Plan, start: Boolean, beginWrite: () -> Boolean,
                                        progress: (String) -> Unit): String {
-        val layout = definitionLayout(plan.definition) ?: return "The reviewed definition changed."
+        val reviewed = reviewDefinition(plan.definition)?.takeIf { it.multiFile == plan.old.multiFile }
+            ?: return "The reviewed definition changed."
+        val layout = reviewed.layout
         if (start && plan.missingFiles.isNotEmpty()) return "A partial restore must stay stopped."
         val copy = plan.copy
         val missing = if (authorized()) RecoveryDirectoryScan(tree, root, authorized).missingOriginalCount(plan.old.directory, layout) else 0
         if (!authorized() || binding.stopped(plan.old.multiFile, name) != plan.old || missing == 0 ||
-            copy == null && (missing != layout.size || verify(plan.definition, plan.folder, full = false) !is MappingCheck.Verified))
+            copy == null && (missing != layout.size || verify(plan.old, plan.definition, plan.folder, full = false) !is MappingCheck.Verified))
             return "The original location or candidate changed. Search again."
         if (!authorized() || !beginWrite()) return "Permission to restore ended. Search again."
         if (copy != null) {
@@ -264,6 +272,9 @@ internal class RemoteMovedFileRecovery(
 }
 
 internal class RecoveryDirectoryScan(private val tree: MappedTree, private val root: String, private val allowed: () -> Boolean) {
+    private val rootNode by lazy(LazyThreadSafetyMode.NONE) {
+        tree.root()?.takeIf { it.folder && it.id == root } ?: throw IOException("Authorized root unavailable")
+    }
     private val cache = HashMap<String, Map<String, MappedTree.Node>>()
     private var rows = 20_000
     var limitReached = false
@@ -312,8 +323,11 @@ internal class RecoveryDirectoryScan(private val tree: MappedTree, private val r
         return result
     }
 
-    private fun start(): MappedTree.Node =
-        tree.root()?.takeIf { it.folder && it.id == root } ?: throw IOException("Authorized root unavailable")
+    private suspend fun start(): MappedTree.Node {
+        currentCoroutineContext().ensureActive()
+        if (!allowed()) throw IOException("Recovery permission ended")
+        return rootNode
+    }
 
     private suspend fun descend(base: MappedTree.Node, path: List<String>): MappedTree.Node? {
         var node = base

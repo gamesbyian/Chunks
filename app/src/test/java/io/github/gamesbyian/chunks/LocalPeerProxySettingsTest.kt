@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
+import io.github.gamesbyian.chunks.engine.LocalPeerProxyChange
 import io.github.gamesbyian.chunks.engine.TestHttpProxyServer
 import io.github.gamesbyian.chunks.engine.TestSocks5Server
 import javax.crypto.SecretKey
@@ -53,8 +54,12 @@ class LocalPeerProxySettingsTest {
                          var running: Boolean = false) : LocalPeerProxyAccess {
         val sets = ArrayList<LocalPeerProxy?>()
         override fun current() = proxy
-        override fun set(proxy: LocalPeerProxy?): Boolean { sets += proxy; this.proxy = proxy; return confirms || proxy == null }
-        override fun hasRunningOrQueuedTransfers() = running
+        override fun set(proxy: LocalPeerProxy?): LocalPeerProxyChange {
+            if (proxy != null && running) return LocalPeerProxyChange.ACTIVE_TRANSFERS
+            sets += proxy
+            this.proxy = proxy
+            return if (confirms || proxy == null) LocalPeerProxyChange.VERIFIED else LocalPeerProxyChange.UNCONFIRMED
+        }
     }
 
     private class Journal(var saved: LocalPeerProxy? = null, var writable: Boolean = true) : LocalPeerProxyJournal {

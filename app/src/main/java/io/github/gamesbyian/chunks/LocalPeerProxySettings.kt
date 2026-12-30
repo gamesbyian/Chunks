@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
+import io.github.gamesbyian.chunks.engine.LocalPeerProxyChange
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import java.io.DataInputStream
 import java.net.InetSocketAddress
@@ -112,14 +113,12 @@ internal class LocalPeerProxyStore internal constructor(context: Context, privat
 /** The engine calls the proxy setting needs, so a refused readback can be tested. */
 internal interface LocalPeerProxyAccess {
     fun current(): LocalPeerProxy?
-    fun set(proxy: LocalPeerProxy?): Boolean
-    fun hasRunningOrQueuedTransfers(): Boolean
+    fun set(proxy: LocalPeerProxy?): LocalPeerProxyChange
 }
 
 internal fun LocalTorrentEngine.peerProxyAccess() = object : LocalPeerProxyAccess {
     override fun current() = peerProxy()
     override fun set(proxy: LocalPeerProxy?) = setPeerProxy(proxy)
-    override fun hasRunningOrQueuedTransfers() = this@peerProxyAccess.hasRunningOrQueuedTransfers()
 }
 
 internal object LocalPeerProxySettings {
@@ -142,12 +141,16 @@ internal object LocalPeerProxySettings {
             return if (journal.write(proxy)) Result.Applied("Saved. From the start: ${route(proxy)}")
             else Result.Refused("The proxy could not be saved, so nothing was changed.")
         }
-        if (engine.hasRunningOrQueuedTransfers())
-            return Result.Refused("Pause every transfer on this device first: connections already open would keep going direct.")
-        if (!engine.set(proxy)) {
-            // Not confirmed: keep it applied (never direct) only if it was already the saved proxy; otherwise restore.
-            restore(engine, journal)
-            return Result.Refused("The engine did not confirm the proxy, so nothing was saved.")
+        when (engine.set(proxy)) {
+            LocalPeerProxyChange.ACTIVE_TRANSFERS ->
+                return Result.Refused("Pause every transfer on this device first: connections already open would keep going direct.")
+            LocalPeerProxyChange.REFUSED ->
+                return Result.Refused("The engine did not confirm the proxy, so nothing was saved.")
+            LocalPeerProxyChange.UNCONFIRMED -> {
+                restore(engine, journal)
+                return Result.Refused("The engine did not confirm the proxy, so nothing was saved.")
+            }
+            LocalPeerProxyChange.VERIFIED -> Unit
         }
         if (!journal.write(proxy)) {
             restore(engine, journal)
@@ -160,7 +163,7 @@ internal object LocalPeerProxySettings {
     fun stop(engine: LocalPeerProxyAccess?, journal: LocalPeerProxyJournal): Result {
         if (!journal.write(null)) return Result.Refused("The change could not be saved; the proxy is still in use.")
         if (engine == null || engine.current() == null) return Result.Applied("Connections will go direct.")
-        return if (engine.set(null)) Result.Applied("Connections now go direct, as the engine reports.")
+        return if (engine.set(null) == LocalPeerProxyChange.VERIFIED) Result.Applied("Connections now go direct, as the engine reports.")
         else Result.Refused("Saved, but the engine did not confirm. The proxy stays in use until Chunks restarts.")
     }
 

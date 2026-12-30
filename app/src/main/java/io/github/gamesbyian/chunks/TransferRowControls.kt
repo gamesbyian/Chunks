@@ -150,7 +150,16 @@ private fun TransferRowStatistics(row: UnifiedTransferObservation, fresh: Boolea
     CardFact("Uploaded", row.uploadedBytes?.let(Units::bytes), Modifier.exactValues { bytes("Uploaded", row.uploadedBytes) })
     CardFact("Peers", row.peers?.toString())
     row.finishedIn?.let { CardFact("Finished in", it) }
-    if (fresh) combinedTimeLeft(row)?.let { CardFact("ETA", it.removeSuffix(" left")) }
+    combinedTimeLeft(row, fresh)?.let { CardFact("ETA", it.removeSuffix(" left")) }
+}
+
+/** Estimate only for a started, size-known, incomplete row with a reported rate. */
+internal fun combinedTimeLeft(row: UnifiedTransferObservation, fresh: Boolean): String? {
+    if (!fresh || row.started != true || row.metadataPending == true || row.localQueueWait != null) return null
+    val size = row.sizeBytes ?: return null
+    val ppm = row.progressPpm ?: return null
+    val remaining = size - (size.toDouble() * ppm / 1_000_000).toLong()
+    return Units.timeLeft(remaining, row.downloadBytesPerSecond)
 }
 
 /** How long this transfer took, by its own client's dates. See [Units.finishedIn]. */

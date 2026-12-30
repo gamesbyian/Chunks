@@ -59,7 +59,7 @@ class LocalRequiredRouteEngineTest {
                 assertEquals(LocalCommandOutcome.VERIFIED, live.pause(row.infoHash).outcome)
                 assertEquals(LocalCommandOutcome.REFUSED, live.resume(row.infoHash).outcome)
                 assertFalse(live.connectPeer(row.infoHash, InetSocketAddress("127.0.0.1", 1)))
-                assertFalse(live.setPeerProxy(LocalPeerProxy("127.0.0.1", 1)))
+                assertEquals(LocalPeerProxyChange.REFUSED, live.setPeerProxy(LocalPeerProxy("127.0.0.1", 1)))
                 assertFalse(live.setRequiredRoute(null))
             }.get(2, TimeUnit.SECONDS)
             assertFalse(routeChange.isDone)
@@ -159,9 +159,9 @@ class LocalRequiredRouteEngineTest {
         val proxy = LocalPeerProxy("127.0.0.5", 1)
         assertFalse("a route is refused while a proxy is set", engine("127.0.0.3", proxy = proxy).setRequiredRoute(route("127.0.0.3")))
         val bound = engine("127.0.0.1", route("127.0.0.4"), enablePortMapping = true)
-        assertFalse("a proxy is refused while a route is required", bound.setPeerProxy(proxy))
+        assertEquals("a proxy is refused while a route is required", LocalPeerProxyChange.REFUSED, bound.setPeerProxy(proxy))
         val boundHash = (bound.addStopped(torrent, temp.newFolder("bound")) as LocalAddResult.AddedStopped).status.infoHash
-        assertTrue(bound.setPeerProxy(null))
+        assertEquals(LocalPeerProxyChange.VERIFIED, bound.setPeerProxy(null))
         assertEquals(route("127.0.0.4"), bound.requiredRoute())
         assertFalse("clearing an absent proxy must leave VPN port mapping off",
             requireNotNull(bound.reachability(boundHash)).portMappingEnabled)

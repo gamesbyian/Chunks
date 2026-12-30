@@ -12,17 +12,46 @@ import io.github.gamesbyian.chunks.media.inspection.TrackKind
 import io.github.gamesbyian.chunks.media.inspection.VideoColourFacts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import io.github.gamesbyian.chunks.verifiedMediaSnapshot
 import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal
 import io.github.gamesbyian.chunks.storage.sha256
+import java.util.concurrent.CancellationException
 import kotlin.random.Random
 
 /** Real ffmpeg (Lavf60.16.100) multi-track fixtures; expected values cross-checked with ffprobe. */
 class MediaTrackInspectorTest {
     private fun bytes(n: String) = javaClass.classLoader!!.getResource("media-fixtures/embedded/$n")!!.readBytes()
     private fun inspect(n: String) = MediaTrackInspector.inspect(ByteArrayMediaByteSource(bytes(n)))!!
+
+    @Test fun optionalParsersPropagateSourceCancellation() {
+        fun cancelledSource() = object : MediaByteSource {
+            override val size = 70_000L
+            override fun read(offset: Long, length: Int): ByteArray {
+                throw CancellationException("inspection cancelled")
+            }
+        }
+        val readers = listOf<(MediaByteSource) -> Any?>(
+            io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader::read,
+            io.github.gamesbyian.chunks.media.inspection.MatroskaAttachmentReader::read,
+            io.github.gamesbyian.chunks.media.inspection.ComicArchiveReader::read,
+            io.github.gamesbyian.chunks.media.inspection.EpubReader::read
+        )
+        for (read in readers) assertThrows(CancellationException::class.java) { read(cancelledSource()) }
+
+        var reads = 0
+        val matroska = object : MediaByteSource {
+            override val size = 70_000L
+            override fun read(offset: Long, length: Int): ByteArray {
+                if (++reads > 1) throw CancellationException("Matroska element cancelled")
+                return byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte()) + ByteArray(8)
+            }
+        }
+        assertThrows(CancellationException::class.java) { MediaTrackInspector.inspect(matroska) }
+        assertEquals(2, reads)
+    }
 
     @Test fun aiffChecksTheExactPcmExtentWithoutReadingSamples() {
         val bytes = javaClass.getResource("/inspection/silence.aiff")!!.readBytes()

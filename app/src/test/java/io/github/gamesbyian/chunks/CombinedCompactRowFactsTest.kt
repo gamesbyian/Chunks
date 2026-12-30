@@ -25,7 +25,7 @@ class CombinedCompactRowFactsTest {
         assertEquals(true, checking.checkingExistingData)
         val facts = combinedCompactRowFacts(checking, fresh = true)
         assertTrue(facts, facts.startsWith("Checking existing data · 35%"))
-        assertTrue(combinedRowFacts(checking, fresh = true).startsWith("Checking existing data · 35%"))
+        assertEquals("Checking existing data", combinedRowPill(checking, fresh = true))
 
         val downloading = UnifiedTransferObservations.fromLocal(local, status(LocalTransferState.DOWNLOADING))
         assertEquals(false, downloading.checkingExistingData)
@@ -42,8 +42,7 @@ class CombinedCompactRowFactsTest {
         assertEquals(true, checking.stopsAfterCheck)
         assertTrue(combinedCompactRowFacts(checking, fresh = true)
             .startsWith("Checking existing data, stays stopped · 35%"))
-        assertTrue(combinedRowFacts(checking, fresh = true)
-            .startsWith("Checking existing data, stays stopped · 35%"))
+        assertEquals("Checking existing data, stays stopped", combinedRowPill(checking, fresh = true))
     }
 
     @Test fun remoteSourcesThatCannotReportCheckingLeaveItUnknown() {

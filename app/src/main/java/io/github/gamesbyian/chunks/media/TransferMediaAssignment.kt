@@ -260,15 +260,6 @@ class FileTransferMediaAssignmentStore(private val file: File, private val maxEn
     }
 }
 
-class InMemoryTransferMediaAssignmentStore : TransferMediaAssignmentStore {
-    private val map = LinkedHashMap<MediaTransferKey, TransferMediaAssignment>()
-    @Synchronized override fun get(key: MediaTransferKey) = map[key]
-    @Synchronized override fun put(a: TransferMediaAssignment) { map[a.key] = a }
-    @Synchronized override fun remove(key: MediaTransferKey) { map.remove(key) }
-    @Synchronized override fun clear() = map.clear()
-    @Synchronized override fun all() = map.values.toList()
-}
-
 /** Retain the three original wire values. Tag custom offsets so older readers fall back to fit. */
 internal object TileFocus {
     private const val CUSTOM = 100

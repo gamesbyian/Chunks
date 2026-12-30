@@ -18,9 +18,9 @@ object ComicArchiveReader {
 
     internal data class Entry(val name: String, val method: Int, val flags: Int, val compressed: Long, val size: Long, val localOffset: Long)
 
-    fun read(source: MediaByteSource): EmbeddedMediaTags? = runCatching {
+    fun read(source: MediaByteSource): EmbeddedMediaTags? = mediaObservation {
         val bounded = BudgetedMediaByteSource(source, READ_BUDGET)
-        val entries = directory(bounded) ?: return@runCatching null
+        val entries = directory(bounded) ?: return@mediaObservation null
         val info = entries.firstOrNull { it.name.substringAfterLast('/').equals("ComicInfo.xml", ignoreCase = true) }
             ?.let { data(bounded, it, MAX_INFO_BYTES) }?.toString(Charsets.UTF_8)
         val cover = entries.filter { e -> visible(e.name) && e.name.substringAfterLast('.', "").lowercase() in imageExtensions }
@@ -28,12 +28,12 @@ object ComicArchiveReader {
         val picture = cover?.let { data(bounded, it, MAX_COVER_BYTES) }
         val mime = cover?.name?.substringAfterLast('.')?.lowercase()?.let { if (it == "jpg") "image/jpeg" else "image/$it" }
         val fields = info?.let(::comicInfo) ?: emptyMap()
-        if (fields.isEmpty() && picture == null) return@runCatching null
+        if (fields.isEmpty() && picture == null) return@mediaObservation null
         EmbeddedMediaTags(EmbeddedTagFormat.COMIC_INFO, title = fields["Title"], artist = fields["Writer"]?.substringBefore(',')?.trim(),
             album = fields["Series"], year = fields["Year"]?.take(4)?.toIntOrNull()?.takeIf { it in 1800..2200 },
             track = fields["Number"]?.let { Regex("^\\d{1,5}").find(it.trim())?.value?.toIntOrNull() },
             picture = picture, pictureMime = mime.takeIf { picture != null })
-    }.getOrNull()
+    }
 
     private fun visible(name: String) = name.split('/').none { it.startsWith(".") || it == "__MACOSX" }
 
