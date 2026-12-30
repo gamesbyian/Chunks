@@ -24,29 +24,39 @@ RAR_WORKERS = frozenset(f"lib/{abi}/libchunks_rar_worker.so" for abi in ("x86_64
 RAR_PROBES = frozenset(("libchunks_unrar_probe.so", "libchunks_unrar_fd_probe.so"))
 
 
-def verify_notice(archive, path, expected):
-    matches = [item for item in archive.infolist() if item.filename == path]
-    if len(matches) != 1:
+def verify_notice(archive, notices, path, expected):
+    item = notices.get(path)
+    if item is None:
         raise ValueError(f"expected exactly one {path}")
-    item = matches[0]
     if not 0 < item.file_size <= 65536 or hashlib.sha256(archive.read(item)).hexdigest() != expected:
         raise ValueError(f"unexpected bytes for {path}")
 
 
 def verify(apk, require_rar_worker=False):
+    expected = {"assets/licenses/" + name: digest for name, digest in NOTICES.items()}
     with ZipFile(apk) as archive:
-        for notice, expected in NOTICES.items():
-            verify_notice(archive, "assets/licenses/" + notice, expected)
-        if any(path.rsplit("/", 1)[-1] in RAR_PROBES for path in archive.namelist()):
-            raise ValueError("test-only UnRAR decoder found in app APK")
-        workers = [item for item in archive.infolist()
-                   if item.filename.rsplit("/", 1)[-1] == "libchunks_rar_worker.so"]
-        if require_rar_worker or workers or RAR_NOTICE in archive.namelist():
+        notices = {}
+        workers = []
+        for item in archive.infolist():
+            path = item.filename
+            if path in expected or path == RAR_NOTICE:
+                if path in notices:
+                    raise ValueError(f"expected exactly one {path}")
+                notices[path] = item
+            basename = path.rsplit("/", 1)[-1]
+            if basename in RAR_PROBES:
+                raise ValueError("test-only UnRAR decoder found in app APK")
+            if basename == "libchunks_rar_worker.so":
+                workers.append(item)
+
+        for path, digest in expected.items():
+            verify_notice(archive, notices, path, digest)
+        if require_rar_worker or workers or RAR_NOTICE in notices:
             if len(workers) != len(RAR_WORKERS) or {item.filename for item in workers} != RAR_WORKERS:
                 raise ValueError("expected exactly one archive worker for each supported Android ABI")
             if any(item.file_size == 0 for item in workers):
                 raise ValueError("archive worker binary is empty")
-            verify_notice(archive, RAR_NOTICE, RAR_NOTICE_SHA256)
+            verify_notice(archive, notices, RAR_NOTICE, RAR_NOTICE_SHA256)
             return True
         return False
 
