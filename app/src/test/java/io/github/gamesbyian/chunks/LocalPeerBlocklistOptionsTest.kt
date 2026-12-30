@@ -37,8 +37,7 @@ class LocalPeerBlocklistOptionsTest {
 
     private class Port(val store: LocalBlocklistStore, val chosen: String = "") : LocalBlocklistPort {
         var uses = 0; var removes = 0
-        override fun current() = store.read()?.second
-        override fun damaged() = store.damaged()
+        override fun status() = store.status()
         override fun review(uri: Uri) = LocalPeerBlocklists.review("chosen.dat", chosen.byteInputStream(), 1_700_000_000_000)
         override fun use(review: LocalPeerBlocklists.Review.Ready): LocalPeerBlocklists.Result {
             uses++; return LocalPeerBlocklists.use(null, store, review)
@@ -72,19 +71,21 @@ class LocalPeerBlocklistOptionsTest {
         val store = LocalBlocklistStore(context)
         store.clear()
         assertNull(store.read())
+        assertEquals(LocalBlocklistStatus.Empty, store.status())
         val review = ready("Org:1.2.3.0-1.2.3.255\n4.4.4.4\n")
         assertEquals(LocalPeerBlocklists.Result.SavedNotConfirmed, LocalPeerBlocklists.use(null, store, review))
         val (list, provenance) = store.read()!!
         assertEquals(2, list.rangeCount)
         assertEquals("level1.p2p", provenance.name)
         assertEquals(64, provenance.sourceSha256.length)
+        assertEquals(LocalBlocklistStatus.Saved(provenance), store.status())
         // Flip one byte inside a range: still a well-formed copy, so only its stored checksum can tell.
         val stored = File(context.filesDir, "peer_blocklist_v1.bin")
         stored.writeBytes(stored.readBytes().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
         assertNull("a changed copy is not read back", store.read())
-        assertTrue(store.damaged())
+        assertEquals(LocalBlocklistStatus.Damaged, store.status())
         assertTrue(store.clear())
-        assertFalse(store.damaged())
+        assertEquals(LocalBlocklistStatus.Empty, store.status())
     }
 
     @Test fun showsTheListInUseAndRemovesItOnlyWhenAsked() {
