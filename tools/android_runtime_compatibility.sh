@@ -448,8 +448,8 @@ for name in "${cases[@]}"; do
             tail -n 1 || true
         if [[ "$name" == ProtocolClientInstalledJourneyTest\#qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport ]]; then
             timeout 5s adb logcat -d -v raw -s 'ChunksPieceWitness:I' '*:S' 2>/dev/null |
-                grep -Ex 'CHUNKS_SAFE_DIAG typed-connect stage=[a-z-]+ prior=[a-z-]+ save=[a-z-]+' |
-                tail -n 1 || true
+                grep -Ex 'CHUNKS_SAFE_DIAG (typed-connect stage=[a-z-]+ prior=[a-z-]+ save=[a-z-]+|qbit-connect ui=[a-z-]+ independent=[a-z-]+)' |
+                tail -n 2 || true
         fi
     fi
     if (( status != 0 || receipt != 0 )); then

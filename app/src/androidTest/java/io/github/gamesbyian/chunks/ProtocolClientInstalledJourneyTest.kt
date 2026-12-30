@@ -736,6 +736,35 @@ class ProtocolClientInstalledJourneyTest {
                 requireNotNull(exactProfile())
             } catch (failure: AssertionError) {
                 android.util.Log.i("ChunksPieceWitness", TypedConnectStageWitness.receipt(typedConnectBaseline))
+                val ui = runCatching {
+                    scrollToNode(hasText("Connection unsuccessful"))
+                    when {
+                        visible("The login was refused. Check the username and password.") -> "login"
+                        visible("Could not reach or verify this client.") -> "unverified"
+                        io.github.gamesbyian.chunks.rpc.TransportFailure.Stage.entries.any { visible(it.explanation) } -> "transport"
+                        visible("The client answered with an error") -> "http"
+                        else -> "other"
+                    }
+                }.getOrDefault("unavailable")
+                val independent = try {
+                    runBlocking {
+                        withTimeout(8_000L) {
+                            RemoteProtocolConnect.connect(RemoteBackendKind.QBITTORRENT, address, user, password, "")
+                        }
+                    }
+                    "verified"
+                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                    "timeout"
+                } catch (_: io.github.gamesbyian.chunks.rpc.TransportFailure) {
+                    "transport"
+                } catch (_: io.github.gamesbyian.chunks.rpc.RpcHttpStatusException) {
+                    "http"
+                } catch (problem: java.io.IOException) {
+                    if (problem.message?.startsWith("qBittorrent authentication refused") == true) "login" else "unverified"
+                } catch (_: IllegalArgumentException) {
+                    "invalid"
+                }
+                android.util.Log.i("ChunksPieceWitness", "CHUNKS_SAFE_DIAG qbit-connect ui=$ui independent=$independent")
                 throw failure
             }
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
