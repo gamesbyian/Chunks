@@ -9,11 +9,20 @@ internal data class LocalPlaceShortcuts(val pinned: String? = null, val recent: 
         fun key(place: LocalDownloadPlace): String =
             MessageDigest.getInstance("SHA-256")
                 .digest(LocalAddPlacePolicy.identity(place).toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                .toHexString()
     }
 
-    fun available(fingerprint: String, choices: List<LocalPlaceChoice>): LocalPlaceChoice? =
-        choices.singleOrNull { it.verified && key(it.place) == fingerprint }
+    data class Row(val choice: LocalPlaceChoice, val pinned: Boolean)
+
+    fun rows(choices: List<LocalPlaceChoice>): List<Row> {
+        if (pinned == null && recent.isEmpty()) return choices.map { Row(it, false) }
+        return choices.map { choice ->
+            val fingerprint = key(choice.place)
+            val isPinned = fingerprint == pinned
+            val rank = if (isPinned) -1 else recent.indexOf(fingerprint).takeIf { it >= 0 } ?: Int.MAX_VALUE
+            rank to Row(choice, isPinned)
+        }.sortedBy { it.first }.map { it.second }
+    }
 }
 
 /** Place shortcuts are device-local preferences. Persist only fingerprints of exact Place roots. */

@@ -106,7 +106,12 @@ class ListedClientInventoryTest {
         val roster = InventoryRoster(source, { jobs }) { hashes, _ -> hashes.toSet() }
         val whole = runCatching { captureListedInventory(roster, null, Instant.EPOCH, { true }) }.exceptionOrNull()
         assertEquals(1100, (whole as TooManyForOneSnapshot).count)
-        val parts = SnapshotInventoryCaptureV1.parts(jobs.map { it.hash to it.name }) { it.first }
+        var keyReads = 0
+        val parts = SnapshotInventoryCaptureV1.parts(jobs.map { it.hash to it.name }) {
+            keyReads++
+            it.first
+        }
+        assertEquals(jobs.size, keyReads)
         assertEquals(listOf(512, 512, 76), parts.map { it.size })
         assertEquals(parts, SnapshotInventoryCaptureV1.parts(jobs.reversed().map { it.hash to it.name }) { it.first })
         val recorded = parts.flatMap { part ->

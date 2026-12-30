@@ -105,7 +105,8 @@ internal object SnapshotInventoryCaptureV1 {
     /** [items] in snapshot-sized parts, always split the same way whatever order the client lists them in. */
     internal fun <T> parts(items: List<T>, hash: (T) -> String): List<List<T>> =
         if (items.size <= MAX_CLIENT_TRANSFERS) listOf(items)
-        else items.sortedBy { hash(it).lowercase(Locale.ROOT) }.chunked(MAX_CLIENT_TRANSFERS)
+        else items.map { hash(it).lowercase(Locale.ROOT) to it }.sortedBy { it.first }
+            .chunked(MAX_CLIENT_TRANSFERS) { part -> part.map { it.second } }
 
     /** The v1 jobs of a list of any length, each exactly as [qBittorrent] would record it. */
     fun qBittorrentChoices(transfers: List<io.github.gamesbyian.chunks.rpc.ClientTorrent>, at: Instant): List<Pair<String, String>> =
