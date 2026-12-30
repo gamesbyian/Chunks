@@ -142,23 +142,27 @@ internal class PinnedTorrentLinkTransport(
     /** Test seam: sees each built request (headers included) just before it is sent. */
     private val observe: (Request) -> Unit = {}
 ) : TorrentLinkTransport {
-    private val base by lazy {
-        OkHttpClient.Builder()
-            .proxy(Proxy.NO_PROXY)
-            .cookieJar(CookieJar.NO_COOKIES)
-            .authenticator(Authenticator.NONE)
-            .proxyAuthenticator(Authenticator.NONE)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            // OkHttp may independently follow a 503 with Retry-After: 0.
-            // The source-fetch contract reports Busy without a second GET.
-            .addNetworkInterceptor { chain ->
-                val response = chain.proceed(chain.request())
-                if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build()
-                else response
-            }
-            .build()
+    private companion object {
+        // Share immutable HTTP defaults. Each call still owns an empty pool,
+        // its exact pins, route socket factory and live admission interceptor.
+        val base by lazy {
+            OkHttpClient.Builder()
+                .proxy(Proxy.NO_PROXY)
+                .cookieJar(CookieJar.NO_COOKIES)
+                .authenticator(Authenticator.NONE)
+                .proxyAuthenticator(Authenticator.NONE)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                // OkHttp may independently follow a 503 with Retry-After: 0.
+                // The source-fetch contract reports Busy without a second GET.
+                .addNetworkInterceptor { chain ->
+                    val response = chain.proceed(chain.request())
+                    if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build()
+                    else response
+                }
+                .build()
+        }
     }
 
     override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = getSigned(uri, addresses, timeoutMs, emptyMap())
