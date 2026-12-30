@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
-import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.text.format.Formatter
@@ -15,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,52 +89,22 @@ internal object RemoteFileSave {
 }
 
 @Composable
-internal fun RemoteFileHandoffDialog(file: RemoteHandoffFile, source: String, close: () -> Unit) {
-    ReviewableAlertDialog(onDismissRequest = close, title = { Text("Use ${file.name}") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RemoteFileHandoff(file, source)
-            }
-        },
-        confirmButton = { TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } })
-}
+internal fun RemoteFileHandoffDialog(file: RemoteHandoffFile, source: String, close: () -> Unit) =
+    RemoteFileActionDialog(file, source, openWithApps = true, close = close)
 
 /** Only the whole-file copy to Downloads. */
 @Composable
-internal fun RemoteFileDownloadDialog(file: RemoteHandoffFile, source: String, close: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var notice by remember(file) { mutableStateOf<String?>(null) }
-    var task by remember(file) { mutableStateOf<Job?>(null) }
-    val size = remember(file) { Formatter.formatFileSize(context, file.size) }
-    ReviewableAlertDialog(onDismissRequest = { if (task == null) close() }, title = { Text("Download ${file.name}") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("$size from $source to Downloads on this device.")
-                RemoteFileSaveControls(file, size, task, { action ->
-                    if (task == null) {
-                        notice = null
-                        task = scope.launch {
-                            try { action() } catch (cancel: CancellationException) { throw cancel
-                            } catch (error: Exception) {
-                                notice = (error as? IOException)?.message?.takeIf { it.endsWith('.') } ?: "This file could not be read. Try again."
-                            } finally { task = null }
-                        }
-                    }
-                }, intro = false) { notice = it }
-                notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-            }
-        },
-        confirmButton = { TextButton(onClick = close, enabled = task == null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } })
-}
+internal fun RemoteFileDownloadDialog(file: RemoteHandoffFile, source: String, close: () -> Unit) =
+    RemoteFileActionDialog(file, source, openWithApps = false, close = close)
 
 @Composable
-private fun RemoteFileHandoff(file: RemoteHandoffFile, source: String) {
+private fun RemoteFileActionDialog(file: RemoteHandoffFile, source: String, openWithApps: Boolean,
+                                   close: () -> Unit) = key(file, openWithApps) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var notice by remember(file) { mutableStateOf<String?>(null) }
-    var task by remember(file) { mutableStateOf<Job?>(null) }
-    val size = remember(file) { Formatter.formatFileSize(context, file.size) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var task by remember { mutableStateOf<Job?>(null) }
+    val size = remember(context, file) { Formatter.formatFileSize(context, file.size) }
 
     fun run(action: suspend () -> Unit) {
         if (task != null) return
@@ -143,7 +113,8 @@ private fun RemoteFileHandoff(file: RemoteHandoffFile, source: String) {
             try { action() }
             catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
-                notice = (error as? IOException)?.message?.takeIf { it.endsWith('.') } ?: "This file could not be read. Find it again."
+                notice = (error as? IOException)?.message?.takeIf { it.endsWith('.') }
+                    ?: if (openWithApps) "This file could not be read. Find it again." else "This file could not be read. Try again."
             } finally { task = null }
         }
     }
@@ -164,30 +135,40 @@ private fun RemoteFileHandoff(file: RemoteHandoffFile, source: String) {
         }
     }
 
-    Text("$size from $source.")
-    Text("An app you choose reads only the parts it asks for. Each part is checked against the torrent first" +
-        (if (file.unproven > 0) ", except ${Formatter.formatFileSize(context, file.unproven)} at the ends of this file" else "") + ". Access is " +
-        "read-only and ends after 10 minutes without reading, or 6 hours. Some apps read the whole file.")
-    HandoffButton("Open with…", task == null) { open(false) }
-    HandoffButton("Share…", task == null) { open(true) }
-    RemoteFileSaveControls(file, size, task, ::run) { notice = it }
-    HandoffButton("Stop access for other apps", task == null) {
-        LocalPayloadAccess.revokeAll(context)
-        notice = "Other apps can no longer read files through Chunks. They keep what they already read."
-    }
-    notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    val canClose = openWithApps || task == null
+    ReviewableAlertDialog(
+        onDismissRequest = { if (canClose) close() },
+        title = { Text(if (openWithApps) "Use ${file.name}" else "Download ${file.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (openWithApps) {
+                    Text("$size from $source.")
+                    Text("An app you choose reads only the parts it asks for. Each part is checked against the torrent first" +
+                        (if (file.unproven > 0) ", except ${Formatter.formatFileSize(context, file.unproven)} at the ends of this file" else "") + ". Access is " +
+                        "read-only and ends after 10 minutes without reading, or 6 hours. Some apps read the whole file.")
+                    HandoffButton("Open with…", task == null) { open(false) }
+                    HandoffButton("Share…", task == null) { open(true) }
+                } else Text("$size from $source to Downloads on this device.")
+                RemoteFileSaveControls(file, size, task, ::run, intro = openWithApps) { notice = it }
+                if (openWithApps) HandoffButton("Stop access for other apps", task == null) {
+                    LocalPayloadAccess.revokeAll(context)
+                    notice = "Other apps can no longer read files through Chunks. They keep what they already read."
+                }
+                notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = close, enabled = canClose, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+        }
+    )
 }
 
 @Composable
 private fun RemoteFileSaveControls(file: RemoteHandoffFile, size: String, task: Job?,
-                                   run: (suspend () -> Unit) -> Unit, intro: Boolean = true, notice: (String) -> Unit) {
+                                   run: (suspend () -> Unit) -> Unit, intro: Boolean, notice: (String) -> Unit) {
     val context = LocalContext.current
     var bytes by remember(file) { mutableLongStateOf(0L) }
     var writing by remember(file) { mutableStateOf<Boolean?>(null) }
-    if (Build.VERSION.SDK_INT < 29) {
-        Text("Saving a copy needs Android 10 or later.")
-        return
-    }
     val twice = if (file.sha256 == null) " and reads the file twice" else ""
     Text(if (intro) "If an app cannot read it this way, save a copy to Downloads. It uses $size here$twice. Keep this open until it finishes."
         else "This uses $size here$twice, to check the copy. Keep this open until it finishes.")

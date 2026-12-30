@@ -87,6 +87,28 @@ class FileActionsTest {
         LocalPayloadAccess.revokeAll(context)
     }
 
+    @Test fun remoteFileDialogKeepsTheActionsOfEachEntryPoint() {
+        val openWithApps = mutableStateOf(true)
+        val file = RemoteHandoffFile("Film/Notes.txt", 40L, null, privacy, { true }) {
+            error("A dialog review must not read payload bytes")
+        }
+        rule.setContent {
+            ChunksTheme {
+                if (openWithApps.value) RemoteFileHandoffDialog(file, "Seedbox") {}
+                else RemoteFileDownloadDialog(file, "Seedbox") {}
+            }
+        }
+        await("Use Notes.txt")
+        rule.onNodeWithText("Open with…").assertExists()
+        rule.onNodeWithText("Share…").assertExists()
+        rule.onNodeWithText("Save a copy to Downloads").assertExists()
+        rule.runOnIdle { openWithApps.value = false }
+        await("Download Notes.txt")
+        rule.onNodeWithText("Open with…").assertDoesNotExist()
+        rule.onNodeWithText("Share…").assertDoesNotExist()
+        rule.onNodeWithText("Save a copy to Downloads").assertExists()
+    }
+
     private inner class Client : TorrentClient {
         override val kind = TorrentClientKind.QBITTORRENT
         override val reportsMetainfo get() = true
