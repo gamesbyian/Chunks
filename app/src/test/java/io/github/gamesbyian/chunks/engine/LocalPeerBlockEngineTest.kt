@@ -5,6 +5,10 @@ import io.github.gamesbyian.chunks.LocalPeerBlockStore
 import io.github.gamesbyian.chunks.LocalPeerBlocks
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -126,5 +130,53 @@ class LocalPeerBlockEngineTest {
         assertEquals(LocalPeerBlocks.Result.SavedNotConfirmed, LocalPeerBlocks.block(null, store, "198.51.100.6", 0, now))
         assertEquals(LocalPeerBlocks.Result.Applied, LocalPeerBlocks.unblock(device, store, "198.51.100.5", now))
         assertEquals(setOf("198.51.100.6"), device.blockedPeerAddresses())
+    }
+
+    @Test fun expiryAndNewBlockShareOneSavedAndNativeOrder() {
+        val expired = "198.51.100.4"
+        val added = "198.51.100.5"
+        val readExpiry = CountDownLatch(1)
+        val releaseExpiry = CountDownLatch(1)
+        val readNewBlock = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val store = object : LocalPeerBlockJournal {
+            @Volatile var saved = mapOf(expired to 10L)
+            override fun read(): Map<String, Long> {
+                val observed = saved
+                if (reads.incrementAndGet() == 1) {
+                    readExpiry.countDown()
+                    check(releaseExpiry.await(5, TimeUnit.SECONDS))
+                } else readNewBlock.countDown()
+                return observed
+            }
+            override fun write(blocks: Map<String, Long>): Boolean {
+                saved = blocks
+                return true
+            }
+        }
+        val device = engine("127.0.0.1")
+        assertTrue(device.setBlockedPeerAddresses(setOf(expired)))
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val prune = workers.submit { LocalPeerBlocks.refresh(device, store, 20L) }
+            assertTrue(readExpiry.await(5, TimeUnit.SECONDS))
+            val submitted = CountDownLatch(1)
+            val block = workers.submit<LocalPeerBlocks.Result> {
+                submitted.countDown()
+                LocalPeerBlocks.block(device, store, added, LocalPeerBlockStore.FOREVER, 20L)
+            }
+            assertTrue(submitted.await(5, TimeUnit.SECONDS))
+            assertFalse("A new block must read after the in-progress expiry settles",
+                readNewBlock.await(500, TimeUnit.MILLISECONDS))
+            releaseExpiry.countDown()
+            prune.get(5, TimeUnit.SECONDS)
+            assertEquals(LocalPeerBlocks.Result.Applied, block.get(5, TimeUnit.SECONDS))
+            assertEquals(setOf(added), store.saved.keys)
+            assertEquals(false, device.peerFilterBlocks(expired))
+            assertEquals(true, device.peerFilterBlocks(added))
+        } finally {
+            releaseExpiry.countDown()
+            workers.shutdownNow()
+        }
     }
 }

@@ -283,6 +283,7 @@ class LocalEngineService : Service() {
     }
 
     private val storageLimits = LocalStorageLimits.Survey()
+    private val peerBlocks by lazy { LocalPeerBlockStore(this) }
 
     private fun refresh(generation: Long) {
         if (stopping) return
@@ -332,7 +333,7 @@ class LocalEngineService : Service() {
                 }
             } catch (_: Exception) {}
             // F04.11: drop expired exact-address blocks from the engine's filter; nothing is added here.
-            try { liveEngine?.takeIf { observationCurrent() }?.let { LocalPeerBlocks.refresh(it, LocalPeerBlockStore(this), System.currentTimeMillis()) } }
+            try { liveEngine?.takeIf { observationCurrent() }?.let { LocalPeerBlocks.refresh(it, peerBlocks, System.currentTimeMillis()) } }
             catch (_: Exception) {}
             if (liveEngine != null && observationCurrent()) try { LocalRollingBudget.tick(this, observed, System.currentTimeMillis()) }
             catch (_: Exception) { /* An unavailable warning never prevents monthly enforcement. */ }
