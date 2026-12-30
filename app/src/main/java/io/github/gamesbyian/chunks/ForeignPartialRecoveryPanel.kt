@@ -146,8 +146,8 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                                 outcome = when (result) {
                                     null -> "Another change to this device's transfers is in progress. Nothing was renamed."
                                     is ForeignPartialAddPlan.Adoption.Renamed ->
-                                        "Renamed " + result.receipt.renames.size + " partial " +
-                                            (if (result.receipt.renames.size == 1) "file" else "files") +
+                                        "Renamed " + result.receipt.count + " partial " +
+                                            (if (result.receipt.count == 1) "file" else "files") +
                                             ". The transfer stays stopped; Start checks every piece before downloading what is missing."
                                     is ForeignPartialAddPlan.Adoption.Refused -> result.problem + ". Check the folder before trying again."
                                     ForeignPartialAddPlan.Adoption.NotRequested -> null

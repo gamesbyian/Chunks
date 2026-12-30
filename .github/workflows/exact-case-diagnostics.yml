@@ -45,6 +45,7 @@ on:
           - discovery-comparison-viewport
           - discovery-viewport-predecessors
           - external-source-refusal
+          - foreign-partial-rebind
           - clipboard-prose
           - clipboard-ownership
           - watched-picker-revocation

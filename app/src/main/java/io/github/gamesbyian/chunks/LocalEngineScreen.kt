@@ -1246,7 +1246,7 @@ internal fun LocalEngineScreen(
                                         })
                                     val added = execution.added
                                     if (adoption is io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.Adoption.Renamed) {
-                                        val count = adoption.receipt.renames.size
+                                        val count = adoption.receipt.count
                                         recoveryNote = if (added is LocalAddResult.Refused) {
                                             if (io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.undo(preflight.folder, adoption))
                                                 "The partial files were given back their original names."

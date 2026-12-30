@@ -20,7 +20,11 @@ import java.nio.file.Path
 internal object ForeignPartialRebind {
     data class Stamp(val folder: LocalExclusiveRename.Folder, val file: LocalExclusiveRename.Identity,
                      val changed: java.time.Instant)
-    data class Receipt(val renames: List<Pair<String, String>>, val moved: List<Stamp> = emptyList())
+    data class MovedFile(val original: String, val adopted: String, val after: Stamp)
+
+    data class Receipt(val files: List<MovedFile>) {
+        val count: Int get() = files.size
+    }
 
     internal fun capture(path: Path): Stamp? {
         val folder = LocalExclusiveRename.folder(path.parent) ?: return null
@@ -45,32 +49,44 @@ internal object ForeignPartialRebind {
 
     fun adopt(root: File, approved: List<ForeignPartialLayoutScanner.Candidate>,
               cancelled: () -> Boolean = { false }): Result {
+        return adoptAfterScan(root, approved, cancelled) { declared, suffix ->
+            ForeignPartialLayoutScanner.scan(root, declared, suffix)
+        }
+    }
+
+    /** The caller supplies a fresh layout scan, possibly over the full torrent rather than only its approved files. */
+    internal fun adoptAfterScan(
+        root: File, approved: List<ForeignPartialLayoutScanner.Candidate>, cancelled: () -> Boolean,
+        scanNow: (List<String>, String?) -> ForeignPartialLayoutScanner.Result
+    ): Result {
         if (approved.isEmpty()) return Result.Refused("Nothing approved", true)
         if (approved.any { !it.kind.importable }) return Result.Refused("Auxiliary state cannot be adopted", true)
         if (approved.any { it.sharedOrUnknownLinks })
             return Result.Refused("A partial file shares its data with another file name", true)
-        if (approved.map { it.declaredPath }.toSet().size != approved.size)
+        val declared = approved.mapTo(LinkedHashSet()) { it.declaredPath }
+        if (declared.size != approved.size)
             return Result.Refused("Several candidates approved for one file", true)
         // Revalidate against the live filesystem instead of trusting a stale scan.
         val custom = approved.filter { it.kind == ForeignPartialLayoutScanner.Kind.CUSTOM }
             .map { it.relativeCandidatePath.removePrefix(it.declaredPath) }.distinct()
         if (custom.size > 1) return Result.Refused("Review one custom suffix at a time", true)
-        val fresh = ForeignPartialLayoutScanner.scan(root, approved.map { it.declaredPath }, custom.singleOrNull())
+        val fresh = scanNow(declared.toList(), custom.singleOrNull())
         if (fresh !is ForeignPartialLayoutScanner.Result.Found)
             return Result.Refused((fresh as ForeignPartialLayoutScanner.Result.Unknown).problem, true)
-        if (fresh.ambiguous.isNotEmpty() && fresh.ambiguous.any { d -> approved.any { it.declaredPath == d } })
+        if (fresh.ambiguous.any(declared::contains))
             return Result.Refused("Candidate set changed or is ambiguous", true)
-        val base = root.toPath().toAbsolutePath().normalize().toRealPath()
-        val done = ArrayList<Pair<Path, Path>>()
-        val moved = ArrayList<Stamp>()
-        fun rollback(): Boolean = rollbackMovedFiles(base, done, moved)
+        val confirmed = fresh.candidates.toHashSet()
+        if (approved.any { it.reviewed == null || it !in confirmed })
+            return Result.Refused("Candidate changed since review", true)
+        val base = try { root.toPath().toAbsolutePath().normalize().toRealPath() }
+            catch (_: java.io.IOException) { return Result.Refused("Download root changed since review", true) }
+        val moved = ArrayList<MovedFile>(approved.size)
+        fun rollback(): Boolean = rollbackMovedFiles(base, moved)
         fun withdrawn() = try { cancelled() } catch (_: Exception) { true }
         fun cancel() = Result.Refused("Partial file reuse cancelled", rollback())
         for (candidate in approved) {
             if (withdrawn()) return cancel()
-            val stamp = candidate.reviewed
-            if (stamp == null || candidate !in fresh.candidates)
-                return Result.Refused("Candidate changed since review", rollback())
+            val stamp = requireNotNull(candidate.reviewed)
             val from = base.resolve(candidate.relativeCandidatePath)
             val to = base.resolve(candidate.declaredPath)
             try {
@@ -88,8 +104,7 @@ internal object ForeignPartialRebind {
                     rollback()
                     return Result.Refused("The adopted file could not be confirmed", false)
                 }
-                done += from to to
-                moved += after
+                moved += MovedFile(candidate.relativeCandidatePath, candidate.declaredPath, after)
             } catch (_: Exception) {
                 rollback()
                 return Result.Refused("Rename could not be confirmed", false)
@@ -97,7 +112,7 @@ internal object ForeignPartialRebind {
         }
         // Last cancellation point before handing ownership to the native check.
         if (withdrawn()) return cancel()
-        return Result.Adopted(Receipt(approved.map { it.relativeCandidatePath to it.declaredPath }, moved))
+        return Result.Adopted(Receipt(moved.toList()))
     }
 
     /**
@@ -105,13 +120,12 @@ internal object ForeignPartialRebind {
      * Never short-circuit on one failed reverse: every other file still needs
      * its own independent recovery attempt. Never overwrite an occupied name.
      */
-    internal fun rollbackMovedFiles(base: Path, done: List<Pair<Path, Path>>, moved: List<Stamp>): Boolean {
-        if (done.size != moved.size) return false
+    internal fun rollbackMovedFiles(base: Path, moved: List<MovedFile>): Boolean {
         var allRestored = true
-        for (index in done.indices.reversed()) {
-            val (from, to) = done[index]
+        for ((original, adopted, after) in moved.asReversed()) {
             val restored = try {
-                rename(base, to, from, moved[index]) == LocalExclusiveRename.Result.Renamed
+                rename(base, base.resolve(adopted).normalize(), base.resolve(original).normalize(), after) ==
+                    LocalExclusiveRename.Result.Renamed
             } catch (_: Exception) { false }
             if (!restored) allRestored = false
         }
@@ -140,19 +154,16 @@ internal object ForeignPartialRebind {
     fun undo(root: File, receipt: Receipt): Boolean {
         val base = try { root.toPath().toAbsolutePath().normalize().toRealPath() }
             catch (_: Exception) { return false }
-        if (receipt.renames.isEmpty() || receipt.moved.size != receipt.renames.size) return false
-        val done = ArrayList<Pair<Path, Path>>()
-        for ((from, to) in receipt.renames) {
-            val src = base.resolve(from).normalize()
-            val dst = base.resolve(to).normalize()
+        if (receipt.files.isEmpty()) return false
+        val seen = HashSet<Path>()
+        for ((original, adopted, after) in receipt.files) {
+            val src = base.resolve(original).normalize()
+            val dst = base.resolve(adopted).normalize()
             if (src == dst || !withinDirectParents(base, src) || !withinDirectParents(base, dst) ||
-                src.parent != dst.parent || capture(dst) != receipt.moved[done.size] ||
+                src.parent != dst.parent || capture(dst) != after ||
                 !Files.notExists(src, LinkOption.NOFOLLOW_LINKS) ||
-                done.any { (priorSrc, priorDst) ->
-                    src == priorSrc || dst == priorDst || src == priorDst || dst == priorSrc
-                }) return false
-            done += src to dst
+                !seen.add(src) || !seen.add(dst)) return false
         }
-        return rollbackMovedFiles(base, done, receipt.moved)
+        return rollbackMovedFiles(base, receipt.files)
     }
 }
