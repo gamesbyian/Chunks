@@ -95,6 +95,9 @@
 -keep class io.github.gamesbyian.chunks.LocalSevenZipInventory$Review { public java.util.List getGroups(); }
 -keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalZipTransferExtraction {
     public static *** INSTANCE;
+    public *** review(io.github.gamesbyian.chunks.engine.LocalTorrentEngine,java.lang.String);
+    public boolean complete(io.github.gamesbyian.chunks.engine.LocalTransferFile);
+    public java.lang.String operationId(android.content.Context,io.github.gamesbyian.chunks.LocalZipTransferExtraction$Review,io.github.gamesbyian.chunks.LocalZipTransferExtraction$Inspection$Verified,io.github.gamesbyian.chunks.LocalZipTransferExtraction$Member);
     public static *** extractAutomatically$default(...);
 }
 -keep class io.github.gamesbyian.chunks.LocalZipTransferExtraction$Inspection$Verified {

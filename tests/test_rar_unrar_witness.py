@@ -8,6 +8,28 @@ import unittest
 from unittest.mock import patch
 
 from tools import rar_unrar_witness as witness
+from tools import verify_archive_qa_linkage
+
+
+class ArchiveQaLinkageTest(unittest.TestCase):
+    def test_instance_call_does_not_link_to_a_rewritten_static_method(self):
+        owner = verify_archive_qa_linkage.APP_PREFIX + "ZipReview"
+        worker, name, descriptor = verify_archive_qa_linkage.WORKER_LINK
+        bytecode = (f"#1 = Methodref #2.#3 // {owner}.review:()V\n"
+                    f"   7: invokevirtual #1 // Method {owner}.review:()V\n")
+        dex = (f"  Class descriptor  : 'L{worker};'\n"
+               f"      name : '{name}'\n      type : '{descriptor}'\n      access : 0x0102 (PRIVATE NATIVE)\n"
+               f"  Class descriptor  : 'L{owner};'\n"
+               "      name : 'review'\n      type : '()V'\n      access : 0x0009 (PUBLIC STATIC)\n")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            target = root / (owner + ".class")
+            target.parent.mkdir(parents=True)
+            target.touch()
+            self.assertEqual((2, [(owner, "review", "()V")]),
+                             verify_archive_qa_linkage.missing_links(bytecode, dex, root))
+            fixed = dex.replace("0x0009 (PUBLIC STATIC)", "0x0001 (PUBLIC)")
+            self.assertEqual((2, []), verify_archive_qa_linkage.missing_links(bytecode, fixed, root))
 
 
 class AndroidShellFailureTest(unittest.TestCase):
