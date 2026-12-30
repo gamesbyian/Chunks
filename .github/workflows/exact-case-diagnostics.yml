@@ -58,6 +58,7 @@ on:
           - completion-webhook-review
           - local-add-recent-owner
           - local-place-resolver-owner
+          - local-file-inspection
           - local-capacity
           - local-capacity-pure-v2
           - clipboard-uri-fixture

@@ -56,6 +56,7 @@ CASES = {
         "completion-webhook-review": PKG + "LocalCompletionHandoffInstrumentedTest#foregroundWebhookReviewReservesAndConsumesOneExactEvent",
         "local-add-recent-owner": PKG + "LocalAddDestinationContinuityInstrumentedTest#oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation",
         "local-place-resolver-owner": PKG + "LocalAddPlaceResolutionOwnershipInstrumentedTest#cancelledResolverCannotPublishAResolvedPlace",
+        "local-file-inspection": PKG + "LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes",
         "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",
         "local-capacity-pure-v2": PKG + "InstalledLocalCapacityTest#mixedPureV2DeletionUsesWholeTopicAndSeparateConsent",
     },
