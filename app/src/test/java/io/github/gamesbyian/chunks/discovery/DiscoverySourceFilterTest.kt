@@ -23,8 +23,8 @@ class DiscoverySourceFilterTest {
             DiscoveryResults.filterRows(rows, DiscoveryFilter.parse(""), 0, sort, providerId = id, group = group) { false }
         val multi = ListingGroupFilter.MULTIPLE
         val sizes = ListingGroupFilter.SIZE_DISAGREEMENT
-        assertSame(second, filtered(multi, DiscoverSort.BEST_SEEDS).first.single().preferred)
-        assertSame(unknown, filtered(sizes, DiscoverSort.BEST_PEERS).first.single().preferred)
+        assertSame(second, filtered(multi, DiscoverSort.BEST_SEEDS).visible.single().preferred)
+        assertSame(unknown, filtered(sizes, DiscoverSort.BEST_PEERS).visible.single().preferred)
         assertSame(first, rows.single().preferred)
         for (group in listOf(multi, sizes)) {
             val (visible, hidden) = filtered(group, DiscoverSort.BEST_PEERS, "one")
@@ -51,8 +51,8 @@ class DiscoverySourceFilterTest {
         assertSame(many, DiscoveryResults.sortRows(listOf(one, many), DiscoverSort.HOSTS).first())
         val hidden = DiscoveryResults.filterRows(listOf(many), DiscoveryFilter.parse(""), 0,
             DiscoverSort.HOSTS, group = same) { it === b }
-        assertTrue(hidden.first.isEmpty())
-        assertEquals(3, hidden.second.size)
+        assertTrue(hidden.visible.isEmpty())
+        assertEquals(3, hidden.hiddenCount)
     }
 
     @Test fun sourceUsesAllMagnetTopicsAndRefusesConflictingClaims() {
@@ -80,9 +80,9 @@ class DiscoverySourceFilterTest {
         val (shown, hidden) = results(false)
         assertEquals("Second", shown.single().listings.single().entry.title)
         assertEquals("First", hidden.single().first.entry.title)
-        assertTrue(results(false, "First").first.isEmpty())
-        assertTrue(results(true).first.isEmpty())
-        assertTrue(results(true).second.any { it.second.contains("failed refresh") })
+        assertTrue(results(false, "First").visible.isEmpty())
+        assertTrue(results(true).visible.isEmpty())
+        assertTrue(results(true).explanations.any { it.second.contains("failed refresh") })
     }
 
     @Test fun unknownSizeIsLastInBothDirectionsAndTitleIgnoresCase() {
@@ -96,5 +96,29 @@ class DiscoverySourceFilterTest {
         assertEquals(listOf("A", "b", "Z"), sort(DiscoverSort.TITLE))
         assertEquals(listOf("Z", "b", "A"), sort(DiscoverSort.SMALLEST))
         assertEquals(listOf("b", "Z", "A"), sort(DiscoverSort.LARGEST))
+    }
+
+    @Test fun hiddenListingsKeepAnExactCountAndOnlyTheDisplayableReasonPrefix() {
+        val filter = DiscoveryFilter.parse("title codec:hevc -hdr:yes")
+        val rows = List(2_048) { i ->
+            val title = when (i % 4) {
+                0 -> "Title $i HEVC"
+                1 -> "Title $i H264"
+                2 -> "Title $i HEVC HDR"
+                else -> "Other $i HEVC"
+            }
+            val entry = item.copy(title = title)
+            val state = FeedRefreshState.Updated(null, listOf(entry), 0, false)
+            DiscoverRow(i.toString(), listOf(DiscoverListing(entry, "source", "example.org", state, false, null, "$i")))
+        }
+        val fixtures = rows.map { it.preferred }
+        val expected = fixtures.mapNotNull { listing ->
+            filter.explain(listing.entry, 0, listing.host)?.let { listing to it }
+        }
+        val filtered = DiscoveryResults.filterRows(rows, filter, 0, DiscoverSort.NEWEST) { false }
+        assertEquals(1_536, filtered.hiddenCount)
+        assertEquals(expected.size, filtered.hiddenCount)
+        assertEquals(expected.take(50), filtered.explanations)
+        assertEquals(rows.filterIndexed { index, _ -> index % 4 == 0 }, filtered.visible)
     }
 }
