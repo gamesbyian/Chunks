@@ -253,30 +253,39 @@ internal fun DetailsColumn(modifier: Modifier = Modifier, spacing: Dp = 10.dp, s
         val placed = arrayOfNulls<Placeable>(children.size)
         children.forEachIndexed { i, child -> if (child.parentData !== PairedButton) placed[i] = child.measure(room) }
         val lefts = IntArray(children.size)
-        val lineOf = IntArray(children.size) { it }
-        val present = children.indices.filter { placed[it]?.height != 0 }
-        var at = 0
-        while (at < present.size) {
-            val i = present[at++]
-            if (placed[i] != null) continue
-            val next = present.getOrNull(at)?.takeIf { placed[it] == null }
-            if (next == null || !constraints.hasBoundedWidth) { placed[i] = children[i].measure(room); continue }
-            at++
+        val partner = IntArray(children.size) { -1 }
+        var next = 0
+        while (next < children.size) {
+            val first = next++
+            if (placed[first] != null) continue
+            // Collapsed sections do not break a button pair.
+            while (next < children.size && placed[next]?.height == 0) next++
+            if (!constraints.hasBoundedWidth || next == children.size || placed[next] != null) {
+                placed[first] = children[first].measure(room)
+                continue
+            }
+            val second = next++
             val half = (constraints.maxWidth - 8.dp.roundToPx()) / 2
-            val height = maxOf(children[i].minIntrinsicHeight(half), children[next].minIntrinsicHeight(half))
+            val height = maxOf(children[first].minIntrinsicHeight(half), children[second].minIntrinsicHeight(half))
             val cell = Constraints(minWidth = half, maxWidth = half, minHeight = height)
-            placed[i] = children[i].measure(cell)
-            placed[next] = children[next].measure(cell)
-            lefts[next] = constraints.maxWidth - half
-            lineOf[next] = i
+            placed[first] = children[first].measure(cell)
+            placed[second] = children[second].measure(cell)
+            lefts[second] = constraints.maxWidth - half
+            partner[first] = second
+            partner[second] = first
         }
         val tops = IntArray(children.size)
         var height = 0
-        children.indices.forEach { i ->
-            if (lineOf[i] != i) { tops[i] = tops[lineOf[i]]; return@forEach }
-            val tall = children.indices.filter { lineOf[it] == i }.maxOf { requireNotNull(placed[it]).height }
+        for (index in children.indices) {
+            val sibling = partner[index]
+            if (sibling >= 0 && sibling < index) {
+                tops[index] = tops[sibling]
+                continue
+            }
+            val tall = maxOf(requireNotNull(placed[index]).height,
+                if (sibling >= 0) requireNotNull(placed[sibling]).height else 0)
             if (tall > 0 && height > 0) height += gap
-            tops[i] = height
+            tops[index] = height
             height += tall
         }
         val width = children.indices.maxOfOrNull { lefts[it] + requireNotNull(placed[it]).width } ?: 0
