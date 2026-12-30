@@ -1123,12 +1123,13 @@ internal fun CombinedTransfersScreen(
             serverStale = server?.stale,
             infoHash = key.infoHash))
     }
-    val firstRunVisible = enableFirstRunWelcome && showCanonicalFirstRunWelcome(
+    val firstRun = if (enableFirstRunWelcome) canonicalFirstRunWelcome(
         noPersistedJobs = noPersistedLocalJobs,
         nativeRunning = inventory.localRunning,
         nativeConfirmed = inventory.localConfirmed,
         nativeStale = inventory.localFrame.stale || LocalMutationFence.revision.blocksMutations(),
         nativeCount = inventory.localFrame.entries.size,
+        inventoryUntouched = inventory.untouched,
         hasRemoteProfile = configuredRemoteForWelcome(
             server != null, savedProfiles.isNotEmpty() || protocolProfiles.isNotEmpty(),
             hasRememberedRemoteLogin),
@@ -1137,13 +1138,9 @@ internal fun CombinedTransfersScreen(
         pendingExternalSource = pendingSharedMagnet || pendingSharedLink ||
             pendingSharedTorrent || readingSharedTorrent ||
             sharedTorrentError != null || recentlyAddedTransfer != null
-    )
-    val checkingFreshLocal = enableFirstRunWelcome && inventory.untouched &&
-        noPersistedLocalJobs == null && savedProfiles.isEmpty() && server == null &&
-        !hasRememberedRemoteLogin &&
-        !CombinedViewPreferences.narrowingActive(query) && !sessionView.narrowing && localPrivacy.mayShow &&
-        !pendingSharedMagnet && !pendingSharedTorrent && !readingSharedTorrent &&
-        sharedTorrentError == null
+    ) else null
+    val firstRunVisible = firstRun == FirstRunWelcome.WELCOME
+    val checkingFreshLocal = firstRun == FirstRunWelcome.CHECKING_DEVICE
 
     // Hide this window from screenshots/recents whenever a protected scope is shown.
     // Typed protocol clients count too: their rows are shown here once allowed.

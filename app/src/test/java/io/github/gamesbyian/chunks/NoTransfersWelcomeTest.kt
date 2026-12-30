@@ -68,9 +68,9 @@ class NoTransfersWelcomeTest {
         org.junit.Assert.assertTrue(configuredRemoteForWelcome(false, false, true))
         org.junit.Assert.assertTrue(configuredRemoteForWelcome(false, true, false))
         org.junit.Assert.assertTrue(configuredRemoteForWelcome(true, false, false))
-        org.junit.Assert.assertFalse(showCanonicalFirstRunWelcome(
+        org.junit.Assert.assertNull(canonicalFirstRunWelcome(
             noPersistedJobs = true, nativeRunning = false, nativeConfirmed = false,
-            nativeStale = false, nativeCount = 0,
+            nativeStale = false, nativeCount = 0, inventoryUntouched = true,
             hasRemoteProfile = configuredRemoteForWelcome(false, false, true),
             restrictedView = false, privacyAllowed = true, pendingExternalSource = false
         ))
@@ -82,8 +82,8 @@ class NoTransfersWelcomeTest {
             confirmed: Boolean = false, stale: Boolean = false, count: Int = 0,
             remote: Boolean = false, narrow: Boolean = false,
             unlocked: Boolean = true, incoming: Boolean = false
-        ) = showCanonicalFirstRunWelcome(noResume, running, confirmed, stale,
-            count, remote, narrow, unlocked, incoming)
+        ) = canonicalFirstRunWelcome(noResume, running, confirmed, stale,
+            count, false, remote, narrow, unlocked, incoming) == FirstRunWelcome.WELCOME
         org.junit.Assert.assertTrue(show())
         org.junit.Assert.assertTrue(show(running = true, confirmed = true))
         org.junit.Assert.assertFalse(show(noResume = null))
@@ -101,6 +101,21 @@ class NoTransfersWelcomeTest {
         org.junit.Assert.assertFalse(show(narrow = true))
         org.junit.Assert.assertFalse(show(unlocked = false))
         org.junit.Assert.assertFalse(show(incoming = true))
+    }
+
+    @Test fun theRestoreCheckUsesTheSameFirstRunExclusionsAsWelcome() {
+        fun status(remote: Boolean = false, narrowed: Boolean = false, locked: Boolean = false,
+                   incoming: Boolean = false) = canonicalFirstRunWelcome(
+            noPersistedJobs = null, nativeRunning = false, nativeConfirmed = false,
+            nativeStale = false, nativeCount = 0, inventoryUntouched = true,
+            hasRemoteProfile = remote, restrictedView = narrowed,
+            privacyAllowed = !locked, pendingExternalSource = incoming
+        )
+        assertEquals(FirstRunWelcome.CHECKING_DEVICE, status())
+        org.junit.Assert.assertNull(status(remote = true))
+        org.junit.Assert.assertNull(status(narrowed = true))
+        org.junit.Assert.assertNull(status(locked = true))
+        org.junit.Assert.assertNull(status(incoming = true))
     }
 
     @Test
