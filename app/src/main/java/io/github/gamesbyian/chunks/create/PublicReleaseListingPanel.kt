@@ -111,10 +111,9 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
                     val result = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
                         fun active() = job.isActive && unchanged()
-                        var review: PublicReleaseListing.Received? = null
-                        val outcome = PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage, includeTag,
-                            onPublic = { review = it }, current = ::active)
-                        outcome to review
+                        val observed = PublicReleaseListing().inspect(target, login, releaseTag, entry, selectedPage,
+                            includeTag, current = ::active)
+                        observed.outcome to observed.release?.preview()
                     }
                     if (unchanged()) {
                         remote = result.second

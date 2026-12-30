@@ -62,23 +62,25 @@ internal class PublicReleasePublisher(
             page !in 1..100 || !TOKEN.matches(token) || PublicReleaseListing.topic(entry.title, PublicReleaseListing.body(entry)) != entry.magnet)
             return Report(Outcome.INVALID, null)
         val github = repo.startsWith("https://github.com/")
-        var id = 0L
-        var observed: PublicReleaseListing.Received? = null
-        fun stillReviewed() = reviewed != null && reviewed.id == id && reviewed.revision == observed?.revision
-        val before = try {
+        fun stillReviewed(observed: PublicReleaseListing.Observation?): Boolean =
+            reviewed != null && observed != null && reviewed.id == observed.id &&
+                reviewed.revision == observed.preview()?.revision
+        val inspection = try {
             listing.inspect(repo, author, tag, entry, if (action == Action.PUBLISH) 1 else page,
-                checkMissingTag = action == Action.PUBLISH, onRelease = { id = it }, onPublic = { observed = it }, current = current)
+                checkMissingTag = action == Action.PUBLISH, current = current)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             return Report(Outcome.NOT_READY, null)
         }
+        val before = inspection.outcome
+        val id = inspection.release?.id
         val ready = when (action) {
             Action.PUBLISH -> before == Result.TAG_NOT_FOUND
-            Action.REVISE -> before in setOf(Result.TITLE, Result.BODY, Result.BOTH) && id > 0
-            Action.WITHDRAW -> before == Result.MATCH && id > 0
+            Action.REVISE -> before in setOf(Result.TITLE, Result.BODY, Result.BOTH) && id != null
+            Action.WITHDRAW -> before == Result.MATCH && id != null
         }
-        if (!ready || (action != Action.PUBLISH && !stillReviewed())) return Report(Outcome.NOT_READY, before)
+        if (!ready || (action != Action.PUBLISH && !stillReviewed(inspection.release))) return Report(Outcome.NOT_READY, before)
         val signIn = if (github) mapOf("Authorization" to "Bearer $token", "Accept" to "application/vnd.github+json",
             "X-GitHub-Api-Version" to "2022-11-28") else mapOf("Authorization" to "token $token")
         val self = if (github) URI("https://api.github.com/user") else uri.resolve("/api/v1/user")
@@ -109,16 +111,15 @@ internal class PublicReleasePublisher(
         // Account verification may have taken time. Re-read the anonymous listing and detail.
         // These APIs do not guarantee a conditional PATCH. Another editor can still race the write.
         if (action != Action.PUBLISH) {
-            observed = null
             val fresh = try {
-                listing.inspect(repo, author, tag, entry, page, onPublic = { observed = it }, current = current)
+                listing.inspect(repo, author, tag, entry, page, current = current)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                Result.UNCONFIRMED
+                PublicReleaseListing.Inspection(Result.UNCONFIRMED)
             }
-            if (!current() || fresh != before || observed?.id != id || !stillReviewed())
-                return Report(Outcome.NOT_READY, fresh)
+            if (!current() || fresh.outcome != before || !stillReviewed(fresh.release))
+                return Report(Outcome.NOT_READY, fresh.outcome)
         }
         val (target, body) = when (action) {
             Action.PUBLISH -> URI("$releases") to JSONObject().put("tag_name", tag).put("name", entry.title)
@@ -144,18 +145,18 @@ internal class PublicReleasePublisher(
             null
         }
         // Read back without the token whatever the reply said. The write is never repeated here.
-        var confirmed = 0L
-        val after = try {
+        val readback = try {
             listing.inspect(repo, author, tag, entry, if (action == Action.PUBLISH) 1 else page,
-                checkMissingTag = action == Action.WITHDRAW, onRelease = { confirmed = it }, current = current)
+                checkMissingTag = action == Action.WITHDRAW, current = current)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            Result.UNCONFIRMED
+            PublicReleaseListing.Inspection(Result.UNCONFIRMED)
         }
+        val after = readback.outcome
         val done = when (action) {
             Action.PUBLISH -> after == Result.MATCH
-            Action.REVISE -> after == Result.MATCH && confirmed == id
+            Action.REVISE -> after == Result.MATCH && readback.release?.id == id
             Action.WITHDRAW -> after == Result.TAG_NOT_FOUND
         }
         val unchanged = when (action) {

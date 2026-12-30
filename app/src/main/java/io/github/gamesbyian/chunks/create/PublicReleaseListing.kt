@@ -32,49 +32,61 @@ internal class PublicReleaseListing(
         MATCH("The public listing and release matched at last check. Seeding is unverified.")
     }
 
+    class Inspection(val outcome: Result, val release: Observation? = null)
+
+    /** One public listing and detail agreed on these fields. A preview further requires the Chunks body format. */
+    class Observation(val id: Long, private val url: String, private val author: String,
+                      private val title: String, private val rawBody: String) {
+        fun preview(): Received? {
+            val (magnet, description) = content(title, rawBody) ?: return null
+            return Received(title, magnet, revision(url, author, title, rawBody), description, id)
+        }
+    }
+
+    private fun publicTarget(item: JSONObject, url: String, author: String, tag: String) =
+        item.opt("draft") == false && item.opt("tag_name") == tag &&
+            item.optJSONObject("author")?.opt("login") == author && item.opt("html_url") == url
+
     fun inspect(repo: String, author: String, tag: String, entry: PublicShareManifest, page: Int = 1, checkMissingTag: Boolean = false,
-                onRelease: (Long) -> Unit = {}, onPublic: ((Received) -> Unit)? = null, current: () -> Boolean): Result {
-        val uri = repository(repo) ?: return Result.INVALID
-        if (!segment.matches(author) || !segment.matches(tag) || page !in 1..100) return Result.INVALID
-        if (!current()) return Result.UNCONFIRMED
+                current: () -> Boolean): Inspection {
+        val uri = repository(repo) ?: return Inspection(Result.INVALID)
+        if (!segment.matches(author) || !segment.matches(tag) || page !in 1..100) return Inspection(Result.INVALID)
+        if (!current()) return Inspection(Result.UNCONFIRMED)
         val github = repo.startsWith("https://github.com/")
         val base = api(uri, github)
+        val releaseUrl = "$repo/releases/tag/$tag"
         val query = if (github) "?per_page=10&page=$page" else "?limit=10&page=$page"
-        fun target(item: JSONObject) = item.opt("draft") == false && item.opt("tag_name") == tag &&
-            item.optJSONObject("author")?.opt("login") == author && item.opt("html_url") == "$repo/releases/tag/$tag"
+        fun target(item: JSONObject) = publicTarget(item, releaseUrl, author, tag)
 
-        val list = ExactRpcJson.arrayBody(read(base, query, current) ?: return Result.UNCONFIRMED)
-        if (!current()) return Result.UNCONFIRMED
+        val list = ExactRpcJson.arrayBody(read(base, query, current) ?: return Inspection(Result.UNCONFIRMED))
+        if (!current()) return Inspection(Result.UNCONFIRMED)
         val candidates = (0 until list.length()).map { list.getJSONObject(it) }.filter { it.opt("tag_name") == tag }
         if (candidates.isEmpty()) {
-            if (!checkMissingTag) return Result.ABSENT
+            if (!checkMissingTag) return Inspection(Result.ABSENT)
             var missing = false
             val raw = read(base, "/tags/$tag", current, onMissing = { missing = true })
-            if (!current()) return Result.UNCONFIRMED
-            if (missing) return Result.TAG_NOT_FOUND
-            val release = ExactRpcJson.objectBody(raw ?: return Result.UNCONFIRMED)
-            if (!target(release)) return Result.WRONG_TARGET
-            return if ((exactWireInteger(release.opt("id")) ?: 0L) > 0) Result.TAG_VISIBLE else Result.UNCONFIRMED
+            if (!current()) return Inspection(Result.UNCONFIRMED)
+            if (missing) return Inspection(Result.TAG_NOT_FOUND)
+            val release = ExactRpcJson.objectBody(raw ?: return Inspection(Result.UNCONFIRMED))
+            if (!target(release)) return Inspection(Result.WRONG_TARGET)
+            return Inspection(if ((exactWireInteger(release.opt("id")) ?: 0L) > 0) Result.TAG_VISIBLE else Result.UNCONFIRMED)
         }
-        val item = candidates.singleOrNull() ?: return Result.UNCONFIRMED
-        val id = exactWireInteger(item.opt("id")) ?: return Result.UNCONFIRMED
-        if (id <= 0 || !target(item)) return Result.WRONG_TARGET
-        val detail = ExactRpcJson.objectBody(read(base, "/$id", current) ?: return Result.UNCONFIRMED)
+        val item = candidates.singleOrNull() ?: return Inspection(Result.UNCONFIRMED)
+        val id = exactWireInteger(item.opt("id")) ?: return Inspection(Result.UNCONFIRMED)
+        if (id <= 0 || !target(item)) return Inspection(Result.WRONG_TARGET)
+        val detail = ExactRpcJson.objectBody(read(base, "/$id", current) ?: return Inspection(Result.UNCONFIRMED))
         if (!current() || exactWireInteger(detail.opt("id")) != id || !target(detail) ||
-            item.opt("name") != detail.opt("name") || item.opt("body") != detail.opt("body")) return Result.UNCONFIRMED
-        val title = detail.opt("name") as? String ?: return Result.UNCONFIRMED
-        val description = detail.opt("body") as? String ?: return Result.UNCONFIRMED
-        if (onPublic != null) content(title, description)?.let { (magnet, text) ->
-            if (!current()) return Result.UNCONFIRMED
-            onPublic(Received(title, magnet, revision("$repo/releases/tag/$tag", author, title, description), text, id))
-        }
-        onRelease(id)
+            item.opt("name") != detail.opt("name") || item.opt("body") != detail.opt("body")) return Inspection(Result.UNCONFIRMED)
+        val title = detail.opt("name") as? String ?: return Inspection(Result.UNCONFIRMED)
+        val description = detail.opt("body") as? String ?: return Inspection(Result.UNCONFIRMED)
         val sameBody = description.replace("\r\n", "\n") == body(entry)
-        return when {
+        val outcome = when {
             title != entry.title -> if (sameBody) Result.TITLE else Result.BOTH
             !sameBody -> Result.BODY
             else -> Result.MATCH
         }
+        return if (current()) Inspection(outcome, Observation(id, releaseUrl, author, title, description))
+        else Inspection(Result.UNCONFIRMED)
     }
 
     internal fun api(uri: URI, github: Boolean) = if (github) URI("https://api.github.com/repos" + uri.rawPath + "/releases")
@@ -114,18 +126,17 @@ internal class PublicReleaseListing(
         val base = api(uri, url.startsWith("https://github.com/"))
         fun release(path: String): JSONObject? {
             val item = ExactRpcJson.objectBody(read(base, path, current) ?: return null)
-            return item.takeIf { current() && it.opt("draft") == false && it.opt("tag_name") == tag &&
-                it.optJSONObject("author")?.opt("login") == author && it.opt("html_url") == url }
+            return item.takeIf { current() && publicTarget(it, url, author, tag) }
         }
         val listed = release("/tags/$tag") ?: return null
         val id = exactWireInteger(listed.opt("id"))?.takeIf { it > 0 } ?: return null
         val title = listed.opt("name") as? String ?: return null
         val body = listed.opt("body") as? String ?: return null
-        val (magnet, description) = content(title, body) ?: return null
+        val preview = Observation(id, url, author, title, body).preview() ?: return null
         val detail = release("/$id") ?: return null
         if (!current() || exactWireInteger(detail.opt("id")) != id ||
             detail.opt("name") != title || detail.opt("body") != body) return null
-        return Received(title, magnet, revision(url, author, title, body), description, id)
+        return preview
     }
 
     companion object {

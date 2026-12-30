@@ -41,7 +41,7 @@ class PublicReleaseListingTest {
             }
         }
         val reader = PublicReleaseListing({ listOf(InetAddress.getByName("192.0.2.1")) }, transport)
-        fun verify() = reader.inspect(repo, "me", "v1", entry) { true } == Result.MATCH
+        fun verify() = reader.inspect(repo, "me", "v1", entry) { true }.outcome == Result.MATCH
         assertTrue(verify())
         val api = "https://code.example/api/v1/repos/me/project/releases"
         assertEquals(listOf("$api?limit=10&page=1", "$api/42"), calls)
@@ -50,10 +50,10 @@ class PublicReleaseListingTest {
         detail = JSONObject(release.toString()).put("body", "changed").toString()
         assertFalse(verify())
         detail = release.toString()
-        assertEquals(Result.WRONG_TARGET, reader.inspect(repo, "other", "v1", entry) { true })
+        assertEquals(Result.WRONG_TARGET, reader.inspect(repo, "other", "v1", entry) { true }.outcome)
         release.put("draft", true)
         assertFalse(verify())
-        assertEquals(Result.UNCONFIRMED, reader.inspect(repo, "me", "v1", entry) { false })
+        assertEquals(Result.UNCONFIRMED, reader.inspect(repo, "me", "v1", entry) { false }.outcome)
         assertEquals(8, calls.size)
         val github = "https://github.com/me/project"
         release.put("draft", false).put("html_url", "$github/releases/tag/v1")
@@ -63,12 +63,12 @@ class PublicReleaseListingTest {
             hosts += host
             listOf(InetAddress.getByName("192.0.2.1"))
         }, transport)
-        assertEquals(Result.MATCH, gh.inspect(github, "me", "v1", entry, 3) { true })
+        assertEquals(Result.MATCH, gh.inspect(github, "me", "v1", entry, 3) { true }.outcome)
         assertEquals(listOf("api.github.com", "api.github.com"), hosts)
         val ghApi = "https://api.github.com/repos/me/project/releases"
         assertEquals(listOf("$ghApi?per_page=10&page=3", "$ghApi/42"), calls.takeLast(2))
-        assertEquals(Result.INVALID, gh.inspect(github, "me", "v1", entry, 101) { true })
-        assertEquals(Result.INVALID, gh.inspect("$github?token=no", "me", "v1", entry, 1) { true })
+        assertEquals(Result.INVALID, gh.inspect(github, "me", "v1", entry, 101) { true }.outcome)
+        assertEquals(Result.INVALID, gh.inspect("$github?token=no", "me", "v1", entry, 1) { true }.outcome)
         assertEquals(10, calls.size)
         val url = "$github/releases/tag/v1"
         assertEquals(entry.magnet, gh.receive(url, "me") { true }?.magnet)
@@ -79,7 +79,7 @@ class PublicReleaseListingTest {
         assertEquals(13, calls.size)
         length = detail.encodeToByteArray().size + 1L
         assertNull(gh.receive(url, "me") { true })
-        assertEquals(Result.UNCONFIRMED, gh.inspect(github, "me", "v1", entry) { true })
+        assertEquals(Result.UNCONFIRMED, gh.inspect(github, "me", "v1", entry) { true }.outcome)
         length = -1L
         val first = PublicPublisherProfile(github, "me")
         val second = PublicPublisherProfile(repo, "me")
@@ -127,8 +127,9 @@ class PublicReleaseListingTest {
             PublicReleaseListing.body(entry).replace("\n", "\r\n")))
         var preview: PublicReleaseListing.Received? = null
         fun outcome(): Result {
-            preview = null
-            return gh.inspect(github, "me", "v1", entry, 3, onPublic = { preview = it }) { true }
+            val result = gh.inspect(github, "me", "v1", entry, 3) { true }
+            preview = result.release?.preview()
+            return result.outcome
         }
         release.put("name", "Other")
         assertEquals(Result.UNCONFIRMED, outcome())
@@ -171,7 +172,7 @@ class PublicReleaseListingTest {
         assertEquals(Result.BODY, outcome())
         release.put("tag_name", "v2")
         assertEquals(Result.ABSENT, outcome())
-        fun visibility() = gh.inspect(github, "me", "v1", entry, 3, checkMissingTag = true) { true }
+        fun visibility() = gh.inspect(github, "me", "v1", entry, 3, checkMissingTag = true) { true }.outcome
         assertEquals(Result.TAG_VISIBLE, visibility())
         assertEquals("$ghApi/tags/v1", calls.last())
         for (code in listOf(302, 403, 429, 500)) {
