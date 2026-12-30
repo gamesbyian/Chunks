@@ -27,6 +27,9 @@ object MatroskaAttachmentReader {
     private const val FILE_DATA = 0x465CL
     private const val CLUSTER = 0x1F43B675L
 
+    private val imageMimeTypes = setOf("image/jpeg", "image/jpg", "image/png")
+    private val imageExtensions = setOf("jpg", "jpeg", "png")
+
     private class Attached(val name: String, val mime: String?, val start: Long, val size: Long)
 
     fun read(source: MediaByteSource): EmbeddedMediaTags? = mediaObservation {
@@ -51,11 +54,7 @@ object MatroskaAttachmentReader {
         if (attachments == null) attachments = seekPosition?.let { segment.start + it }
             ?.takeIf { it in segment.start until segment.end }
             ?.let { reader.element(it, segment.end) }?.takeIf { it.id == ATTACHMENTS }
-        val files = mutableListOf<Attached>()
-        attachments?.let { a ->
-            reader.children(a) { f -> if (f.id == ATTACHED_FILE) reader.attached(f)?.let(files::add) }
-        }
-        val cover = coverOf(files)
+        val cover = attachments?.let(reader::cover)
         val picture = cover?.takeIf { it.size in 4..MAX_COVER_BYTES.toLong() }
             ?.let { src.read(it.start, it.size.toInt()) }?.takeIf { it.size.toLong() == cover.size }
         val mime = picture?.let(::imageMime)
@@ -63,15 +62,6 @@ object MatroskaAttachmentReader {
         if (mime == null && cleanTitle == null) return@mediaObservation null
         EmbeddedMediaTags(EmbeddedTagFormat.MATROSKA, title = cleanTitle, video = true,
             picture = picture.takeIf { mime != null }, pictureMime = mime)
-    }
-
-    /** The Matroska convention: `cover.*` first, then the landscape `cover_land.*`; never small or other images. */
-    private fun coverOf(files: List<Attached>): Attached? {
-        fun image(f: Attached) = f.mime?.lowercase() in setOf("image/jpeg", "image/jpg", "image/png") ||
-            f.name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png")
-        val named = files.filter(::image)
-        return named.firstOrNull { it.name.substringBeforeLast('.').equals("cover", ignoreCase = true) }
-            ?: named.firstOrNull { it.name.substringBeforeLast('.').equals("cover_land", ignoreCase = true) }
     }
 
     private fun imageMime(b: ByteArray): String? = when {
@@ -92,14 +82,38 @@ object MatroskaAttachmentReader {
             }
         }
 
-        fun children(parent: EbmlElement, each: (EbmlElement) -> Unit) {
-            var o = parent.start
-            while (o < parent.end) {
-                val c = element(o, parent.end) ?: return
-                each(c)
-                if (c.unknownSize) return
-                o = c.end
+        fun children(parent: EbmlElement, each: (EbmlElement) -> Unit) =
+            whileChildren(parent) {
+                each(it)
+                true
             }
+
+        private fun whileChildren(parent: EbmlElement, next: (EbmlElement) -> Boolean) {
+            var offset = parent.start
+            while (offset < parent.end) {
+                val child = element(offset, parent.end) ?: return
+                if (!next(child) || child.unknownSize) return
+                offset = child.end
+            }
+        }
+
+        /** The first conventional cover wins. Keep at most one landscape fallback. */
+        fun cover(parent: EbmlElement): Attached? {
+            var preferred: Attached? = null
+            var landscape: Attached? = null
+            whileChildren(parent) { child ->
+                if (child.id == ATTACHED_FILE) {
+                    val file = attached(child)
+                    if (file != null && (file.mime?.lowercase() in imageMimeTypes ||
+                            file.name.substringAfterLast('.', "").lowercase() in imageExtensions)) {
+                        val stem = file.name.substringBeforeLast('.')
+                        if (stem.equals("cover", ignoreCase = true)) preferred = file
+                        else if (landscape == null && stem.equals("cover_land", ignoreCase = true)) landscape = file
+                    }
+                }
+                preferred == null
+            }
+            return preferred ?: landscape
         }
 
         fun uint(e: EbmlElement): Long? {

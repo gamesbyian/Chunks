@@ -349,40 +349,27 @@ object MediaTrackInspector {
 
     // ------------------------------- MP4 / MOV -------------------------------
     private fun mp4(src: MediaByteSource): MediaTechnicalInfo {
-        var budget = READ_BUDGET; var atoms = 0; var partial = false
-        fun read(o: Long, n: Int): ByteArray { if (budget <= 0) { partial = true; return ByteArray(0) }; budget -= n; return src.read(o, n) }
-        fun be(b: ByteArray, o: Int, n: Int): Long { var v = 0L; for (i in 0 until n) v = (v shl 8) or (b[o + i].toLong() and 0xFF); return v }
-        fun boxes(start: Long, end: Long, f: (String, Long, Long) -> Unit) {
-            var o = start
-            while (o >= 0 && o <= end && end - o >= 8) {
-                if (++atoms > MAX_ELEMENTS) { partial = true; return }
-                val h = read(o, minOf(16L, end - o).toInt()); if (h.size < 8) { partial = true; return }
-                var size = be(h, 0, 4); val type = String(h, 4, 4, Charsets.ISO_8859_1); var hl = 8
-                if (size == 1L) { if (h.size < 16) { partial = true; return }; size = be(h, 8, 8); hl = 16 }
-                if (size == 0L) size = end - o
-                if (size < hl || size > end - o) { partial = true; return }
-                f(type, o + hl, o + size); o += size
-            }
-        }
+        val cursor = IsoMediaBoxes(src, MAX_ELEMENTS)
+        var partial = false
         var duration: Long? = null
         val tracks = mutableListOf<MediaTrack>()
         var chapterTableSeen = false
         var chapters = emptyList<MediaChapter>()
-        boxes(0, src.size) { t, s, e ->
-            if (t != "moov") return@boxes
-            boxes(s, e) { t2, s2, e2 ->
+        cursor.children(0, src.size) { t, s, e ->
+            if (t != "moov") return@children
+            cursor.children(s, e) { t2, s2, e2 ->
                 when (t2) {
-                    "mvhd" -> read(s2, minOf(32L, e2 - s2).toInt()).let { b -> if (b.size >= 20) {
+                    "mvhd" -> cursor.read(s2, minOf(32L, e2 - s2).toInt()).let { b -> if (b.size >= 20) {
                         val v1 = b[0].toInt() == 1
-                        val scale = if (v1) (if (b.size >= 24) be(b, 20, 4) else 0) else be(b, 12, 4)
-                        val dur = if (v1) (if (b.size >= 32) be(b, 24, 8) else 0) else be(b, 16, 4)
+                        val scale = if (v1) (if (b.size >= 24) mediaBigEndian(b, 20, 4) else 0) else mediaBigEndian(b, 12, 4)
+                        val dur = if (v1) (if (b.size >= 32) mediaBigEndian(b, 24, 8) else 0) else mediaBigEndian(b, 16, 4)
                         if (scale > 0 && dur > 0) duration = try {
                             Math.addExact(Math.multiplyExact(dur / scale, 1000L), (dur % scale) * 1000 / scale)
                         } catch (_: ArithmeticException) { null } } }
-                    "trak" -> mp4Track(::read, ::be, ::boxes, s2, e2, src.size)?.let { tracks.add(it) }
-                    "udta" -> boxes(s2, e2) { type, first, last ->
+                    "trak" -> mp4Track(cursor, s2, e2, src.size)?.let { tracks.add(it) }
+                    "udta" -> cursor.children(s2, e2) { type, first, last ->
                         if (type == "chpl") {
-                            val table = if (chapterTableSeen) null else mp4Chapters(::read, first, last)
+                            val table = if (chapterTableSeen) null else mp4Chapters(cursor::read, first, last)
                             chapters = table.orEmpty()
                             if (table == null) partial = true
                             chapterTableSeen = true
@@ -391,7 +378,7 @@ object MediaTrackInspector {
                 }
             }
         }
-        return MediaTechnicalInfo("MP4", duration, tracks, partial, chapters = chapters)
+        return MediaTechnicalInfo("MP4", duration, tracks, partial || cursor.incomplete, chapters = chapters)
     }
 
     /** Nero chapter list v1. Its starts are in 100 ns units and it records no end times. */
@@ -437,8 +424,8 @@ object MediaTrackInspector {
         return sum.takeIf { it in 1..fileSize }
     }
 
-    private fun mp4Track(read: (Long, Int) -> ByteArray, be: (ByteArray, Int, Int) -> Long,
-                         boxes: (Long, Long, (String, Long, Long) -> Unit) -> Unit, s: Long, e: Long, fileSize: Long): MediaTrack? {
+    private fun mp4Track(cursor: IsoMediaBoxes,
+                         s: Long, e: Long, fileSize: Long): MediaTrack? {
         var handler: String? = null; var lang: String? = null; var codec: String? = null
         var languageBoxCount = 0
         var extendedLanguage: String? = null
@@ -449,62 +436,62 @@ object MediaTrackInspector {
         var bitrateKind: TrackKind? = null
         var configuration: ByteArray? = null
         var w: Int? = null; var h: Int? = null; var ch: Int? = null; var rate: Int? = null
-        boxes(s, e) { t, ts, te ->
+        cursor.children(s, e) { t, ts, te ->
             when (t) {
-                "tkhd" -> read(maxOf(ts, te - 8), minOf(8L, te - ts).toInt()).let { b -> if (b.size == 8) { w = (be(b, 0, 4) shr 16).toInt(); h = (be(b, 4, 4) shr 16).toInt() } }
-                "mdia" -> boxes(ts, te) { m, ms, me ->
+                "tkhd" -> cursor.read(maxOf(ts, te - 8), minOf(8L, te - ts).toInt()).let { b -> if (b.size == 8) { w = (mediaBigEndian(b, 0, 4) shr 16).toInt(); h = (mediaBigEndian(b, 4, 4) shr 16).toInt() } }
+                "mdia" -> cursor.children(ts, te) { m, ms, me ->
                     when (m) {
-                        "mdhd" -> read(ms, minOf(32L, me - ms).toInt()).let { b -> if (b.isNotEmpty()) {
+                        "mdhd" -> cursor.read(ms, minOf(32L, me - ms).toInt()).let { b -> if (b.isNotEmpty()) {
                             val o = if (b[0].toInt() == 1) 28 else 20
-                            if (b.size >= o + 2) { val p = be(b, o, 2).toInt()
+                            if (b.size >= o + 2) { val p = mediaBigEndian(b, o, 2).toInt()
                                 val code = String(charArrayOf((((p shr 10) and 31) + 0x60).toChar(), (((p shr 5) and 31) + 0x60).toChar(), ((p and 31) + 0x60).toChar()))
                                 lang = code.takeIf { it.all { c -> c in 'a'..'z' } && it != "und" } } } }
                         "elng" -> {
                             languageBoxCount++
                             extendedLanguage = if (languageBoxCount == 1 && me - ms in 7L..MAX_EXTENDED_LANGUAGE_BOX_BYTES.toLong()) {
-                                mp4ExtendedLanguage(read(ms, (me - ms).toInt()))
+                                mp4ExtendedLanguage(cursor.read(ms, (me - ms).toInt()))
                             } else null
                         }
-                        "hdlr" -> read(ms, minOf(12L, me - ms).toInt()).let { b -> if (b.size >= 12) handler = String(b, 8, 4, Charsets.ISO_8859_1) }
-                        "minf" -> boxes(ms, me) { n, ns, ne -> if (n == "stbl") boxes(ns, ne) { st, ss, se ->
+                        "hdlr" -> cursor.read(ms, minOf(12L, me - ms).toInt()).let { b -> if (b.size >= 12) handler = String(b, 8, 4, Charsets.ISO_8859_1) }
+                        "minf" -> cursor.children(ms, me) { n, ns, ne -> if (n == "stbl") cursor.children(ns, ne) { st, ss, se ->
                             if (st == "stsz" || st == "stz2") {
                                 sizeTables++
                                 sampleBytes = if (sizeTables == 1 && st == "stsz")
-                                    sampleTableSize(read, ss, se, fileSize) else null
+                                    sampleTableSize(cursor::read, ss, se, fileSize) else null
                             }
                             if (st == "stsd") {
                                 average = null
                                 sampleDescriptionCount++
                                 configuration = null
-                                val b = read(ss, minOf(64L, se - ss).toInt())
-                                if (b.size >= 16 && be(b, 4, 4) > 0) {
-                                    val entrySize = be(b, 8, 4)
+                                val b = cursor.read(ss, minOf(64L, se - ss).toInt())
+                                if (b.size >= 16 && mediaBigEndian(b, 4, 4) > 0) {
+                                    val entrySize = mediaBigEndian(b, 8, 4)
                                     if (entrySize >= 8 && entrySize <= se - ss - 8) {
                                         codec = String(b, 12, 4, Charsets.ISO_8859_1)
                                         val configurationBox = videoConfigurationBox(codec)
                                         // Audio fields must be within this sample entry, not a sibling.
                                         if (entrySize >= 36 && b.size >= 44) {
-                                            ch = be(b, 32, 2).toInt(); rate = (be(b, 40, 4) shr 16).toInt()
+                                            ch = mediaBigEndian(b, 32, 2).toInt(); rate = (mediaBigEndian(b, 40, 4) shr 16).toInt()
                                         }
                                         val children = when {
                                             configurationBox != null -> MP4_VISUAL_SAMPLE_CHILDREN
-                                            codec == "mp4a" && b.size >= 44 && be(b, 24, 2) == 0L -> 36L
+                                            codec == "mp4a" && b.size >= 44 && mediaBigEndian(b, 24, 2) == 0L -> 36L
                                             else -> 0L
                                         }
-                                        if (sampleDescriptionCount == 1 && be(b, 0, 4) == 0L && be(b, 4, 4) == 1L &&
+                                        if (sampleDescriptionCount == 1 && mediaBigEndian(b, 0, 4) == 0L && mediaBigEndian(b, 4, 4) == 1L &&
                                             children > 0 && entrySize > children) {
                                             val entry = ss + 8
                                             var configurations = 0
                                             var rates = 0
-                                            boxes(entry + children, entry + entrySize) { type, first, last ->
+                                            cursor.children(entry + children, entry + entrySize) { type, first, last ->
                                                 if (type == "btrt") {
                                                     rates++
                                                     bitrateKind = if (children == 36L) TrackKind.AUDIO else TrackKind.VIDEO
                                                     average = if (rates == 1 && last - first == 12L) {
-                                                        val data = read(first, 12)
+                                                        val data = cursor.read(first, 12)
                                                         if (data.size != 12) null else {
-                                                            val maximum = be(data, 4, 4)
-                                                            be(data, 8, 4).takeIf { it > 0 && (maximum == 0L || it <= maximum) }
+                                                            val maximum = mediaBigEndian(data, 4, 4)
+                                                            mediaBigEndian(data, 8, 4).takeIf { it > 0 && (maximum == 0L || it <= maximum) }
                                                         }
                                                     } else null
                                                 }
@@ -512,7 +499,7 @@ object MediaTrackInspector {
                                                     configurations++
                                                     val length = last - first
                                                     configuration = if (configurations == 1 && length in 7L..MAX_VIDEO_CONFIGURATION_BYTES.toLong())
-                                                        read(first, length.toInt()).takeIf { it.size.toLong() == length }
+                                                        cursor.read(first, length.toInt()).takeIf { it.size.toLong() == length }
                                                     else null
                                                 }
                                             }

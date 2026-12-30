@@ -7,6 +7,8 @@ import io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags
 import io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat
 import io.github.gamesbyian.chunks.media.inspection.EmbeddedTagReader
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.media.inspection.IsoMediaBoxes
+import java.nio.ByteBuffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -20,6 +22,32 @@ class EmbeddedTagReaderTest {
     private fun bytes(name: String) = javaClass.classLoader!!.getResource("media-fixtures/embedded/$name")!!.readBytes()
     private fun tags(name: String) = EmbeddedTagReader.read(ByteArrayMediaByteSource(bytes(name)))!!
     private val cover by lazy { bytes("cover.jpg") }
+
+    @Test fun isoBoxRangesUseOneLimitAndNeverVisitAnOversizedBody() {
+        fun ByteBuffer.type(name: String) = put(name.encodeToByteArray())
+        val bytes = ByteBuffer.allocate(44)
+            .putInt(12).type("free").putInt(0)
+            .putInt(1).type("moov").putLong(20).putInt(0)
+            .putInt(0).type("mdat").putInt(1).array()
+        fun source() = ByteArrayMediaByteSource(bytes)
+        val boxes = IsoMediaBoxes(source(), 3)
+        val visited = mutableListOf<Triple<String, Long, Long>>()
+        boxes.children(0, bytes.size.toLong()) { type, start, end -> visited.add(Triple(type, start, end)) }
+        assertEquals(listOf(Triple("free", 8L, 12L), Triple("moov", 28L, 32L), Triple("mdat", 40L, 44L)), visited)
+        assertTrue(!boxes.incomplete)
+
+        val limited = IsoMediaBoxes(source(), 2)
+        limited.children(0, 32) { _, _, _ -> }
+        limited.children(32, 44) { _, _, _ -> error("Exhausted box count") }
+        assertTrue(limited.incomplete)
+
+        ByteBuffer.wrap(bytes).putLong(20, Long.MIN_VALUE)
+        val malformed = IsoMediaBoxes(source(), 3)
+        visited.clear()
+        malformed.children(0, bytes.size.toLong()) { type, start, end -> visited.add(Triple(type, start, end)) }
+        assertEquals(listOf(Triple("free", 8L, 12L)), visited)
+        assertTrue(malformed.incomplete)
+    }
 
     @Test fun id3v23WithFrontCover() {
         val t = tags("tagged-id3v23.mp3")
