@@ -21,7 +21,7 @@ internal object RemoteTransferPrivacyScope {
     private fun digest(endpoint: String, username: String): String {
         val hash = MessageDigest.getInstance("SHA-256")
             .digest((endpoint + "\u0000" + username).toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
+            .toHexString()
         return PREFIX + hash
     }
     fun fromAccount(endpoint: String, username: String): String? {
@@ -31,8 +31,8 @@ internal object RemoteTransferPrivacyScope {
         // A web server can authenticate " alice " and "alice" as two accounts.
         // Only the URL input is normalized; the authenticated user is opaque.
         val exact = digest(normalizedEndpoint, username)
-        val legacy = digest(normalizedEndpoint, username.trim())
-        if (legacy != exact) legacyByExactScope[exact] = legacy
+        val trimmed = username.trim()
+        if (trimmed != username) legacyByExactScope[exact] = digest(normalizedEndpoint, trimmed)
         return exact
     }
 

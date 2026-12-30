@@ -23,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -163,19 +162,10 @@ private fun ScopedTransferPrivacyGate(
     val store = remember(context) { TransferPrivacyPolicyStore(context) }
     val session = TransferPrivacyRuntime.session
 
-    // Load persisted settings synchronously, BEFORE deciding whether protected
-    // content can be composed. The new process session begins locked by default.
-    var mode by remember(scope, store) {
-        val saved = store.mode(scope)
-        val synchronized = session.configure(
-            scope, saved, authenticatedForChange = false)
-        // If a saved policy and an already-live process gate disagree,
-        // a failed configure must NEVER cause a stale opt-out to reveal
-        // transfer content. The user must reauthenticate/reconcile.
-        mutableStateOf(if (synchronized) saved else TransferLockMode.ONCE_PER_PROCESS)
-    }
-    var localRevision by remember { mutableIntStateOf(0) }
-    val foregroundRevision = TransferPrivacyRuntime.lifecycleRevision
+    // Read the durable policy before any protected content, including edits from another surface.
+    val saved = remember(scope, store, TransferPrivacyPolicyStore.revision) { store.mode(scope) }
+    val policyCurrent = session.configure(scope, saved, authenticatedForChange = false)
+    val mode = if (policyCurrent) saved else TransferLockMode.ONCE_PER_PROCESS
     var settingsOpen by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -188,20 +178,15 @@ private fun ScopedTransferPrivacyGate(
     val currentPolicyTicket by rememberUpdatedState(policyTicket)
     val currentAndroid10Challenge by rememberUpdatedState(android10Challenge)
 
-    // Read both revisions so a background policy revocation or an auth callback
-    // updates the visible gate immediately, without polling or persisted tokens.
+    // Observe grants and foreground changes from the same process owner as Combined.
     @Suppress("UNUSED_VARIABLE")
-    val observedRevisions = foregroundRevision to localRevision
-    // Removing Android's secure screen lock cannot leave a previously granted
-    // Chunks UI scope visibly unlocked within this process.
-    val deviceStillSecure = activity != null &&
-        TransferDeviceAuthenticator.hasSecureLock(activity)
-    val allowed = mode == TransferLockMode.NEVER ||
-        (deviceStillSecure && session.mayView(scope))
-
-    // Capture the mode this effect applied: onDispose must undo exactly that,
-    // not re-read state that may already say NEVER after a policy change.
-    val secureWindow = mode != TransferLockMode.NEVER
+    val visibilityRevision = TransferPrivacyRuntime.visibilityRevision
+    @Suppress("UNUSED_VARIABLE")
+    val lifecycleRevision = TransferPrivacyRuntime.lifecycleRevision
+    val deviceStillSecure = activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
+    val sessionMayView = policyCurrent && saved != TransferLockMode.NEVER && deviceStillSecure && session.mayView(scope)
+    val visibility = TransferPrivacyVisibility.decide(saved, policyCurrent, deviceStillSecure, sessionMayView)
+    val secureWindow = visibility.needsSecureWindow
     DisposableEffect(activity, secureWindow) {
         if (secureWindow) SecureWindowFlag.acquire(activity)
         onDispose { if (secureWindow) SecureWindowFlag.release(activity) }
@@ -233,7 +218,6 @@ private fun ScopedTransferPrivacyGate(
                 store.setConfirmsSensitive(scope, edit.on, authenticatedForChange = true)
         }
         if (saved && edit is PrivacyPolicyEdit.Mode) {
-            mode = edit.mode
             settingsOpen = false
             if (edit.mode != TransferLockMode.NEVER && redactLocalService)
                 LocalEngineService.redactActiveNotification(context)
@@ -285,7 +269,6 @@ private fun ScopedTransferPrivacyGate(
                 }
             }
         }
-        localRevision++
     }
 
     fun launchAndroid10Credential(
@@ -341,7 +324,6 @@ private fun ScopedTransferPrivacyGate(
             unlockTicket = null
             signal = null
             busy = false
-            localRevision++
             if (!authorized)
                 notice = "Device authentication cancelled, unavailable or expired. Try again."
         }
@@ -359,14 +341,12 @@ private fun ScopedTransferPrivacyGate(
             val configured = saved && session.configure(scope, first,
                 authenticatedForChange = false)
             if (configured) {
-                mode = first
                 // Remove stale, clickable foreground-service Stop all actions
                 // immediately when protection becomes enabled.
                 if (redactLocalService)
                     LocalEngineService.redactActiveNotification(context)
                 settingsOpen = false
                 notice = null
-                localRevision++
             } else {
                 notice = "Couldn't save privacy protection. This screen remains locked."
             }
@@ -399,11 +379,10 @@ private fun ScopedTransferPrivacyGate(
             } else {
                 notice = "Policy unchanged. Fresh device authentication was not verified."
             }
-            localRevision++
         }
     }
 
-    if (!allowed) {
+    if (!visibility.mayShow) {
         Column(
             modifier = Modifier.fillMaxSize().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -424,7 +403,7 @@ private fun ScopedTransferPrivacyGate(
                     else if (redactLocalService) "Unlock transfers on this device"
                     else "Unlock " + lockedTitle.lowercase())
             }
-            if (activity == null || !TransferDeviceAuthenticator.hasSecureLock(activity))
+            if (!deviceStillSecure)
                 Text("This device needs a secure screen lock. " +
                     "Set up a PIN, pattern or password in Android Settings, then retry.",
                     color = MaterialTheme.colorScheme.error)
@@ -441,7 +420,6 @@ private fun ScopedTransferPrivacyGate(
             OutlinedButton(
                 onClick = {
                     session.lockNow(scope)
-                    localRevision++
                     settingsOpen = false
                     notice = null
                 },

@@ -41,12 +41,11 @@ internal class TransferPrivacyPolicyStore(context: Context) {
     private fun digest(scope: String): String {
         require(scope.isNotBlank() && scope.length <= 512) { "Invalid privacy scope" }
         return MessageDigest.getInstance("SHA-256").digest(scope.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
+            .toHexString()
     }
 
-    private fun storedMode(scope: String): TransferLockMode {
-        val entry = key(scope)
-        if (!prefs.contains(entry)) return TransferLockMode.NEVER
+    private fun storedMode(entry: String): TransferLockMode? {
+        if (!prefs.contains(entry)) return null
         val wire = try { prefs.getString(entry, null) } catch (_: ClassCastException) { null }
         return TransferLockMode.entries.firstOrNull { it.name == wire }
             ?: TransferLockMode.ONCE_PER_PROCESS
@@ -62,12 +61,11 @@ internal class TransferPrivacyPolicyStore(context: Context) {
      */
     fun mode(scope: String): TransferLockMode = synchronized(policyWriteLock) {
         val exactKey = key(scope)
-        if (prefs.contains(exactKey)) return@synchronized storedMode(scope)
+        storedMode(exactKey)?.let { return@synchronized it }
         val legacy = RemoteTransferPrivacyScope.legacyForScope(scope)
             ?: return@synchronized TransferLockMode.NEVER
         val oldKey = key(legacy)
-        if (!prefs.contains(oldKey)) return@synchronized TransferLockMode.NEVER
-        val previous = storedMode(legacy)
+        val previous = storedMode(oldKey) ?: return@synchronized TransferLockMode.NEVER
         if (previous == TransferLockMode.NEVER) return@synchronized previous
         if (prefs.edit().putString(exactKey, previous.name).commit()) changed()
         previous
