@@ -26,13 +26,21 @@ object EnvironmentPalette {
      * any other configured environment; when all are used, the least used one.
      */
     fun assign(state: State, configured: List<EnvironmentId>): State {
+        if (configured.all { it in state.automatic }) return state
         val automatic = state.automatic.toMutableMap()
-        for (id in configured) {
+        val occurrences = configured.groupingBy { it }.eachCount()
+        val counts = IntArray(EnvironmentHue.entries.size)
+        for ((id, count) in occurrences) {
+            state.hueOf(id)?.let { counts[it.ordinal] += count }
+        }
+        for ((id, count) in occurrences) {
             if (id in automatic) continue
-            val inUse = configured.filter { it != id }.mapNotNull { other ->
-                state.chosen[other] ?: automatic[other] }
-            val counts = inUse.groupingBy { it }.eachCount()
-            automatic[id] = EnvironmentHue.entries.minBy { counts[it] ?: 0 }
+            val chosen = state.chosen[id]
+            // This environment's manual colour does not compete with its own automatic assignment.
+            if (chosen != null) counts[chosen.ordinal] -= count
+            val assigned = EnvironmentHue.entries.minBy { counts[it.ordinal] }
+            automatic[id] = assigned
+            counts[(chosen ?: assigned).ordinal] += count
         }
         return state.copy(automatic = automatic)
     }
