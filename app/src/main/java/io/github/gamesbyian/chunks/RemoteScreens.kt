@@ -77,7 +77,6 @@ import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient
 import io.github.gamesbyian.chunks.model.TorrentIdentityHandoff
 import io.github.gamesbyian.chunks.model.CollectionMembershipFilter
-import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.model.ManualCollectionPager
 import io.github.gamesbyian.chunks.model.TransferFilter
@@ -1860,7 +1859,7 @@ internal fun OrganizeScreen(
         ManualCollectionPager.slice(manualMatches.orEmpty(), collectionPage)
     }
     val knownRemoteCollections = remember(manualCounts, registeredNames) {
-        CollectionNameRegistryRules.ordered(registeredNames.orEmpty() + manualCounts.map { it.first })
+        CollectionMembershipRules.ordered(registeredNames.orEmpty() + manualCounts.map { it.first })
     }
     val visibleCollectionCounts = remember(knownRemoteCollections, manualCounts) {
         knownRemoteCollections.map { name ->

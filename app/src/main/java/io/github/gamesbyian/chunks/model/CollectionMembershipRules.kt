@@ -33,7 +33,9 @@ object CollectionMembershipRules {
     fun remove(existing: Set<String>, name: String): Set<String> =
         existing.mapNotNull(::cleanName).filterNot { it.equals(name, ignoreCase = true) }.toSet()
 
-    fun ordered(existing: Set<String>): List<String> =
-        existing.mapNotNull(::cleanName).distinctBy { it.lowercase(Locale.ROOT) }
+    internal fun nameKey(name: String): String = name.lowercase(Locale.ROOT)
+
+    fun ordered(existing: Collection<String>): List<String> =
+        existing.mapNotNull(::cleanName).distinctBy(::nameKey)
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
 }

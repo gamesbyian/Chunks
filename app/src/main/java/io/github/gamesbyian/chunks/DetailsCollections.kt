@@ -12,7 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,7 +45,7 @@ internal fun DetailsCollections(
     var known by remember(scope, infoHash) { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(scope, infoHash, revision, membershipRevision) {
         known = withContext(Dispatchers.IO) {
-            CollectionNameRegistryRules.ordered(registry.names(scope) + store.forTransfer(scope, infoHash))
+            CollectionMembershipRules.ordered(registry.names(scope) + store.forTransfer(scope, infoHash))
         }
     }
     val editOwner = noteCopyOwner?.takeIf { it.current() && (!requireEditOwner || outcome?.current == true) }

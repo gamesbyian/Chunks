@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
@@ -56,7 +57,7 @@ class CollectionListExportTest {
             }
         }
         val registry = CollectionNameRegistry(context)
-        val original = CollectionNameRegistryRules.ordered(
+        val original = CollectionMembershipRules.ordered(
             (1..CollectionNameRegistryRules.MAX_NAMES - 2).map { "Shelf $it" }
         )
         val scope = "confirmed-memberships-test"
@@ -64,7 +65,7 @@ class CollectionListExportTest {
         commits.set(0)
 
         val confirmed = listOf("SHELF 1", " ", "Audio", "AUDIO", "Books", "Too many")
-        val expected = CollectionNameRegistryRules.ordered(original + listOf("Audio", "Books"))
+        val expected = CollectionMembershipRules.ordered(original + listOf("Audio", "Books"))
         assertEquals(expected, registry.registerConfirmedNames(scope, confirmed))
         assertEquals(expected, CollectionNameRegistry(app).names(scope))
         assertEquals(1, commits.get())

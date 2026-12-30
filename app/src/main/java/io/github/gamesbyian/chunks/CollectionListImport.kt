@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import kotlinx.coroutines.*
 
@@ -67,7 +68,7 @@ internal fun CollectionListImport(scope: String, registry: CollectionNameRegistr
                     }
                     if (latestScope == scope && latestNames == names) {
                         if (saved) {
-                            changed(CollectionNameRegistryRules.ordered(names + additions))
+                            changed(CollectionMembershipRules.ordered(names + additions))
                             input = ""
                         }
                         message = if (saved) "Saved ${additions.size} new names."

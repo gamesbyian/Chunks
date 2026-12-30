@@ -21,6 +21,14 @@ class CollectionNameRegistryRulesTest {
             CollectionNameRegistryRules.add(empty, "Books"))
     }
 
+    @Test fun confirmedNamesKeepArrivalPriorityAndExistingSpelling() {
+        val existing = CollectionMembershipRules.ordered((1..254).map { "Collection $it" })
+        val confirmed = listOf("COLLECTION 1", " invalid\u202Ename", " Zulu ", "ZULU", "Áudio", "Archives")
+
+        assertEquals(CollectionMembershipRules.ordered(existing + listOf("Zulu", "Áudio")),
+            CollectionNameRegistryRules.registerConfirmed(existing, confirmed))
+    }
+
     @Test fun namesRespectValidationAndBoundedRegistry() {
         assertNull(CollectionNameRegistryRules.add(emptyList(), "bad\u202Ename"))
         assertNull(CollectionNameRegistryRules.add(emptyList(), "   "))
