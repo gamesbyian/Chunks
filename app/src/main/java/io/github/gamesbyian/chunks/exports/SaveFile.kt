@@ -19,8 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import java.io.ByteArrayOutputStream
+import io.github.gamesbyian.chunks.rpc.readAtMost
 import java.io.IOException
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,13 +35,18 @@ import kotlinx.coroutines.withContext
  * The bytes wait here while the picker is open, because the lock or a rotation can replace the screen that asked.
  */
 internal object SaveFile {
-    private class Pending(val name: String, val mime: String, val bytes: ByteArray, var activity: ComponentActivity?)
+    private sealed interface Request {
+        class Picking(val name: String, val mime: String, val bytes: ByteArray, activity: ComponentActivity) : Request {
+            var owner = WeakReference(activity)
+        }
+        data object Writing : Request
+    }
     /** [name] is the suggested file name of the export this is about. */
     class Outcome(val name: String, val text: String, val finished: Boolean, val saved: Boolean)
 
     private const val KEY = "chunks.save_file"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var pending: Pending? = null
+    private var active: Request? = null
     var outcome by mutableStateOf<Outcome?>(null)
         private set
 
@@ -51,47 +57,64 @@ internal object SaveFile {
     fun start(context: Context, name: String, mime: String, bytes: ByteArray) {
         val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.firstNotNullOfOrNull { it as? ComponentActivity }
         if (activity == null) { outcome = Outcome(name, "This file cannot be saved from here.", true, false); return }
-        // Android always answers the activity that asked, or the one it was recreated as. A closed one never gets an answer.
-        if (pending?.activity?.isDestroyed == false) {
-            outcome = Outcome(name, "Another file is still waiting for a place. Finish or cancel that first.", true, false)
+        val existing = active
+        val busy = when (existing) {
+            is Request.Picking -> if (existing.owner.get()?.isDestroyed == false)
+                "Another file is still waiting for a place. Finish or cancel that first." else null
+            Request.Writing -> "Another file is still being saved. Wait for it to finish first."
+            null -> null
+        }
+        if (busy != null) {
+            if (outcome?.name != name) outcome = Outcome(name, busy, true, false)
             return
         }
-        val next = Pending(name, mime, bytes.copyOf(), activity)
-        pending = next
+        val next = Request.Picking(name, mime, bytes.copyOf(), activity)
+        active = next
         outcome = Outcome(name, "Choose where to save the file.", false, false)
-        try { attach(activity, next).launch(name) } catch (_: ActivityNotFoundException) { end(next, "No app is available to choose a place.") }
+        val picker = attach(activity, next)
+        try {
+            picker.launch(name)
+        } catch (_: ActivityNotFoundException) {
+            picker.unregister()
+            finish(name, "No app is available to choose a place.")
+        }
     }
 
     /** Android replaced the activity while its picker was open. A newly started one has no picker to hear from. */
     fun reattach(activity: ComponentActivity, recreated: Boolean = true) {
-        val file = pending ?: return
+        val file = active as? Request.Picking ?: return
         if (!recreated) {
-            if (file.activity?.isDestroyed != false) end(file, "Not saved.")
+            if (file.owner.get()?.isDestroyed != false) finish(file.name, "Not saved.")
             return
         }
-        file.activity = activity
+        file.owner = WeakReference(activity)
         attach(activity, file)
     }
 
-    private fun attach(activity: ComponentActivity, wanted: Pending): ActivityResultLauncher<String> {
+    private fun attach(activity: ComponentActivity, wanted: Request.Picking): ActivityResultLauncher<String> {
         val resolver = activity.applicationContext.contentResolver
-        return activity.activityResultRegistry.register(KEY, ActivityResultContracts.CreateDocument(wanted.mime)) { uri ->
-            if (pending !== wanted) return@register
-            if (uri == null) end(wanted, "Not saved.")
+        var launcher: ActivityResultLauncher<String>? = null
+        val registered = activity.activityResultRegistry.register(KEY, ActivityResultContracts.CreateDocument(wanted.mime)) { uri ->
+            launcher?.unregister()
+            if (active !== wanted || wanted.owner.get() !== activity) return@register
+            if (uri == null) finish(wanted.name, "Not saved.")
             else {
-                pending = null
+                active = Request.Writing
                 outcome = Outcome(wanted.name, "Saving…", false, false)
                 scope.launch {
                     val problem = withContext(Dispatchers.IO) { write(resolver, uri, wanted.bytes) }
-                    outcome = Outcome(wanted.name, problem ?: "Saved and checked.", true, problem == null)
+                    finish(wanted.name, problem)
                 }
             }
         }
+        // The ActivityResultRegistry may have delivered a result synchronously during recreation.
+        if (active === wanted) launcher = registered else registered.unregister()
+        return registered
     }
 
-    private fun end(file: Pending, text: String) {
-        pending = null
-        outcome = Outcome(file.name, text, true, false)
+    private fun finish(name: String, problem: String?) {
+        active = null
+        outcome = Outcome(name, problem ?: "Saved and checked.", true, problem == null)
     }
 
     fun clear(name: String) { if (outcome?.let { it.name == name && it.finished } == true) outcome = null }
@@ -115,16 +138,7 @@ internal object SaveFile {
     /** At most one byte more than [max], which tells a longer document from one that fits. */
     fun read(resolver: ContentResolver, uri: Uri, max: Int): ByteArray {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("Not a document")
-        val out = ByteArrayOutputStream()
-        (resolver.openInputStream(uri) ?: throw IOException("No document")).use { input ->
-            val buffer = ByteArray(8192)
-            while (out.size() <= max) {
-                val count = input.read(buffer, 0, minOf(buffer.size, max + 1 - out.size()))
-                if (count <= 0) break
-                out.write(buffer, 0, count)
-            }
-        }
-        return out.toByteArray()
+        return (resolver.openInputStream(uri) ?: throw IOException("No document")).use { it.readAtMost(max + 1) }
     }
 
     private fun sizeOf(resolver: ContentResolver, uri: Uri): Long? = try {
