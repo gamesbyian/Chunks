@@ -159,12 +159,12 @@ internal object LocalPeerProxySettings {
         return Result.Applied("The engine confirms this route. ${route(proxy)}")
     }
 
-    /** Stopping is saved first, so a failed engine change leaves this device proxied (the safer side) until restart. */
+    /** Save the preference first. The running engine must independently verify the direct route. */
     fun stop(engine: LocalPeerProxyAccess?, journal: LocalPeerProxyJournal): Result {
         if (!journal.write(null)) return Result.Refused("The change could not be saved; the proxy is still in use.")
         if (engine == null || engine.current() == null) return Result.Applied("Connections will go direct.")
         return if (engine.set(null) == LocalPeerProxyChange.VERIFIED) Result.Applied("Connections now go direct, as the engine reports.")
-        else Result.Refused("Saved, but the engine did not confirm. The proxy stays in use until Chunks restarts.")
+        else Result.Refused("Saved, but the engine did not confirm direct connections. Check the route or restart Chunks.")
     }
 
     private fun restore(engine: LocalPeerProxyAccess, journal: LocalPeerProxyJournal) {
