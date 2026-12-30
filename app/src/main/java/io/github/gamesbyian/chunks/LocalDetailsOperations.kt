@@ -249,7 +249,7 @@ internal interface LocalDetailsPort {
 }
 
 internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : LocalDetailsPort {
-    override fun status(infoHash: String) = engine.status(infoHash)
+    override fun status(infoHash: String) = engine.status(infoHash, readAvailability = false)
     override fun observeCompletion(infoHash: String, token: String) = engine.observeCompletion(infoHash, token)
     override fun files(infoHash: String) = engine.files(infoHash)
     override fun fileCopyGeneration(infoHash: String) = engine.fileCopyGeneration(infoHash)
@@ -261,7 +261,7 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
         engine.setFilesWantedBatch(infoHash, reviewed, wanted, checkpoint = true)
     override fun focusEpisodesOnce(infoHash: String, plan: LocalEpisodeFocusPlanner.Plan) =
         engine.focusEpisodesOnce(infoHash, plan, checkpoint = true)
-    override fun exactV2Status(identity: TorrentIdentity) = engine.exactStatus(identity)
+    override fun exactV2Status(identity: TorrentIdentity) = engine.exactStatus(identity, readAvailability = false)
     override fun reviewVerifiedDeletion(review: LocalTransferStatus) = engine.reviewVerifiedDeletion(review)
     override fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion) =
         engine.removeVerifiedPayload(review, approval)
