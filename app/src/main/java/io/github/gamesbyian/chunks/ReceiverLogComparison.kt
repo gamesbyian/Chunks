@@ -39,8 +39,7 @@ internal class ReceiverLogHistory(history: List<Receipt>) {
 
     fun compare(input: String, bodies: Boolean = false): ReceiverLogComparison? {
         if (input.length !in 1..MAX_CHARS) return null
-        val lines = input.trimEnd('', '
-').lines()
+        val lines = input.trimEnd('\r', '\n').lines()
         if (lines.size !in 1..128) return null
         val seen = mutableSetOf<String>()
         val matches = linkedMapOf<Receipt, Int>()
