@@ -118,43 +118,56 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
         if (before != null && at <= before.at) return@synchronized
         // A client that has just started can show an empty list before it has loaded its transfers.
         if (transfers.isEmpty() && (before?.rows?.size ?: 0) > 1) return@synchronized
-        val now = transfers.mapNotNull { row ->
+        val now = LinkedHashMap<String, UnifiedTransferObservation>(transfers.size)
+        for (row in transfers) {
             val key = row.privateRecordKey ?: return@synchronized
             // A magnet can learn its second digest later; the first one stays the same.
-            digest(environment, key.identity.v1 ?: key.storedIdentity())?.let { it to row }
-        }.toMap()
+            digest(environment, key.identity.v1 ?: key.storedIdentity())?.let { now[it] = row }
+        }
         val listed = now.mapValues { (digest, row) ->
             val last = before?.rows?.get(digest)
             Listed(row.started ?: last?.started, if (row.metadataPending == true) false
                 else row.progressPpm?.let { it == 1_000_000 } ?: last?.complete, row.hasError)
         }
-        val events = if (before == null) emptyList() else {
-            val added = listed.keys - before.rows.keys
-            val removed = before.rows.keys - listed.keys
-            val membership = if (added.size + removed.size > MANY) listOf(client to TransferSeenEvent.MANY)
-                else added.map { it to TransferSeenEvent.ADDED } + removed.map { it to TransferSeenEvent.REMOVED }
-            membership + listed.flatMap { (digest, state) ->
-                before.rows[digest]?.let { differences(it, state) }.orEmpty().map { digest to it }
-            }
-        }
         // A saved list that is only a little older costs nothing: the next difference is still found against it.
-        if (before != null && events.isEmpty() && before.rows == listed && at - before.at < SAVE_EVERY_MS) {
-            loaded = Saved(saved.rows, saved.bases + (client to Base(at, listed)))
+        val unchanged = before?.rows == listed
+        if (before != null && unchanged && at - before.at < SAVE_EVERY_MS) {
+            loaded = Saved(saved.rows, saved.bases + (client to Base(at, before.rows)))
             return@synchronized
         }
-        val sent = if (events.isEmpty()) null else commands()?.filter { it.environment == client && it.at in (before!!.at - LEAD_MS)..at }
+        val events = if (before == null || unchanged) emptyList() else changes(client, before.rows, listed)
+        val sent = if (events.isEmpty()) null else {
+            val entered = requireNotNull(before).at - LEAD_MS
+            commands()?.asSequence()?.filter { it.environment == client && it.at in entered..at }
+                ?.map { it.transfer }?.toSet()
+        }
         val rows = events.map { (digest, event) ->
-            TransferSeen(before!!.at, at, digest, client, event, when {
+            TransferSeen(requireNotNull(before).at, at, digest, client, event, when {
                 event == TransferSeenEvent.FINISHED || event == TransferSeenEvent.FAILED || event == TransferSeenEvent.RECOVERED || sent == null -> TransferSeenCause.UNKNOWN
                 // A command may have named a hybrid by its v1 digest.
-                sent.any { it.transfer == digest || it.transfer in spellings(environment, now[digest]) } -> TransferSeenCause.THIS_TRANSFER
-                sent.isNotEmpty() -> TransferSeenCause.THIS_CLIENT
-                else -> TransferSeenCause.NOT_CHUNKS
+                sent.isEmpty() -> TransferSeenCause.NOT_CHUNKS
+                digest in sent || spellings(environment, now[digest]).any { it in sent } -> TransferSeenCause.THIS_TRANSFER
+                else -> TransferSeenCause.THIS_CLIENT
             })
         }
         write(Saved((saved.rows + rows).recent(at),
             saved.bases.filterValues { at - it.at < RETENTION_MS } + (client to Base(at, listed))))
         if (rows.isNotEmpty()) revision.value++
+    }
+
+    private fun changes(client: String, before: Map<String, Listed>, after: Map<String, Listed>) = buildList {
+        val added = after.keys - before.keys
+        val removed = before.keys - after.keys
+        if (added.size + removed.size > MANY) add(client to TransferSeenEvent.MANY)
+        else {
+            added.forEach { add(it to TransferSeenEvent.ADDED) }
+            removed.forEach { add(it to TransferSeenEvent.REMOVED) }
+        }
+        after.forEach { (digest, state) ->
+            before[digest]?.takeIf { it != state }?.let { previous ->
+                differences(previous, state).forEach { add(digest to it) }
+            }
+        }
     }
 
     private fun differences(before: Listed, now: Listed): List<TransferSeenEvent> = buildList {
