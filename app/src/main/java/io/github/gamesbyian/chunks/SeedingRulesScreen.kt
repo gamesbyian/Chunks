@@ -176,7 +176,7 @@ internal fun SeedingRulesScreen(
                 snapshot.defaults, source, colours, onCancel = { editing = null },
                 onSaveAndApply = { saved, plan, assignments ->
                     // Save first: the existing transfers are changed only to a rule that is saved.
-                    if (persist(snapshot.copy(rules = SeedingRuleDryRun.rulesAfterSave(saved, snapshot.rules)))) {
+                    if (persist(snapshot.copy(rules = saved.inSavedOrder(snapshot.rules)))) {
                         editing = null
                         val where = labels[plan.environment] ?: plan.environment
                         screenScope.launch {
@@ -193,7 +193,7 @@ internal fun SeedingRulesScreen(
                         }
                     }
                 }) { saved ->
-                val rules = SeedingRuleDryRun.rulesAfterSave(saved, snapshot.rules)
+                val rules = saved.inSavedOrder(snapshot.rules)
                 if (persist(snapshot.copy(rules = rules))) editing = null
             }
             defaultFor != null -> {

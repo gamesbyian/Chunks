@@ -27,27 +27,22 @@ object SeedingRuleDryRun {
         val takenBy: Map<String, Int>
     )
 
-    /** The saved order exactly as Save produces it: an edited rule keeps its place, a new one is appended. */
-    fun rulesAfterSave(draft: SeedingRule, saved: List<SeedingRule>): List<SeedingRule> {
-        val index = saved.indexOfFirst { it.id == draft.id }
-        return if (index < 0) saved + draft else saved.toMutableList().apply { this[index] = draft }
-    }
-
     fun evaluate(
         draft: SeedingRule, saved: List<SeedingRule>, environment: String, default: SeedingPolicy,
         transfers: List<SeedingController.Facts>, assignment: (String) -> SeedingController.Assignment?
     ): Result {
-        val after = rulesAfterSave(draft, saved)
         var pending = 0; var matching = 0; var apply = 0; var different = 0; var same = 0
         var unmanaged = 0; var unassigned = 0
         val takenBy = linkedMapOf<String, Int>()
         if (!draft.appliesTo(environment)) return Result(transfers.size, 0, 0, 0, 0, 0, 0, 0, emptyMap())
+        val after = draft.inSavedOrder(saved).filter { it.appliesTo(environment) }
+        val draftOnly = listOf(draft)
         for (t in transfers) {
-            val facts = TransferFacts(environment, t.trackerUrls, t.isPrivate)
-            val alone = SeedingRuleEngine.resolve(facts, listOf(draft), default)
+            val hosts = TrackerHosts.observed(t.trackerUrls)
+            val alone = SeedingRuleEngine.resolveTrackerRules(hosts, t.isPrivate, draftOnly, default)
             if (alone.source == SeedingResolution.Source.PENDING) { pending++; continue }
             if (alone.source != SeedingResolution.Source.RULE) continue
-            val r = SeedingRuleEngine.resolve(facts, after, default)
+            val r = SeedingRuleEngine.resolveTrackerRules(hosts, t.isPrivate, after, default)
             if (r.source == SeedingResolution.Source.PENDING) { pending++; continue }
             matching++
             if (r.ruleId != draft.id) {
