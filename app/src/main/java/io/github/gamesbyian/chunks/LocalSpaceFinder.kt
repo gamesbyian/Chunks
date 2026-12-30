@@ -97,8 +97,8 @@ internal object LocalSpaceFinder {
     /** Null when the Local engine or its complete list is unavailable. */
     fun read(active: () -> Boolean): List<Found>? {
         val engine = LocalEngineHolder.current() ?: return null
-        if (DownloadsPublicationHistory.localSavePaths() == null) return null
-        val jobs = engine.list().filter { it.metadataKnown && it.savePath.startsWith("/") }.map { status ->
+        val inventory = engine.completePolicyInventory(readTrackers = true) ?: return null
+        val jobs = inventory.filter { it.metadataKnown && it.savePath.startsWith("/") }.map { status ->
             if (!active()) return null
             val files = engine.files(status.infoHash, MAX_FILES) ?: return null
             Job(status, files.map { File(status.savePath, it.path) })
