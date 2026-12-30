@@ -128,22 +128,6 @@
   "reason": "The try runs on a plain Executor thread (executor.execute { ... }) calling the non-suspend list: () -> List<...>? lambda; it is not even in coroutine context."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalStoragePanel.kt",
-  "kind": "broad-catch",
-  "fingerprint": "0c0d4d1363757e2bc7a76c90",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "readFolder is a non-suspend lambda; LocalFolderInventoryProbe.measure is a plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalStoragePanel.kt",
-  "kind": "broad-catch",
-  "fingerprint": "58da24c22af500ea416c993b",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "readAllocated is a non-suspend (Context) -> LocalAllocatedInventory lambda; LocalAllocatedFolderProbe.measure is a plain fun."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalTorrentClient.kt",
   "kind": "runCatching",
   "fingerprint": "0538fdefe3f433a34dd68323",
