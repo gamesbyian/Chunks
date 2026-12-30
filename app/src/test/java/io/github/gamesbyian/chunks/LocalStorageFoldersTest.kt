@@ -71,6 +71,21 @@ class LocalStorageFoldersTest {
         assertEquals(1000L, reopened.get(first))
     }
 
+    @Test fun reviewedLimitCannotOverwriteAnEditToTheSavedWarningPercent() {
+        val first = LocalCapPreferenceStore(rule.activity)
+        val other = LocalCapPreferenceStore(rule.activity)
+        val root = temp.newFolder("exact-limit")
+        val initial = LocalCapPreferenceStore.Limit(10_000, 60)
+        val newer = initial.copy(warningPercent = 82)
+        assertTrue(first.replaceFolderLimit(root, first.folderLimit(root), initial))
+        val reviewed = first.folderLimit(root)
+        assertTrue(other.replaceFolderLimit(root, reviewed, newer))
+        assertFalse(first.replaceFolderLimit(root, reviewed, initial.copy(bytes = 11_000)))
+        assertEquals(newer, first.folderLimit(root))
+        assertTrue(first.replaceFolderLimit(root, newer, newer.copy(bytes = 11_000)))
+        assertEquals(LocalCapPreferenceStore.Limit(11_000, 82), other.folderLimit(root))
+    }
+
     @Test fun noProbesOrCreationAndNoLinkedFolderCap() {
         val first = temp.newFolder("one")
         val second = temp.newFolder("two")

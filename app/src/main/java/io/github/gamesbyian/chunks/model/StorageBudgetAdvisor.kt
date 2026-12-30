@@ -41,16 +41,20 @@ object StorageBudgetAdvisor {
         val warning = when {
             cap == null -> StorageWarning.NONE
             used == null -> StorageWarning.UNKNOWN
-            used >= cap -> StorageWarning.OVER_CAP
-            used >= threshold(cap, 95) -> StorageWarning.NINETY_FIVE
-            used >= threshold(cap, 85) -> StorageWarning.EIGHTY_FIVE
-            used >= threshold(cap, 70) -> StorageWarning.SEVENTY
-            else -> StorageWarning.NONE
+            else -> warning(cap, used)
         }
         return StorageAssessment(warning, remaining, headroom)
     }
 
+    internal fun warning(cap: Long, used: Long): StorageWarning = when {
+        used >= cap -> StorageWarning.OVER_CAP
+        used >= percentageCeiling(cap, 95) -> StorageWarning.NINETY_FIVE
+        used >= percentageCeiling(cap, 85) -> StorageWarning.EIGHTY_FIVE
+        used >= percentageCeiling(cap, 70) -> StorageWarning.SEVENTY
+        else -> StorageWarning.NONE
+    }
+
     // Exact comparison without overflowing used * 100 or cap * percentage.
-    private fun threshold(cap: Long, percentage: Long): Long =
+    internal fun percentageCeiling(cap: Long, percentage: Int): Long =
         (cap / 100) * percentage + ((cap % 100) * percentage + 99) / 100
 }
