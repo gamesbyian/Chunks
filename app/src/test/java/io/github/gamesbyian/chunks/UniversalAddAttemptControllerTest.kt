@@ -219,7 +219,9 @@ class UniversalAddAttemptControllerTest {
         val controller = UniversalAddAttemptController { scope }
         val coordinator = unresolved(controller, environment.value)
         scope.cancel()
-        assertTrue(controller.recheck(coordinator, { error("A cancelled owner must not read") }))
+        var reads = 0
+        assertTrue(controller.recheck(coordinator, { reads++; null }))
+        assertEquals(0, reads)
         assertFalse(controller.isChecking(environment))
 
         scope = CoroutineScope(coroutineContext + Job())
