@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.FileSearchLimitReached
+import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -104,6 +105,21 @@ internal object SelectedFileSearch {
         SIZE("Largest first"), REMAINING("Most bytes remaining first")
     }
 
+    /** Validated rows have nonnegative byte counts. Promote a subtotal only if the next row would overflow it. */
+    private class ByteTotal {
+        private var subtotal = 0L
+        private var carried = BigInteger.ZERO
+
+        fun add(bytes: Long) {
+            if (bytes > Long.MAX_VALUE - subtotal) {
+                carried += BigInteger.valueOf(subtotal)
+                subtotal = bytes
+            } else subtotal += bytes
+        }
+
+        fun exact(): BigInteger = carried + BigInteger.valueOf(subtotal)
+    }
+
     data class Result(val matches: List<Match>, val sources: List<SourceResult>) {
         val identity = Any()
         suspend fun ordered(order: Order): List<Match> {
@@ -127,10 +143,23 @@ internal object SelectedFileSearch {
         }
 
         // The same content can occur in more than one transfer. Sum reported rows, never disk usage.
-        val matchedBytes = matches.sumOf { it.sizeBytes.toBigInteger() }
-        val unknownProgress = matches.count { it.completedBytes == null }
-        val reportedRemaining = matches.sumOf { row ->
-            row.completedBytes?.let { (row.sizeBytes - it).toBigInteger() } ?: java.math.BigInteger.ZERO
+        val matchedBytes: BigInteger
+        val unknownProgress: Int
+        val reportedRemaining: BigInteger
+
+        init {
+            val bytes = ByteTotal()
+            val remaining = ByteTotal()
+            var unknown = 0
+            for (row in matches) {
+                bytes.add(row.sizeBytes)
+                val completed = row.completedBytes
+                if (completed == null) unknown++
+                else remaining.add(row.sizeBytes - completed)
+            }
+            matchedBytes = bytes.exact()
+            unknownProgress = unknown
+            reportedRemaining = remaining.exact()
         }
         val hasCoverageGap: Boolean get() = sources.any { it.coverage != Coverage.OBSERVED }
         val pageCount: Int get() = ((matches.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
@@ -268,7 +297,7 @@ internal object SelectedFileSearch {
         val matches = ArrayList<Match>()
         var examined = 0
         var pathChars = 0
-        for (file in files.take(limit)) {
+        for (file in files.asSequence().take(limit)) {
             currentCoroutineContext().ensureActive()
             if (file.path.length > remainingPathChars - pathChars) break
             // Preserve provider indices, including sparse indices and repeated paths.
