@@ -30,15 +30,8 @@ data class SwarmHealthFacts(
 
     companion object {
         /** A remote's optional field: an integral count 0..10,000,000, else unknown. Never throws. */
-        fun count(raw: Any?): Int? {
-            val value = when (raw) {
-                is Int -> raw.toLong()
-                is Long -> raw
-                is Number -> raw.toString().toLongOrNull() ?: return null
-                else -> return null
-            }
-            return value.takeIf { it in 0..10_000_000 }?.toInt()
-        }
+        fun count(raw: Any?): Int? =
+            ReportedTransferFacts.counter(raw)?.takeIf { it <= 10_000_000 }?.toInt()
 
         /** Distributed copies 0..100,000 as thousandths, else unknown (clients use -1 for "not computed"). */
         fun copies(raw: Any?): Int? {

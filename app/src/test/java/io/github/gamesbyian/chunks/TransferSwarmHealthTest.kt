@@ -36,6 +36,15 @@ class TransferSwarmHealthTest {
         assertNull(SwarmHealthFacts.libtorrent(1, 1, 0, 0, 1, Float.NaN).availabilityThousandths)
     }
 
+    @Test fun optionalSwarmNumbersRetainTheirExactIntegralRange() {
+        for (value in listOf(42.toByte(), 42.toShort(), 42, 42L, java.math.BigInteger.valueOf(42))) {
+            assertEquals(42, SwarmHealthFacts.count(value))
+        }
+        for (value in listOf(-1, 10_000_001L, 4.0, 1f, "42", java.math.BigDecimal("1.0"))) {
+            assertNull(SwarmHealthFacts.count(value))
+        }
+    }
+
     @Test fun eachKindOfEvidenceHasItsOwnLine() {
         val lines = swarmHealthLines(SwarmHealthFacts("Local engine", 4, 1, 120, 33, 57, 2_340), true, null)
         assertEquals(listOf(

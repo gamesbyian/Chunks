@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private data class HealthExportResult(val message: String, val verified: Boolean = false)
 
 private val healthReportTimestamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
 
@@ -79,18 +82,20 @@ private fun TransferHealthDocumentPanel(
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val privacy = LocalPrivacyScope.current
+    val latestPrivacy by rememberUpdatedState(privacy)
     val coroutine = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
-    var includeNames by remember { mutableStateOf(false) }
+    var includeNames by remember(privacy) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
-    var verified by remember { mutableStateOf(false) }
-
+    var result by remember(privacy) { mutableStateOf<HealthExportResult?>(null) }
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = { expanded = !expanded },
+            OutlinedButton(onClick = {
+                expanded = !expanded
+                if (!expanded) includeNames = false
+            },
                 enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(if (expanded) "Close download-health report" else "Save download-health report")
             }
@@ -125,12 +130,12 @@ private fun TransferHealthDocumentPanel(
                     val foreground = TransferPrivacyRuntime.lifecycleRevision
                     val policy = TransferPrivacyPolicyStore.revision
                     fun current() = lifecycle.currentState == Lifecycle.State.RESUMED &&
-                        TransferPrivacyRuntime.lifecycleRevision == foreground &&
+                        latestPrivacy == privacy && TransferPrivacyRuntime.lifecycleRevision == foreground &&
                         TransferPrivacyPolicyStore.revision == policy &&
                         (privacy == null || TransferPrivacyRuntime.session.mayAct(privacy))
                     if (!current()) return@Button
                     saving = true
-                    verified = false
+                    includeNames = false
                     result = null
                     val utc = healthReportTimestamp.format(Instant.now())
                     coroutine.launch {
@@ -138,22 +143,22 @@ private fun TransferHealthDocumentPanel(
                             // This click's prepare closure holds the displayed frame, even if the list refreshes.
                             val captured = withContext(Dispatchers.Default) { prepare(withNames) }
                             if (!current()) {
-                                result = "Report handoff interrupted; Chunks did not modify an external file."
+                                result = HealthExportResult("Report handoff interrupted; Chunks did not modify an external file.")
                                 return@launch
                             }
                             OwnedDiagnosticShare.shareReviewed(context, "chunks-${scope}-health-${utc}.json",
                                 captured.bytes, "application/json", "download-health report", ::current)
-                            verified = true
-                            result = "Prepared a byte-verified read-only report with ${captured.reported} " +
-                                "of ${captured.observed} observed transfer records. " +
-                                "The receiving app has not saved it yet."
+                            result = HealthExportResult(
+                                "Prepared a byte-verified read-only report with ${captured.reported} " +
+                                    "of ${captured.observed} observed transfer records. " +
+                                    "The receiving app has not saved it yet.", verified = true)
                         } catch (cancel: CancellationException) {
-                            result = "Report handoff interrupted; Chunks did not modify an external file."
+                            result = HealthExportResult("Report handoff interrupted; Chunks did not modify an external file.")
                             throw cancel
                         } catch (failure: Exception) {
-                            result = "Report NOT prepared for sharing: " +
+                            result = HealthExportResult("Report NOT prepared for sharing: " +
                                 (failure.message ?: "Private export unavailable") +
-                                ". Chunks did not write a picker-returned document."
+                                ". Chunks did not write a picker-returned document.")
                         } finally {
                             saving = false
                         }
@@ -163,7 +168,7 @@ private fun TransferHealthDocumentPanel(
                     Text(if (saving) "Preparing report…" else "Share download-health report")
                 }
                 result?.let {
-                    Text(it, color = if (verified) MaterialTheme.colorScheme.primary
+                    Text(it.message, color = if (it.verified) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.error)
                 }
             }

@@ -8,6 +8,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -49,14 +50,18 @@ internal fun TransferSwarmHealthSection(detail: UnifiedTransferDetail, copyOwner
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Swarm health", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
             val current = detail.readState == TransferDetailReadState.CURRENT
-            val lines = swarmHealthLines(facts, current, detail.observedAtEpochMillis)
+            val observedAt = detail.observedAtEpochMillis
+            val lines = remember(facts, current, observedAt) { swarmHealthLines(facts, current, observedAt) }
             val owner = copyOwner.takeIf { current }
             SelectableDetailText(owner, lines) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
-            CopyDetailValue(owner, "Copy swarm summary", lines.joinToString("\n"))
+            if (owner != null) {
+                val exact = remember(lines) { lines.joinToString("\n") }
+                CopyDetailValue(owner, "Copy swarm summary", exact)
+            }
         }
     }
 }
