@@ -63,6 +63,12 @@ CASES = {
 
 # Each cohort is a fixed disposable fixture. Observe actual runner order.
 INSTALLED_GROUPS = {
+    "private-share-reads": (
+        PKG + "OwnedDiagnosticExportProviderInstrumentedTest#positiveNewOwnedSnapshotAndReportCanBeSharedReadOnly",
+        PKG + "OwnedDiagnosticExportProviderInstrumentedTest#actualFifoSymlinkAndHardlinkNamesNeverBlockOrExposeForeignExports",
+        PKG + "create.CreatedTorrentProviderInstrumentedTest#sameNameSharesKeepOriginalAndReturnFreshReadableUris",
+        PKG + "create.CreatedTorrentProviderInstrumentedTest#fifoSymlinkAndHardlinkShareNamesRefuseWithoutTouchingOtherBytes",
+    ),
     "artwork-assignment-storage": tuple(
         PKG + "media.FileTransferMediaAssignmentStoreTest#" + case for case in (
             "oldRecordAndInterruptedStagingSurviveACompatibleRoundTrip",
