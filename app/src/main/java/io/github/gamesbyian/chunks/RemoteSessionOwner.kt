@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import kotlinx.coroutines.CancellationException
 
 /**
  * The one authenticated rTorrent session and its last accepted inventory,
@@ -47,6 +48,46 @@ internal class RemoteSessionOwner : ViewModel() {
     val remoteFence = RemoteUiRequestFence()
     val inspectionFence = RemoteUiRequestFence()
     val mutationGate = RemoteMutationReadbackGate()
+
+    /**
+     * Reads the exact live session and repeats if another read was queued behind it.
+     * The gate accepts a mutation readback only if its ticket began after that write settled.
+     */
+    suspend fun readInventory(
+        remote: RTorrentRemote,
+        onReadStarted: () -> Unit,
+        onAccepted: () -> Unit,
+        onFailure: (Exception) -> Unit
+    ) {
+        var again: Boolean
+        do {
+            val ticket = remoteFence.begin(requestedView.value)
+            val readback = mutationGate.ticket()
+            if (server.value === remote) onReadStarted()
+            try {
+                val observed = remote.listTransfersWithMetadata(ticket.view)
+                if (server.value === remote && remoteFence.current(ticket)) {
+                    if (mutationGate.acceptFreshRead(readback)) {
+                        transfers.value = observed
+                        transfersObservedAt.value = System.currentTimeMillis()
+                        snapshotRevision.longValue++
+                        currentView.value = ticket.view
+                        stale.value = false
+                        inspectionFence.invalidate()
+                        onAccepted()
+                    } else stale.value = true
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (server.value === remote && remoteFence.current(ticket)) {
+                    stale.value = true
+                    onFailure(failure)
+                }
+            }
+            again = server.value === remote && remoteFence.current(ticket) && remoteFence.consumeQueuedRefresh()
+        } while (again)
+    }
 
     private var activeReads: Pair<RTorrentRemote?, ActiveRemoteReads>? = null
 

@@ -1017,36 +1017,19 @@ internal fun ChunksApp(
             } else {
                 loading = true
                 scope.launch {
-                    // The read loop lives in RemoteInventoryReader.kt; this host is current state.
-                    val host = object : RemoteInventoryHost {
-                        override val currentServer get() = server
-                        override val viewToRead get() = requestedView
-                        override var isLoading: Boolean
-                            get() = loading
-                            set(value) { loading = value }
-                        override fun clearError() { error = null }
-                        override fun accept(snapshot: List<io.github.gamesbyian.chunks.rpc.RemoteTransfer>, view: String) {
-                            transfers = snapshot
-                            transfersObservedAt = System.currentTimeMillis()
-                            snapshotRevision++
-                            currentView = view
-                            stale = false
-                            // Previous file inspections belong to the OLD
-                            // snapshot and must not arrive after this one.
-                            inspectionFence.invalidate()
+                    remoteSession.readInventory(remote,
+                        onReadStarted = { error = null },
+                        onAccepted = {
                             expandedHash = null
                             files = null
                             filesError = null
                             filesLoading = false
-                        }
-                        override fun markStale() { stale = true }
-                        override fun failed(failure: Exception) {
-                            stale = true
+                        },
+                        onFailure = { failure ->
                             error = readableFailure(failure)
                             connectionUi.loginRefusedError = if (isLoginRefused(failure)) error else null
-                        }
-                    }
-                    readRemoteInventory(host, remote, remoteFence, mutationGate)
+                        })
+                    if (server === remote) loading = false
                 }
             }
         }
