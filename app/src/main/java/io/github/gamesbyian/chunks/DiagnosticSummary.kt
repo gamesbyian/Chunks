@@ -19,7 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferState
-import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.engine.LocalDiagnosticCounts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,9 +37,7 @@ internal object DiagnosticSummary {
         val androidSdk: Int,
         val abis: List<String>,
         /** Null when the device engine is not running. */
-        val localStates: List<LocalTransferState>?,
-        val localStopped: Int,
-        val localWithErrors: Int,
+        val local: LocalDiagnosticCounts?,
         val dhtOn: Boolean?,
         val discoveryOn: Boolean,
         val lowStorageHoldOn: Boolean,
@@ -47,11 +45,6 @@ internal object DiagnosticSummary {
         /** Coarse free space of the download folder, never the folder itself. */
         val freeBytes: Long?
     )
-
-    /** Only counts and switches are taken from each transfer. */
-    fun localCounts(list: List<LocalTransferStatus>?): Triple<List<LocalTransferState>?, Int, Int> =
-        if (list == null) Triple(null, 0, 0)
-        else Triple(list.map { it.state }, list.count { it.stopped }, list.count { it.error != null })
 
     fun freeBucket(bytes: Long?): String = when {
         bytes == null || bytes < 0 -> "unknown"
@@ -65,15 +58,15 @@ internal object DiagnosticSummary {
         appendLine("Chunks diagnostic summary")
         appendLine("App: ${f.appVersion} (${f.appVersionCode})")
         appendLine("Android API: ${f.androidSdk}; ABIs: ${f.abis.joinToString(", ").ifEmpty { "unknown" }}")
-        val states = f.localStates
-        if (states == null) appendLine("This device: engine not running")
+        val local = f.local
+        if (local == null) appendLine("This device: engine not running")
         else {
-            val byState = LocalTransferState.values().mapNotNull { s ->
-                states.count { it == s }.takeIf { it > 0 }?.let { "${s.name.lowercase()} $it" }
+            val byState = LocalTransferState.entries.mapNotNull { state ->
+                local.states[state]?.takeIf { it > 0 }?.let { "${state.name.lowercase()} $it" }
             }
-            appendLine("This device: ${states.size} transfers" +
+            appendLine("This device: ${local.states.values.sum()} transfers" +
                 (if (byState.isEmpty()) "" else " (" + byState.joinToString(", ") + ")") +
-                "; stopped ${f.localStopped}; with errors ${f.localWithErrors}")
+                "; stopped ${local.stopped}; with errors ${local.errors}")
         }
         appendLine("DHT: " + when (f.dhtOn) { true -> "on"; false -> "off"; null -> "unknown" })
         appendLine("Discovery: " + if (f.discoveryOn) "on" else "off")
@@ -89,14 +82,13 @@ internal object DiagnosticSummary {
     fun collect(context: Context): Facts {
         val info = try { context.packageManager.getPackageInfo(context.packageName, 0) } catch (_: Exception) { null }
         val engine = LocalEngineHolder.current()
-        val (states, stopped, errors) = localCounts(try { engine?.baseInventory() } catch (_: Exception) { null })
         val free = try { LocalDownloadPlaces.measuredRoot(context)?.usableSpace } catch (_: Exception) { null }
         return Facts(
             appVersion = info?.versionName.orEmpty().ifEmpty { "unknown" },
             appVersionCode = info?.longVersionCode ?: 0,
             androidSdk = Build.VERSION.SDK_INT,
             abis = Build.SUPPORTED_ABIS?.toList().orEmpty(),
-            localStates = states, localStopped = stopped, localWithErrors = errors,
+            local = try { engine?.diagnosticCounts() } catch (_: Exception) { null },
             dhtOn = try { engine?.isDhtEnabled() } catch (_: Exception) { null },
             discoveryOn = try { io.github.gamesbyian.chunks.discovery.DiscoveryRuntime.gate(context).enabled } catch (_: Exception) { false },
             lowStorageHoldOn = try { LocalSpaceGuardStore(context).read().settings.enabled } catch (_: Exception) { false },
