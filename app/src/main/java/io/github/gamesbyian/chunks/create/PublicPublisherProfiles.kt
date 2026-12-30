@@ -2,8 +2,8 @@ package io.github.gamesbyian.chunks.create
 
 import android.content.Context
 import android.util.AtomicFile
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -39,7 +39,7 @@ internal object PublicPublisherProfiles {
             if (target.baseFile.exists() || File(target.baseFile.path + ".bak").exists()) throw java.io.IOException()
             null
         }
-        if (input == null) emptyList() else DataInputStream(input).use { stream ->
+        if (input == null) emptyList() else DataInputStream(input.buffered()).use { stream ->
             val version = stream.readInt()
             require(version == V1 || version == NAMED)
             val count = stream.readUnsignedByte()
@@ -69,9 +69,7 @@ internal object PublicPublisherProfiles {
                         current: () -> Boolean): List<PublicPublisherProfile>? {
         return try {
             val target = file(context)
-            val stream = target.startWrite()
-            try {
-                val out = DataOutputStream(stream)
+            target.writeDurableRecord(beforeCommit = { check(current()) }) { out ->
                 val named = after.any { it.label.isNotEmpty() }
                 out.writeInt(if (named) NAMED else V1)
                 out.writeByte(after.size)
@@ -80,13 +78,6 @@ internal object PublicPublisherProfiles {
                     out.writeUTF(row.login)
                     if (named) out.writeUTF(row.label)
                 }
-                out.flush()
-                stream.fd.sync()
-                check(current())
-                target.finishWrite(stream)
-            } catch (failure: Exception) {
-                target.failWrite(stream)
-                throw failure
             }
             read(context)?.takeIf { it == after }
         } catch (_: Exception) { null }

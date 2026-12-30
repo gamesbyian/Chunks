@@ -113,6 +113,20 @@ class WeeklyTransferReviewTest {
         assertNull(store.read(context))
     }
 
+    @Test fun revocationAfterEncodingLeavesThePreviousRecordByteForByte() {
+        val store = WeeklyTransferReview
+        val file = java.io.File(context.noBackupFilesDir, "weekly-transfer-review")
+        assertTrue(store.change(context, null, rule) { true })
+        val stored = file.readBytes()
+        var checks = 0
+        assertThrows(IllegalStateException::class.java) {
+            store.change(context, rule, rule.copy(paused = true)) { ++checks == 1 }
+        }
+        assertEquals(2, checks)
+        assertArrayEquals(stored, file.readBytes())
+        assertEquals(rule, store.read(context))
+    }
+
     @Test fun simultaneousReviewsKeepSeparateClaimsAndRejectStaleWholeListEdits() {
         val store = WeeklyTransferReview
         val initial = List(8) { rule.copy(id = UUID.randomUUID()) }
