@@ -68,6 +68,7 @@ on:
           - artwork-recreation
           - artwork-lifecycle-cohort
           - native-peer-ownership
+          - finish-in-order-policy-inventory
         default: artwork-toggle
       apk_producer_run:
         type: string

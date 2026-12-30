@@ -32,6 +32,7 @@ CASES = {
         "protocol-original-archive": PKG + "ProtocolAddSourceParityTest#aVerifiedNewAddArchivesThePersonsOriginalTorrentByPolicy",
     },
     "installed": {
+        "finish-in-order-policy-inventory": PKG + "FinishInOrderAfterAddInstrumentedTest#magnetRequestIsSetUpOnTheFirstTickAfterTheFileListExists",
         "artwork-toggle": PKG + "AddArtworkChoiceInstrumentedTest#defaultCheckedInAddWithoutOnlineConsentAndExplicitOptOutWorks",
         "artwork-recreation": PKG + "AddArtworkChoiceInstrumentedTest#explicitOptOutRemainsRenderedAfterRealActivityRecreation",
         "artwork-hidden": PKG + "AddArtworkChoiceInstrumentedTest#globallyHiddenArtworkDoesNotOfferAddChoice",
