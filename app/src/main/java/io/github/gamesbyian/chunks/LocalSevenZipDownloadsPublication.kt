@@ -147,7 +147,7 @@ internal object LocalSevenZipDownloadsPublication {
                 return@use AllOutcome(0, previously)
             }
             // An automatic save that also opened the archives inside, and completed, is not decoded again.
-            if (reviewed == null) LocalRarGroupOutputs.read(context, LocalRarDownloadsExtraction.automaticId(
+            if (reviewed == null) ArchiveGroupPublicationReceipts.read(context, ArchiveGroupPublicationReceipts.automaticSubsetId(
                 groupId(context, review, candidate, input.sha256)))?.let { return@use AllOutcome(0, it.size) }
             var result: AllOutcome? = refused
             var decodeRan = false
@@ -234,7 +234,7 @@ internal object LocalSevenZipDownloadsPublication {
         val keys = members.map { operationId(context, reviewed, candidate, it, hashes) }
         return keys.all { OwnedMediaStorePublicationJournal.assess(context, it).verdict ==
                 OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED } &&
-            LocalRarGroupOutputs.record(context, groupId(context, reviewed, candidate, hashes), keys)
+            ArchiveGroupPublicationReceipts.record(context, groupId(context, reviewed, candidate, hashes), keys)
     }
 
     /**
@@ -253,7 +253,7 @@ internal object LocalSevenZipDownloadsPublication {
             reviewed.place, reviewed.full, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return false
         return staged.use { input ->
             if (input.sha256.size != candidate.files.size) return@use false
-            if (LocalRarGroupOutputs.read(context, groupId(context, reviewed, candidate, input.sha256)) != null) return@use true
+            if (ArchiveGroupPublicationReceipts.read(context, groupId(context, reviewed, candidate, input.sha256)) != null) return@use true
             val members = input.withReadOnlyVolumes { volumes ->
                 LocalSevenZipAndroidWorker.verify(context, volumes, password, ::cancelled)
             } ?: return@use false
