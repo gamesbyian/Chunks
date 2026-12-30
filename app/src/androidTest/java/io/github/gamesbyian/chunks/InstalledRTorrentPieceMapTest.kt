@@ -74,7 +74,10 @@ class InstalledRTorrentPieceMapTest {
                 if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
                 focused
             }
-            rule.onNode(hasTestTag("whole-transfer-piece-grid")).assertExists()
+            rule.waitUntil(35_000) {
+                rule.onAllNodes(hasTestTag("whole-transfer-piece-grid")).fetchSemanticsNodes().size == 1
+            }
+            rule.onNode(hasText("2 of 3 pieces verified · rTorrent report")).assertExists()
             DetailsActions.dashboard(rule)
             DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)
             activate("Copy reviewed piece states")
