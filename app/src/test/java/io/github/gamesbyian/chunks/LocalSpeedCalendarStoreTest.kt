@@ -49,7 +49,7 @@ class LocalSpeedCalendarStoreTest {
         val saved = LocalSpeedCalendarState(calendar)
         assertTrue(LocalEngineHolder.saveSpeedCalendar(context, empty, saved))
         assertFalse(LocalEngineHolder.saveSpeedCalendar(context, empty, LocalSpeedCalendarState()))
-        assertEquals(saved, LocalEngineHolder.readSpeedCalendar(context).state)
+        assertEquals(saved, LocalEngineHolder.readSpeedStatus(context).calendar)
         assertEquals(normal, LocalEngineHolder.rateLimitsPreferred(context))
         assertNull(LocalEngineHolder.current())
     }

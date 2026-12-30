@@ -65,7 +65,7 @@ class LocalNetworkSpeedLimitsTest {
         else shadowOf(seen).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         shadowOf(connectivity).setNetworkCapabilities(connectivity.activeNetwork, seen)
     }
-    private fun expected() = LocalEngineHolder.readSpeedCalendar(context).expectedLimits
+    private fun expected() = LocalEngineHolder.readSpeedStatus(context).expectedLimits
 
     @Test fun limitsOnlyLowerAndEveryFittingOrUnknownNetworkApplies() {
         val limits = LocalNetworkSpeedLimits(mapOf(METERED to metered, VPN to vpn))
@@ -81,7 +81,10 @@ class LocalNetworkSpeedLimitsTest {
     @Test fun theCurrentNetworkLowersTheSameLimitTheCalendarUses() {
         assertTrue(LocalEngineHolder.saveNetworkSpeed(context, LocalNetworkSpeedLimits(), LocalNetworkSpeedLimits(mapOf(METERED to metered, VPN to vpn))))
         network(NetworkCapabilities.TRANSPORT_CELLULAR, unmetered = false)
-        assertEquals(metered, expected())
+        val meteredSample = LocalEngineHolder.readSpeedStatus(context, showNetwork = true)
+        assertEquals(setOf(METERED), meteredSample.networks)
+        assertEquals(metered, meteredSample.networkLimits?.caps?.get(METERED))
+        assertEquals(metered, meteredSample.expectedLimits)
         network(NetworkCapabilities.TRANSPORT_WIFI, unmetered = true)
         assertEquals(normal, expected())
         network(NetworkCapabilities.TRANSPORT_VPN, unmetered = true)

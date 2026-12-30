@@ -505,13 +505,19 @@ internal object LocalEngineHolder {
     fun verifySpeedForStart(context: Context, live: LocalTorrentEngine): Boolean =
         engine === live && try { refreshSpeedCalendar(context) } catch (_: Exception) { false }
 
+    /** One sample for both settings panels. The displayed network is also the one used to lower the cap. */
     @Synchronized
-    fun readSpeedCalendar(context: Context): LocalSpeedCalendarStatus {
+    fun readSpeedStatus(context: Context, showNetwork: Boolean = false): LocalSpeedStatus {
         val now = Instant.now()
-        val state = LocalSpeedCalendarStore(context).read()
+        val calendar = LocalSpeedCalendarStore(context).read()
+        val limits = LocalNetworkSpeedLimitStore(context).read()
+        val networks = if (showNetwork || (calendar != null && limits?.caps?.isNotEmpty() == true))
+            LocalNetworkKind.observe(context) else null
+        val expected = if (calendar != null && limits != null)
+            limits.cap(calendar.effective(rateLimitsPreferred(context), now)) { networks } else null
         val live = engine
-        return LocalSpeedCalendarStatus(state, now, state?.let { effectiveSpeed(context, it, rateLimitsPreferred(context), now) },
-            live != null, live?.let { runCatching { it.rateLimits() }.getOrNull() })
+        return LocalSpeedStatus(calendar, limits, networks, now, expected, live != null,
+            live?.let { runCatching { it.rateLimits() }.getOrNull() })
     }
 
     @Synchronized
@@ -535,13 +541,6 @@ internal object LocalEngineHolder {
     private fun effectiveSpeed(context: Context, calendar: LocalSpeedCalendarState, normal: LocalRateLimits, now: Instant,
         network: LocalNetworkSpeedLimits? = LocalNetworkSpeedLimitStore(context).read()): LocalRateLimits? =
         network?.cap(calendar.effective(normal, now)) { LocalNetworkKind.observe(context) }
-
-    @Synchronized
-    fun readNetworkSpeed(context: Context): LocalNetworkSpeedStatus {
-        val speed = readSpeedCalendar(context)
-        return LocalNetworkSpeedStatus(LocalNetworkSpeedLimitStore(context).read(), LocalNetworkKind.observe(context),
-            speed.expectedLimits, speed.hasLiveEngine, speed.liveLimits)
-    }
 
     /** As with the calendar: a running engine confirms the new effective limit before anything is saved. */
     @Synchronized

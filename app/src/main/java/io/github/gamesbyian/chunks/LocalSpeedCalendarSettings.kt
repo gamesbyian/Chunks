@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -43,29 +44,43 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun LocalSpeedCalendarSettings() {
-    var expanded by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { expanded = !expanded },
-        modifier = Modifier.heightIn(min = 48.dp).semantics {
-            stateDescription = if (expanded) "Expanded" else "Collapsed"
-        }) { Text(if (expanded) "Hide speed calendar" else "Speed calendar…") }
-    if (expanded) LocalSpeedCalendarEditor()
-}
-
-@Composable
-private fun LocalSpeedCalendarEditor() {
+internal fun LocalSpeedPolicySettings() {
     val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    var observation by remember { mutableStateOf<LocalSpeedCalendarStatus?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    var feedback by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(context) {
+    var calendarOpen by remember { mutableStateOf(false) }
+    var networkOpen by remember { mutableStateOf(false) }
+    val observing = calendarOpen || networkOpen
+    var status by remember(observing) { mutableStateOf<LocalSpeedStatus?>(null) }
+    val showNetwork by rememberUpdatedState(networkOpen)
+
+    fun read(): LocalSpeedStatus = LocalEngineHolder.readSpeedStatus(context, showNetwork)
+
+    LaunchedEffect(context, observing, networkOpen) {
+        if (!observing) return@LaunchedEffect
         while (true) {
-            observation = withContext(Dispatchers.IO) { LocalEngineHolder.readSpeedCalendar(context) }
+            status = withContext(Dispatchers.IO) { read() }
             delay(2000)
         }
     }
-    val status = observation
+    SpeedPolicyToggle("Speed calendar…", "Hide speed calendar", calendarOpen) { calendarOpen = !calendarOpen }
+    if (calendarOpen) LocalSpeedCalendarEditor(status, ::read) { status = it }
+    SpeedPolicyToggle("Limits by network…", "Hide limits by network", networkOpen) { networkOpen = !networkOpen }
+    if (networkOpen) LocalNetworkSpeedEditor(status, ::read) { status = it }
+}
+
+@Composable
+private fun SpeedPolicyToggle(open: String, hide: String, expanded: Boolean, toggle: () -> Unit) {
+    OutlinedButton(onClick = toggle, modifier = Modifier.heightIn(min = 48.dp).semantics {
+        stateDescription = if (expanded) "Expanded" else "Collapsed"
+    }) { Text(if (expanded) hide else open) }
+}
+
+@Composable
+private fun LocalSpeedCalendarEditor(status: LocalSpeedStatus?, read: () -> LocalSpeedStatus,
+                                     observed: (LocalSpeedStatus) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
     if (status == null) {
         Text("Reading speed calendar…")
         return
@@ -77,10 +92,10 @@ private fun LocalSpeedCalendarEditor() {
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val confirmed = LocalEngineHolder.saveSpeedCalendar(context, status.state, proposed)
-                    confirmed to LocalEngineHolder.readSpeedCalendar(context)
+                    val confirmed = LocalEngineHolder.saveSpeedCalendar(context, status.calendar, proposed)
+                    confirmed to read()
                 }
-                observation = result.second
+                observed(result.second)
                 feedback = if (result.first) "Speed calendar saved." else
                     "The speed calendar could not be confirmed. Review the current settings before trying again."
             } catch (cancel: CancellationException) {
@@ -93,7 +108,7 @@ private fun LocalSpeedCalendarEditor() {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Applies to downloads and uploads on this device. Chunks checks the calendar while the Local transfer service runs.",
             style = MaterialTheme.typography.bodySmall)
-        val state = status.state
+        val state = status.calendar
         if (state == null) {
             Text("The stored speed calendar is unreadable.")
             OutlinedButton(onClick = { save(LocalSpeedCalendarState()) }, enabled = !saving,
@@ -152,7 +167,7 @@ private fun localSpeedCalendarText(state: LocalSpeedCalendarState): String {
 }
 
 @Composable
-private fun LocalSpeedWindowControls(status: LocalSpeedCalendarStatus, state: LocalSpeedCalendarState,
+private fun LocalSpeedWindowControls(status: LocalSpeedStatus, state: LocalSpeedCalendarState,
     saving: Boolean, save: (LocalSpeedCalendarState) -> Unit) {
     val calendar = state.calendar ?: return
     val hours = "${calendar.start}–${calendar.end} (${calendar.zone.id})"
