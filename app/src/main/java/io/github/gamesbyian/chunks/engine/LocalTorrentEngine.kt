@@ -1785,9 +1785,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     fun setPeerProxy(proxy: LocalPeerProxy?): Boolean {
         check(started) { "Engine not started" }
-        if (proxy != null && hasRunningOrQueuedTransfers()) return false
         // O074: a VPN-required route and a peer proxy are not composed; refuse rather than guess.
-        if (appliedRoute != null) return proxy == null
+        if (pendingVpnReadback != null || appliedRoute != null) return proxy == null
+        if (proxy != null && hasRunningOrQueuedTransfers()) return false
         // O108: WebRTC does not use the proxy; a later Start must not resume browser signaling.
         if (proxy != null && !endAllBrowserSharing()) return false
         peerReview.invalidate()
@@ -1807,18 +1807,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** O074: the VPN-required route the session is bound to now, as read back; null when none is required. */
     @Volatile private var appliedRoute: LocalRequiredRoute? = null
 
-    fun requiredRoute(): LocalRequiredRoute? = appliedRoute
+    // The live route command owns native readback until it settles or the session retires.
+    @Volatile private var pendingVpnReadback: Any? = null
+
+    fun requiredRoute(): LocalRequiredRoute? =
+        if (pendingVpnReadback != null) LocalRequiredRoute.HELD else appliedRoute
 
     /** A held VPN-required route holds Start like any other condition, with a reason the person can act on. */
-    private fun effectiveStartHold(): String? = config.startHold() ?: if (appliedRoute?.held == true)
-        "Waiting for a VPN. VPN required is on, and Android does not report a VPN as Chunks' network." else null
+    private fun effectiveStartHold(): String? = config.startHold() ?: when {
+        pendingVpnReadback != null -> "Waiting for Chunks to verify the VPN route."
+        appliedRoute?.held == true -> "Waiting for a VPN. VPN required is on, and Android does not report a VPN as Chunks' network."
+        else -> null
+    }
 
     private fun routeReadsBack(route: LocalRequiredRoute, timeoutMs: Long): Boolean =
         awaitPeerNetworkReadback(timeoutMs) {
-            peerNetwork.matchesRoute(session.settings(), route, listenValue(peerNetwork.listenBase(route))) &&
-                session.isPaused == route.held &&
-                (if (route.held) listenPort() == 0 && sslListenPort() == 0 else listenPort() > 0)
+            matchesBoundRoute(route, listenValue(peerNetwork.listenBase(route)))
         }
+
+    private fun matchesBoundRoute(route: LocalRequiredRoute, listen: String): Boolean =
+        peerNetwork.matchesRoute(session.settings(), route, listen) &&
+            session.isPaused == route.held &&
+            (if (route.held) listenPort() == 0 && sslListenPort() == 0 else listenPort() > 0)
 
     private inline fun awaitPeerNetworkReadback(timeoutMs: Long, matches: () -> Boolean): Boolean {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
@@ -1831,44 +1841,66 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Fail closed: pause first, then leave no listening socket and no address an outgoing socket can use. */
     private fun holdRoute() {
+        appliedRoute = LocalRequiredRoute.HELD
         session.pause()
         session.applySettings(peerNetwork.route(LocalRequiredRoute.HELD,
             listenValue(peerNetwork.listenBase(LocalRequiredRoute.HELD))))
-        appliedRoute = LocalRequiredRoute.HELD
     }
 
     /**
      * O074 / F13.03: require this route (bind to its VPN addresses, or hold when it has none), or clear the
      * requirement with null. The session is paused before any change, so connections made from a previous
-     * address end, and it resumes only once a bound route reads back. A route that does not read back (for
-     * example an address the device no longer owns) leaves the engine held and returns false. Refused (false,
-     * nothing changed) while a peer proxy is set.
+     * address end. A proposed bound route is resumed for a native listener check. Until it settles, new
+     * connection admission stays closed while reads and Stop remain available. Failure leaves the session held.
      */
-    @Synchronized
     fun setRequiredRoute(route: LocalRequiredRoute?, readbackTimeoutMs: Long = 5_000): Boolean {
-        check(started) { "Engine not started" }
-        if (appliedPeerProxy != null) return false
-        session.pause()
-        // O108: WebRTC is not bound to the VPN; pausing above already closed browser connections.
-        val browserEnded = route == null || endAllBrowserSharing()
-        peerReview.invalidate()
-        val listen = listenValue(peerNetwork.listenBase(route))
-        session.applySettings(peerNetwork.route(route, listen))
-        if (!browserEnded) { holdRoute(); return false }
-        if (route == null) {
-            if (!peerNetwork.matchesRoute(session.settings(), null, listen)) { holdRoute(); return false }
-            appliedRoute = null
-            session.resume()
-            return true
+        val ticket = Any()
+        var verified = false
+        try {
+            val listen = synchronized(this) {
+                check(started) { "Engine not started" }
+                if (appliedPeerProxy != null || pendingVpnReadback != null) return false
+                pendingVpnReadback = ticket
+                session.pause()
+                // O108: WebRTC is not bound to the VPN.
+                if (route != null && !endAllBrowserSharing()) return false
+                peerReview.invalidate()
+                val wanted = listenValue(peerNetwork.listenBase(route))
+                session.applySettings(peerNetwork.route(route, wanted))
+                if (route == null) {
+                    if (!peerNetwork.matchesRoute(session.settings(), null, wanted)) return false
+                    session.resume()
+                    appliedRoute = null
+                    verified = true
+                    return true
+                }
+                if (!route.held) {
+                    if (!peerNetwork.matchesRoute(session.settings(), route, wanted)) return false
+                    session.resume()
+                }
+                wanted
+            }
+            val bound = checkNotNull(route)
+            return awaitPeerNetworkReadback(readbackTimeoutMs) {
+                synchronized(this) {
+                    if (pendingVpnReadback !== ticket) return false
+                    if (!matchesBoundRoute(bound, listen)) return@synchronized false
+                    appliedRoute = bound
+                    verified = true
+                    true
+                }
+            }
+        } finally {
+            synchronized(this) {
+                if (pendingVpnReadback === ticket) {
+                    try {
+                        if (!verified) holdRoute()
+                    } finally {
+                        pendingVpnReadback = null
+                    }
+                }
+            }
         }
-        appliedRoute = route
-        if (!route.held) {
-            // Resume only to verify listening, and pause again at once if the route does not read back.
-            session.resume()
-        }
-        if (routeReadsBack(route, readbackTimeoutMs)) return true
-        holdRoute()
-        return false
     }
 
     /** The bound TCP listen port, or 0 if the session is not listening. */
@@ -1947,6 +1979,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(row.infoHash)
         val handle = synchronized(this) {
             if (!started) return LocalSslOutcome.UNAVAILABLE
+            if (pendingVpnReadback != null) return LocalSslOutcome.NOT_LISTENING
             val current = handles[key] ?: return LocalSslOutcome.NOT_FOUND
             val live = status(key) ?: return LocalSslOutcome.NOT_FOUND
             if (live.nativeReviewToken != row.nativeReviewToken || live.savePath != row.savePath)
@@ -1962,7 +1995,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!started || handles[key] !== handle || !handle.isValid) return LocalSslOutcome.UNAVAILABLE
                 if (nativeReviewTokens[key] != row.nativeReviewToken || handle.savePath() != row.savePath)
                     return LocalSslOutcome.CHANGED
-                if (sslListenerVerified()) {
+                if (pendingVpnReadback == null && sslListenerVerified()) {
                     if (!applySslCredential(handle, credential)) return LocalSslOutcome.UNAVAILABLE
                     sslInstalled[key] = handle.swig().id()
                     sslNeedsCertificate.remove(key)
@@ -2132,6 +2165,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun addReviewedPeerNow(owner: LocalFolderOwner, address: String, port: Int): Boolean? {
         require(port in 1..65535 && LocalPeerAddress.canonical(address) == address)
+        if (pendingVpnReadback != null) return null
         if (reviewedPeers(owner) == null) return null
         val key = owner.identity.legacyLocator()
         if (handles[normal(key)]?.torrentFile()?.takeIf { it.isValid }?.isPrivate != false) return false
@@ -5472,8 +5506,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             synchronized(this) {
                 if (!started) return LocalBrowserShareOutcome.NOT_FOUND
-                if (config.peerProxy != null || appliedPeerProxy != null || appliedRoute != null ||
-                    anonymousMode() != false) return LocalBrowserShareOutcome.NETWORK_PROTECTED
+                if (browserNetworkProtected()) return LocalBrowserShareOutcome.NETWORK_PROTECTED
                 handle = handles[key]?.takeIf { it.isValid } ?: return LocalBrowserShareOutcome.NOT_FOUND
                 if (!registrationCurrent(row)) return LocalBrowserShareOutcome.CHANGED
                 val live = status(key) ?: return LocalBrowserShareOutcome.CHANGED
@@ -5505,20 +5538,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
-            val index = try {
+            try {
                 synchronized(this) {
-                    handle.takeIf { handles[key] == it && it.isValid }?.trackerRoster()?.indexOfFirst { it.first == address }
+                    if (browserNetworkProtected()) return LocalBrowserShareOutcome.NETWORK_PROTECTED
+                    if (handles[key] !== handle || !handle.isValid) return LocalBrowserShareOutcome.CHANGED
+                    val index = handle.trackerRoster().indexOfFirst { it.first == address }
+                    if (index >= 0) {
+                        browserShares[key] = address
+                        try { handle.forceReannounce(0, index) } catch (_: Exception) { }
+                        return LocalBrowserShareOutcome.STARTED
+                    }
                 }
-            } catch (_: Exception) { null }
-            if (index != null && index >= 0) {
-                browserShares[key] = address
-                try { handle.forceReannounce(0, index) } catch (_: Exception) { }
-                return LocalBrowserShareOutcome.STARTED
-            }
+            } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
             if (System.nanoTime() >= deadline) return LocalBrowserShareOutcome.UNCONFIRMED
             Thread.sleep(25)
         }
     }
+
+    private fun browserNetworkProtected(): Boolean =
+        pendingVpnReadback != null || config.peerProxy != null || appliedPeerProxy != null ||
+            appliedRoute != null || anonymousMode() != false
 
     /**
      * O108: stop announcing [infoHash] to browser signaling: remove every ws/wss entry and read back
@@ -5796,6 +5835,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = normal(infoHash)
         synchronized(this) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return LocalTrackerRequestOutcome.NOT_FOUND
+            if (pendingVpnReadback != null) return LocalTrackerRequestOutcome.STOPPED
             val asked = if (needsRunning) 50 else 8
             val count = try { handle.trackerRoster().size.coerceAtMost(asked) } catch (_: Exception) { return LocalTrackerRequestOutcome.UNCONFIRMED }
             if (count == 0) return LocalTrackerRequestOutcome.NO_TRACKERS
@@ -7463,6 +7503,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Ask libtorrent to connect to one explicit peer (tests and user-supplied peers). */
     @Synchronized
     internal fun connectPeer(infoHash: String, peer: InetSocketAddress): Boolean {
+        if (pendingVpnReadback != null) return false
         val handle = handles[normal(infoHash)] ?: return false
         handle.swig().connect_peer(TcpEndpoint(requireNotNull(peer.address?.hostAddress), peer.port).swig())
         return true
@@ -8900,6 +8941,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     override fun close() {
         if (!started) return
+        pendingVpnReadback = null
         dhtReadbackGeneration++
         peerReview.invalidate()
         val previousStatistics = sessionStatistics
@@ -8929,6 +8971,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         checkedStartProblems.clear()
         nativeStopping = true
         session.stop()
+        appliedRoute = null
+        appliedPeerProxy = null
         // The old alert thread is joined. An unresolved receipt stays unknown
         // forever and cannot consume an alert belonging to a later session.
         pendingNativeDeletions.clear()

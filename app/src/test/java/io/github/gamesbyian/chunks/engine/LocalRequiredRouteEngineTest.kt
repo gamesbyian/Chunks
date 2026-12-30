@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks.engine
 
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,6 +43,33 @@ class LocalRequiredRouteEngineTest {
     }
 
     private fun route(vararg addresses: String) = requireNotNull(LocalRequiredRoute.of(addresses.toList()))
+
+    @Test fun unverifiedRouteAllowsReadAndStopButAdmitsNoNewConnections() {
+        val source = temp.newFile("route-pending.bin").apply { writeBytes(ByteArray(32_768) { 5 }) }
+        val torrent = TorrentBuilder().path(source).pieceSize(16_384)
+            .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val live = engine("127.0.0.1")
+        val row = (live.addStopped(torrent, temp.newFolder("route-pending")) as LocalAddResult.AddedStopped).status
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val routeChange = workers.submit<Boolean> { live.setRequiredRoute(route("192.0.2.7"), 4_000) }
+            wait(1_500) { live.requiredRoute() == LocalRequiredRoute.HELD && !routeChange.isDone }
+            workers.submit {
+                assertTrue(requireNotNull(live.status(row.infoHash)).stopped)
+                assertEquals(LocalCommandOutcome.VERIFIED, live.pause(row.infoHash).outcome)
+                assertEquals(LocalCommandOutcome.REFUSED, live.resume(row.infoHash).outcome)
+                assertFalse(live.connectPeer(row.infoHash, InetSocketAddress("127.0.0.1", 1)))
+                assertFalse(live.setPeerProxy(LocalPeerProxy("127.0.0.1", 1)))
+                assertFalse(live.setRequiredRoute(null))
+            }.get(2, TimeUnit.SECONDS)
+            assertFalse(routeChange.isDone)
+            assertFalse(routeChange.get(5, TimeUnit.SECONDS))
+            assertEquals(LocalRequiredRoute.HELD, live.requiredRoute())
+            assertTrue(live.setRequiredRoute(route("127.0.0.7")))
+        } finally {
+            workers.shutdownNow()
+        }
+    }
 
     @Test fun peersUseOnlyTheRequiredRouteAndAHeldOrVanishedRouteNeverFallsBack() {
         val src = File(temp.newFolder("src"), "payload").apply { mkdirs() }
