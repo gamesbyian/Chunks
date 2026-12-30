@@ -45,6 +45,7 @@ import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.TcpEndpoint
+import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.TorrentStatus
@@ -5489,7 +5490,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             handle.withTrackers { all ->
             val visible = all.take(limit.coerceIn(0, 200))
             val now = System.currentTimeMillis()
-            val paused = session.isPaused || handle.status().flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
+            val paused = session.isPaused ||
+                basicNativeStatus(handle).flags().and_(TorrentFlags.PAUSED).non_zero()
             val witness = if (all.size == visible.size && all.size in 2..50)
                 tierWitness(normal(infoHash), handle, all.map { it.url() to it.tier() }) else null
             visible.mapIndexed { index, entry ->
@@ -6150,6 +6152,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * vector entries or a truncated inventory as evidence of readiness.
      * This is point-in-time native evidence, not cache flush, filesystem
      * stability, archive integrity or authorization to extract.
+     * Tracker states and distributed availability belong to their own reads.
      */
     @Synchronized
     internal fun readVerifiedFileInventory(infoHash: String, maxFiles: Int = TorrentMetainfoReader.MAX_FILES): LocalVerifiedFileInventory? {
@@ -6158,7 +6161,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return try {
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
-                val before = snapshot(key, handle)?.takeIf { it.usableVerifiedFileStatus(key) } ?: return null
+                val before = snapshot(key, handle, readTrackers = false, readAvailability = false)
+                    ?.takeIf { it.usableVerifiedFileStatus(key) } ?: return null
                 // readNativeFilePriorities checks full metadata identity and
                 // bounds the vector before any priority/progress JNI retrieval.
                 val layout = readNativeFilePriorities(key, handle, maxFiles) ?: return null
@@ -6171,7 +6175,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     file.copy(doneBytes = count)
                 }
                 if (rows.map { it.path }.toSet().size != rows.size) return null
-                val after = snapshot(key, handle)?.takeIf { it.usableVerifiedFileStatus(key) } ?: return null
+                val after = snapshot(key, handle, readTrackers = false, readAvailability = false)
+                    ?.takeIf { it.usableVerifiedFileStatus(key) } ?: return null
                 if (handles[key] !== handle || after.nativeReviewToken != before.nativeReviewToken ||
                     after.savePath != before.savePath) return null
                 LocalVerifiedFileInventory(after, rows)
@@ -8765,7 +8770,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         status.error == null && !status.stopsAfterCheck &&
                         status.state in setOf(LocalTransferState.DOWNLOADING,
                             LocalTransferState.FINISHED, LocalTransferState.SEEDING)
-                if (snapshot(key, handle)?.let(::matches) != true) return null
+                if (snapshot(key, handle, readTrackers = false, readAvailability = false)?.let(::matches) != true)
+                    return null
                 val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
                 val full = LocalResumeIdentity.read(info)
                 if (full.legacyLocator() != key || full.v2 != null && full != expectedV2) return null
@@ -8782,7 +8788,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val layout = LocalNativePieceEvidence.layout(handle, info, count)
                 val observed = LocalVerifiedPieceMap.observe(count, blocks, available, layout, bits::getBit)
                     ?: return null
-                if (handles[key] !== handle || snapshot(key, handle)?.let(::matches) != true) null
+                if (handles[key] !== handle ||
+                    snapshot(key, handle, readTrackers = false, readAvailability = false)?.let(::matches) != true) null
                 else observed
             }
         } catch (_: Exception) { null }
@@ -8802,17 +8809,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return pendingFlushes.flush(
             key, timeoutMs,
             currentHandle = { if (started) handles[key] else null },
-            isComplete = { handle ->
-                val status = try { snapshot(key, handle) } catch (_: Exception) { null }
-                // A native error (including a recorded failed write) means the
-                // verified-piece bitmap may not describe the bytes on disk.
-                status?.metadataKnown == true && status.progressPpm == 1_000_000 &&
-                    status.state in setOf(LocalTransferState.SEEDING, LocalTransferState.FINISHED) &&
-                    status.error == null
-            },
+            isComplete = { handle -> completedForCacheFlush(key, handle) },
             invokeNative = { it.flushCache() }
         )
     }
+
+    private fun completedForCacheFlush(key: String, handle: TorrentHandle): Boolean = try {
+        if (!handle.isValid) false else {
+            val status = basicNativeStatus(handle)
+            val state = status.state()
+            // Keep the same errors and completion holds as the full transfer row.
+            // A verified-piece bitmap can outlive a failed write or a held selection.
+            status.hasMetadata() && status.progressPpm() == 1_000_000 &&
+                (state == TorrentStatus.State.SEEDING || state == TorrentStatus.State.FINISHED) &&
+                transferError(key, handle, status, nativeStatusError(status), transferCompletionHold(key, status)) == null
+        }
+    } catch (_: Exception) { false }
 
     /** Keep libtorrent as the sole writer. The user's durable upload-only choice must
      * already exclude peer requests. Never set or clear that choice on their behalf. */
