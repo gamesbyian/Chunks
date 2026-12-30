@@ -51,7 +51,7 @@ internal object LocalStorageLimits {
     private fun saved(context: Context): List<Saved> {
         val store = LocalCapPreferenceStore(context)
         val folders = LocalDownloadPlaces.storageFolders(context).map { it.root }
-        val volumes = folders.mapNotNull { LocalVolumeFolders.read(context, it) }.distinct()
+        val volumes = LocalVolumeFolders.readAll(context, folders)
         return folders.mapNotNull { root -> store.get(root)?.let { Saved(listOf(root), it) } } +
             volumes.mapNotNull { volume -> store.volume(volume.id)?.let { Saved(volume.roots, it) } }
     }
