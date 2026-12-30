@@ -1183,11 +1183,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Read-only: readable regular files already exist at this magnet's exact declared paths. */
     private fun magnetHasReadableExistingPayload(handle: TorrentHandle): Boolean = try {
-        val info = handle.torrentFile()
-        val files = info?.files()
-        val count = files?.numFiles() ?: 0
-        if (files == null || !LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) false else {
-            val paths = (0 until count).filterNot { files.padFileAt(it) }.map { files.filePath(it) }
+        val paths = handle.torrentFile()?.files()?.nativePayloadPaths()
+        if (paths == null) false else {
             val root = File(handle.savePath())
             val survey = LocalPayloadCollisionSurvey.inspect(root, paths)
             survey is LocalPayloadCollisionSurvey.Result.ExistingPaths && unreadableExistingPayload(root, survey) == null
@@ -1334,9 +1331,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return null to "Download destination changed since Add; Start refused"
         val currentPaths = try {
             val storage = handle.torrentFile()?.files() ?: return null to "Native file layout unavailable before Start"
-            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
-                return null to "Native file layout unsupported before Start"
-            (0 until storage.numFiles()).filterNot { storage.padFileAt(it) }.map { storage.filePath(it) }
+            storage.nativePayloadPaths() ?: return null to "Native file layout unsupported before Start"
         } catch (_: Exception) {
             return null to "Native file layout unavailable before Start"
         }
@@ -3194,10 +3189,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (status.flags().and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero() ||
             !status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
         val info = handle.torrentFile() ?: return null
-        val files = info.files()
-        val count = files.numFiles()
-        if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) return null
-        return File(handle.savePath()) to (0 until count).filterNot { files.padFileAt(it) }.map { files.filePath(it) }
+        val paths = info.files().nativePayloadPaths() ?: return null
+        return File(handle.savePath()) to paths
     }
 
     private fun partialOwner(key: String): LocalFolderOwner? {
@@ -3297,10 +3290,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             !status.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() || !status.hasMetadata()) return null
         val info = handle.torrentFile() ?: return null
         val files = info.files()
-        val count = files.numFiles()
-        if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) return null
-        val entries = (0 until count).filterNot { files.padFileAt(it) }
-            .map { LocalMovedFolderFinder.Entry(backingPath(key, files, it), files.fileSize(it)) }
+        val entries = files.mapNativePayload { LocalMovedFolderFinder.Entry(backingPath(key, files, it), files.fileSize(it)) }
+            ?: return null
         val proof = readVerifiedInfohashes(key)?.takeIf { it.nativeRegistration == token } ?: return null
         return MovedFolderLayout(File(handle.savePath()), entries, token, proof.identity)
     }
