@@ -145,9 +145,14 @@ class LocalZipExtractionInstrumentedTest {
             val published = result.publishedUri
             try {
                 assertEquals(result.message, LocalSingleZipMediaStoreExport.State.EXPORTED, result.state)
-                assertEquals("$stem.bin", result.publishedName)
+                val publishedName = requireNotNull(result.publishedName)
+                assertTrue(publishedName.matches(Regex("${Regex.escape(stem)}-[a-f0-9]{32}\\.bin")))
                 val saved = requireNotNull(published)
-                assertEquals("application/octet-stream", resolver.getType(saved))
+                resolver.query(saved, arrayOf(MediaStore.MediaColumns.MIME_TYPE), null, null, null).use { resultRow ->
+                    val row = requireNotNull(resultRow)
+                    assertTrue(row.moveToFirst())
+                    assertEquals("application/octet-stream", row.getString(0))
+                }
                 assertArrayEquals(bytes, requireNotNull(resolver.openInputStream(saved)).use { it.readBytes() })
                 assertArrayEquals(sourceBytes, requireNotNull(resolver.openInputStream(source)).use { it.readBytes() })
             } finally {
