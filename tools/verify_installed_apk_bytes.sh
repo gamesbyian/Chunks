@@ -10,23 +10,39 @@ fi
 
 expected="$1"
 device_path="$2"
-pulled="$3"
-if [[ ! -s "$expected" || -z "$device_path" || -z "$pulled" || "$expected" == "$pulled" ]]; then
+pull_hint="$3"
+if [[ ! -s "$expected" || -z "$device_path" || -z "$pull_hint" ||
+      "$expected" == "$pull_hint" || "$expected" -ef "$pull_hint" ]]; then
   printf '%s\n' 'CHUNKS_INSTALLED_APK: missing-or-invalid-input' >&2
   exit 1
 fi
 
-# The runner must not retain the pulled APK after either outcome.
-trap 'rm -f -- "$pulled"' EXIT
-# Pulling is read-only, so a bounded retry is safe. A freshly booted emulator can drop its adb
-# connection briefly (observed: three of six installed runs on 2026-11-11 failed here before any
-# test started). Every attempt is judged by the same strict byte comparison below.
+# Own the destination before adb may write, even when a caller supplies an existing path.
+if ! scratch="$(mktemp -d -- "${pull_hint}.XXXXXX" 2>/dev/null)"; then
+  printf '%s\n' 'CHUNKS_INSTALLED_APK: staging-unavailable' >&2
+  exit 1
+fi
+pulled="$scratch/installed.apk"
+cleanup() {
+  rm -f -- "$pulled"
+  rmdir -- "$scratch"
+}
+trap 'cleanup >/dev/null 2>&1 || true' EXIT
+trap 'exit 1' HUP INT TERM
+
+# A freshly booted emulator can lose its adb connection briefly.
+# Bound both operations here so every caller gets the same retry behavior.
 pulled_ok=0
 for attempt in 1 2 3 4; do
-  if adb pull "$device_path" "$pulled" >/dev/null 2>&1; then pulled_ok=1; break; fi
+  if timeout --kill-after=2s 30s adb pull "$device_path" "$pulled" >/dev/null 2>&1; then
+    pulled_ok=1
+    break
+  fi
   rm -f -- "$pulled"
-  adb wait-for-device >/dev/null 2>&1 || true
-  sleep "${CHUNKS_ADB_PULL_RETRY_DELAY:-3}"
+  if [[ "$attempt" -lt 4 ]]; then
+    timeout --kill-after=2s 5s adb wait-for-device >/dev/null 2>&1 || true
+    sleep "${CHUNKS_ADB_PULL_RETRY_DELAY:-3}"
+  fi
 done
 if [[ "$pulled_ok" != 1 ]]; then
   printf '%s\n' 'CHUNKS_INSTALLED_APK: adb-pull-failed' >&2
