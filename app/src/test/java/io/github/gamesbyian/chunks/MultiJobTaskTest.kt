@@ -130,14 +130,15 @@ class MultiJobTaskTest {
         val row = UnifiedTransferObservation(jobs.first().key, "test", "test", 10L, 1000000, false, null, null, null)
         val source = EnvironmentTransferSnapshot(first, EnvironmentAvailability.LIVE, true, 123L, listOf(row))
         val current = mapOf(first to source)
-        assertNull(jobs.last().live(current))
-        val receipt = jobs.first().refresh(current)
+        val observed = observeTaskJobs(current, jobs.mapTo(HashSet()) { it.key })
+        assertNull(observed[jobs.last().key])
+        val receipt = jobs.first().refresh(observed[jobs.first().key])
         assertEquals(123L, receipt.verifiedAt)
-        assertEquals(receipt, receipt.refresh(emptyMap()))
+        assertEquals(receipt, receipt.refresh(null))
         listOf(source.copy(observedAtEpochMillis = null), source.copy(availability = EnvironmentAvailability.STALE),
             source.copy(inventoryComplete = false), source.copy(transfers = listOf(row.copy(hasError = true))),
             source.copy(transfers = listOf(row.copy(checkingExistingData = true)))).forEach {
-            assertNull(jobs.first().refresh(mapOf(first to it)).verifiedAt)
+            assertNull(jobs.first().refresh(observeTaskJobs(mapOf(first to it), setOf(jobs.first().key))[jobs.first().key]).verifiedAt)
         }
     }
 
@@ -146,13 +147,15 @@ class MultiJobTaskTest {
         val row = UnifiedTransferObservation(jobs.last().key, "test", "test", 10L, 100000, true, null, null, null,
             reportedSaveFolder = "/private/folder")
         val source = EnvironmentTransferSnapshot(second, EnvironmentAvailability.LIVE, true, 501L, listOf(row))
-        val saved = requireNotNull(task.observe(1, mapOf(second to source)))
+        val observed = observeTaskJobs(mapOf(second to source), jobs.mapTo(HashSet()) { it.key })
+        val saved = requireNotNull(task.observe(1, observed[jobs[1].key]))
         val archived = task.copy(checkpoint = saved, archived = true)
         MultiJobStore(root).save(emptyList(), listOf(archived))
         assertEquals(archived, MultiJobStore(root).read().single())
         assertFalse(File(root, "multi-job-tasks").readBytes().decodeToString().contains("/private/folder"))
-        assertNull(task.observe(0, mapOf(second to source)))
-        assertNull(task.observe(1, mapOf(second to source.copy(inventoryComplete = false))))
+        assertNull(task.observe(0, observed[jobs[0].key]))
+        assertNull(task.observe(1, observeTaskJobs(mapOf(second to source.copy(inventoryComplete = false)),
+            setOf(jobs[1].key))[jobs[1].key]))
         assertTrue(saved.change(saved.copy(observedAt = 500L)).contains("Refresh"))
         assertTrue(saved.change(saved.copy(progress = 300000)).contains("30%"))
         assertTrue(saved.change(saved.copy(folder = TaskJob.ownerOf("other"))).contains("folder changed"))
@@ -311,10 +314,12 @@ class MultiJobTaskTest {
         assertFalse(required.ready)
         assertEquals(listOf(0), required.remainingIndices())
         for (refused in listOf(source.copy(observedAtEpochMillis = null), source.copy(inventoryComplete = false),
-            source.copy(availability = EnvironmentAvailability.STALE), source.copy(transfers = emptyList()))) {
-            assertNull(job.refresh(mapOf(first to refused)).listedAt)
+            source.copy(availability = EnvironmentAvailability.STALE), source.copy(transfers = emptyList()),
+            source.copy(transfers = listOf(row.copy(localIdentityUnresolved = true))))) {
+            assertNull(job.refresh(observeTaskJobs(mapOf(first to refused), setOf(job.key))[job.key]).listedAt)
         }
-        val linked = required.copy(jobs = required.jobs.map { it.refresh(mapOf(first to source)) })
+        val observed = observeTaskJobs(mapOf(first to source), required.jobs.mapTo(HashSet()) { it.key })
+        val linked = required.copy(jobs = required.jobs.map { it.refresh(observed[it.key]) })
         assertTrue(linked.ready)
         assertFalse(linked.marked)
         assertNull(linked.jobs.first().verifiedAt)
@@ -323,7 +328,7 @@ class MultiJobTaskTest {
         store.save(listOf(old), listOf(linked))
         val restored = MultiJobStore(root).read().single()
         assertEquals(linked, restored)
-        assertEquals(123L, restored.jobs.first().refresh(emptyMap()).listedAt)
+        assertEquals(123L, restored.jobs.first().refresh(null).listedAt)
         assertTrue(restored.receiptSummary().contains("inventory · required · listed at"))
     }
 
