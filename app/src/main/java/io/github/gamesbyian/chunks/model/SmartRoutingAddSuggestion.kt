@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.routing.RoutingEvidenceField
 import io.github.gamesbyian.chunks.routing.RoutingFallback
+import io.github.gamesbyian.chunks.routing.RoutingRuleStatus
 import io.github.gamesbyian.chunks.routing.canonicalHost
 
 /**
@@ -63,21 +64,36 @@ internal object SmartRoutingAddSuggestion {
         displayName: String? = null,
         privateTorrent: Boolean? = null
     ): Result {
-        if (policy == null || !policy.enabled || (policy.rules.isEmpty() && policy.fallback == RoutingFallback.Ask)) return Result.Disabled
+        if (policy == null || !policy.applies) return Result.Disabled
         if (!sourcePresent) return Result.NoSource
-        val title = sourceTitle.orEmpty().take(2048).filterNot(Char::isISOControl)
-        val evidence = SmartRoutingPreview.Evidence(title,
-            fileNames.take(2000).map { it.take(4096).filterNot(Char::isISOControl) },
-            trackerHosts?.mapNotNull(::canonicalHost)?.toSet(), sizeBytes?.takeIf { it >= 0 },
-            completeFileList = fileNames.size <= 2000 && fileNames.none { it.length > 4096 || it.any(Char::isISOControl) },
-            displayName = displayName?.let { runCatching { TransferDisplayNames.validateAlias(it) }.getOrNull() }, privateTorrent = privateTorrent)
+        val evidence = evidence(sourceTitle.orEmpty(), fileNames, trackerHosts, sizeBytes, displayName, privateTorrent)
+        return evaluate(policy, SmartRoutingPreview.Observation(evidence), candidates)
+    }
+
+    private val SmartRoutingPolicyStore.Policy.applies: Boolean
+        get() = enabled && (rules.isNotEmpty() || fallback != RoutingFallback.Ask)
+
+    private fun evidence(title: String, files: List<String>, trackerHosts: List<String>?, sizeBytes: Long?,
+                         displayName: String?, privateTorrent: Boolean?): SmartRoutingPreview.Evidence {
+        val complete = files.size <= 2000 && files.none { it.length > 4096 || it.any(Char::isISOControl) }
+        return SmartRoutingPreview.Evidence(title.take(2048).filterNot(Char::isISOControl),
+            if (complete) files else emptyList(), trackerHosts?.mapNotNull(::canonicalHost)?.toSet(),
+            sizeBytes?.takeIf { it >= 0 }, complete,
+            displayName?.let { runCatching { TransferDisplayNames.validateAlias(it) }.getOrNull() }, privateTorrent)
+    }
+
+    private fun evaluate(
+        policy: SmartRoutingPolicyStore.Policy,
+        observation: SmartRoutingPreview.Observation,
+        candidates: List<Candidate>
+    ): Result {
         val byId = candidates.groupBy { it.environmentId }
         val destinations = candidates.map {
             SmartRoutingPreview.Destination(it.environmentId, it.live, it.acceptsAdd, it.placeKnown)
         }.distinctBy { it.environmentId }
         // Two candidates claiming the same ID are ambiguous: never usable.
         val safe = destinations.filter { (byId[it.environmentId]?.size ?: 0) == 1 }
-        val decision = SmartRoutingPreview.decide(evidence, policy.rules, safe, fallbackEnvironmentId = policy.fallbackEnvironmentId)
+        val decision = observation.decide(policy.rules, safe, fallbackEnvironmentId = policy.fallbackEnvironmentId)
         return when (decision.outcome) {
             SmartRoutingPreview.Outcome.PROPOSED -> {
                 val id = requireNotNull(decision.proposedEnvironmentId)
@@ -175,19 +191,25 @@ internal object SmartRoutingAddSuggestion {
         privateTorrent: Boolean? = null): String? {
         if (text.length > 20_000) return "Sample too long. Use at most 20,000 characters."
         val (title, files) = sample(text) ?: return null
-        val complete = files.size <= 2000 && files.none { it.length > 4096 }
-        val found = SmartRoutingPreview.classify(SmartRoutingPreview.Evidence(title,
-            if (complete) files else emptyList(), completeFileList = complete))
+        val evidence = evidence(title, files, trackerHosts, sizeBytes, displayName, privateTorrent)
+        val observation = SmartRoutingPreview.Observation(evidence)
+        val found = observation.classification
         val recognised = when {
-            !complete -> "Incomplete file list. Content type and file conditions are unavailable"
+            !evidence.completeFileList -> "Incomplete file list. Content type and file conditions are unavailable"
             found.ambiguous -> "Mixed or unclear content"
             found.kind == null -> "Unrecognised content"
             else -> "Recognised as " + kindLabel(found.kind).lowercase() + " (" + found.confidence + "% sure)"
         }
         fun ruleNumber(id: String?) = (policy?.rules?.indexOfFirst { it.id == id } ?: -1) + 1
-        val candidates = targets.map { (id, label) -> Candidate(id, label, live = true, acceptsAdd = true, placeKnown = true) }
-        return recognised + ". " + when (val result = evaluate(policy, title, files, candidates, trackerHosts, sizeBytes,
-            displayName = displayName, privateTorrent = privateTorrent)) {
+        val result = when {
+            policy == null || !policy.applies -> Result.Disabled
+            title.isBlank() -> Result.NoSource
+            else -> {
+                val candidates = targets.map { (id, label) -> Candidate(id, label, live = true, acceptsAdd = true, placeKnown = true) }
+                evaluate(policy, observation, candidates)
+            }
+        }
+        return recognised + ". " + when (result) {
             Result.Disabled -> if (policy?.enabled == true) "There are no rules yet, so Add asks."
                 else "Smart Routing is off, so Add asks."
             Result.NoSource -> "Add asks."
@@ -216,19 +238,18 @@ internal object SmartRoutingAddSuggestion {
                     privateTorrent: Boolean? = null): List<String> {
         if (text.length > 20_000 || start !in policy.rules.indices) return emptyList()
         val (title, files) = sample(text) ?: return emptyList()
-        val complete = files.size <= 2000 && files.none { it.length > 4096 }
-        val evidence = SmartRoutingPreview.Evidence(title, if (complete) files else emptyList(),
-            canonicalHost(tracker.trim())?.let { setOf(it) }, size?.takeIf { it >= 0 }, complete,
-            runCatching { TransferDisplayNames.validateAlias(alias) }.getOrNull(), privateTorrent)
+        val evidence = evidence(title, files, listOfNotNull(canonicalHost(tracker.trim())).takeIf { it.isNotEmpty() },
+            size, alias, privateTorrent)
+        val observation = SmartRoutingPreview.Observation(evidence)
         // Only rule identity matters here. Configured clients are labelled below without a live probe.
-        val winner = SmartRoutingPreview.decide(evidence, policy.rules, emptyList()).ruleId
+        val winner = observation.decide(policy.rules, emptyList()).ruleId
+        val category = observation.classification
         return policy.rules.withIndex().sortedByDescending { it.value.priority }.drop(start).take(8).map { (i, rule) ->
-            val trial = SmartRoutingPreview.decide(evidence, listOf(rule), emptyList())
-            val category = trial.classification
+            val trial = observation.assess(rule)
             val result = when {
                 rule.id == winner -> "First match"
-                trial.ruleId != null -> "Also matches, lower in the order"
-                trial.missingEvidence.isNotEmpty() -> "Missing " + trial.missingEvidence.joinToString { it.name.lowercase() }
+                trial.status == RoutingRuleStatus.MATCHED -> "Also matches, lower in the order"
+                trial.missing.isNotEmpty() -> "Missing " + trial.missing.joinToString { it.name.lowercase() }
                 rule.kind != null && category.kind != rule.kind -> "Needs ${kindLabel(rule.kind).lowercase()}"
                 rule.kind != null && category.confidence < rule.minimumConfidence ->
                     "Confidence ${category.confidence}% is below ${rule.minimumConfidence}%"

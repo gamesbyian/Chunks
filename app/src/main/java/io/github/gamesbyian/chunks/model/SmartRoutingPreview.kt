@@ -127,7 +127,7 @@ internal object SmartRoutingPreview {
         val candidates = if (evidence.fileNames.isEmpty()) listOf(evidence.title)
             else evidence.fileNames
         val titleHasEpisode by lazy(LazyThreadSafetyMode.NONE) { episode.containsMatchIn(evidence.title) }
-        val counts = linkedSetOf<Kind>()
+        var recognized: Kind? = null
         for (name in candidates) {
             // Classify only the final file extension, not a directory that
             // happens to contain a dot or a private tracker host.
@@ -147,14 +147,13 @@ internal object SmartRoutingPreview {
                 ext in games -> Kind.GAME
                 else -> null
             }
-            if (kind != null) counts.add(kind)
+            if (kind != null) {
+                if (recognized != null && kind != recognized)
+                    return Classification(null, 0, listOf("mixed-file-types"), true)
+                recognized = kind
+            }
         }
-        if (counts.isEmpty()) return Classification(null, 0, listOf("no-recognized-file-types"), false)
-        // Different recognized types are evidence of a mixed torrent. Never
-        // guess that an archive, image or document is its "main" payload.
-        if (counts.size != 1)
-            return Classification(null, 0, listOf("mixed-file-types"), true)
-        val kind = counts.single()
+        val kind = recognized ?: return Classification(null, 0, listOf("no-recognized-file-types"), false)
         val confidence = when (kind) {
             // Video files are also clips, concerts and tutorials, unless the name has a film release's year and quality.
             Kind.MOVIE -> if (film(evidence.title) || candidates.any { film(it.substringAfterLast('/')) }) FILM_RELEASE else 65
@@ -165,67 +164,84 @@ internal object SmartRoutingPreview {
                 if (kind == Kind.TV) "episode-pattern" else "single-content-kind"), false)
     }
 
-    /** Preview only. Rules are evaluated in deterministic priority order.
-     * A matching unavailable target never silently falls through to an
-     * unrelated server. User-specified target always overrides these rules.
-     */
+    /** An offline review can inspect several rules against the same exact classification and evidence. */
+    class Observation(private val evidence: Evidence) {
+        val classification by lazy(LazyThreadSafetyMode.NONE) { classify(evidence) }
+        private val evaluator by lazy(LazyThreadSafetyMode.NONE) {
+            SmartRoutingEvaluator(evidence.title,
+                evidence.fileNames.takeIf { it.isNotEmpty() && evidence.completeFileList },
+                evidence.trackerHosts, evidence.sizeBytes, evidence.displayName, evidence.privateTorrent)
+        }
+
+        fun conditions(conditions: List<RoutingCondition>): SmartRoutingEvaluator.Result =
+            evaluator.evaluate(conditions, MediaConfidence.MEDIUM)
+
+        fun assess(rule: Rule): SmartRoutingEvaluator.Result {
+            if (rule.kind != null) {
+                if (!evidence.completeFileList) return SmartRoutingEvaluator.Result(
+                    RoutingRuleStatus.MISSING_EVIDENCE, setOf(RoutingEvidenceField.FILES))
+                if (rule.kind != classification.kind || classification.confidence < rule.minimumConfidence)
+                    return SmartRoutingEvaluator.Result(RoutingRuleStatus.NOT_MATCHED)
+            }
+            return if (rule.conditions.isEmpty()) SmartRoutingEvaluator.Result(RoutingRuleStatus.MATCHED)
+            else conditions(rule.conditions)
+        }
+
+        /** A matching unavailable target never silently falls through to an unrelated server. */
+        fun decide(
+            rules: List<Rule>,
+            destinations: List<Destination>,
+            explicitEnvironmentId: String? = null,
+            fallbackEnvironmentId: String? = null
+        ): Decision {
+            require(rules.size <= 500 && destinations.size <= 100)
+            require(rules.map { it.id }.toSet().size == rules.size) { "Duplicate routing rule IDs" }
+            val category = classification
+            // Multiple descriptors of the same account are ambiguous authority.
+            val targets = destinations.groupBy { it.environmentId }
+            if (explicitEnvironmentId != null) {
+                val exact = targets[explicitEnvironmentId]?.singleOrNull()
+                return if (exact?.usable == true)
+                    Decision(Outcome.PROPOSED, category, proposedEnvironmentId = exact.environmentId,
+                        reason = "explicit-user-target; review-required")
+                else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category,
+                    reason = "explicit-exact-target-unavailable")
+            }
+            val missing = linkedSetOf<RoutingEvidenceField>()
+            // Stable rule order breaks ties.
+            val chosen = rules.sortedByDescending { it.priority }.firstOrNull { rule ->
+                val match = assess(rule)
+                missing += match.missing
+                match.status == RoutingRuleStatus.MATCHED
+            }
+            if (chosen == null) {
+                if (fallbackEnvironmentId != null) {
+                    val exact = targets[fallbackEnvironmentId]?.singleOrNull()
+                    return if (exact?.usable == true) Decision(Outcome.PROPOSED, category,
+                        proposedEnvironmentId = exact.environmentId, reason = "saved-fallback; review-required")
+                    else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category, reason = "saved-fallback-unavailable")
+                }
+                val reason = when {
+                    missing.isNotEmpty() -> "missing-condition-evidence"
+                    category.ambiguous || category.kind == null -> "classification-ambiguous-or-unknown"
+                    else -> "no-confident-rule"
+                }
+                return Decision(Outcome.ASK, category, reason = reason, missingEvidence = missing)
+            }
+            val exact = targets[chosen.targetEnvironmentId]?.singleOrNull()
+            if (exact?.usable != true)
+                return Decision(Outcome.TARGET_UNAVAILABLE, category, ruleId = chosen.id,
+                    reason = "matched-rule-exact-target-unavailable")
+            return Decision(Outcome.PROPOSED, category, chosen.id, exact.environmentId,
+                "matched-rule; review-required")
+        }
+    }
+
     fun decide(
         evidence: Evidence,
         rules: List<Rule>,
         destinations: List<Destination>,
         explicitEnvironmentId: String? = null,
         fallbackEnvironmentId: String? = null
-    ): Decision {
-        require(rules.size <= 500 && destinations.size <= 100)
-        // Duplicate IDs with equal priorities could otherwise change the
-        // selected account just because caller list iteration order changed.
-        require(rules.map { it.id }.toSet().size == rules.size) { "Duplicate routing rule IDs" }
-        val category = classify(evidence)
-        // Multiple descriptors of the same account are ambiguous authority.
-        val targets = destinations.groupBy { it.environmentId }
-        if (explicitEnvironmentId != null) {
-            val exact = targets[explicitEnvironmentId]?.singleOrNull()
-            return if (exact?.usable == true)
-                Decision(Outcome.PROPOSED, category, proposedEnvironmentId = exact.environmentId,
-                    reason = "explicit-user-target; review-required")
-            else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category,
-                reason = "explicit-exact-target-unavailable")
-        }
-        val conditions by lazy(LazyThreadSafetyMode.NONE) {
-            SmartRoutingEvaluator(evidence.title,
-                evidence.fileNames.takeIf { it.isNotEmpty() && evidence.completeFileList },
-                evidence.trackerHosts, evidence.sizeBytes, evidence.displayName, evidence.privateTorrent)
-        }
-        val missing = linkedSetOf<RoutingEvidenceField>()
-        // Rule order is a person's explicit preference when priorities tie.
-        val chosen = rules.sortedByDescending { it.priority }.firstOrNull { rule ->
-            if (rule.kind != null && !evidence.completeFileList) missing += RoutingEvidenceField.FILES
-            val matchesKind = rule.kind == null || (rule.kind == category.kind && category.confidence >= rule.minimumConfidence)
-            if (!matchesKind) return@firstOrNull false
-            if (rule.conditions.isEmpty()) return@firstOrNull true
-            val match = conditions.evaluate(rule.conditions, MediaConfidence.MEDIUM)
-            if (match.status == RoutingRuleStatus.MISSING_EVIDENCE) missing += match.missing
-            match.status == RoutingRuleStatus.MATCHED
-        }
-        if (chosen == null) {
-            if (fallbackEnvironmentId != null) {
-                val exact = targets[fallbackEnvironmentId]?.singleOrNull()
-                return if (exact?.usable == true) Decision(Outcome.PROPOSED, category,
-                    proposedEnvironmentId = exact.environmentId, reason = "saved-fallback; review-required")
-                else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category, reason = "saved-fallback-unavailable")
-            }
-            val reason = when {
-                missing.isNotEmpty() -> "missing-condition-evidence"
-                category.ambiguous || category.kind == null -> "classification-ambiguous-or-unknown"
-                else -> "no-confident-rule"
-            }
-            return Decision(Outcome.ASK, category, reason = reason, missingEvidence = missing)
-        }
-        val exact = targets[chosen.targetEnvironmentId]?.singleOrNull()
-        if (exact?.usable != true)
-            return Decision(Outcome.TARGET_UNAVAILABLE, category, ruleId = chosen.id,
-                reason = "matched-rule-exact-target-unavailable")
-        return Decision(Outcome.PROPOSED, category, chosen.id, exact.environmentId,
-            "matched-rule; review-required")
-    }
+    ): Decision = Observation(evidence).decide(rules, destinations, explicitEnvironmentId, fallbackEnvironmentId)
 }

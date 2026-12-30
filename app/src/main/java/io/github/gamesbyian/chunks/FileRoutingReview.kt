@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.*
+import io.github.gamesbyian.chunks.routing.RoutingRuleStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -29,8 +30,9 @@ internal fun fileRuleReport(policy: SmartRoutingPolicyStore.Policy, input: Smart
                             index: Int, available: Map<String, String>): String {
     val rules = policy.rules
     val rule = rules[index]
-    val outcome = SmartRoutingPreview.decide(input, listOf(rule), emptyList())
-    val category = outcome.classification
+    val observation = SmartRoutingPreview.Observation(input)
+    val outcome = observation.assess(rule)
+    val category = observation.classification
     val kind = category.kind?.let { SmartRoutingAddSuggestion.kindLabel(it) } ?: "Unknown"
     return buildString {
         appendLine("Rule ${index + 1} · priority ${rule.priority} · " +
@@ -39,18 +41,17 @@ internal fun fileRuleReport(policy: SmartRoutingPolicyStore.Policy, input: Smart
         rule.kind?.let { appendLine("Requires ${SmartRoutingAddSuggestion.kindLabel(it)} · at least ${rule.minimumConfidence}%") }
         for (condition in rule.conditions) {
             val field = SmartRoutingConditionInput.from(condition)
-            val single = SmartRoutingPreview.decide(input,
-                listOf(rule.copy(kind = null, conditions = listOf(condition))), emptyList())
+            val single = observation.conditions(listOf(condition))
             val verdict = when {
-                single.ruleId == rule.id -> "Matches"
-                single.missingEvidence.isNotEmpty() -> "Missing evidence"
+                single.status == RoutingRuleStatus.MATCHED -> "Matches"
+                single.missing.isNotEmpty() -> "Missing evidence"
                 else -> "Does not match"
             }
             appendLine((field?.first?.label ?: "Media category") + " · " + verdict)
         }
         append(when {
-            outcome.ruleId == rule.id -> "Matches this rule"
-            outcome.missingEvidence.isNotEmpty() -> "Missing " + outcome.missingEvidence.joinToString { it.name.lowercase() }
+            outcome.status == RoutingRuleStatus.MATCHED -> "Matches this rule"
+            outcome.missing.isNotEmpty() -> "Missing " + outcome.missing.joinToString { it.name.lowercase() }
             rule.kind != null && rule.kind == category.kind && category.confidence < rule.minimumConfidence -> "Below required confidence"
             else -> "Does not match this rule"
         })
