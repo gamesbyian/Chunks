@@ -2748,12 +2748,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingRequestWitnesses.remove(key)
                 old
             }
-            session.remove(prior)
-            val deadline = System.nanoTime() + 5_000_000_000L
-            while (prior.isValid) {
-                if (System.nanoTime() >= deadline) return unknown
-                Thread.sleep(10)
-            }
+            if (!removeAndAwaitNativeRetirement(prior, 5_000L)) return unknown
             val saved = replacement.resume
             if (!pendingMagnets.current(key, digest, place, review.identity) || !store.canRegister(key)) return unknown
             if (review.identity.v2 != null) {
@@ -4295,19 +4290,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             restoredNativeJobs.remove(key)
             checkedStartProblems.remove(key)
             storageFileErrors.remove(key)
-            try { session.remove(handle) } catch (_: Exception) {
-                return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
-            }
             // Keep the engine monitor: no Add, Start or Remove may observe the gap.
-            val deadline = System.nanoTime() + drainTimeoutMs * 1_000_000
-            while (runCatching { handle.isValid }.getOrDefault(true)) {
-                if (System.nanoTime() >= deadline)
-                    return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
-                try { Thread.sleep(10) } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
-                }
-            }
+            if (!removeAndAwaitNativeRetirement(handle, drainTimeoutMs))
+                return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
             // The owner's claim becomes both layouts; neither is released here.
             if (!checkedPayloadReservations.confirmRebind(key, root, pendingClaim))
                 return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
@@ -4396,15 +4381,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             checkedStartProblems.remove(key)
             storageFileErrors.remove(key)
             val restart = "The previous layout is saved; restart the app's engine to finish restoring it"
-            try { session.remove(handle) } catch (_: Exception) { return LocalFileRelink.Uncertain(restart) }
-            val deadline = System.nanoTime() + drainTimeoutMs * 1_000_000
-            while (runCatching { handle.isValid }.getOrDefault(true)) {
-                if (System.nanoTime() >= deadline) return LocalFileRelink.Uncertain(restart)
-                try { Thread.sleep(10) } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return LocalFileRelink.Uncertain(restart)
-                }
-            }
+            if (!removeAndAwaitNativeRetirement(handle, drainTimeoutMs)) return LocalFileRelink.Uncertain(restart)
             // Release the abandoned layout's claim only now, keeping the prior one.
             if (!checkedPayloadReservations.narrowTo(key, root, priorPaths)) return LocalFileRelink.Uncertain(restart)
             admitStoredRecord(store, key, prior)?.let {
@@ -4441,15 +4418,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         checkedStartProblems.remove(key)
         storageFileErrors.remove(key)
         // No native handle may hold or write the file while its name changes.
-        try { session.remove(handle) } catch (_: Exception) { return null to LocalFileRelink.Uncertain(restart) }
-        val deadline = System.nanoTime() + drainTimeoutMs * 1_000_000
-        while (runCatching { handle.isValid }.getOrDefault(true)) {
-            if (System.nanoTime() >= deadline) return null to LocalFileRelink.Uncertain(restart)
-            try { Thread.sleep(10) } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return null to LocalFileRelink.Uncertain(restart)
-            }
-        }
+        if (!removeAndAwaitNativeRetirement(handle, drainTimeoutMs)) return null to LocalFileRelink.Uncertain(restart)
         // Native drain can outlive the initial survey. Recheck the entire old map,
         // including every source, before the first filesystem mutation.
         val intact = fileRenamePlaceProblem(root.path) == null && (prior == null || mappedFilesIntact(root, prior))
@@ -7601,6 +7570,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun retirementDrained(handle: TorrentHandle): Boolean =
         try { !handle.isValid } catch (_: Exception) { false }
+
+    /** Drain the exact handle during a monitored, journaled native replacement. */
+    private fun removeAndAwaitNativeRetirement(handle: TorrentHandle, timeoutMs: Long): Boolean {
+        try { session.remove(handle) } catch (_: Exception) { return false }
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (!retirementDrained(handle)) {
+            if (System.nanoTime() >= deadline) return false
+            try {
+                Thread.sleep(10)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+        return true
+    }
 
     /**
      * Reap completed native removals without guessing a timeout. libtorrent's
