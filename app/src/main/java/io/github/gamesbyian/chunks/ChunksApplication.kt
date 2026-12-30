@@ -14,6 +14,7 @@ class ChunksApplication : Application() {
         if (android.os.Process.isIsolated()) return
         WebTraffic.initialize(this)
         HomeServices.initialize(this)
+        DownloadSignInSource.shared(this)
         // Before any client connection, including one from background work.
         io.github.gamesbyian.chunks.rpc.ClientTrusts.source = PrivateCertificateStore.shared(this)
         io.github.gamesbyian.chunks.rpc.ClientTrusts.routes = ClientProxyStore.shared(this)

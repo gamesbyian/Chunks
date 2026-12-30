@@ -195,8 +195,6 @@ class MainActivity : ComponentActivity() {
         io.github.gamesbyian.chunks.exports.SaveFile.reattach(this, savedInstanceState != null)
         // A possible typed remote write that outlived the previous process stays unresolved.
         ProtocolOperationReceipts.install(applicationContext)
-        // F01.18: saved download sign-ins, each sent only to its own site when a link is fetched.
-        DownloadSignInSource.install(applicationContext)
         // Read before the first frame so a saved light theme never flashes dark.
         AppThemePreference.load(applicationContext)
         ColourChoices.load(applicationContext)

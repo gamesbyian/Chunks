@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -21,6 +22,7 @@ import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -52,6 +54,13 @@ class DownloadSignInsTest {
     }
 
     @Before fun clear() { context.getSharedPreferences("chunks_download_signins_v1", Context.MODE_PRIVATE).edit().clear().commit() }
+
+    @Test fun linkReadersAndSettingsShareTheApplicationOwner() {
+        val linkReader = DownloadSignInSource.current
+        val settings = DownloadSignInSource.shared(ContextWrapper(context))
+        assertSame(settings, linkReader)
+        assertSame(settings, DownloadSignInSource.shared(context))
+    }
 
     /** Records each request and the headers it carried; replies from [routes] by exact URI. */
     private class Recorder(val routes: Map<String, Pair<Int, Map<String, String>>>, val body: ByteArray) : TorrentLinkTransport {

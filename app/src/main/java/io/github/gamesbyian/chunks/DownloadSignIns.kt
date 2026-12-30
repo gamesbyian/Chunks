@@ -91,11 +91,15 @@ internal fun interface DownloadSignInSource {
 
     companion object {
         val NONE = DownloadSignInSource { _, _ -> DownloadSignInLookup.None }
-        @Volatile private var installed: DownloadSignInSource = NONE
+        @Volatile private var installed: DownloadSignInStore? = null
 
-        /** The app's saved sign-ins, used by every link fetch; installed once when the app starts. */
-        val current: DownloadSignInSource get() = installed
-        fun install(context: Context) { installed = DownloadSignInStore(context) }
+        /** The app's saved sign-ins, used by every link fetch once the application starts. */
+        val current: DownloadSignInSource get() = installed ?: NONE
+
+        fun shared(context: Context): DownloadSignInStore = installed ?: synchronized(this) {
+            installed ?: DownloadSignInStore(context, AndroidKeystoreSealingKeys("chunks_download_signin_key_v1"))
+                .also { installed = it }
+        }
     }
 }
 
@@ -107,8 +111,8 @@ internal data class DownloadSignInEntry(val origin: String, val kind: DownloadSi
  * Each site's secret is sealed separately (device-bound AES-GCM); its address stays readable so a lost key fails
  * closed for exactly that site instead of silently fetching it without the sign-in.
  */
-internal class DownloadSignInStore internal constructor(context: Context, private val keys: SealingKeys) : DownloadSignInSource {
-    constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(ALIAS))
+internal class DownloadSignInStore internal constructor(context: Context, private val keys: SealingKeys) :
+    DownloadSignInSource, DownloadSignInPort {
     private val prefs = context.applicationContext.getSharedPreferences("chunks_download_signins_v1", Context.MODE_PRIVATE)
 
     private fun records(): List<JSONObject> {
@@ -137,17 +141,17 @@ internal class DownloadSignInStore internal constructor(context: Context, privat
     }
 
     @Synchronized
-    fun entries(): List<DownloadSignInEntry> = records().map { r ->
+    override fun entries(): List<DownloadSignInEntry> = records().map { r ->
         val opened = open(r)
         DownloadSignInEntry(r.optString("origin"), opened?.kind, opened?.name, r.optLong("expiresAt", 0L).takeIf { it > 0 }, opened != null)
     }
 
     @Synchronized
-    fun hasUniqueOrigin(origin: String): Boolean = records().count { it.optString("origin") == origin } == 1
+    override fun hasUniqueOrigin(origin: String): Boolean = records().count { it.optString("origin") == origin } == 1
 
     /** Save or replace the sign-in for its site. False when it could not be sealed or saved; nothing changes then. */
     @Synchronized
-    fun save(signIn: DownloadSignIn): Boolean {
+    override fun save(signIn: DownloadSignIn): Boolean {
         if (DownloadSignIn.problem(signIn.kind, signIn.name, signIn.value) != null) return false
         if (DownloadSignIn.origin(signIn.origin) != signIn.origin) return false
         val sealed = runCatching {
@@ -164,14 +168,13 @@ internal class DownloadSignInStore internal constructor(context: Context, privat
 
     /** Remove one site's sign-in, read back. */
     @Synchronized
-    fun remove(origin: String): Boolean =
+    override fun remove(origin: String): Boolean =
         write(records().filter { it.optString("origin") != origin }) && records().none { it.optString("origin") == origin }
 
     private fun write(list: List<JSONObject>) = prefs.edit().putString(K_RECORDS, JSONArray(list).toString()).commit()
 
     companion object {
         const val MAX = 20
-        private const val ALIAS = "chunks_download_signin_key_v1"
         private const val K_RECORDS = "records"
     }
 }
@@ -181,14 +184,6 @@ internal interface DownloadSignInPort {
     fun hasUniqueOrigin(origin: String): Boolean
     fun save(signIn: DownloadSignIn): Boolean
     fun remove(origin: String): Boolean
-}
-
-internal class StoreDownloadSignInPort(context: Context) : DownloadSignInPort {
-    private val store = DownloadSignInStore(context)
-    override fun entries() = store.entries()
-    override fun hasUniqueOrigin(origin: String) = store.hasUniqueOrigin(origin)
-    override fun save(signIn: DownloadSignIn) = store.save(signIn)
-    override fun remove(origin: String) = store.remove(origin)
 }
 
 internal const val DOWNLOAD_SIGNIN_TAG = "chunks.options.download_signins"
@@ -207,7 +202,7 @@ internal fun describeLinkSignIn(source: DownloadSignInSource, uri: java.net.URI,
 
 @androidx.compose.runtime.Composable
 internal fun DownloadSignInOptions(
-    portFactory: (Context) -> DownloadSignInPort = ::StoreDownloadSignInPort,
+    portFactory: (Context) -> DownloadSignInPort = { DownloadSignInSource.shared(it) },
     clock: () -> Long = System::currentTimeMillis,
     showSiteCopy: () -> Boolean = { true }
 ) {
