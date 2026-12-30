@@ -21,7 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.model.FileZipExtractionJournal
 import io.github.gamesbyian.chunks.model.ZipExtractionStatus
-import io.github.gamesbyian.chunks.model.ZipExtractor
+import io.github.gamesbyian.chunks.model.LEGACY_ZIP_PARTIAL_PREFIX
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
@@ -123,7 +123,7 @@ class LocalZipExtractionInstrumentedTest {
             // The source document is still readable and unchanged in length.
             context.contentResolver.openInputStream(source).use { assertTrue(requireNotNull(it).readBytes().isNotEmpty()) }
         }
-        assertFalse(base.list().orEmpty().any { it.startsWith(ZipExtractor.PARTIAL_PREFIX) })
+        assertFalse(base.list().orEmpty().any { it.startsWith(LEGACY_ZIP_PARTIAL_PREFIX) })
         assertEquals(before, stagedCopies())
         assertTrue(journals.list().orEmpty().isEmpty())
     }
@@ -178,7 +178,7 @@ class LocalZipExtractionInstrumentedTest {
 
     @Test fun interruptedJournalIsPreservedForReviewWithoutDestinationMutation() {
         val operation = "0123456789abcdef0123456789abcdef"
-        val partial = File(base, ZipExtractor.PARTIAL_PREFIX + operation).apply { mkdirs() }
+        val partial = File(base, LEGACY_ZIP_PARTIAL_PREFIX + operation).apply { mkdirs() }
         File(partial, "d").mkdirs()
         File(partial, "d/half.bin").writeBytes(ByteArray(10))
         journals.mkdirs()

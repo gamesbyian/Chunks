@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.ZipExtractionResult
 import io.github.gamesbyian.chunks.model.ZipExtractionStatus
-import io.github.gamesbyian.chunks.model.ZipExtractor
+import io.github.gamesbyian.chunks.model.LEGACY_ZIP_PARTIAL_PREFIX
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -220,7 +220,7 @@ internal fun extractionMessage(result: ZipExtractionResult, copy: Boolean = fals
             ". Partial files were removed; nothing else changed."
         ZipExtractionStatus.NEEDS_ATTENTION -> "Needs attention: " + result.reason +
             ". Chunks did not change the destination during this check. Look for a folder starting with \"" +
-            ZipExtractor.PARTIAL_PREFIX + "\" in the destination."
+            LEGACY_ZIP_PARTIAL_PREFIX + "\" in the destination."
     }
 
 private fun copyMessage(result: ZipExtractionResult): String = when (result.status) {
@@ -232,7 +232,7 @@ private fun copyMessage(result: ZipExtractionResult): String = when (result.stat
         ". Partial files were removed; nothing else changed."
     ZipExtractionStatus.NEEDS_ATTENTION -> "Needs attention: " + result.reason +
         ". Chunks did not change the destination during this check. Look for a folder starting with \"" +
-        ZipExtractor.PARTIAL_PREFIX + "\" in the destination."
+        LEGACY_ZIP_PARTIAL_PREFIX + "\" in the destination."
 }
 
 @Composable
