@@ -369,11 +369,11 @@
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/DelugeReadOnlyRpc.kt",
-  "kind": "broad-catch",
-  "fingerprint": "c224e2fbbea77c6bade343cf",
+  "kind": "runCatching",
+  "fingerprint": "a60a4c6ac21f66d59d9d4802",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "HttpWire worker lambda is a plain Runnable on a dedicated executor thread, not a coroutine; blockingExchange has no suspension point. The Throwable is forwarded with CompletableDeferred.completeExceptionally to the awaiting caller. Caller cancellation is handled in exchange(): flag, disconnect, then a NonCancellable wait for the worker to end, and the CancellationException is rethrown, never swallowed."
+  "reason": "The dispatched worker has no suspension points. It forwards its result or exception through the continuation and records worker retirement in finally. Cancellation closes the call socket and the routing bracket awaits retirement before rethrowing cancellation."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/QBittorrentClient.kt",

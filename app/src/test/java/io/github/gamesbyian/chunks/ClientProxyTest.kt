@@ -15,12 +15,14 @@ import io.github.gamesbyian.chunks.rpc.ClientTrust
 import io.github.gamesbyian.chunks.rpc.ClientTrustLookup
 import io.github.gamesbyian.chunks.rpc.ClientTrustSource
 import io.github.gamesbyian.chunks.rpc.ClientTrusts
+import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.ProxySignIn
 import io.github.gamesbyian.chunks.rpc.ProxySignInLookup
 import io.github.gamesbyian.chunks.rpc.ProxySignInSource
 import io.github.gamesbyian.chunks.rpc.ProxySignIns
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.TransportFailure
 import java.io.IOException
 import java.net.Authenticator
 import java.net.InetAddress
@@ -149,6 +151,59 @@ class ClientProxyTest {
         } finally {
             Authenticator.setDefault(null)
             ClientTrusts.source = source
+            ProxySignIns.source = signIns
+        }
+    }
+
+    @Test fun delugeUsesTheExactSavedProxyAndCertificateForItsCancellablePost() {
+        val source = ClientTrusts.source
+        val routes = ClientTrusts.routes
+        val signIns = ProxySignIns.source
+        Authenticator.setDefault(ProxySignIns.authenticator)
+        try {
+            for (socks in listOf(false, true)) TunnelProxy(socks, login = "gate:pa ss:wörd").use { proxy ->
+                serving("503 Service Unavailable") { port ->
+                    val endpoint = java.net.URI("https://127.0.0.1:$port/remote/json")
+                    val account = requireNotNull(ClientAccount.of(endpoint.toString(), ""))
+                    val route = ClientRoute(socks, "127.0.0.1", proxy.port)
+                    ClientTrusts.routes = ClientRouteSource {
+                        if (it == account.origin) ClientRouteLookup.Saved(route) else ClientRouteLookup.None
+                    }
+                    ClientTrusts.source = ClientTrustSource {
+                        if (it == account) ClientTrustLookup.Saved(trust) else ClientTrustLookup.Unreadable
+                    }
+                    ProxySignIns.source = ProxySignInSource {
+                        if (it == route.text) ProxySignInLookup.Saved(requireNotNull(ProxySignIn.of("gate", "pa ss:wörd")))
+                        else ProxySignInLookup.None
+                    }
+                    fun ask() = runBlocking {
+                        DelugeReadOnlyRpc.HttpWire.exchange(DelugeReadOnlyRpc.Request(endpoint, "{}".toByteArray(), "_session_id=fixture"))
+                    }
+                    asked.clear()
+                    assertEquals(503, ask().status)
+                    val serverRequest = asked.single()
+                    assertTrue(serverRequest.startsWith("POST /remote/json HTTP/1.1"))
+                    assertTrue(serverRequest.contains("Cookie: _session_id=fixture", ignoreCase = true))
+                    assertTrue(!serverRequest.contains("Proxy-Authorization", ignoreCase = true))
+                    assertEquals(listOf(port), proxy.targets.toList())
+                    assertEquals("gate:pa ss:wörd", proxy.logins.last())
+
+                    val wrongTrust = ClientTrust.pinned(listOf("a".repeat(64)))
+                    ClientTrusts.source = ClientTrustSource { ClientTrustLookup.Saved(wrongTrust) }
+                    assertEquals(TransportFailure.Stage.TLS_CHANGED,
+                        TransportFailure.stageOf(requireNotNull(runCatching { ask() }.exceptionOrNull())))
+                    assertEquals(listOf(serverRequest), asked.toList())
+                    val tunnels = proxy.targets.toList()
+                    ClientTrusts.routes = ClientRouteSource { ClientRouteLookup.Unreadable }
+                    assertTrue(runCatching { ask() }.isFailure)
+                    assertEquals(tunnels, proxy.targets.toList())
+                    assertEquals(listOf(serverRequest), asked.toList())
+                }
+            }
+        } finally {
+            Authenticator.setDefault(null)
+            ClientTrusts.source = source
+            ClientTrusts.routes = routes
             ProxySignIns.source = signIns
         }
     }
