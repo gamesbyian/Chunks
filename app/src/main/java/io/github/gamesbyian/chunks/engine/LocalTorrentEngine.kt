@@ -8445,16 +8445,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * dropped and mistaken for a missing torrent. Legacy cold admissions keep
      * their existing per-record refusal and independent diagnostic.
      */
-    fun completeIdentityInventory(): List<String>? = completePolicyInventory()?.map { it.infoHash }
+    fun completeIdentityInventory(): List<String>? = completeRegistry { key, _ -> key }
+
+    /** Published-copy reviews need the save folders, without a full transfer status. */
+    internal fun completeSavePathInventory(): List<String>? = completeRegistry { _, handle -> handle.savePath() }
 
     /** The complete inventory for whole-device decisions, with optional tracker facts for display. */
-    @Synchronized
-    internal fun completePolicyInventory(readTrackers: Boolean = false): List<LocalTransferStatus>? {
+    internal fun completePolicyInventory(readTrackers: Boolean = false): List<LocalTransferStatus>? =
+        completeRegistry { key, handle -> snapshot(key, handle, readTrackers, readAvailability = false) }
+
+    private inline fun <T : Any> completeRegistry(read: (String, TorrentHandle) -> T?): List<T>? = synchronized(this) {
         if (!started || pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) return null
-        val current = synchronized(handles) { handles.toList() }
-        return current.map { (key, handle) ->
-            try { snapshot(key, handle, readTrackers, readAvailability = false) } catch (_: Exception) { null }
-                ?: return null
+        val entries = synchronized(handles) { handles.toList() }
+        return entries.map { (key, handle) ->
+            try {
+                if (handle.isValid) read(key, handle) else null
+            } catch (_: Exception) {
+                null
+            } ?: return null
         }
     }
 
