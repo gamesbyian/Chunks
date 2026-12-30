@@ -36,7 +36,7 @@ internal class AnonymousZipReviewStage private constructor(
     private val pinned: ParcelFileDescriptor,
     val file: File,
     val copiedBytes: Long,
-    val sha256: String
+    val sha256: String?
 ) : Closeable {
     override fun close() = pinned.close()
 
@@ -49,12 +49,13 @@ internal class AnonymousZipReviewStage private constructor(
             sourceUri: Uri,
             privateCache: File,
             maxBytes: Long,
-            cancelled: () -> Boolean = { false }
+            cancelled: () -> Boolean = { false },
+            captureDigest: Boolean = false
         ): AnonymousZipReviewStage {
             require(maxBytes > 0)
             if (sourceUri.scheme != "content")
                 throw IOException("Only Android document sources can be inspected")
-            return stage(privateCache, maxBytes, cancelled) {
+            return stage(privateCache, maxBytes, cancelled, captureDigest) {
                 resolver.openInputStream(sourceUri) ?: throw IOException("Android could not read the selected document")
             }
         }
@@ -64,6 +65,7 @@ internal class AnonymousZipReviewStage private constructor(
             privateCache: File,
             maxBytes: Long,
             cancelled: () -> Boolean,
+            captureDigest: Boolean = false,
             source: () -> InputStream
         ): AnonymousZipReviewStage {
             require(maxBytes > 0)
@@ -75,7 +77,7 @@ internal class AnonymousZipReviewStage private constructor(
             var transferred = false
             try {
                 val buffer = ByteArray(32 * 1024)
-                val digest = MessageDigest.getInstance("SHA-256")
+                val digest = if (captureDigest) MessageDigest.getInstance("SHA-256") else null
                 var total = 0L
                 source().use { input ->
                     while (true) {
@@ -92,10 +94,12 @@ internal class AnonymousZipReviewStage private constructor(
                             if (n <= 0) throw IOException("Anonymous staging write stopped making progress")
                             offset += n
                         }
-                        digest.update(buffer, 0, count)
+                        digest?.update(buffer, 0, count)
                         total += count
                     }
                 }
+                if (cancelled() || Thread.currentThread().isInterrupted)
+                    throw IOException("ZIP review was cancelled or interrupted")
                 Os.fsync(descriptor.fileDescriptor)
                 val stat = Os.fstat(descriptor.fileDescriptor)
                 if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 0L)
@@ -117,7 +121,7 @@ internal class AnonymousZipReviewStage private constructor(
                 } finally {
                     Os.close(readonly)
                 }
-                val sha256 = digest.digest().toHexString()
+                val sha256 = digest?.digest()?.toHexString()
                 val staged = AnonymousZipReviewStage(descriptor, view, total, sha256)
                 transferred = true
                 return staged

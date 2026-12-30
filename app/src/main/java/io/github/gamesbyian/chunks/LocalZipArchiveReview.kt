@@ -82,7 +82,7 @@ internal object LocalZipDocumentInspector {
         val safeLabel = label?.take(160)?.filter { !it.isISOControl() && it != '/' && it != '\\' }
             ?.trim()?.takeIf { it.isNotBlank() } ?: "Selected document"
 
-        val staged = stage(context, uri, maxInputBytes)
+        val staged = stage(context, uri, maxInputBytes, captureDigest = true)
         return staged.use { owned ->
             val stagedFile = owned.file
                 ?: return@use LocalZipReview(safeLabel, owned.copiedBytes, failure = owned.failure)
@@ -116,13 +116,13 @@ internal object LocalZipDocumentInspector {
      * of reopening a named cache path for destructive writing.
      */
     fun stage(context: Context, uri: Uri, maxInputBytes: Long = MAX_INPUT_BYTES,
-              cancelled: () -> Boolean = { false }): Staged {
+              cancelled: () -> Boolean = { false }, captureDigest: Boolean = false): Staged {
         require(maxInputBytes in 1..MAX_INPUT_BYTES)
         if (uri.scheme != "content")
             return Staged(null, 0, "Choose a document using Android's file picker.")
         return try {
             val owned = AnonymousZipReviewStage.stage(context.contentResolver, uri,
-                context.cacheDir, maxInputBytes, cancelled)
+                context.cacheDir, maxInputBytes, cancelled, captureDigest)
             Staged(owned.file, owned.copiedBytes, null, owned)
         } catch (_: SecurityException) {
             Staged(null, 0, "Android did not grant access to this document.")

@@ -35,7 +35,7 @@ import kotlinx.coroutines.runInterruptible
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun inspectNestedLocalZip(context: Context, uri: Uri, expectedSha256: String): LocalNestedZipReview.Report? =
-    LocalZipDocumentInspector.stage(context, uri, LocalNestedZipReview.MAX_ROOT_BYTES).use { stage ->
+    LocalZipDocumentInspector.stage(context, uri, LocalNestedZipReview.MAX_ROOT_BYTES, captureDigest = true).use { stage ->
         val view = stage.file ?: return@use null
         if (stage.sha256 != expectedSha256) return@use null
         LocalNestedZipReview.inspect(view, context.cacheDir)

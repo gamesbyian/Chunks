@@ -223,7 +223,9 @@ internal object LocalZipTransferExtraction {
         val cache = context.cacheDir
         if (!fits(bytes, cache.usableSpace, cache.totalSpace))
             throw Refusal("There is too little free space to open the archives inside it.", temporary = true)
-        AnonymousZipReviewStage.stage(cache, bytes, cancelled, source).let { Held(it.file, it.sha256, it) }
+        AnonymousZipReviewStage.stage(cache, bytes, cancelled, captureDigest = true, source = source).let {
+            Held(it.file, requireNotNull(it.sha256), it)
+        }
     }
 
     /**
