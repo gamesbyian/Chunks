@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionResult
@@ -122,6 +123,32 @@ class TransferSeenHistoryTest {
         history.observe(client, unchangedAt + 60_000, listOf(row(1, started = false), row(2)))
         assertEquals(unchangedAt, history.read().single().since)
         assertEquals(1, commandReads)
+    }
+
+    @Test fun consecutiveUnchangedReadsCheckpointEvenWhenEveryPollIsRecent() {
+        val history = store()
+        assertTrue(history.setEnabled(true))
+        val hybrid = UnifiedTransferKey.verified(EnvironmentId(client), TorrentIdentity(hash(1), "ab".repeat(32)))
+        val listed = row(1).copy(key = hybrid)
+        val stable = listOf(listed, row(2))
+        history.observe(client, at, stable)
+        val file = File(context.noBackupFilesDir, "transfer-seen-v1.json")
+        val first = file.readText()
+        for (minute in 1..9) history.observe(client, at + minute * 60_000L, stable)
+        assertEquals(first, file.readText())
+
+        val checkpoint = at + 10 * 60_000L
+        history.observe(client, checkpoint, stable)
+        assertFalse(first == file.readText())
+
+        sent = listOf(command(1).copy(at = checkpoint,
+            transfer = privateTransferRecordKey(client, hybrid.storedIdentity())))
+        val restored = store()
+        restored.observe(client, checkpoint + 60_000, listOf(listed.copy(started = false), row(2)))
+        val stopped = restored.of(hybrid).single()
+        assertEquals(checkpoint, stopped.since)
+        assertEquals(TransferSeenEvent.STOPPED, stopped.event)
+        assertEquals(TransferSeenCause.THIS_TRANSFER, stopped.cause)
     }
 
     @Test fun optionsTurnsItOnShowsWhatWasSeenAndErasesItOnlyAfterAsking() {
