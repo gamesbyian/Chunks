@@ -48,10 +48,13 @@ internal class LocalCapacityStartReview(
     private suspend fun recorded(
         row: LocalTransferStatus,
         kind: ProtocolOperationKind,
+        deletionScope: LocalQueueDeletion.Scope? = null,
         send: suspend () -> LocalCommandOutcome
     ): LocalCommandOutcome {
-        val ticket = owner.begin(receiptKey(row), row.nativeReviewToken, kind)
-            ?: return LocalCommandOutcome.REFUSED
+        val key = receiptKey(row)
+        val ticket = (if (kind == ProtocolOperationKind.FULL_REMOVE_DATA) {
+            deletionScope?.let { owner.beginReviewedLocalQueueDelete(key, row.nativeReviewToken, it) }
+        } else owner.begin(key, row.nativeReviewToken, kind)) ?: return LocalCommandOutcome.REFUSED
         try {
             if (!owner.possibleWrite(ticket)) {
                 evidence += "Could not save the pending action. No request sent for this transfer."
@@ -241,9 +244,10 @@ internal class LocalCapacityStartReview(
                     Action.HOLD -> ProtocolOperationKind.STOP
                     Action.RETURN -> ProtocolOperationKind.RETURN_TO_QUEUE
                     Action.REMOVE -> ProtocolOperationKind.REMOVE
-                    Action.DELETE -> ProtocolOperationKind.REMOVE_DATA
+                    Action.DELETE -> if (row.verifiedV2Identity?.let { it.v1 == null } == true)
+                        ProtocolOperationKind.FULL_REMOVE_DATA else ProtocolOperationKind.REMOVE_DATA
                 }
-                val outcome = recorded(row, kind) {
+                val outcome = recorded(row, kind, scopes[key]) {
                     if (!verifyPolicy() || !fresh()) return@recorded LocalCommandOutcome.REFUSED
                     receipts[index] = "$label · uncertain"
                     val confirmed = when (action) {

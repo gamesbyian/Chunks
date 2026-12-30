@@ -30,7 +30,11 @@ class InstalledLocalCapacityTest {
         rule.onNode(match).assertIsEnabled().assertHeightIsAtLeast(48.dp).performClick()
     }
 
-    @Test fun allFiveMixedAtDoubleTextAndSeparateDeletionConsent() = runBlocking {
+    @Test fun allFiveMixedAtDoubleTextAndSeparateDeletionConsent() = mixedAtDoubleText(pureV2 = false)
+
+    @Test fun mixedPureV2DeletionUsesWholeTopicAndSeparateConsent() = mixedAtDoubleText(pureV2 = true)
+
+    private fun mixedAtDoubleText(pureV2: Boolean) = runBlocking {
         val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val work = java.nio.file.Files.createTempDirectory(cache.toPath(), "capacity-").toFile()
         val fence = LocalMutationFence.revision
@@ -51,9 +55,20 @@ class InstalledLocalCapacityTest {
                 try {
                     val hashes = (1..6).map { index ->
                         val file = File(source, "slot-$index.bin").apply { writeBytes(ByteArray(33_000) { index.toByte() }) }
-                        val bytes = TorrentBuilder().path(file).pieceSize(16384).flags(TorrentBuilder.V1_ONLY)
+                        val wholeTopic = pureV2 && index == 3
+                        val bytes = TorrentBuilder().path(file).pieceSize(16384)
+                            .flags(if (wholeTopic) TorrentBuilder.V2_ONLY else TorrentBuilder.V1_ONLY)
                             .generate().entry().bencode()
-                        val job = (engine.addStoppedChecked(bytes, destination) as LocalAddResult.AddedStopped).status
+                        val added = if (wholeTopic) {
+                            val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(bytes).identity
+                            engine.addStoppedChecked(bytes, destination, identity)
+                        } else engine.addStoppedChecked(bytes, destination)
+                        val job = (added as LocalAddResult.AddedStopped).status
+                        if (wholeTopic) {
+                            val identity = requireNotNull(job.verifiedV2Identity)
+                            assertNull(identity.v1)
+                            assertEquals(64, requireNotNull(identity.v2).length)
+                        }
                         if (index < 6) assertEquals(LocalCommandOutcome.VERIFIED, engine.resume(job.infoHash).outcome)
                         job.infoHash
                     }

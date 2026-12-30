@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.rpc.SeedLimitAction
 import java.math.BigDecimal
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -179,18 +180,18 @@ class SeedingPolicyPropertyTest {
         val pauses = mutableListOf<String>()
         val assignments = HashMap<String, SeedingController.Assignment>()
         var epochMs: Long? = 1_000
-        override fun transfers() = facts
-        override fun observe(infoHash: String): SeedingObservation? = null
-        override fun uploadLimit(infoHash: String): Int = 0
-        override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean { writes += infoHash; return true }
-        override fun pause(infoHash: String): Boolean { pauses += infoHash; return true }
+        override suspend fun transfers() = facts
+        override suspend fun observe(infoHash: String): SeedingObservation? = null
+        override suspend fun uploadLimit(infoHash: String): Int = 0
+        override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean { writes += infoHash; return true }
+        override suspend fun pause(infoHash: String): Boolean { pauses += infoHash; return true }
         override fun epoch() = epochMs
         override fun setEpoch(ms: Long): Boolean { epochMs = ms; return true }
         override fun get(infoHash: String) = assignments[infoHash]
         override fun put(infoHash: String, assignment: SeedingController.Assignment): Boolean { assignments[infoHash] = assignment; return true }
     }
 
-    @Test fun addTimeSafetyNeverFreezesOrActsOnUnknownMetadataAndAssignmentsAreSticky() {
+    @Test fun addTimeSafetyNeverFreezesOrActsOnUnknownMetadataAndAssignmentsAreSticky(): Unit = runBlocking {
         val random = Random(9_001)
         repeat(1_000) {
             val rules = List(random.nextInt(0, 5)) { random.rule("r$it") }
@@ -258,20 +259,20 @@ class SeedingPolicyPropertyTest {
         val log = mutableListOf<Pair<String, String>>()
         val assignments = HashMap<String, SeedingController.Assignment>()
         private val markerFailed = HashSet<String>()
-        override fun transfers() = facts
-        override fun uploadLimit(infoHash: String): Int? {
+        override suspend fun transfers() = facts
+        override suspend fun uploadLimit(infoHash: String): Int? {
             log += infoHash to "read"
             if (infoHash == cancelAt) throw CancellationException("cancelled")
             val p = plans.getValue(infoHash)
             if (p.readThrows) throw IllegalStateException("handle gone")
             return p.readCap
         }
-        override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
+        override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
             log += infoHash to "set"
             return when (plans.getValue(infoHash).set) { Call.OK -> true; Call.REFUSED -> false
                 Call.THROWS -> throw IllegalStateException("lost") }
         }
-        override fun observe(infoHash: String): SeedingObservation? {
+        override suspend fun observe(infoHash: String): SeedingObservation? {
             log += infoHash to "observe"
             return when (plans.getValue(infoHash).observe) {
                 0 -> SeedingObservation(300, 100, 10, seeding = true)
@@ -280,7 +281,7 @@ class SeedingPolicyPropertyTest {
                 else -> throw IllegalStateException("counter unavailable")
             }
         }
-        override fun pause(infoHash: String): Boolean {
+        override suspend fun pause(infoHash: String): Boolean {
             log += infoHash to "pause"
             return when (plans.getValue(infoHash).pause) { Call.OK -> true; Call.REFUSED -> false
                 Call.THROWS -> throw IllegalStateException("no ack") }
@@ -300,7 +301,7 @@ class SeedingPolicyPropertyTest {
         fun calls(hash: String) = log.filter { it.first == hash }.map { it.second }
     }
 
-    @Test fun partialMutationFailuresYieldPerTransferReceiptsAndNeverReplayAnUncertainPause() {
+    @Test fun partialMutationFailuresYieldPerTransferReceiptsAndNeverReplayAnUncertainPause(): Unit = runBlocking {
         val random = Random(31_337)
         val cap = 24_576
         val choices = listOf(
@@ -369,7 +370,7 @@ class SeedingPolicyPropertyTest {
         }
     }
 
-    @Test fun aCancellationStopsTheWholeTickBeforeAnyLaterTransferIsTouched() {
+    @Test fun aCancellationStopsTheWholeTickBeforeAnyLaterTransferIsTouched(): Unit = runBlocking {
         val random = Random(4_242)
         val capped = SeedingPolicy(ratioGoal = BigDecimal("1"), uploadLimit = RateLimit.parse("24 KiB/s").getOrThrow())
         repeat(500) {

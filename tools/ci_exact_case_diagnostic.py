@@ -56,12 +56,21 @@ CASES = {
         "local-add-recent-owner": PKG + "LocalAddDestinationContinuityInstrumentedTest#oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation",
         "local-place-resolver-owner": PKG + "LocalAddPlaceResolutionOwnershipInstrumentedTest#cancelledResolverCannotPublishAResolvedPlace",
         "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",
+        "local-capacity-pure-v2": PKG + "InstalledLocalCapacityTest#mixedPureV2DeletionUsesWholeTopicAndSeparateConsent",
     },
 }
 
 
 # Each cohort is a fixed disposable fixture. Observe actual runner order.
 INSTALLED_GROUPS = {
+    "artwork-assignment-storage": tuple(
+        PKG + "media.FileTransferMediaAssignmentStoreTest#" + case for case in (
+            "oldRecordAndInterruptedStagingSurviveACompatibleRoundTrip",
+            "invalidRecordsDoNotBecomeAnEmptyWritableStore",
+            "oversizedAndNonregularSourcesAreNeverReplaced",
+            "failedReplacementKeepsPublishedSnapshotAndAllowsRetry",
+        )
+    ),
     "artwork-cohort": tuple(CASES["installed"][alias] for alias in
                            ("artwork-details", "artwork-toggle", "artwork-hidden", "artwork-disabled")),
     "create-share-cohort": (

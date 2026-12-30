@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.seeding
 import io.github.gamesbyian.chunks.seeding.SeedingController.Assignment
 import io.github.gamesbyian.chunks.seeding.SeedingController.Facts
 import java.math.BigDecimal
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,17 +22,17 @@ class RemoteSeedingControllerTest {
         val detailReads = ArrayList<String>()
         val log = ArrayList<String>()
         var confirmPause = true
-        override val supportsPerTransferUploadCap get() = false
-        override fun transfers() = hashes.map { Facts(it, if (baseline) 0L else 5_000L, null, null) }
-        override fun details(facts: Facts): Facts {
+        override suspend fun supportsPerTransferUploadCap() = false
+        override suspend fun transfers() = hashes.map { Facts(it, if (baseline) 0L else 5_000L, null, null) }
+        override suspend fun details(facts: Facts): Facts {
             detailReads += facts.infoHash
             return if (facts.infoHash in privateHashes) facts.copy(trackerUrls = emptyList(), isPrivate = true)
             else facts.copy(trackerUrls = listOf("https://tracker.example.org/announce"), isPrivate = false)
         }
-        override fun observe(infoHash: String) = observed[infoHash]
-        override fun uploadLimit(infoHash: String): Int? { log += "cap-read"; return null }
-        override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean { log += "cap-write"; return false }
-        override fun pause(infoHash: String): Boolean { log += "stop $infoHash"; return confirmPause }
+        override suspend fun observe(infoHash: String) = observed[infoHash]
+        override suspend fun uploadLimit(infoHash: String): Int? { log += "cap-read"; return null }
+        override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean { log += "cap-write"; return false }
+        override suspend fun pause(infoHash: String): Boolean { log += "stop $infoHash"; return confirmPause }
     }
 
     private class MemStore : SeedingController.AssignmentStore {
@@ -48,7 +49,7 @@ class RemoteSeedingControllerTest {
     private val rule = SeedingRule("r1", "Example", false, setOf("example.org"), policy = ratioOne,
         environments = setOf(env))
 
-    @Test fun theActivationTickLeavesEveryExistingServerTransferUnmanagedForGood() {
+    @Test fun theActivationTickLeavesEveryExistingServerTransferUnmanagedForGood(): Unit = runBlocking {
         val port = RTorrentLikePort(baseline = true).apply {
             hashes += "old"; observed["old"] = SeedingObservation(5_000, 1_000, null, true)
         }
@@ -61,7 +62,7 @@ class RemoteSeedingControllerTest {
         assertEquals("no tracker read for a transfer that is never managed", emptyList<String>(), port.detailReads)
     }
 
-    @Test fun aNewTransferMeetingItsRatioIsStoppedOnceWithAWriteAheadMarker() {
+    @Test fun aNewTransferMeetingItsRatioIsStoppedOnceWithAWriteAheadMarker(): Unit = runBlocking {
         val port = RTorrentLikePort(baseline = true)
         val store = MemStore()
         SeedingController(port, store).tick(env, listOf(rule), SeedingPolicy(), nowMs = 1_000)
@@ -76,7 +77,7 @@ class RemoteSeedingControllerTest {
         assertEquals("tracker facts read once, for the unassigned transfer only", listOf("new"), port.detailReads)
     }
 
-    @Test fun anUnconfirmedRemoteStopIsNeverRetried() {
+    @Test fun anUnconfirmedRemoteStopIsNeverRetried(): Unit = runBlocking {
         val port = RTorrentLikePort(baseline = false).apply {
             hashes += "new"; observed["new"] = SeedingObservation(2_000, 1_000, null, true); confirmPause = false
         }
@@ -88,7 +89,7 @@ class RemoteSeedingControllerTest {
         assertTrue(a.note!!.contains("will not retry"))
     }
 
-    @Test fun timeConditionsAndUploadCapsAreNeverJudgedOrEmulatedOnRTorrent() {
+    @Test fun timeConditionsAndUploadCapsAreNeverJudgedOrEmulatedOnRTorrent(): Unit = runBlocking {
         val timed = SeedingPolicy(maxSeedSeconds = 60, uploadLimit = RateLimit(1_024, RateLimit.Unit.KIB))
         val port = RTorrentLikePort(baseline = false).apply {
             hashes += "t"; observed["t"] = SeedingObservation(9_000, 1_000, null, true)
@@ -102,7 +103,7 @@ class RemoteSeedingControllerTest {
         assertTrue(decision is SeedingEnforcement.Decision.CannotJudge)
     }
 
-    @Test fun aPrivateServerTransferTakesOnlyTheServerDefault() {
+    @Test fun aPrivateServerTransferTakesOnlyTheServerDefault(): Unit = runBlocking {
         val port = RTorrentLikePort(baseline = false).apply {
             hashes += "p"; privateHashes += "p"; observed["p"] = SeedingObservation(9_000, 1_000, null, true)
         }
@@ -113,7 +114,7 @@ class RemoteSeedingControllerTest {
         assertFalse("no domain rule can match without reading a passkey-bearing URL", port.log.any { it.startsWith("stop") })
     }
 
-    @Test fun ratioWithUnknownTimeStillDecidesAnyButNeverAll() {
+    @Test fun ratioWithUnknownTimeStillDecidesAnyButNeverAll(): Unit = runBlocking {
         val obs = SeedingObservation(2_000, 1_000, null, true)
         val any = SeedingPolicy(ratioGoal = BigDecimal.ONE, maxSeedSeconds = 60, combine = SeedingPolicy.Combine.ANY)
         assertTrue(SeedingEnforcement.decide(any, obs) is SeedingEnforcement.Decision.Stop)

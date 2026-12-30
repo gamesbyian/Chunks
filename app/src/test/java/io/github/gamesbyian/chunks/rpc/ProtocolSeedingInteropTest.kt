@@ -44,7 +44,7 @@ class ProtocolSeedingInteropTest {
     private var store = InteropAssignmentStore()
     private var default = SeedingPolicy()
     /** Exactly what RemoteSeeding.tickProtocol does once its per-profile switch is on. */
-    private fun tick(ops: ClientOperations, environment: String): RemoteSeeding.Tick {
+    private suspend fun tick(ops: ClientOperations, environment: String): RemoteSeeding.Tick {
         val port = ProtocolSeedingPort(ops, store.epoch() == null)
         SeedingController(port, store).tick(environment, emptyList(), default, System.currentTimeMillis())
         return if (port.stopAttempted) RemoteSeeding.Tick.STOP_ATTEMPTED else RemoteSeeding.Tick.NO_WRITE

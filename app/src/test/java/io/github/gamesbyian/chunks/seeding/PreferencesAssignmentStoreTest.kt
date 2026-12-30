@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.seeding
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.seeding.SeedingController.Assignment
 import java.math.BigDecimal
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -61,21 +62,21 @@ class PreferencesAssignmentStoreTest {
         assertNull(PreferencesAssignmentStore(context).epoch())
     }
 
-    @Test fun corruptEpochPreventsControllerFromEvenInspectingTransfers() {
+    @Test fun corruptEpochPreventsControllerFromEvenInspectingTransfers(): Unit = runBlocking {
         assertTrue(prefs.edit().putInt("epoch", 7).commit())
         var inspected = false
         val engine = object : SeedingController.EnginePort {
-            override fun transfers(): List<SeedingController.Facts> {
+            override suspend fun transfers(): List<SeedingController.Facts> {
                 inspected = true
                 return listOf(SeedingController.Facts("a".repeat(40), 10L, emptyList(), false))
             }
-            override fun observe(infoHash: String): SeedingObservation? =
+            override suspend fun observe(infoHash: String): SeedingObservation? =
                 error("No policy observation while activation is corrupted")
-            override fun uploadLimit(infoHash: String): Int? =
+            override suspend fun uploadLimit(infoHash: String): Int? =
                 error("No cap inspection while activation is corrupted")
-            override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean =
+            override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean =
                 error("No cap write while activation is corrupted")
-            override fun pause(infoHash: String): Boolean =
+            override suspend fun pause(infoHash: String): Boolean =
                 error("No Pause while activation is corrupted")
         }
         SeedingController(engine, PreferencesAssignmentStore(context))

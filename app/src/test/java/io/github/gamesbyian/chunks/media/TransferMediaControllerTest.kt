@@ -58,6 +58,36 @@ class TransferMediaControllerTest {
             automationStoreFactory = { FileMediaAutomationPreferences(File(dir, "automation.json")) })
     }
 
+    @Test fun failedResetKeepsTheImportedArtworkAndCanBeRetried() {
+        val file = File(dir, "assign.json")
+        val c = controller()
+        val displayed = c.observe(local, name)
+        c.importUserImage(local, jpeg())
+        val before = requireNotNull(displayed.value.assignment)
+        assertNotNull(before.userArtwork)
+        val good = File(dir, "last-good.json")
+        assertTrue(file.renameTo(good))
+        assertTrue(file.mkdir())
+        File(file, "occupied").writeText("keep")
+
+        c.reset(local)
+        assertEquals(before, displayed.value.assignment)
+        assertEquals(before, FileTransferMediaAssignmentStore(good).get(local))
+        assertFalse(displayed.value.busy)
+        assertNotNull(displayed.value.message)
+        assertTrue(c.canUndo(local))
+
+        assertTrue(file.deleteRecursively())
+        assertTrue(good.renameTo(file))
+        val reopened = controller()
+        val reopenedState = reopened.observe(local, name)
+        assertEquals(before.userArtwork, reopenedState.value.userArtwork)
+        assertNotNull(reopenedState.value.artwork)
+        c.reset(local)
+        assertNull(displayed.value.assignment)
+        assertNull(FileTransferMediaAssignmentStore(file).get(local))
+    }
+
     @Test fun offlineCollectionHintsRespectExclusionAfterReopenWithoutProviderAccess() {
         val c = controller()
         val name = "Babylon.5.S02E07.Soul.Mates.1080p.WEB-DL.mkv"

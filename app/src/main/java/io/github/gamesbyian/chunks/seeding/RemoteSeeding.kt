@@ -19,7 +19,6 @@ import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
 
 /**
  * One authenticated rTorrent account as a [SeedingController.EnginePort], so
@@ -38,8 +37,7 @@ import kotlinx.coroutines.runBlocking
  *   it can only take the server default, never a tracker-domain rule;
  * - Stop is the existing exact-hash `setStarted(false)` with verified readback.
  *
- * Calls block: run the controller off the main thread. Only transfers in the
- * server's main view are considered.
+ * Only transfers in the client's main view are considered.
  */
 internal class RTorrentSeedingPort(
     private val remote: RTorrentRemote,
@@ -49,44 +47,44 @@ internal class RTorrentSeedingPort(
     private val nowMs: () -> Long = System::currentTimeMillis
 ) : StopTrackingPort {
     override fun mayMutate() = ownerCurrent()
-    override val supportsPerTransferUploadCap: Boolean get() = false
+    override suspend fun supportsPerTransferUploadCap(): Boolean = false
 
-    override fun transfers(): List<SeedingController.Facts> = runBlocking {
+    override suspend fun transfers(): List<SeedingController.Facts> {
         val at = if (activationBaseline) 0L else nowMs()
-        remote.listTransfers().map { SeedingController.Facts(it.hash.lowercase(), at, null, null) }
+        return remote.listTransfers().map { SeedingController.Facts(it.hash.lowercase(), at, null, null) }
     }
 
-    override fun details(facts: SeedingController.Facts): SeedingController.Facts = runBlocking {
+    override suspend fun details(facts: SeedingController.Facts): SeedingController.Facts {
         // A magnet's meta download reports public with only its hint trackers: not judged yet.
-        if (remote.readMetadataPending(facts.infoHash) == true) return@runBlocking facts
-        when (val trackers = remote.readPublicTrackers(facts.infoHash)) {
+        if (remote.readMetadataPending(facts.infoHash) == true) return facts
+        return when (val trackers = remote.readPublicTrackers(facts.infoHash)) {
             RTorrentRemote.PublicTrackers.Private -> facts.copy(isPrivate = true, trackerUrls =
                 remote.readPrivateTrackerHosts(facts.infoHash)?.let(::hostOnlyTrackers) ?: emptyList())
             is RTorrentRemote.PublicTrackers.Urls -> facts.copy(trackerUrls = trackers.urls, isPrivate = false)
         }
     }
 
-    override fun observe(infoHash: String): SeedingObservation? = runBlocking {
-        if (remote.readMetadataPending(infoHash) == true) return@runBlocking null
+    override suspend fun observe(infoHash: String): SeedingObservation? {
+        if (remote.readMetadataPending(infoHash) == true) return null
         val e = remote.readSeedingEvidence(infoHash)
-        val up = e.uploadedBytes ?: return@runBlocking null
-        val down = e.downloadedBytes ?: return@runBlocking null
-        val complete = e.complete ?: return@runBlocking null
-        val active = e.active ?: return@runBlocking null
-        SeedingObservation(up, down, seedingSeconds = null, seeding = complete && active)
+        val up = e.uploadedBytes ?: return null
+        val down = e.downloadedBytes ?: return null
+        val complete = e.complete ?: return null
+        val active = e.active ?: return null
+        return SeedingObservation(up, down, seedingSeconds = null, seeding = complete && active)
     }
 
-    override fun uploadLimit(infoHash: String): Int? = null
-    override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean = false
+    override suspend fun uploadLimit(infoHash: String): Int? = null
+    override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean = false
 
     /** Whether this tick sent (or may have sent) a Stop: the caller must then refresh before other writes. */
     override var stopAttempted = false
         private set
 
-    override fun pause(infoHash: String): Boolean {
+    override suspend fun pause(infoHash: String): Boolean {
         stopAttempted = true
-        return runBlocking(RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.SEEDING)) {
-            if (!ownerCurrent()) return@runBlocking false
+        return withContext(RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.SEEDING)) {
+            if (!ownerCurrent()) return@withContext false
             remote.setStarted(infoHash, desiredStarted = false) == LifecycleOutcome.Verified(false)
         }
     }
@@ -104,7 +102,7 @@ internal interface StopTrackingPort : SeedingController.EnginePort {
  * are judged. A rule's upload cap uses the client's own per-transfer limit
  * (never a shared throttle), written once and confirmed by an independent
  * read; a cap the client cannot store exactly is not applied. Stop is the shared verified
- * [io.github.gamesbyian.chunks.rpc.ClientOperations.setStarted]. Blocking.
+ * [io.github.gamesbyian.chunks.rpc.ClientOperations.setStarted].
  */
 internal class ProtocolSeedingPort(
     private val operations: io.github.gamesbyian.chunks.rpc.ClientOperations,
@@ -117,29 +115,35 @@ internal class ProtocolSeedingPort(
 ) : StopTrackingPort {
     override fun mayMutate() = ownerCurrent()
 
-    override fun withPolicyAccess(infoHash: String, work: () -> Unit) {
+    override suspend fun withPolicyAccess(infoHash: String, work: suspend () -> Unit) {
         val reserve = reservePolicy
         if (reserve == null) work() else reserve(infoHash)?.use { work() }
     }
 
     // The client's own per-transfer cap step, read once per tick; null = no per-transfer cap.
-    private val capStep: Long? by lazy {
-        runBlocking { readCapOrNull { operations.client.uploadCapStepBytes() } }
+    private var capStepChecked = false
+    private var capStep: Long? = null
+    private suspend fun capStep(): Long? {
+        if (!capStepChecked) {
+            capStep = readCapOrNull { operations.client.uploadCapStepBytes() }
+            capStepChecked = true
+        }
+        return capStep
     }
-    override val supportsPerTransferUploadCap: Boolean get() = capStep != null
-    override fun uploadCapRepresentable(bytesPerSecond: Long): Boolean =
-        capStep?.let { bytesPerSecond > 0 && bytesPerSecond % it == 0L } == true
+    override suspend fun supportsPerTransferUploadCap(): Boolean = capStep() != null
+    override suspend fun uploadCapRepresentable(bytesPerSecond: Long): Boolean =
+        capStep()?.let { bytesPerSecond > 0 && bytesPerSecond % it == 0L } == true
     override var stopAttempted = false
         private set
 
-    override fun transfers(): List<SeedingController.Facts> = runBlocking {
+    override suspend fun transfers(): List<SeedingController.Facts> {
         val at = if (activationBaseline) 0L else nowMs()
-        if (!ownerCurrent()) return@runBlocking emptyList()
+        if (!ownerCurrent()) return emptyList()
         val jobs = inventory ?: operations.client.torrents()
         full.clear()
         // The activation baseline lists v1 jobs; v2 and hybrid jobs have their own, below.
         if (!activationBaseline && !fullHeld) fullJobs(jobs).forEach { full[it.receiptHash] = it }
-        jobs.filter { it.reportedBep52 == null }.map { SeedingController.Facts(it.hash.lowercase(), at, null, null) } +
+        return jobs.filter { it.reportedBep52 == null }.map { SeedingController.Facts(it.hash.lowercase(), at, null, null) } +
             full.keys.map { SeedingController.Facts(it, at, null, null) }
     }
 
@@ -155,9 +159,9 @@ internal class ProtocolSeedingPort(
     }
 
     /** The current complete identities, or null when this client cannot list them for management. */
-    fun fullRoster(): List<String>? = runBlocking {
-        if (operations.client !is QBittorrentClient || !ownerCurrent()) return@runBlocking null
-        fullJobs(inventory ?: operations.client.torrents()).map { it.receiptHash }
+    suspend fun fullRoster(): List<String>? {
+        if (operations.client !is QBittorrentClient || !ownerCurrent()) return null
+        return fullJobs(inventory ?: operations.client.torrents()).map { it.receiptHash }
     }
 
     fun holdFull() { fullHeld = true }
@@ -186,11 +190,11 @@ internal class ProtocolSeedingPort(
     private suspend fun facts(infoHash: String) = full[infoHash]?.let { qbittorrent.reportedSeedingFacts(it) }
         ?: if (full.containsKey(infoHash)) null else operations.client.seedingFacts(infoHash)
 
-    override fun details(facts: SeedingController.Facts): SeedingController.Facts = runBlocking {
-        val seen = facts(facts.infoHash) ?: return@runBlocking facts
+    override suspend fun details(facts: SeedingController.Facts): SeedingController.Facts {
+        val seen = facts(facts.infoHash) ?: return facts
         // No metadata yet: the private flag and trackers are not the torrent's own. Left unknown, so
         // nothing is frozen until real metadata arrives.
-        if (seen.hash != facts.infoHash || seen.metadataPending != false) return@runBlocking facts
+        if (seen.hash != facts.infoHash || seen.metadataPending != false) return facts
         // Public: the client's tracker URLs. Private: host names only (D-REMOTE-PRIVATE-TRACKER-HOSTS-
         // 20261203), so domain rules can match as on This device. Unknown: no tracker, the default.
         val urls = when (seen.isPrivate) {
@@ -198,41 +202,40 @@ internal class ProtocolSeedingPort(
             true -> seen.privateTrackerHosts?.let(::hostOnlyTrackers)
             null -> null
         } ?: emptyList()
-        facts.copy(trackerUrls = urls, isPrivate = seen.isPrivate ?: true)
+        return facts.copy(trackerUrls = urls, isPrivate = seen.isPrivate ?: true)
     }
 
     // Recheck only when a different cap would be written. A new magnet for a previously
     // managed hash must not inherit a write while it is still resolving its metadata.
-    override fun readyForCapWrite(infoHash: String): Boolean = runBlocking {
-        if (!ownerCurrent()) return@runBlocking false
-        val seen = facts(infoHash) ?: return@runBlocking false
-        seen.hash == infoHash && seen.metadataPending == false && ownerCurrent()
+    override suspend fun readyForCapWrite(infoHash: String): Boolean {
+        if (!ownerCurrent()) return false
+        val seen = facts(infoHash) ?: return false
+        return seen.hash == infoHash && seen.metadataPending == false && ownerCurrent()
     }
 
-    override fun observe(infoHash: String): SeedingObservation? = runBlocking {
-        val seen = facts(infoHash) ?: return@runBlocking null
-        if (seen.hash != infoHash || seen.metadataPending != false) return@runBlocking null
-        SeedingObservation(seen.uploadedBytes ?: return@runBlocking null,
-            seen.downloadedBytes ?: return@runBlocking null,
-            seedingSeconds = seen.seedingSeconds, seeding = seen.seeding ?: return@runBlocking null)
+    override suspend fun observe(infoHash: String): SeedingObservation? {
+        val seen = facts(infoHash) ?: return null
+        if (seen.hash != infoHash || seen.metadataPending != false) return null
+        return SeedingObservation(seen.uploadedBytes ?: return null,
+            seen.downloadedBytes ?: return null,
+            seedingSeconds = seen.seedingSeconds, seeding = seen.seeding ?: return null)
     }
 
     /** Independent readback of the exact transfer's own cap; null when unreadable or out of range. */
-    override fun uploadLimit(infoHash: String): Int? = runBlocking {
-        readCapOrNull { readCap(infoHash) }
-    }?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt()
+    override suspend fun uploadLimit(infoHash: String): Int? =
+        readCapOrNull { readCap(infoHash) }?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt()
 
     /**
      * ONE write of this transfer's own cap, confirmed only by a separate read
      * returning exactly [bytesPerSecond]. Clearing a cap is never managed.
      * A sent write (even unconfirmed) needs a refresh before other changes.
      */
-    override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
+    override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean {
         val bytes = bytesPerSecond ?: return false
         if (!uploadCapRepresentable(bytes)) return false
         stopAttempted = true
-        return runBlocking(RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.SEEDING)) {
-            if (!ownerCurrent()) return@runBlocking false
+        return withContext(RemoteWriteOwnerFence(ownerCurrent) + TransferActionRule(TransferActionOrigin.SEEDING)) {
+            if (!ownerCurrent()) return@withContext false
             TransferActionLog.remote(environment, infoHash, TransferActionKind.LIMIT,
                 { if (it) TransferActionResult.VERIFIED else TransferActionResult.UNCERTAIN }) { beforeWrite ->
                 try {
@@ -264,10 +267,10 @@ internal class ProtocolSeedingPort(
         null
     }
 
-    override fun pause(infoHash: String): Boolean {
+    override suspend fun pause(infoHash: String): Boolean {
         stopAttempted = true
-        return runBlocking(RemoteWriteOwnerFence(ownerCurrent)) {
-            if (!ownerCurrent()) return@runBlocking false
+        return withContext(RemoteWriteOwnerFence(ownerCurrent)) {
+            if (!ownerCurrent()) return@withContext false
             io.github.gamesbyian.chunks.rpc.recordedRule(environment, infoHash, TransferActionKind.STOP,
                 TransferActionOrigin.SEEDING) {
                     val job = full[infoHash]
@@ -331,8 +334,8 @@ internal object RemoteSeeding {
     fun enabledFor(context: Context, remote: RTorrentRemote): Boolean =
         environmentOf(remote)?.let { EnforcementSwitch(context).enabled(it) } == true
 
-    /** One controller step for [remote]. Blocking; call off main, holding the server's mutation gate. */
-    fun tick(
+    /** One controller step for [remote]. Call off main, holding the server's mutation gate. */
+    suspend fun tick(
         context: Context,
         remote: RTorrentRemote,
         nowMs: Long = System.currentTimeMillis(),
@@ -347,8 +350,8 @@ internal object RemoteSeeding {
     /** The seeding-rule environment ID of a Transmission/qBittorrent/Deluge profile. */
     fun protocolEnvironment(profileId: String): String = "remote:$profileId"
 
-    /** One controller step for a protocol profile. Blocking; call off main, serialized with its other changes. */
-    fun tickProtocol(
+    /** One controller step for a protocol profile. Call off main, serialized with its other changes. */
+    suspend fun tickProtocol(
         context: Context, profileId: String,
         operations: io.github.gamesbyian.chunks.rpc.ClientOperations,
         nowMs: Long = System.currentTimeMillis(),
@@ -362,7 +365,7 @@ internal object RemoteSeeding {
         ) { nowMs }
     }
 
-    fun tickAria2(
+    suspend fun tickAria2(
         context: Context, profileId: String, authority: String, activation: String,
         read: io.github.gamesbyian.chunks.rpc.Aria2Rpc.RuleCaps,
         ownerCurrent: () -> Boolean, receipts: ProtocolOperationReceiptOwner = ProtocolOperationReceipts.owner
@@ -379,7 +382,7 @@ internal object RemoteSeeding {
         }
     }
 
-    private fun run(context: Context, environment: String, nowMs: Long,
+    private suspend fun run(context: Context, environment: String, nowMs: Long,
                     assignmentScope: String = environment,
                     enabled: () -> Boolean = EnforcementSwitch(context).currentPreference(environment),
                     port: (activationBaseline: Boolean, enabled: () -> Boolean) -> StopTrackingPort): Tick {

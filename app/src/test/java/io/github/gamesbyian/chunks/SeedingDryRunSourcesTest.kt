@@ -20,17 +20,17 @@ class SeedingDryRunSourcesTest {
     private class ReadOnlyPort(val count: Int, val failing: Set<String> = emptySet(),
                                val cancelAt: String? = null) : SeedingController.EnginePort {
         val detailed = mutableListOf<String>()
-        override fun transfers() = List(count) { SeedingController.Facts("h$it", 0, null, null) }
-        override fun details(facts: SeedingController.Facts): SeedingController.Facts {
+        override suspend fun transfers() = List(count) { SeedingController.Facts("h$it", 0, null, null) }
+        override suspend fun details(facts: SeedingController.Facts): SeedingController.Facts {
             if (facts.infoHash == cancelAt) throw CancellationException("cancelled")
             detailed += facts.infoHash
             if (facts.infoHash in failing) throw IllegalStateException("read failed")
             return facts.copy(trackerUrls = listOf("https://tracker.example.org/a?passkey=secret"), isPrivate = false)
         }
-        override fun observe(infoHash: String): SeedingObservation? = fail("observe") as Nothing
-        override fun uploadLimit(infoHash: String): Int? = fail("read cap") as Nothing
-        override fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean = fail("write cap") as Nothing
-        override fun pause(infoHash: String): Boolean = fail("pause") as Nothing
+        override suspend fun observe(infoHash: String): SeedingObservation? = fail("observe") as Nothing
+        override suspend fun uploadLimit(infoHash: String): Int? = fail("read cap") as Nothing
+        override suspend fun setUploadLimit(infoHash: String, bytesPerSecond: Long?): Boolean = fail("write cap") as Nothing
+        override suspend fun pause(infoHash: String): Boolean = fail("pause") as Nothing
         override fun mayMutate(): Boolean = fail("mayMutate") as Nothing
     }
 
@@ -47,7 +47,7 @@ class SeedingDryRunSourcesTest {
     @Test fun aChangedConnectionDiscardsTheReadAndCancellationPropagates() = runBlocking {
         var current = true
         val port = object : SeedingController.EnginePort by ReadOnlyPort(5) {
-            override fun details(facts: SeedingController.Facts): SeedingController.Facts {
+            override suspend fun details(facts: SeedingController.Facts): SeedingController.Facts {
                 if (facts.infoHash == "h2") current = false
                 return facts.copy(trackerUrls = emptyList(), isPrivate = false)
             }

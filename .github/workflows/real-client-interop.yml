@@ -160,6 +160,7 @@ jobs:
           exec {notice_fd}> >(python3 -m tools.ci_deluge_exit_notice)
           set +e
           gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
+            -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2 \
             --tests io.github.gamesbyian.chunks.rpc.RealClientInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.LocalClientInteropTest \
             --tests io.github.gamesbyian.chunks.rpc.SharedAddFileChoicesInteropTest \
