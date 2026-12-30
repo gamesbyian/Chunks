@@ -6447,6 +6447,25 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         } catch (_: Exception) { null }
 
+    /** Wait on one exact file registration without holding the engine monitor between observations. */
+    private fun settleManualPriorities(
+        key: String, handle: TorrentHandle, owner: LocalFolderOwner, timeoutMs: Long,
+        checkpoint: Boolean, matches: (Array<Priority>) -> Boolean
+    ): LocalFileBatchOutcome {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            val actual = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
+            if (matches(actual)) return confirmManualPriorities(key, handle, owner, actual, checkpoint)
+            if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
+            try {
+                Thread.sleep(25)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return LocalFileBatchOutcome.UNCERTAIN
+            }
+        }
+    }
+
     // Interactive edits settle once per gesture. Add and portable batches own
     // their own boundaries, so a multi-file operation need not save per JNI call.
     private fun confirmManualPriorities(key: String, handle: TorrentHandle, owner: LocalFolderOwner,
@@ -6736,18 +6755,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             try { handle.prioritizeFiles(desired) }
             catch (_: Exception) { return LocalFileBatchOutcome.UNCERTAIN }
         }
-        val deadline = System.nanoTime() + 5_000_000_000L
-        while (true) {
-            val actual = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
+        return settleManualPriorities(key, handle, owner, 5_000L, checkpoint = added == null) { actual ->
             // libtorrent normalizes virtual pad priorities on first submission.
-            if (actual.size == desired.size && reviewed.all { actual[it.index] == desired[it.index] })
-                return confirmManualPriorities(key, handle, owner, actual, checkpoint = added == null)
-            if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
-            try { Thread.sleep(25) }
-            catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return LocalFileBatchOutcome.UNCERTAIN
-            }
+            actual.size == desired.size && reviewed.all { actual[it.index] == desired[it.index] }
         }
     }
 
@@ -6815,13 +6825,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
             catch (_: Exception) { return LocalFileBatchOutcome.UNCERTAIN }
         }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
-            val priorities = reviewedPriorities(key, dispatched, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
-            val observed = priorities.getOrNull(reviewed.index)?.swig()?.toInt()
-            if (observed == requestedPriority) return confirmManualPriorities(key, dispatched, owner, priorities, checkpoint)
-            if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
-            Thread.sleep(25)
+        return settleManualPriorities(key, dispatched, owner, readbackTimeoutMs, checkpoint) { priorities ->
+            priorities.getOrNull(reviewed.index)?.swig()?.toInt() == requestedPriority
         }
     }
 
@@ -7562,15 +7567,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return LocalFileBatchOutcome.UNCERTAIN
             }
         }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
-            val priority = reviewedPriorities(key, dispatched, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
-            val matched = selected.all { index ->
-                priority.getOrNull(index)?.let { (it != org.libtorrent4j.Priority.IGNORE) == wanted } == true
-            }
-            if (matched) return confirmManualPriorities(key, dispatched, owner, priority, checkpoint)
-            if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
-            Thread.sleep(25)
+        return settleManualPriorities(key, dispatched, owner, readbackTimeoutMs, checkpoint) { priorities ->
+            selected.all { index -> priorities.getOrNull(index)?.let { (it != Priority.IGNORE) == wanted } == true }
         }
     }
 
