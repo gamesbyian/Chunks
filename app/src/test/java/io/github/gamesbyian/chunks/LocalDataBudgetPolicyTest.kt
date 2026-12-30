@@ -17,6 +17,18 @@ class LocalDataBudgetPolicyTest {
         LocalTransferStatus(hash, "n", state, stopped, 0, 100, 0, down, up, 0, "/x", null, addedAtEpochMillis = added, nativeReviewToken = "generation-$hash")
     private val on = LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = 1_000, meteredOnly = false)
 
+    @Test fun reviewedPauseTargetsRetainOrderAndRejectDuplicateNativeLocators() {
+        val first = t("a", 0)
+        val second = t("b", 0)
+        val unboundSameLocator = second.copy(identityUnresolved = true, nativeReviewToken = "another generation")
+        val unbound = t("c", 0).copy(nativeReviewToken = "")
+        val ordered = listOf(second.pauseJournalKey(), first.pauseJournalKey(), second.pauseJournalKey())
+        assertEquals(listOf(second, first), reviewedPauseTargets(listOf(first, second), ordered))
+        assertEquals(listOf(first), reviewedPauseTargets(listOf(first, second, unboundSameLocator), ordered))
+        assertTrue(reviewedPauseTargets(listOf(first, first, unbound),
+            listOf(first.pauseJournalKey(), unbound.pauseJournalKey())).isEmpty())
+    }
+
     @Test fun oneDirectionCanResetWhileTheOtherContinues() {
         val now = at(2026, 12, 4)
         val start = LocalDataBudgetPolicy.account(on, null, listOf(t("a", 500, 800)), now, true, zone)
