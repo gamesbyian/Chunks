@@ -1,9 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.waitUntilExactlyOneExists
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -23,16 +23,20 @@ class ServerToolsRouteTest {
         assertTrue(WebTraffic.LINKS.save("", config))
         try {
             rule.setContent { ChunksTheme { ServerToolsEntry("fixture", "Fixture") } }
-            rule.onNodeWithText("Server tools").performClick()
-            fun await(text: String) = rule.waitUntil(10_000) {
-                runCatching { rule.onNodeWithText(text).assertExists() }.isSuccess
-            }
-            await("Direct HTTPS")
-            rule.onNodeWithText("Switch to Monit service status").performScrollTo().performClick()
-            await("Required HTTP CONNECT proxy · 127.0.0.1:8081")
+            LazyComposeActions.activateOnce(rule, hasText("Server tools"))
+            rule.waitUntilExactlyOneExists(hasText("Direct HTTPS"), 10_000)
+            LazyComposeActions.activateOnce(rule, hasText("Switch to Monit service status"))
+            rule.waitUntilExactlyOneExists(hasText("Required HTTP CONNECT proxy · 127.0.0.1:8081"), 10_000)
             rule.onNodeWithText("Direct HTTPS").assertDoesNotExist()
-            rule.onNodeWithText("Switch to WebDAV quota").performScrollTo().performClick()
-            await("Direct HTTPS")
+            LazyComposeActions.activateOnce(rule, hasText("Switch to WebDAV quota"))
+            rule.waitUntilExactlyOneExists(hasText("Direct HTTPS"), 10_000)
+        } catch (failure: NullPointerException) {
+            val frames = failure.stackTrace.filter {
+                it.className.startsWith("androidx.") || it.className.startsWith("android.") ||
+                    it.className.startsWith("io.github.gamesbyian.chunks.")
+            }.take(10).joinToString(" ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+            println("CHUNKS_DIAGNOSTIC: Server Tools provider switch ${failure.javaClass.simpleName} $frames")
+            throw failure
         } finally {
             assertTrue(WebTraffic.LINKS.save(config, ""))
         }
