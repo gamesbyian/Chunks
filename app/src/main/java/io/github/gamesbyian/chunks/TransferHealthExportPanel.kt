@@ -21,15 +21,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.TransferHealthReport
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.privacy.LocalPrivacyScope
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val healthReportTimestamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
 
 /**
  * A single offline support artifact for diagnosing stalled downloads.
@@ -68,6 +77,8 @@ private fun TransferHealthDocumentPanel(
     prepare: (Boolean) -> TransferHealthReport.Prepared
 ) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val privacy = LocalPrivacyScope.current
     val coroutine = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var includeNames by remember { mutableStateOf(false) }
@@ -109,37 +120,42 @@ private fun TransferHealthDocumentPanel(
                     style = MaterialTheme.typography.bodySmall
                 )
                 Button(onClick = {
-                    val captured = try {
-                        prepare(includeNames)
-                    } catch (failure: Exception) {
-                        result = "Could not prepare report: " +
-                            (failure.message ?: "Invalid transfer snapshot")
-                        null
-                    }
-                    if (captured != null) {
-                        saving = true
-                        verified = false
-                        result = null
-                        val utc = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-                            .withZone(ZoneOffset.UTC).format(Instant.now())
-                        coroutine.launch {
-                            try {
-                                OwnedDiagnosticShare.shareReviewed(context, "chunks-${scope}-health-${utc}.json",
-                                    captured.bytes, "application/json", "download-health report") { true }
-                                verified = true
-                                result = "Prepared a byte-verified read-only report with ${captured.reported} " +
-                                    "of ${captured.observed} observed transfer records. " +
-                                    "The receiving app has not saved it yet."
-                            } catch (cancel: CancellationException) {
+                    if (saving || lifecycle.currentState != Lifecycle.State.RESUMED) return@Button
+                    val withNames = includeNames
+                    val foreground = TransferPrivacyRuntime.lifecycleRevision
+                    val policy = TransferPrivacyPolicyStore.revision
+                    fun current() = lifecycle.currentState == Lifecycle.State.RESUMED &&
+                        TransferPrivacyRuntime.lifecycleRevision == foreground &&
+                        TransferPrivacyPolicyStore.revision == policy &&
+                        (privacy == null || TransferPrivacyRuntime.session.mayAct(privacy))
+                    if (!current()) return@Button
+                    saving = true
+                    verified = false
+                    result = null
+                    val utc = healthReportTimestamp.format(Instant.now())
+                    coroutine.launch {
+                        try {
+                            // This click's prepare closure holds the displayed frame, even if the list refreshes.
+                            val captured = withContext(Dispatchers.Default) { prepare(withNames) }
+                            if (!current()) {
                                 result = "Report handoff interrupted; Chunks did not modify an external file."
-                                throw cancel
-                            } catch (failure: Exception) {
-                                result = "Report NOT prepared for sharing: " +
-                                    (failure.message ?: "Private export unavailable") +
-                                    ". Chunks did not write a picker-returned document."
-                            } finally {
-                                saving = false
+                                return@launch
                             }
+                            OwnedDiagnosticShare.shareReviewed(context, "chunks-${scope}-health-${utc}.json",
+                                captured.bytes, "application/json", "download-health report", ::current)
+                            verified = true
+                            result = "Prepared a byte-verified read-only report with ${captured.reported} " +
+                                "of ${captured.observed} observed transfer records. " +
+                                "The receiving app has not saved it yet."
+                        } catch (cancel: CancellationException) {
+                            result = "Report handoff interrupted; Chunks did not modify an external file."
+                            throw cancel
+                        } catch (failure: Exception) {
+                            result = "Report NOT prepared for sharing: " +
+                                (failure.message ?: "Private export unavailable") +
+                                ". Chunks did not write a picker-returned document."
+                        } finally {
+                            saving = false
                         }
                     }
                 }, enabled = !saving,
