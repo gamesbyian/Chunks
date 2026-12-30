@@ -6,11 +6,13 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import io.github.gamesbyian.chunks.storage.PinnedReadOnlyShare
+import io.github.gamesbyian.chunks.storage.PrivateShareFiles
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
-import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -18,7 +20,6 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -51,18 +52,7 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
             require(VALID_NAME.matches(name) && bytes.isNotEmpty() && bytes.size <= MAX_BYTES) {
                 "Invalid diagnostic export"
             }
-            val root = folder(context).toPath()
-            val createdRoot = try {
-                Files.createDirectory(root)
-                true
-            } catch (_: FileAlreadyExistsException) { false }
-            check(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-                "Private export location is unavailable"
-            }
-            if (createdRoot) {
-                FileChannel.open(context.cacheDir.toPath(), StandardOpenOption.READ)
-                    .use { it.force(true) }
-            }
+            val root = PrivateShareFiles.prepare(folder(context))
             // The random suffix prevents misleading reuse across simultaneous
             // exports, while CREATE_NEW is the actual no-replace protection.
             // The provider also validates the *generated* basename on every
@@ -82,32 +72,17 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
                 var prepared: PreparedExport? = null
                 try {
                     channel.use { out ->
-                        val uri = Uri.Builder().scheme("content").authority(authority(context)).appendPath(unique).build()
+                        val uri = PrivateShareFiles.uri(authority(context), unique)
                         val key = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
                         prepared = OwnedPreparedExport(uri, file, key)
-                        val body = ByteBuffer.wrap(bytes)
-                        while (body.hasRemaining()) {
-                            if (out.write(body) <= 0) throw IOException("Export write made no progress")
-                        }
-                        out.force(true)
+                        PrivateShareFiles.writeAndSync(out, bytes)
                         out.position(0)
-                        val expected = MessageDigest.getInstance("SHA-256").digest(bytes)
-                        val digest = MessageDigest.getInstance("SHA-256")
-                        val buffer = ByteBuffer.allocate(64 * 1024)
-                        var count = 0
-                        while (true) {
-                            buffer.clear()
-                            val n = out.read(buffer)
-                            if (n < 0) break
-                            if (n == 0 || n > bytes.size - count)
-                                throw IOException("Export readback was incomplete or exceeded the expected bytes")
-                            count += n
-                            digest.update(buffer.array(), 0, n)
-                        }
-                        if (count != bytes.size || !digest.digest().contentEquals(expected))
+                        // The channel belongs to this block. Read the exact
+                        // written bytes and EOF from the same pinned object.
+                        if (!IndependentReadbackWitness.matchesBytes(Channels.newInputStream(out), bytes))
                             throw IOException("Export bytes failed independent descriptor readback")
                     }
-                    FileChannel.open(root, StandardOpenOption.READ).use { it.force(true) }
+                    PrivateShareFiles.syncDirectory(root)
                     return requireNotNull(prepared)
                 } catch (failure: IOException) {
                     try { prepared?.close() } catch (cleanup: IOException) { failure.addSuppressed(cleanup) }
@@ -148,18 +123,9 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
 
     private fun ownedFile(uri: Uri): File {
         val ctx = requireNotNull(context)
-        val name = uri.pathSegments.singleOrNull() ?: throw FileNotFoundException()
-        if (uri.authority != authority(ctx) || uri.scheme != "content" ||
-            uri.query != null || uri.fragment != null ||
-            mime(name) == null || !VALID_NAME.matches(name))
-            throw FileNotFoundException()
-        val root = folder(ctx)
-        val file = File(root, name)
-        if (file.parentFile != root ||
-            !Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS))
-            throw FileNotFoundException()
-        // The shared reader validates the actual opened descriptor.
-        return file
+        return PrivateShareFiles.file(uri, authority(ctx), folder(ctx)) {
+            VALID_NAME.matches(it) && mime(it) != null
+        }
     }
 
     override fun onCreate() = true
