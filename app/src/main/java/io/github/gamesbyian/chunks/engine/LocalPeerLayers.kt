@@ -70,7 +70,9 @@ internal class LocalPeerLayers private constructor(
         // Offline documents use the same strict parser as normal document review. The
         // engine verifies native geometry separately before accepting a registration.
         val definition = if (document != null) TorrentMetainfoReader.inspectV2(bytes)
-            else LocalResumeIdentity.verifyV2Definition(bytes, TorrentInfo.bdecode(bytes)) ?: return null
+            else withDecodedNativeDefinition(bytes) { info ->
+                LocalResumeIdentity.verifyV2Definition(bytes, info)
+            } ?: return null
         if (definition.pieceLength != pieceSize.toLong()) return null
         var remaining = LIMIT
         val matched = mutableSetOf<String>()

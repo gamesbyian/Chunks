@@ -2323,7 +2323,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun definitionIdentity(torrentBytes: ByteArray): TorrentIdentity? =
-        TorrentInfo.bdecode(torrentBytes).takeIf { it.isValid }?.let { TorrentIdentity(identity(it), null) }
+        withDecodedNativeDefinition(torrentBytes) { info ->
+            if (info.isValid) TorrentIdentity(identity(info), null) else null
+        }
 
     /** F13.14: an Add under the shared Add lifecycle already has its record; every other registration gets one here. */
     private fun recordedAdd(identity: () -> TorrentIdentity?, command: () -> LocalAddResult): LocalAddResult =
@@ -5098,8 +5100,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             } catch (_: Exception) { null }
         }
         val bytes = Vectors.byte_vector2bytes(libtorrent.write_torrent_file_buf_ex(params.swig()))
-        val check = TorrentInfo.bdecode(bytes)
-        return bytes.takeIf { check.isValid && identity(check) == expected.v1 }
+        return withDecodedNativeDefinition(bytes) { check ->
+            bytes.takeIf { check.isValid && identity(check) == expected.v1 }
+        }
     }
 
     /**

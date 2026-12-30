@@ -299,8 +299,10 @@ internal class LocalPeerReview(private val engine: LocalTorrentEngine) {
         // Existing jobs keep their own tracker roster. No passkey enters the rebuilt definition.
         val bytes = if (binding != null) raw else request.withRequestedSources(raw) ?: return null
         val owner = TorrentMetainfoReader.reviewLocalFile(bytes).identity
-        val native = TorrentInfo.bdecode(bytes)
-        val proven = if (owner.v2 == null) LocalResumeIdentity.read(native) else LocalResumeIdentity.verifyV2Definition(bytes, native)?.identity
+        val proven = withDecodedNativeDefinition(bytes) { native ->
+            if (owner.v2 == null) LocalResumeIdentity.read(native)
+            else LocalResumeIdentity.verifyV2Definition(bytes, native)?.identity
+        }
         if (proven != owner || !request.accepts(owner)) return null
         return bytes.takeIf { synchronized(engine) {
             token == generation && current() && (binding?.let { it == owner } ?: absent(owner))
