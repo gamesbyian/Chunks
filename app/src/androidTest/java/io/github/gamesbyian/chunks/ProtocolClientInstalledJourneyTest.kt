@@ -446,6 +446,16 @@ class ProtocolClientInstalledJourneyTest {
 
     @Test fun installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster() {
         assumeTrue("Disposable runner daemon only", args.getString("chunks_protocol_queue") == "authorized")
+        var phase = "prepare-daemon"
+        try {
+            verifyReviewedQueue { phase = it }
+        } catch (failure: io.github.gamesbyian.chunks.rpc.TransportFailure) {
+            android.util.Log.i("ChunksQueueWitness", "CHUNKS_SAFE_DIAG qbit-transport phase=$phase stage=${failure.stage.name}")
+            throw failure
+        }
+    }
+
+    private fun verifyReviewedQueue(checkpoint: (String) -> Unit) {
         val kind = RemoteBackendKind.valueOf(decoded("chunks_protocol_kind_b64"))
         val address = decoded("chunks_protocol_url_b64")
         val user = decoded("chunks_protocol_user_b64")
@@ -487,6 +497,7 @@ class ProtocolClientInstalledJourneyTest {
             LazyComposeActions.activateOnce(rule, target)
         }
 
+        checkpoint("connect-and-find-row")
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             connect(kind, address, user, pass, ::mappingStage)
             val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
@@ -513,6 +524,7 @@ class ProtocolClientInstalledJourneyTest {
                 }.getOrDefault(false)
             }
             LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true, scrollToTarget = false)
+            checkpoint("inspect-stopped-queue")
             DetailsActions.section(rule, DetailsSection.PRIORITY)
             activate("Review queue order")
             activate("Move to front…")
@@ -530,6 +542,7 @@ class ProtocolClientInstalledJourneyTest {
             assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             mappingStage("reviewed-queue-clipboard-verified")
             assertEquals("Preview must not change the full daemon roster", before, runBlocking { queue.queueRoster() })
+            checkpoint("confirm-queue-move")
             activate("Confirm queue move")
             val atFront = requireNotNull(before.move(exact, QueueOrderMove.FRONT))
             waitFor("confirmed front move") {
@@ -549,6 +562,7 @@ class ProtocolClientInstalledJourneyTest {
 
             // Only this isolated daemon is writable. Leave position three stopped and
             // fill its two download slots through a different authenticated connection.
+            checkpoint("stage-two-downloads")
             val active = fixtures.take(2).map { it.infoHashV1 }.toSet()
             runBlocking {
                 queue.setNativeQueue(requireNotNull(queue.nativeQueue()), QueueField.DOWNLOADS, QueueTarget.Slots(2))
@@ -569,6 +583,7 @@ class ProtocolClientInstalledJourneyTest {
             activate("Cancel without changes")
             waitFor("read-only cancellation") { visible("Review cancelled") && matches(active) }
             LazyComposeActions.activateOnce(rule, start)
+            checkpoint("verify-queued-download")
             activate("Queue next")
             activate("Confirm Queue next")
             waitFor("waiting without preemption") {
@@ -589,6 +604,7 @@ class ProtocolClientInstalledJourneyTest {
             activate("Select all for Stop")
             activate("Review Make room and start")
             assertTrue("No Stops before the final confirmation", matches(active))
+            checkpoint("verify-make-room")
             activate("Apply stops and start")
             try {
                 waitFor("daemon confirms two stopped bystanders and an active target") { matches(setOf(exact)) }
@@ -621,6 +637,7 @@ class ProtocolClientInstalledJourneyTest {
             mappingStage("reviewed-queue-admission-verified")
 
             // Restore the same pressure, then pick different actions on the two active jobs.
+            checkpoint("verify-mixed-actions")
             val stop = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Stop")
             waitFor("target ready to Stop") {
                 rule.onAllNodes(stop and isEnabled()).fetchSemanticsNodes().size == 1
@@ -653,9 +670,11 @@ class ProtocolClientInstalledJourneyTest {
             }
             mappingStage("reviewed-queue-mixed-verified")
         }
+        checkpoint("verify-seed-admission")
         verifySeedAdmission(queue, exact, fixtures[1].infoHashV1)
         mappingStage("reviewed-queue-seeds-verified")
     }
+
 
     private fun verifySeedAdmission(queue: QBittorrentClient, download: String, held: String) = runBlocking {
         // The runner independently hashes all three real payloads before and after this journey.
