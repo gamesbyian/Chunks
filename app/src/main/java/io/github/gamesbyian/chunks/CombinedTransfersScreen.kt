@@ -938,7 +938,11 @@ internal fun CombinedTransfersScreen(
         loadSavedServers(it)
     }
     val inventoryLifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(inventoryLifecycle, refreshMode) {
+    val protocolReadIdentities = protocolProfiles.mapNotNull { profile ->
+        profile.identityWitness.takeIf { profile.environment in protocolAllowed }?.let { profile.environment to it }
+    }.toMap()
+    // A newly verified identity is due immediately. Existing accounts keep their attempt deadlines.
+    LaunchedEffect(inventoryLifecycle, refreshMode, activeSavedScopes, protocolReadIdentities) {
         if (refreshMode?.periodMillis == null) return@LaunchedEffect
         inventoryLifecycle.pollRemoteInventory { nowMs ->
             protocolSources.refreshDue(nowMs)
