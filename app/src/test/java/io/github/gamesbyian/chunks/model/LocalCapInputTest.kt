@@ -31,14 +31,12 @@ class LocalCapInputTest {
             assertEquals(StorageWarning.UNKNOWN, result.warning)
             assertNull(result.remainingWithinCapBytes)
             assertNull(result.estimatedHeadroomBytes)
-            assertFalse(result.capEnforced)
         }
     }
 
     @Test fun noCapIsAdvisoryAndNeverEnforced() {
         val result = LocalCapInput.assessment(null, LocalFolderInventory(1_000, 3, true), null)
         assertEquals(StorageWarning.NONE, result.warning)
-        assertFalse(result.capEnforced)
     }
 
     @Test fun customWarningUsesWholePercentAndCompleteObservations() {

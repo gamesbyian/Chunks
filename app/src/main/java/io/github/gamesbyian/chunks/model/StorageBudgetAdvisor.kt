@@ -4,7 +4,9 @@ package io.github.gamesbyian.chunks.model
  * Advisory quota computation only. No filesystem writes, pause commands or deletion rights.
  * Null measurements are unknown and must never be interpreted as zero.
  */
-enum class StorageWarning { NONE, SEVENTY, EIGHTY_FIVE, NINETY_FIVE, OVER_CAP, UNKNOWN }
+enum class StorageWarning(internal val thresholdPercent: Int) {
+    NONE(0), SEVENTY(70), EIGHTY_FIVE(85), NINETY_FIVE(95), OVER_CAP(100), UNKNOWN(0)
+}
 
 data class StorageBudget(
     val volumeId: String,
@@ -23,8 +25,7 @@ data class StorageBudget(
 data class StorageAssessment(
     val warning: StorageWarning,
     val remainingWithinCapBytes: Long?,
-    val estimatedHeadroomBytes: Long?,
-    val capEnforced: Boolean = false
+    val estimatedHeadroomBytes: Long?
 )
 
 object StorageBudgetAdvisor {
@@ -46,13 +47,12 @@ object StorageBudgetAdvisor {
         return StorageAssessment(warning, remaining, headroom)
     }
 
-    internal fun warning(cap: Long, used: Long): StorageWarning = when {
-        used >= cap -> StorageWarning.OVER_CAP
-        used >= percentageCeiling(cap, 95) -> StorageWarning.NINETY_FIVE
-        used >= percentageCeiling(cap, 85) -> StorageWarning.EIGHTY_FIVE
-        used >= percentageCeiling(cap, 70) -> StorageWarning.SEVENTY
-        else -> StorageWarning.NONE
-    }
+    private val bands = StorageWarning.entries
+        .filter { it.thresholdPercent > 0 }
+        .sortedByDescending { it.thresholdPercent }
+
+    internal fun warning(cap: Long, used: Long): StorageWarning =
+        bands.firstOrNull { used >= percentageCeiling(cap, it.thresholdPercent) } ?: StorageWarning.NONE
 
     // Exact comparison without overflowing used * 100 or cap * percentage.
     internal fun percentageCeiling(cap: Long, percentage: Int): Long =
