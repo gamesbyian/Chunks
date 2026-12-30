@@ -83,7 +83,7 @@ internal object PortableSettingsFile {
             rule.minimumConfidence == minimumConfidence && rule.conditions == conditions && rule.targetEnvironmentId == destination
     }
 
-    data class Contents(val preferences: String?, val setup: PortableSetup.Parsed.Ok?, val seeding: List<PortableSeedingRules.Entry>,
+    data class Contents(val preferences: PortableDevicePreferences.Parsed.Ok?, val setup: PortableSetup.Parsed.Ok?, val seeding: List<PortableSeedingRules.Entry>,
                         val routes: List<Route>, val unknownParts: Int, val proxies: List<PortableProxies.Entry> = emptyList(),
                         val discovery: PortableDiscovery.Contents? = null,
                         val templates: List<LocalCompletionWatches.Rule> = emptyList())
@@ -169,8 +169,10 @@ internal object PortableSettingsFile {
             val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules", "proxies", "peerProxy", "discovery",
                 "completionTemplates")
             fun part(name: String): JSONObject? = if (parts.has(name)) parts.getJSONObject(name) else null
-            val preferences = if (parts.has("devicePreferences")) parts.get("devicePreferences") as String else null
-            require(preferences == null || PortableDevicePreferences.parse(preferences) is PortableDevicePreferences.Parsed.Ok)
+            val preferences = if (parts.has("devicePreferences")) {
+                PortableDevicePreferences.parse(parts.get("devicePreferences") as String) as? PortableDevicePreferences.Parsed.Ok
+                    ?: return null
+            } else null
             Contents(preferences,
                 part("clients")?.let { PortableSetup.parse(it.toString()) as PortableSetup.Parsed.Ok },
                 part("seedingRules")?.let { requireNotNull(PortableSeedingRules.decode(it.toString())) }.orEmpty(),
@@ -377,31 +379,30 @@ private fun PartHeading(text: String) =
     Text(text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
 
 @Composable
-private fun PreferencePart(text: String) {
+private fun PreferencePart(parsed: PortableDevicePreferences.Parsed.Ok) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var busy by remember(text) { mutableStateOf(false) }
-    var comparison by remember(text) { mutableStateOf<PreferenceComparison?>(null) }
-    var results by remember(text) { mutableStateOf<List<String>>(emptyList()) }
+    var busy by remember(parsed) { mutableStateOf(false) }
+    var comparison by remember(parsed) { mutableStateOf<PreferenceComparison?>(null) }
+    var results by remember(parsed) { mutableStateOf<List<String>>(emptyList()) }
     PartHeading("Device preferences in the file")
     val shown = comparison
     if (shown == null) OutlinedButton({
         busy = true
         scope.launch {
             try {
-                (PortableDevicePreferences.parse(text) as? PortableDevicePreferences.Parsed.Ok)?.let {
-                    comparison = preferenceComparison(it, DevicePreferences.read(context, it.values.keys))
-                }
+                comparison = preferenceComparison(parsed, DevicePreferences.read(context, parsed.values.keys))
             } finally { busy = false }
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text("Compare with this device") }
     else PreferenceDifferences(shown, busy) { chosen ->
+        if (busy || comparison !== shown) return@PreferenceDifferences
         busy = true
         scope.launch {
             try {
-                val outcome = DevicePreferences.apply(context, shown.current, shown.other.filterKeys { it in chosen })
-                comparison = shown.copy(current = DevicePreferences.read(context, shown.other.keys))
-                results = DevicePreferences.all.mapNotNull { field -> outcome[field.id]?.let { "${field.label} · ${it.text}" } }
+                val applied = shown.applySelected(context, chosen)
+                comparison = applied.comparison
+                results = applied.receipts
             } finally { busy = false }
         }
     }
