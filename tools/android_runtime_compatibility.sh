@@ -446,6 +446,11 @@ for name in "${cases[@]}"; do
         timeout 5s adb logcat -d -s 'ChunksPieceWitness:I' '*:S' 2>/dev/null |
             grep -Eo 'CHUNKS_SAFE_DIAG remote-piece-focus focused=(true|false) foregroundIsChunks=(true|false) waitClicked=(true|false)$' |
             tail -n 1 || true
+        if [[ "$name" == ProtocolClientInstalledJourneyTest\#qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport ]]; then
+            timeout 5s adb logcat -d -v raw -s 'ChunksPieceWitness:I' '*:S' 2>/dev/null |
+                grep -Ex 'CHUNKS_SAFE_DIAG typed-connect stage=[a-z-]+ prior=[a-z-]+ save=[a-z-]+' |
+                tail -n 1 || true
+        fi
     fi
     if (( status != 0 || receipt != 0 )); then
         failed=1

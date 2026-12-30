@@ -726,9 +726,29 @@ class ProtocolClientInstalledJourneyTest {
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             connect(RemoteBackendKind.QBITTORRENT, address, user, password, ::mappingStage)
-            val details = hasContentDescription("Details for $name", substring = true)
-            waitFor("exact piece fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
-            rule.onAllNodes(details).onFirst().performClick()
+            val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+            val profiles = RememberedRemoteProtocolProfiles(targetContext)
+            fun exactProfile() = profiles.list().singleOrNull {
+                it.backend == RemoteBackendKind.QBITTORRENT && it.credentials.endpoint == address
+            }
+            val profile = try {
+                waitFor("exact qBittorrent profile") { exactProfile() != null }
+                requireNotNull(exactProfile())
+            } catch (failure: AssertionError) {
+                android.util.Log.i("ChunksPieceWitness", TypedConnectStageWitness.receipt(typedConnectBaseline))
+                throw failure
+            }
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+            val details = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${profile.id}.$exact") and
+                hasContentDescription("Details for $name", substring = true)
+            waitFor("exact piece fixture in canonical Transfers") {
+                runCatching {
+                    rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN), useUnmergedTree = true)
+                        .performScrollToNode(details)
+                    rule.onAllNodes(details, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+                }.getOrDefault(false)
+            }
+            LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true, scrollToTarget = false)
             assertFalse(visible("2 of 3 pieces downloaded · qBittorrent report"))
             DetailsActions.section(rule, DetailsSection.PIECES)
             activate("Review piece states…")
