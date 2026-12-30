@@ -6,7 +6,6 @@ import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -31,75 +30,41 @@ internal object TimedPeerBans {
     data class Result(val profileId: String, val address: String, val atMillis: Long, val text: String)
 
     class Store(context: Context) {
-        private val prefs = context.applicationContext.getSharedPreferences("chunks_timed_peer_bans_v1", Context.MODE_PRIVATE)
+        private val journal = JOURNAL.Store(
+            context.applicationContext.getSharedPreferences("chunks_timed_peer_bans_v1", Context.MODE_PRIVATE)
+        )
 
         /** Null when the saved list cannot be read: nothing is lifted until it is reset. */
-        fun bansOrNull(): List<Ban>? = synchronized(LOCK) {
-            try {
-                val all = JSONArray(prefs.getString(K_BANS, "[]"))
-                (0 until all.length()).map { i -> all.getJSONObject(i).let { o ->
-                    Ban(o.getString("p"), o.getString("b"),
-                        requireNotNull(o.getString("a").takeIf { LocalPeerAddress.canonical(it) == it }),
-                        o.getLong("at"), o.getLong("next"), o.getBoolean("sent"))
-                } }
-            } catch (_: Exception) { null }
-        }
+        fun bansOrNull(): List<Ban>? = journal.entriesOrNull()
 
-        fun results(): List<Result> = synchronized(LOCK) {
-            try {
-                val all = JSONArray(prefs.getString(K_RESULTS, "[]"))
-                (0 until all.length()).map { i -> all.getJSONObject(i).let { o ->
-                    Result(o.getString("p"), o.getString("a"), o.getLong("t"), o.getString("x")) } }
-            } catch (_: Exception) { emptyList() }
-        }
+        fun results(): List<Result> = journal.results()
 
         /** One end per client and address. */
-        fun put(ban: Ban): Boolean = synchronized(LOCK) {
-            val rest = bansOrNull()?.filterNot { it.profileId == ban.profileId && it.address == ban.address } ?: return@synchronized false
-            rest.size < MAX && write(rest + ban, null)
-        }
+        fun put(ban: Ban): Boolean = journal.put(ban, MAX) { it.profileId == ban.profileId && it.address == ban.address }
 
-        fun replace(expected: Ban, next: Ban): Boolean = synchronized(LOCK) {
-            val all = bansOrNull() ?: return@synchronized false
-            expected in all && write(all.map { if (it == expected) next else it }, null)
-        }
+        fun replace(expected: Ban, next: Ban): Boolean = journal.replace(expected, next)
 
-        fun finish(expected: Ban, at: Long, text: String): Boolean = synchronized(LOCK) {
-            val all = bansOrNull() ?: return@synchronized false
-            expected in all && write(all - expected, Result(expected.profileId, expected.address, at, text))
-        }
+        fun finish(expected: Ban, at: Long, text: String): Boolean =
+            journal.finish(expected, Result(expected.profileId, expected.address, at, text))
 
         /** The person took over: this address keeps whatever the client says. */
-        fun forget(profileId: String, address: String): Boolean = synchronized(LOCK) {
-            val all = bansOrNull() ?: return@synchronized false
-            val rest = all.filterNot { it.profileId == profileId && it.address == address }
-            rest.size == all.size || write(rest, null)
-        }
+        fun forget(profileId: String, address: String): Boolean =
+            journal.forget { it.profileId == profileId && it.address == address }
 
-        fun reset(): Boolean = synchronized(LOCK) {
-            try { prefs.edit().clear().commit() } catch (_: RuntimeException) { false }
-        }
-
-        private fun write(all: List<Ban>, result: Result?): Boolean = try {
-            val edit = prefs.edit().putString(K_BANS, JSONArray().apply { all.forEach {
-                put(JSONObject().put("p", it.profileId).put("b", it.binding).put("a", it.address)
-                    .put("at", it.endsAtMillis).put("next", it.nextTryMillis).put("sent", it.sent))
-            } }.toString())
-            if (result != null) {
-                val kept = (results().filterNot { it.profileId == result.profileId && it.address == result.address } + result)
-                    .takeLast(MAX_RESULTS)
-                edit.putString(K_RESULTS, JSONArray().apply { kept.forEach {
-                    put(JSONObject().put("p", it.profileId).put("a", it.address).put("t", it.atMillis).put("x", it.text))
-                } }.toString())
-            }
-            edit.commit()
-        } catch (_: RuntimeException) { false }
+        fun reset(): Boolean = journal.reset()
 
         private companion object {
-            val LOCK = Any()
-            const val K_BANS = "bans"
-            const val K_RESULTS = "results"
-            const val MAX_RESULTS = 20
+            val JOURNAL = TimedChangeJournal(
+                "bans",
+                readEntry = { o -> Ban(o.getString("p"), o.getString("b"),
+                    requireNotNull(o.getString("a").takeIf { LocalPeerAddress.canonical(it) == it }),
+                    o.getLong("at"), o.getLong("next"), o.getBoolean("sent")) },
+                writeEntry = { JSONObject().put("p", it.profileId).put("b", it.binding).put("a", it.address)
+                    .put("at", it.endsAtMillis).put("next", it.nextTryMillis).put("sent", it.sent) },
+                readResult = { Result(it.getString("p"), it.getString("a"), it.getLong("t"), it.getString("x")) },
+                writeResult = { JSONObject().put("p", it.profileId).put("a", it.address).put("t", it.atMillis).put("x", it.text) },
+                sameResultOwner = { a, b -> a.profileId == b.profileId && a.address == b.address }
+            )
         }
     }
 

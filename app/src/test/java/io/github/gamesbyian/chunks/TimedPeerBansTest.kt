@@ -8,8 +8,10 @@ import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -41,6 +43,27 @@ class TimedPeerBansTest {
 
     private fun ban(client: TorrentClient, span: Long = 1000) = runBlocking {
         TimedPeerBans.ban(context, client, target, address, span, "Seedbox", now)
+    }
+
+    @Test fun aTimedJournalReusesAnExactDecodeAndRejectsStaleOrCorruptStorage() {
+        val saved = TimedPeerBans.Ban(target.profileId, target.binding, address, now)
+        assertTrue(store.put(saved))
+        val snapshot = requireNotNull(store.bansOrNull())
+        val reopened = TimedPeerBans.Store(context)
+        assertSame(snapshot, reopened.bansOrNull())
+
+        val raw = context.getSharedPreferences("chunks_timed_peer_bans_v1", android.content.Context.MODE_PRIVATE)
+        val prior = raw.getString("bans", null)
+        assertTrue(raw.edit().putString("bans", "[]").commit())
+        assertEquals(emptyList<TimedPeerBans.Ban>(), reopened.bansOrNull())
+        assertFalse(reopened.finish(saved, now, "Stale result"))
+        assertTrue(reopened.results().isEmpty())
+
+        assertTrue(raw.edit().putString("bans", "{").commit())
+        assertNull(reopened.bansOrNull())
+        assertFalse(reopened.put(saved))
+        assertTrue(raw.edit().putString("bans", prior).commit())
+        assertEquals(listOf(saved), reopened.bansOrNull())
     }
 
     @Test fun theBanEndsOnceWhenDueAndLeavesOtherBans() {

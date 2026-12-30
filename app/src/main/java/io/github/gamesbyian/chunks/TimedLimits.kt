@@ -31,7 +31,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -64,68 +63,30 @@ internal object TimedLimits {
         if (limit.enabled) BandwidthTarget.Limit(limit.bytesPerSecond) else BandwidthTarget.Unlimited
 
     class Store(context: Context) {
-        private val prefs = context.applicationContext.getSharedPreferences("chunks_timed_limits_v1", Context.MODE_PRIVATE)
+        private val journal = JOURNAL.Store(
+            context.applicationContext.getSharedPreferences("chunks_timed_limits_v1", Context.MODE_PRIVATE)
+        )
 
         /** Null when the saved list cannot be read: nothing is changed back until it is reset. */
-        fun limitsOrNull(): List<Timed>? = synchronized(LOCK) {
-            try {
-                val all = JSONArray(prefs.getString(K_LIMITS, "[]"))
-                (0 until all.length()).map { decode(all.getJSONObject(it)) }
-            } catch (_: Exception) { null }
-        }
+        fun limitsOrNull(): List<Timed>? = journal.entriesOrNull()
 
-        fun results(): List<Result> = synchronized(LOCK) {
-            try {
-                val all = JSONArray(prefs.getString(K_RESULTS, "[]"))
-                (0 until all.length()).map { i -> all.getJSONObject(i).let { o ->
-                    Result(o.getString("p"), BandwidthField.valueOf(o.getString("f")), o.getLong("t"), o.getString("x")) } }
-            } catch (_: Exception) { emptyList() }
-        }
+        fun results(): List<Result> = journal.results()
 
         /** One per client and direction. */
-        fun put(limit: Timed): Boolean = synchronized(LOCK) {
-            val rest = limitsOrNull()?.filterNot { it.profileId == limit.profileId && it.field == limit.field } ?: return@synchronized false
-            write(rest + limit, null)
-        }
+        fun put(limit: Timed): Boolean = journal.put(limit) { it.profileId == limit.profileId && it.field == limit.field }
 
-        fun replace(expected: Timed, next: Timed): Boolean = synchronized(LOCK) {
-            val all = limitsOrNull() ?: return@synchronized false
-            expected in all && write(all.map { if (it == expected) next else it }, null)
-        }
+        fun replace(expected: Timed, next: Timed): Boolean = journal.replace(expected, next)
 
-        fun finish(expected: Timed, at: Long, text: String): Boolean = synchronized(LOCK) {
-            val all = limitsOrNull() ?: return@synchronized false
-            expected in all && write(all - expected, Result(expected.profileId, expected.field, at, text))
-        }
+        fun finish(expected: Timed, at: Long, text: String): Boolean =
+            journal.finish(expected, Result(expected.profileId, expected.field, at, text))
 
         /** The person took over: this limit stays. */
-        fun forget(profileId: String, field: BandwidthField): Boolean = synchronized(LOCK) {
-            val all = limitsOrNull() ?: return@synchronized false
-            val rest = all.filterNot { it.profileId == profileId && it.field == field }
-            rest.size == all.size || write(rest, null)
-        }
+        fun forget(profileId: String, field: BandwidthField): Boolean =
+            journal.forget { it.profileId == profileId && it.field == field }
 
-        fun reset(): Boolean = synchronized(LOCK) {
-            try { prefs.edit().clear().commit() } catch (_: RuntimeException) { false }
-        }
-
-        private fun write(all: List<Timed>, result: Result?): Boolean = try {
-            val edit = prefs.edit().putString(K_LIMITS, JSONArray().apply { all.forEach { put(encode(it)) } }.toString())
-            if (result != null) {
-                val kept = (results().filterNot { it.profileId == result.profileId && it.field == result.field } + result).takeLast(MAX_RESULTS)
-                edit.putString(K_RESULTS, JSONArray().apply { kept.forEach {
-                    put(JSONObject().put("p", it.profileId).put("f", it.field.name).put("t", it.atMillis).put("x", it.text))
-                } }.toString())
-            }
-            edit.commit()
-        } catch (_: RuntimeException) { false }
+        fun reset(): Boolean = journal.reset()
 
         private companion object {
-            val LOCK = Any()
-            const val K_LIMITS = "limits"
-            const val K_RESULTS = "results"
-            const val MAX_RESULTS = 20
-
             /** Zero is unlimited here; a limit is always positive. */
             fun wire(target: BandwidthTarget) = if (target is BandwidthTarget.Limit) target.bytesPerSecond else 0L
             fun target(bytes: Long) = if (bytes == 0L) BandwidthTarget.Unlimited else BandwidthTarget.Limit(bytes.also { require(it > 0) })
@@ -133,6 +94,11 @@ internal object TimedLimits {
                 .put("s", wire(t.set)).put("e", wire(t.earlier)).put("at", t.endsAtMillis).put("next", t.nextTryMillis).put("sent", t.sent).put("lease", t.lease)
             fun decode(o: JSONObject) = Timed(o.getString("p"), o.getString("b"), BandwidthField.valueOf(o.getString("f")),
                 target(o.getLong("s")), target(o.getLong("e")), o.getLong("at"), o.getLong("next"), o.getBoolean("sent"), o.optBoolean("lease"))
+
+            val JOURNAL = TimedChangeJournal("limits", ::decode, ::encode,
+                readResult = { Result(it.getString("p"), BandwidthField.valueOf(it.getString("f")), it.getLong("t"), it.getString("x")) },
+                writeResult = { JSONObject().put("p", it.profileId).put("f", it.field.name).put("t", it.atMillis).put("x", it.text) },
+                sameResultOwner = { a, b -> a.profileId == b.profileId && a.field == b.field })
         }
     }
 

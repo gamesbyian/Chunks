@@ -23,7 +23,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import org.json.JSONArray
 import org.json.JSONObject
 
 /** One change to an exact saved client that Chunks settles at a chosen time; all of them share [TemporarySpeedMode]'s pass. */
@@ -65,77 +64,42 @@ internal object TemporarySpeedMode {
     data class Result(val profileId: String, val atMillis: Long, val text: String)
 
     class Store(context: Context) {
-        private val prefs = context.applicationContext.getSharedPreferences("chunks_temporary_speed_mode_v1", Context.MODE_PRIVATE)
+        private val journal = JOURNAL.Store(
+            context.applicationContext.getSharedPreferences("chunks_temporary_speed_mode_v1", Context.MODE_PRIVATE)
+        )
 
         /** Null when the saved overrides cannot be read: nothing is switched until they are reset. */
-        fun overridesOrNull(): List<Override>? = synchronized(LOCK) {
-            try {
-                val raw = prefs.getString(K_OVERRIDES, null) ?: return@synchronized emptyList()
-                JSONArray(raw).let { a -> (0 until a.length()).map { decode(a.getJSONObject(it)) } }
-            } catch (_: Exception) { null }
-        }
+        fun overridesOrNull(): List<Override>? = journal.entriesOrNull()
 
-        fun results(): List<Result> = synchronized(LOCK) {
-            try {
-                val a = JSONArray(prefs.getString(K_RESULTS, "[]"))
-                (0 until a.length()).map { a.getJSONObject(it).let { o -> Result(o.getString("p"), o.getLong("t"), o.getString("x")) } }
-            } catch (_: Exception) { emptyList() }
-        }
+        fun results(): List<Result> = journal.results()
 
         /** One override per client; a new one replaces the earlier one. */
-        fun put(o: Override): Boolean = synchronized(LOCK) {
-            val all = overridesOrNull() ?: return@synchronized false
-            write(all.filter { it.profileId != o.profileId } + o, null)
-        }
+        fun put(o: Override): Boolean = journal.put(o) { it.profileId == o.profileId }
 
         /** Replaces [expected] only if it is still the saved override for its client. */
-        fun replace(expected: Override, next: Override): Boolean = synchronized(LOCK) {
-            val all = overridesOrNull() ?: return@synchronized false
-            if (expected !in all) return@synchronized false
-            write(all.map { if (it == expected) next else it }, null)
-        }
+        fun replace(expected: Override, next: Override): Boolean = journal.replace(expected, next)
 
         /** Ends [expected] with a result the person can read, if it is still the saved override. */
-        fun finish(expected: Override, at: Long, text: String): Boolean = synchronized(LOCK) {
-            val all = overridesOrNull() ?: return@synchronized false
-            if (expected !in all) return@synchronized false
-            write(all - expected, Result(expected.profileId, at, text))
-        }
+        fun finish(expected: Override, at: Long, text: String): Boolean =
+            journal.finish(expected, Result(expected.profileId, at, text))
 
         /** Chunks itself changed a normal limit from [before] to [after]; that is not someone else's change. */
-        fun adopt(profileId: String, binding: String, before: NativeBandwidth, after: NativeBandwidth) = synchronized(LOCK) {
-            val pending = overridesOrNull()?.singleOrNull { it.profileId == profileId && it.binding == binding && it.expected == before }
-            if (pending != null) replace(pending, pending.copy(expected = after))
+        fun adopt(profileId: String, binding: String, before: NativeBandwidth, after: NativeBandwidth) {
+            journal.replaceUnique({ it.profileId == profileId && it.binding == binding && it.expected == before }) {
+                it.copy(expected = after)
+            }
         }
 
         /** The person cancels: nothing is switched later. */
-        fun cancel(profileId: String): Boolean = synchronized(LOCK) {
-            val all = overridesOrNull() ?: return@synchronized false
-            write(all.filter { it.profileId != profileId }, null)
-        }
+        fun cancel(profileId: String): Boolean = journal.forget(writeUnchanged = true) { it.profileId == profileId }
 
-        fun reset(): Boolean = synchronized(LOCK) {
-            try { prefs.edit().clear().commit() } catch (_: RuntimeException) { false }
-        }
-
-        private fun write(all: List<Override>, result: Result?): Boolean = try {
-            val edit = prefs.edit().putString(K_OVERRIDES, JSONArray().apply { all.forEach { put(encode(it)) } }.toString())
-            if (result != null) {
-                val kept = (results().filter { it.profileId != result.profileId } + result).takeLast(MAX_RESULTS)
-                edit.putString(K_RESULTS, JSONArray().apply {
-                    kept.forEach { put(JSONObject().put("p", it.profileId).put("t", it.atMillis).put("x", it.text)) }
-                }.toString())
-            }
-            edit.commit()
-        } catch (_: RuntimeException) { false }
-
-        private companion object {
-            val LOCK = Any()
-            const val K_OVERRIDES = "overrides"
-            const val K_RESULTS = "results"
-            const val MAX_RESULTS = 20
-        }
+        fun reset(): Boolean = journal.reset()
     }
+
+    private val JOURNAL = TimedChangeJournal("overrides", ::decode, ::encode,
+        readResult = { Result(it.getString("p"), it.getLong("t"), it.getString("x")) },
+        writeResult = { JSONObject().put("p", it.profileId).put("t", it.atMillis).put("x", it.text) },
+        sameResultOwner = { a, b -> a.profileId == b.profileId })
 
     private fun encode(o: Override) = JSONObject().put("p", o.profileId).put("b", o.binding).put("at", o.revertAtMillis)
         .put("next", o.nextTryMillis).put("sent", o.sent).put("bw", encode(o.expected))
