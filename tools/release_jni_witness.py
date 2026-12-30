@@ -38,34 +38,35 @@ def unmangle(symbol: str) -> str:
     return "".join(out)
 
 
-def native_method_classes(apk: zipfile.ZipFile, abis: list[str], known: set[str]) -> tuple[set[str], list[str]]:
-    """Classes owning exported JNI symbols (longest known class prefix), plus unresolved symbols."""
-    classes: set[str] = set()
-    unresolved: list[str] = []
-    for abi in abis:
-        for lib in (n for n in apk.namelist() if n.startswith(f"lib/{abi}/") and n.endswith(".so")):
-            for raw in set(SYMBOL_RE.findall(apk.read(lib))):
-                dotted = unmangle(raw.decode("ascii"))
-                owner = max((k for k in known if dotted.startswith(k + ".")), key=len, default=None)
-                if owner:
-                    classes.add(owner)
-                else:
-                    unresolved.append(dotted)
-    return classes, sorted(set(unresolved))
-
-
-def native_class_references(apk: zipfile.ZipFile, abis: list[str]) -> tuple[dict[str, set[str]], list[str]]:
+def native_class_references(
+    apk: zipfile.ZipFile, abis: list[str], known: set[str]
+) -> tuple[dict[str, set[str]], list[str], list[str]]:
+    """Collect JNI references and unresolved exported symbols in one read per library."""
     refs: dict[str, set[str]] = {}
     missing: list[str] = []
+    symbols: set[bytes] = set()
+    names = apk.namelist()
     for abi in abis:
-        libs = [n for n in apk.namelist() if n.startswith(f"lib/{abi}/") and n.endswith(".so")]
+        libs = [name for name in names if name.startswith(f"lib/{abi}/") and name.endswith(".so")]
         if not libs:
             missing.append(abi)
-            continue
         for lib in libs:
-            for raw in CLASS_RE.findall(apk.read(lib)):
-                refs.setdefault(raw.decode("ascii").replace("/", "."), set()).add(lib)
-    return refs, missing
+            native = apk.read(lib)
+            for match in CLASS_RE.finditer(native):
+                refs.setdefault(match[0].decode("ascii").replace("/", "."), set()).add(lib)
+            symbols.update(match[0] for match in SYMBOL_RE.finditer(native))
+
+    unresolved: list[str] = []
+    for symbol in symbols:
+        dotted = unmangle(symbol.decode("ascii"))
+        owner = dotted.rpartition(".")[0]
+        while owner and owner not in known:
+            owner = owner.rpartition(".")[0]
+        if owner:
+            refs.setdefault(owner, set())
+        else:
+            unresolved.append(dotted)
+    return refs, missing, sorted(set(unresolved))
 
 
 def mapping_classes(text: str) -> dict[str, str]:
@@ -88,10 +89,7 @@ def check(apk_path: str, mapping_text: str, usage_text: str, abis: list[str]) ->
     """Return (referenced native class count, problems); problems empty means compatible."""
     mapped = mapping_classes(mapping_text)
     with zipfile.ZipFile(apk_path) as apk:
-        refs, missing = native_class_references(apk, abis)
-        owners, unresolved = native_method_classes(apk, abis, set(mapped))
-    for owner in owners:
-        refs.setdefault(owner, set())
+        refs, missing, unresolved = native_class_references(apk, abis, set(mapped))
     problems_extra = [f"JNI symbol owner not in mapping: {u}" for u in unresolved]
     removed = removed_classes(usage_text)
     problems: list[str] = []
