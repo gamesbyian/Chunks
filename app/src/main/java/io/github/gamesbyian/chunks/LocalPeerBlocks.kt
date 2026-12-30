@@ -47,20 +47,33 @@ import org.json.JSONObject
 internal interface LocalPeerBlockJournal {
     /** Address → expiry in epoch millis, or [LocalPeerBlockStore.FOREVER]. */
     fun read(): Map<String, Long>
-    fun active(now: Long): Map<String, Long> = read().filterValues { it == LocalPeerBlockStore.FOREVER || it > now }
+    fun active(now: Long): Map<String, Long> = read().withoutExpiredPeerBlocks(now)
     /** Durable before returning true. */
     fun write(blocks: Map<String, Long>): Boolean
 }
 
+private fun Map<String, Long>.withoutExpiredPeerBlocks(now: Long): Map<String, Long> {
+    fun active(expiry: Long) = expiry == LocalPeerBlockStore.FOREVER || expiry > now
+    return if (values.all(::active)) this else filterValues(::active)
+}
+
 internal class LocalPeerBlockStore(context: Context) : LocalPeerBlockJournal {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private data class Decoded(val source: String, val addresses: Map<String, Long>)
+    @Volatile private var decoded: Decoded? = null
 
-    override fun read(): Map<String, Long> = try {
-        val json = JSONObject(prefs.getString(K_BLOCKS, "{}") ?: "{}")
-        json.keys().asSequence().mapNotNull { k ->
-            LocalPeerAddress.canonical(k)?.let { it to json.getLong(k) }
-        }.toMap()
-    } catch (_: Exception) { emptyMap() }
+    override fun read(): Map<String, Long> {
+        return try {
+            val source = prefs.getString(K_BLOCKS, null) ?: return emptyMap()
+            decoded?.takeIf { it.source == source }?.let { return it.addresses }
+            val json = JSONObject(source)
+            val addresses = json.keys().asSequence().mapNotNull { k ->
+                LocalPeerAddress.canonical(k)?.let { it to json.getLong(k) }
+            }.toMap()
+            decoded = Decoded(source, addresses)
+            addresses
+        } catch (_: Exception) { emptyMap() }
+    }
 
     override fun write(blocks: Map<String, Long>): Boolean {
         val json = JSONObject(); blocks.forEach { (k, v) -> json.put(k, v) }
@@ -76,6 +89,8 @@ internal class LocalPeerBlockStore(context: Context) : LocalPeerBlockJournal {
 }
 
 internal object LocalPeerBlocks {
+    /** Keep the saved read/edit and native application ordered against service expiry. */
+    private val updates = Any()
     sealed interface Result {
         /** Saved and read back from libtorrent's filter. */
         object Applied : Result
@@ -87,27 +102,32 @@ internal object LocalPeerBlocks {
     const val DAY = 24 * 60 * 60_000L
 
     /** The running engine's filter, from the saved, unexpired list. */
-    fun apply(engine: LocalTorrentEngine, store: LocalPeerBlockJournal, now: Long): Boolean =
+    fun apply(engine: LocalTorrentEngine, store: LocalPeerBlockJournal, now: Long): Boolean = synchronized(updates) {
         engine.setBlockedPeerAddresses(store.active(now).keys)
+    }
 
     /** Reapply only when an entry expired or the engine's filter differs from the saved list. */
-    fun refresh(engine: LocalTorrentEngine, store: LocalPeerBlockJournal, now: Long) {
+    fun refresh(engine: LocalTorrentEngine, store: LocalPeerBlockJournal, now: Long): Unit = synchronized(updates) {
         val all = store.read()
-        val active = all.filterValues { it == LocalPeerBlockStore.FOREVER || it > now }
-        if (active.size != all.size) store.write(active)
+        val active = all.withoutExpiredPeerBlocks(now)
+        if (active !== all) store.write(active)
         if (engine.blockedPeerAddresses() != active.keys) engine.setBlockedPeerAddresses(active.keys)
     }
 
     fun blockReviewed(engine: LocalTorrentEngine, owner: LocalFolderOwner, store: LocalPeerBlockJournal,
-                      address: String, expiresAt: Long, now: Long, current: () -> Boolean): Result = synchronized(engine) {
-        if (engine.reviewedPeers(owner)?.any { it.address == address } != true || !current())
-            return Result.Refused("This transfer or connection changed. Refresh the peer list before blocking.")
-        block(engine, store, address, expiresAt, now)
+                      address: String, expiresAt: Long, now: Long, current: () -> Boolean): Result = synchronized(updates) {
+        synchronized(engine) {
+            if (engine.reviewedPeers(owner)?.any { it.address == address } != true || !current())
+                return Result.Refused("This transfer or connection changed. Refresh the peer list before blocking.")
+            deviceCommand(TransferActionKind.PEER_BAN, ::recorded) { blockNow(engine, store, address, expiresAt, now) }
+        }
     }
 
     /** Saved first (a block errs on the side of blocking), then applied with readback. */
     fun block(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, expiresAt: Long, now: Long): Result =
-        deviceCommand(TransferActionKind.PEER_BAN, ::recorded) { blockNow(engine, store, address, expiresAt, now) }
+        deviceCommand(TransferActionKind.PEER_BAN, ::recorded) {
+            synchronized(updates) { blockNow(engine, store, address, expiresAt, now) }
+        }
 
     internal fun recorded(result: Result) = when (result) {
         Result.Applied -> TransferActionResult.VERIFIED
@@ -124,7 +144,9 @@ internal object LocalPeerBlocks {
     }
 
     fun unblock(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, now: Long): Result =
-        deviceCommand(TransferActionKind.PEER_BAN, ::recorded) { unblockNow(engine, store, address, now) }
+        deviceCommand(TransferActionKind.PEER_BAN, ::recorded) {
+            synchronized(updates) { unblockNow(engine, store, address, now) }
+        }
 
     private fun unblockNow(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, now: Long): Result {
         val next = store.active(now) - address
