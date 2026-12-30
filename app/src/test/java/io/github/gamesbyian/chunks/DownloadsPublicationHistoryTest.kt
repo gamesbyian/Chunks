@@ -14,7 +14,10 @@ class DownloadsPublicationHistoryTest {
             io.github.gamesbyian.chunks.model.CleanupObjectKind.INDEPENDENT_LIBRARY_COPY,
             4096, true, true, false, 0, emptySet())
         fun report(second: io.github.gamesbyian.chunks.model.CleanupPhysicalObject) =
-            DownloadsCleanup.describe(3, listOf("one" to file, "two" to second))
+            DownloadsCleanup.plan(3, listOf(
+                DownloadsCleanup.Candidate("first", "one", file),
+                DownloadsCleanup.Candidate("second", "two", second),
+            )).summary
         org.junit.Assert.assertTrue(report(file).contains("No total"))
         org.junit.Assert.assertTrue(report(file.copy(physicalId = "2", allocatedBytes = null)).contains("Total allocation unavailable"))
         val distinct = report(file.copy(physicalId = "2"))
