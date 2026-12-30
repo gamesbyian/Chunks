@@ -51,12 +51,12 @@ internal object PortableDiscovery {
     fun portable(feed: FeedSubscription) = feed.kind == FeedSubscription.Kind.FEED && !feed.requiresSignIn && feed.signIn == null &&
         feed.apiKey == null && publicAddress(feed.url)
 
-    fun read(context: Context, feeds: FeedSubscriptionStore = FeedSubscriptionStore(context),
-             filters: DiscoverySavedFilterStore = DiscoverySavedFilterStore(context),
-             searches: DiscoverySavedFilterStore = DiscoverySavedFilterStore.searches(context)): Saved {
-        val all = feeds.list()
+    fun read(context: Context, feeds: FeedSubscriptionStore = DiscoveryRuntime.sources(context),
+             filters: DiscoverySavedFilterStore = DiscoveryRuntime.filters(context),
+             searches: DiscoverySavedFilterStore = DiscoveryRuntime.searches(context)): Saved {
+        val all = feeds.savedSubscriptions()
         val kept = all.filter(::portable).map { Feed(it.label.trim(), it.url) }
-        return Saved(Contents(kept, filters.list(), searches.list()), all.size - kept.size,
+        return Saved(Contents(kept, filters.confirmed(), searches.confirmed()), all.size - kept.size,
             listOf(feeds.intact(), filters.intact(), searches.intact()).count { !it })
     }
 
@@ -93,9 +93,9 @@ internal object PortableDiscovery {
     }
 
     /** Adds only what is not saved yet. A list that cannot be opened or saved is left exactly as it is. */
-    fun add(context: Context, contents: Contents, feeds: FeedSubscriptionStore = FeedSubscriptionStore(context),
-            filters: DiscoverySavedFilterStore = DiscoverySavedFilterStore(context),
-            searches: DiscoverySavedFilterStore = DiscoverySavedFilterStore.searches(context)): Added {
+    fun add(context: Context, contents: Contents, feeds: FeedSubscriptionStore = DiscoveryRuntime.sources(context),
+            filters: DiscoverySavedFilterStore = DiscoveryRuntime.filters(context),
+            searches: DiscoverySavedFilterStore = DiscoveryRuntime.searches(context)): Added {
         var problem = false
         var added = 0
         val saved = feeds.list().map { it.url }.toSet()

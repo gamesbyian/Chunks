@@ -101,6 +101,9 @@ internal class FeedSubscriptionStore(
         return result
     }
 
+    /** A portable export reads only the durable roster, without publishing new runtime tickets. */
+    @Synchronized internal fun savedSubscriptions(): List<FeedSubscription> = readPersisted()
+
     internal fun ticket(sub: FeedSubscription): SourceTicket? =
         sources[sub.id]?.takeIf { it.current && it.source == sub }
 
@@ -419,6 +422,8 @@ class DiscoverySeenStore(context: Context) {
 object DiscoveryRuntime {
     @Volatile private var gate: DiscoveryGate? = null
     @Volatile private var sources: FeedSubscriptionStore? = null
+    @Volatile private var filters: DiscoverySavedFilterStore? = null
+    @Volatile private var searches: DiscoverySavedFilterStore? = null
     @Volatile private var seen: DiscoverySeenStore? = null
     fun gate(context: Context): DiscoveryGate = gate ?: synchronized(this) {
         gate ?: DiscoveryGate(DiscoveryGate.PreferencesStore(context)).also { gate = it }
@@ -428,12 +433,26 @@ object DiscoveryRuntime {
         sources ?: FeedSubscriptionStore(context.applicationContext).also { sources = it }
     }
 
+    internal fun filters(context: Context): DiscoverySavedFilterStore = filters ?: synchronized(this) {
+        filters ?: DiscoverySavedFilterStore(context).also { filters = it }
+    }
+
+    internal fun searches(context: Context): DiscoverySavedFilterStore = searches ?: synchronized(this) {
+        searches ?: DiscoverySavedFilterStore.searches(context).also { searches = it }
+    }
+
     internal fun seen(context: Context): DiscoverySeenStore = seen ?: synchronized(this) {
         seen ?: DiscoverySeenStore(context).also { seen = it }
     }
 
     /** Test seam only. */
-    internal fun resetForTest() { gate = null; sources = null; seen = null }
+    @Synchronized internal fun resetForTest() {
+        gate = null
+        sources = null
+        filters = null
+        searches = null
+        seen = null
+    }
 }
 
 /**
@@ -450,15 +469,7 @@ class DiscoverySavedFilterStore internal constructor(
     @Volatile private var volatileOnly: List<String>? = null
 
     /** Unreadable or tampered records read as no saved filters. */
-    @Synchronized fun list(): List<String> {
-        volatileOnly?.let { return it }
-        val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
-        return runCatching {
-            val key = checkNotNull(keys.decryptionKey())
-            val json = JSONArray(String(SealedBlob.open(key, Base64.decode(packed, Base64.NO_WRAP)), Charsets.UTF_8))
-            (0 until minOf(json.length(), MAX)).map { json.getString(it) }.mapNotNull(::normalize).distinct()
-        }.getOrDefault(emptyList())
-    }
+    @Synchronized fun list(): List<String> = readable().orEmpty()
 
     /** False when a saved list exists that cannot be opened, or changes would live only in this process. */
     @Synchronized fun intact(): Boolean = volatileOnly == null && prefs.getString(K_RECORD, null).let { packed ->
