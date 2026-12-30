@@ -38,6 +38,10 @@ import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.ClientWriteUncertainException
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentClient
+import io.github.gamesbyian.chunks.rpc.QBittorrentReadOnlyRpc
+import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertTextContains
@@ -58,6 +62,83 @@ class ProtocolClientOperationsPanelTest {
     @get:Rule val rule = createComposeRule()
     private val hash = "ab".repeat(20)
     private val testReceipts = ProtocolOperationReceiptOwner()
+
+    @Test fun reviewedStartSettlesAcrossARefreshThatHoldsTheDisplayInventory() {
+        val victim = "bb".repeat(20)
+        val live = mutableStateOf(true)
+        val refreshPending = mutableStateOf(false)
+        val targetSent = CompletableDeferred<Unit>()
+        val completeTargetReply = CompletableDeferred<Unit>()
+        val states = linkedMapOf(victim to "downloading", hash to "stoppedDL")
+        val writes = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val wire = object : QBittorrentReadOnlyRpc.Wire {
+            override suspend fun exchange(request: QBittorrentReadOnlyRpc.Request): QBittorrentReadOnlyRpc.Response {
+                currentCoroutineContext()[RemoteWriteOwnerFence]?.ensureCurrent()
+                fun ok(body: String) = QBittorrentReadOnlyRpc.Response(200, body)
+                return when (val path = request.url.path.substringAfter("/api/v2/")) {
+                    "auth/login" -> QBittorrentReadOnlyRpc.Response(204, "",
+                        mapOf("Set-Cookie" to listOf("QBT_SID_8080=queue-fixture")))
+                    "app/version" -> ok("v5.3.1")
+                    "app/webapiVersion" -> ok("2.11.2")
+                    "app/defaultSavePath" -> ok("/fixture")
+                    "app/preferences" -> ok("""{"queueing_enabled":true,"max_active_downloads":1,"max_active_uploads":1,"max_active_torrents":1,"dont_count_slow_torrents":false}""")
+                    "torrents/info" -> ok(synchronized(states) {
+                        states.entries.mapIndexed { index, (id, state) ->
+                            """{"hash":"$id","infohash_v1":"$id","infohash_v2":"","priority":${index + 1},"added_on":1711111111,"state":"$state","save_path":"/fixture","download_path":"","completed":0,"total_size":16384,"force_start":false,"name":"job-${index + 1}"}"""
+                        }.joinToString(",", "[", "]")
+                    })
+                    "torrents/stop" -> {
+                        assertEquals("hashes=$victim", requireNotNull(request.body).decodeToString())
+                        writes += path
+                        synchronized(states) { states[victim] = "stoppedDL" }
+                        QBittorrentReadOnlyRpc.Response(204, "")
+                    }
+                    "torrents/start" -> {
+                        assertEquals("hashes=$hash", requireNotNull(request.body).decodeToString())
+                        writes += path
+                        synchronized(states) { states[hash] = "downloading" }
+                        targetSent.complete(Unit)
+                        completeTargetReply.await()
+                        QBittorrentReadOnlyRpc.Response(204, "")
+                    }
+                    else -> QBittorrentReadOnlyRpc.Response(404, "")
+                }
+            }
+        }
+        val client = QBittorrentClient(RemoteCredentials("https://example.invalid/", "fixture", "fixture"), wire)
+        val operations = ClientOperations(client, 2, 1)
+        rule.setContent { ChunksTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ProtocolClientOperationsPanel(hash = hash, clientLabel = "Box", sourceClientId = "queue-refresh",
+                    observedStarted = false, current = live.value, sourceGeneration = "exact",
+                    createOperations = { operations }, onChanged = {}, receiptOwner = testReceipts,
+                    reviewedQueueReadPending = { refreshPending.value })
+            }
+        } }
+        fun waitFor(text: String) = rule.waitUntil(10_000) {
+            rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun click(text: String) {
+            waitFor(text)
+            rule.onNodeWithText(text).performClick()
+        }
+        click("Start")
+        click("Select all for Stop")
+        click("Review Make room and start")
+        click("Apply stops and start")
+        try {
+            rule.waitUntil(10_000) { targetSent.isCompleted }
+            rule.runOnIdle {
+                refreshPending.value = true
+                live.value = false
+            }
+            waitFor("The transfer list is out of date")
+        } finally {
+            completeTargetReply.complete(Unit)
+        }
+        waitFor("Download admitted on qBittorrent after 1 confirmed stops")
+        assertEquals(listOf("torrents/stop", "torrents/start"), writes)
+    }
 
     @Test fun exactDraftChangesSurvivePagingAndPathSearchAndResetTogether() {
         val files = (1..42).map { ClientFile(it * 2, "Folder$it/movie.bin", 5, 0, ClientFilePriority.NORMAL) }

@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.InventoryReadContinuity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import kotlinx.coroutines.CancellationException
@@ -146,6 +147,19 @@ internal object CombinedProtocolRefreshPolicy {
         mode: RemoteInventoryRefresh = RemoteInventoryRefresh.ADAPTIVE
     ): Boolean = mode.due(listing?.loading == true, listing?.failures ?: 0,
         listing != null, lastAttemptAt, nowMillis, listing?.signInRefused == true)
+
+    /** Delays from a pending list read must not invalidate a queue review doing its own exact reads. */
+    fun hasPendingReadOf(
+        listing: CombinedReadOnlyProtocolListing?, witness: String, key: UnifiedTransferKey, nowMillis: Long
+    ): Boolean {
+        val pending = listing ?: return false
+        if (pending.witness != witness || !pending.loading || pending.failed) return false
+        val last = pending.snapshot ?: return false
+        if (!last.canClaimCompleteLiveInventory || last.environment != key.environment ||
+            EnvironmentSnapshots.serverInventoryIsOutOfDate(last.observedAtEpochMillis, nowMillis)) return false
+        val row = last.transfers.singleOrNull { it.key == key } ?: return false
+        return row.metadataPending != true
+    }
 
     fun project(
         profile: CombinedReadOnlyProtocolProfile,

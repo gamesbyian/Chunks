@@ -81,6 +81,24 @@ class CombinedReadOnlyProtocolSourcesTest {
             EnvironmentOperation.SESSION_REMOVE, EnvironmentAvailability.LIVE).allowed)
     }
 
+    @Test fun aPendingListReadRetainsOnlyAnExactRecentQueueObservation() {
+        val profile = profile()
+        val clock = startedAt + 1000L
+        val snapshot = CombinedReadOnlyProtocolAdmission.accept(profile, accepted(), clock)
+        val key = snapshot.transfers.single().key
+        val pending = CombinedReadOnlyProtocolListing(snapshot, loading = true, witness = profile.identityWitness)
+        fun keeps(listing: CombinedReadOnlyProtocolListing, now: Long = clock) =
+            CombinedProtocolRefreshPolicy.hasPendingReadOf(listing, profile.identityWitness, key, now)
+
+        assertTrue(keeps(pending))
+        assertFalse(keeps(pending.copy(loading = false)))
+        assertFalse(keeps(pending.copy(failed = true)))
+        assertFalse(keeps(pending.copy(witness = "another connection")))
+        assertFalse(keeps(pending, clock + EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS + 1))
+        assertFalse(keeps(pending.copy(snapshot = snapshot.copy(inventoryComplete = false))))
+        assertFalse(keeps(pending.copy(snapshot = snapshot.copy(transfers = emptyList()))))
+    }
+
     @Test fun mismatchedBackendAndSavedProfileIdentityNeverPublishRows() {
         val receipt = accepted()
         val badProfiles = listOf(

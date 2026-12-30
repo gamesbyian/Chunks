@@ -489,9 +489,30 @@ class ProtocolClientInstalledJourneyTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             connect(kind, address, user, pass, ::mappingStage)
-            val details = hasContentDescription("Details for $name", substring = true)
-            waitFor("exact queue fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
-            rule.onAllNodes(details).onFirst().performClick()
+            val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
+            fun exactProfile() = profiles.list().singleOrNull {
+                it.backend == kind && it.credentials.endpoint == address
+            }
+            waitFor("the exact reviewed qBittorrent profile") { exactProfile() != null }
+            val profileId = requireNotNull(exactProfile()).id
+            // Connect dispatch alone does not establish that the Transfers list is in view.
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
+            val search = hasTestTag(ChunksSemantics.TRANSFERS_SEARCH)
+            LazyComposeActions.replaceText(rule, search, exact)
+            waitFor("the exact queue registration search", 10_000) {
+                rule.onAllNodes(search).fetchSemanticsNodes().singleOrNull()?.config
+                    ?.getOrNull(SemanticsProperties.EditableText)?.text.equals(exact, ignoreCase = true)
+            }
+            val details = hasTestTag("${ChunksSemantics.TRANSFERS_ROW_DETAILS}.$profileId.$exact") and
+                hasContentDescription("Details for $name", substring = true)
+            waitFor("exact queue fixture in canonical Transfers") {
+                runCatching {
+                    rule.onNode(hasTestTag(ChunksSemantics.TRANSFERS_SCREEN), useUnmergedTree = true)
+                        .performScrollToNode(details)
+                    rule.onAllNodes(details, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+                }.getOrDefault(false)
+            }
+            LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true, scrollToTarget = false)
             DetailsActions.section(rule, DetailsSection.PRIORITY)
             activate("Review queue order")
             activate("Move to front…")
