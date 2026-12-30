@@ -30,8 +30,7 @@ internal object SnapshotRestoreOnceV1 {
         }
         val bytes = ("chunks.restore.item.v1:" + archiveFingerprint + ":" + infoHashV1)
             .toByteArray(java.nio.charset.StandardCharsets.US_ASCII)
-        return java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
+        return SnapshotArchiveV1.digest(bytes)
     }
 
     enum class Outcome {

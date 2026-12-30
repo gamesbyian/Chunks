@@ -16,8 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.util.Locale
 
 /** UI-only pending review. Never persists a raw file, historical Place or passkey. */
 internal class LocalSnapshotStoppedRestoreDraft(
@@ -32,9 +30,7 @@ internal class LocalSnapshotStoppedRestoreDraft(
 /** Hash only. No raw historical or new Place paths in journal persistence. */
 internal object LocalSnapshotRestoreFingerprint {
     fun of(value: String): String = of(value.toByteArray(StandardCharsets.UTF_8))
-    fun of(value: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(value)
-            .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
+    fun of(value: ByteArray): String = SnapshotArchiveV1.digest(value)
 }
 
 @Composable

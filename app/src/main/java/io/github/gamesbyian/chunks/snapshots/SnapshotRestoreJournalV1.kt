@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks.snapshots
 
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -220,7 +219,7 @@ internal class SnapshotRestoreJournalV1 private constructor(
                 hashes.size == hashes.toSet().size) {
                 "Import candidates must be distinct canonical v1 infohashes"
             }
-            val key = "chunks.restore.v1." + sha256(
+            val key = "chunks.restore.v1." + SnapshotArchiveV1.digest(
                 (archiveFingerprint + ":" + targetFingerprint)
                     .toByteArray(StandardCharsets.US_ASCII)
             )
@@ -249,10 +248,6 @@ internal class SnapshotRestoreJournalV1 private constructor(
             require(FINGERPRINT.matches(value)) { "Expected canonical SHA-256 fingerprint" }
         }
 
-        private fun sha256(input: ByteArray): String =
-            MessageDigest.getInstance("SHA-256").digest(input)
-                .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
-
         private fun encode(state: State): String {
             val body = buildString {
                 append(VERSION).append('\n')
@@ -266,7 +261,7 @@ internal class SnapshotRestoreJournalV1 private constructor(
                 }
             }
             val output = body + "sha256=" +
-                sha256(body.toByteArray(StandardCharsets.UTF_8)) + "\n"
+                SnapshotArchiveV1.digest(body.toByteArray(StandardCharsets.UTF_8)) + "\n"
             require(output.length <= MAX_STORED_CHARS) { "Import journal too large" }
             return output
         }
@@ -281,7 +276,7 @@ internal class SnapshotRestoreJournalV1 private constructor(
             val receipt = encoded.substring(tailAt + "\nsha256=".length,
                 encoded.length - 1)
             require(FINGERPRINT.matches(receipt) &&
-                receipt == sha256(body.toByteArray(StandardCharsets.UTF_8))) {
+                receipt == SnapshotArchiveV1.digest(body.toByteArray(StandardCharsets.UTF_8))) {
                 "Corrupt import journal"
             }
             val lines = body.dropLast(1).split('\n')
