@@ -440,7 +440,22 @@ internal object LocalFolderDeliveryRunner {
         TransferPrivacyPolicyStore(app).mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER
 
     private fun ready(row: LocalTransferStatus) = row.progressPpm == 1_000_000 && row.error == null &&
-        row.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING)
+        (row.state == LocalTransferState.FINISHED || row.state == LocalTransferState.SEEDING)
+
+    /** Only an unambiguous match for this exact delivery owner can use the observed inventory. */
+    private fun reviewedRows(inventory: List<LocalTransferStatus>, rules: List<LocalFolderDeliveries.Rule>): Map<String, LocalTransferStatus> {
+        if (rules.isEmpty()) return emptyMap()
+        val byOwner = rules.associateBy { it.owner }
+        val observed = mutableSetOf<String>()
+        return buildMap {
+            for (row in inventory) {
+                val owner = row.seedingIdentity() ?: continue
+                val rule = byOwner[owner] ?: continue
+                if (!rule.owns(row)) continue
+                if (observed.add(owner)) put(owner, row) else remove(owner)
+            }
+        }
+    }
 
     /**
      * Deliveries that can proceed now or after a bounded retry, so the service stays for them even before the lane
@@ -453,7 +468,7 @@ internal object LocalFolderDeliveryRunner {
             it.unfinished && it.phase != LocalFolderDeliveries.Phase.SIGN_IN && !LocalFolderDeliveries.isHeld(it.owner)
         }
         if (rules.isEmpty() || !permitted(context.applicationContext)) return copies
-        return copies + rules.count { rule -> inventory.singleOrNull(rule::owns)?.let(::ready) == true }
+        return copies + reviewedRows(inventory, rules).values.count(::ready)
     }
 
     fun observe(context: Context, engine: LocalTorrentEngine, inventory: List<LocalTransferStatus>, observationCurrent: () -> Boolean) {
@@ -475,10 +490,11 @@ internal object LocalFolderDeliveryRunner {
                     LocalEngineHolder.current() === engine && engine.restoreProblems.isEmpty()) {
                     listed?.let { StandingFolderDeliveries.prune(app, inventory, it) }
                 }
-                for (rule in LocalFolderDeliveries.rules.values.toList()) {
+                val rules = LocalFolderDeliveries.rules.values.filter { it.unfinished }
+                val reviewed = reviewedRows(inventory, rules)
+                for (rule in rules) {
                     if (!running()) return@execute
-                    if (!rule.unfinished) continue
-                    val row = inventory.singleOrNull(rule::owns)
+                    val row = reviewed[rule.owner]
                     if (row == null) {
                         // The observation may be older than this rule, so only a fresh read can end it.
                         val exact = try { engine.exactStatus(rule.hash) } catch (_: IOException) { continue }

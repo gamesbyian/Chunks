@@ -146,7 +146,10 @@ class LocalFolderDeliveryTest {
             LocalFolderDeliveries.restart()
             LocalFolderDeliveries.load(app)
             // The service must stay for it even before the lane starts, and must not stay afterwards.
-            assertEquals(1, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
+            val inventory = engine!!.list()
+            val complete = inventory.single()
+            assertEquals(1, LocalFolderDeliveryRunner.pending(app, inventory))
+            assertEquals(0, LocalFolderDeliveryRunner.pending(app, listOf(complete, complete)))
             observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
             assertEquals(0, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
             assertDelivered(File(disk, name))
