@@ -89,7 +89,7 @@ class LocalDataBudgetEngineTest {
             }.outcome
         }
         // The first observation is the baseline: nothing from before counting is charged.
-        assertEquals(0, LocalDataBudget.tick(journal, port, device.list(), now, metered = null, zone = zone).newlyHeld)
+        assertEquals(0, LocalDataBudget.tick(journal, port, device.list(), now, readMetered = { null }, zone = zone).newlyHeld)
         assertEquals(0L, journal.usage!!.usedBytes)
 
         device.resume(hash)
@@ -97,7 +97,7 @@ class LocalDataBudgetEngineTest {
         val end = System.currentTimeMillis() + 60_000
         while (held == 0 && System.currentTimeMillis() < end) {
             Thread.sleep(200); now = System.currentTimeMillis()
-            held = LocalDataBudget.tick(journal, port, device.list(), now, metered = null, zone = zone).newlyHeld
+            held = LocalDataBudget.tick(journal, port, device.list(), now, readMetered = { null }, zone = zone).newlyHeld
         }
         val used = journal.usage!!.usedBytes
         val observed = device.status(hash)!!
@@ -112,17 +112,17 @@ class LocalDataBudgetEngineTest {
         assertTrue(device.status(hash)!!.stopped); assertTrue(device.status(shared)!!.stopped)
 
         // Repeated ticks never re-pause; the person's Resume is respected for the rest of the period.
-        repeat(3) { LocalDataBudget.tick(journal, port, device.list(), now, null, zone) }
+        repeat(3) { LocalDataBudget.tick(journal, port, device.list(), now, { null }, zone) }
         device.resume(hash)
         wait(30_000) { device.status(hash)?.stopped == false }
-        repeat(3) { now += 1_000; LocalDataBudget.tick(journal, port, device.list(), now, null, zone) }
+        repeat(3) { now += 1_000; LocalDataBudget.tick(journal, port, device.list(), now, { null }, zone) }
         assertEquals(Mark.OVERRIDE, journal.marks[hash])
         assertEquals(2, pauses.size)
         assertFalse(device.status(hash)!!.stopped)
 
         // The next period starts a new count and forgets the holds, but resumes nothing.
         now = LocalDataBudgetPolicy.nextReset(journal.usage!!.periodStartMillis, zone) + 1_000
-        LocalDataBudget.tick(journal, port, device.list(), now, null, zone)
+        LocalDataBudget.tick(journal, port, device.list(), now, { null }, zone)
         assertTrue(journal.marks.isEmpty())
         assertTrue(journal.usage!!.usedBytes < limit)
         assertTrue("the reset does not resume the held sharing transfer", device.status(shared)!!.stopped)
@@ -142,10 +142,10 @@ class LocalDataBudgetEngineTest {
         val port = object : LocalDataBudget.Port {
             override fun pause(reviewed: LocalTransferStatus): LocalCommandOutcome = throw AssertionError("nothing may be paused")
         }
-        LocalDataBudget.tick(journal, port, device.list(), System.currentTimeMillis(), metered = false, zone = zone)
+        LocalDataBudget.tick(journal, port, device.list(), System.currentTimeMillis(), readMetered = { false }, zone = zone)
         device.resume(hash)
         wait(60_000) {
-            LocalDataBudget.tick(journal, port, device.list(), System.currentTimeMillis(), metered = false, zone = zone)
+            LocalDataBudget.tick(journal, port, device.list(), System.currentTimeMillis(), readMetered = { false }, zone = zone)
             device.status(hash)?.state == LocalTransferState.SEEDING
         }
         assertEquals(0L, journal.usage!!.usedBytes)

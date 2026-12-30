@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.model
 
+import android.content.Context
+import android.net.NetworkCapabilities
+import io.github.gamesbyian.chunks.defaultNetworkCapabilities
+
 /**
  * F08.07 network identity for Local Device: which kind of network Android reports as this device's ACTIVE network
  * when the person runs the incoming-connection check. It is read from the OS only (no request is sent) and says
@@ -19,21 +23,20 @@ data class LocalNetworkIdentity(val transports: Set<Transport>, val metered: Boo
         /** From Android's NetworkCapabilities: [hasTransport] is called with the TRANSPORT_* constants. */
         fun of(hasTransport: (Int) -> Boolean, notMetered: Boolean?): LocalNetworkIdentity {
             val transports = buildSet {
-                if (hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) add(Transport.WIFI)
-                if (hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) add(Transport.CELLULAR)
-                if (hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) add(Transport.ETHERNET)
-                if (hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) add(Transport.VPN)
+                if (hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add(Transport.WIFI)
+                if (hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add(Transport.CELLULAR)
+                if (hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add(Transport.ETHERNET)
+                if (hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add(Transport.VPN)
                 if (isEmpty()) add(Transport.OTHER)
             }
             return LocalNetworkIdentity(transports, notMetered?.not())
         }
 
         /** The active network now; null when there is none or it cannot be read. Call off the main thread. */
-        fun read(context: android.content.Context): LocalNetworkIdentity? = try {
-            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
-            val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-            caps?.let { of(it::hasTransport, it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) }
-        } catch (_: SecurityException) { null }
+        fun read(context: Context): LocalNetworkIdentity? =
+            context.defaultNetworkCapabilities()?.let {
+                of(it::hasTransport, it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+            }
     }
 }
 

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.net.NetworkCapabilities
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -243,12 +244,8 @@ internal object LocalDataBudget {
     data class TickResult(val newlyHeld: Int, val usage: LocalDataBudgetPolicy.Usage?, val limitBytes: Long)
 
     /** Android's view of the default network: null when unknown. Off the main thread. */
-    fun metered(context: Context): Boolean? = try {
-        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
-        cm?.getNetworkCapabilities(cm.activeNetwork)?.let {
-            !it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-        }
-    } catch (_: Exception) { null }
+    fun metered(context: Context): Boolean? =
+        context.defaultNetworkCapabilities()?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)?.not()
 
     fun mayPause(
         store: LocalDataBudgetJournal, current: LocalTransferStatus, now: Long, metered: Boolean?,
@@ -269,12 +266,13 @@ internal object LocalDataBudget {
         port: Port,
         observed: List<LocalTransferStatus>,
         now: Long,
-        metered: Boolean?,
+        readMetered: () -> Boolean?,
         zone: ZoneId = ZoneId.systemDefault()
     ): TickResult {
         val state = store.read()
         val settings = state.settings
         if (!settings.enabled && state.marks.isEmpty()) return TickResult(0, state.usage, settings.limitBytes)
+        val metered = if (settings.enabled && settings.meteredOnly) readMetered() else null
         val usage = if (settings.enabled) LocalDataBudgetPolicy.account(settings, state.usage, observed, now, metered, zone)
             else state.usage
         // A new period forgets overrides and holds; held transfers stay paused until resumed.

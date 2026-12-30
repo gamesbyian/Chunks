@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.PowerManager
 import androidx.compose.runtime.Composable
@@ -13,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import io.github.gamesbyian.chunks.defaultNetworkCapabilities
 import io.github.gamesbyian.chunks.media.artwork.ArtworkDiskCache
 import io.github.gamesbyian.chunks.media.artwork.ArtworkRepository
 import io.github.gamesbyian.chunks.media.providers.AniListProvider
@@ -216,8 +216,7 @@ class ChunksMedia private constructor(context: Context) {
     fun currentNetworkState(): MediaNetworkState = networkState()
 
     private fun networkState(): MediaNetworkState {
-        val cm = app.getSystemService(ConnectivityManager::class.java)
-        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val caps = app.defaultNetworkCapabilities()
         val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         val metered = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
         val saver = app.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true

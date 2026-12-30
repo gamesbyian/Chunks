@@ -116,14 +116,16 @@ internal object LocalRollingBudget {
     @Synchronized fun update(context: Context, change: (Settings) -> Settings): Boolean =
         prefs(context).let { save(it, change(settings(it))) }
 
-    @Synchronized fun tick(context: Context, rows: List<LocalTransferStatus>, now: Long) {
+    @Synchronized fun tick(context: Context, rows: List<LocalTransferStatus>, now: Long,
+                           readMetered: () -> Boolean? = { LocalDataBudget.metered(context) }) {
         val p = prefs(context)
         val settings = settings(p)
         if (!settings.enabled) return
         val old = history(p)
         val last = old?.baseline?.lastObservedMillis
         if (last != null && now - last < LocalDataBudget.PERSIST_EVERY_MS) return
-        val next = observe(old, rows, now, LocalDataBudget.metered(context), settings.metered)
+        val metered = if (settings.metered) readMetered() else null
+        val next = observe(old, rows, now, metered, settings.metered)
         val text = next.encode()
         p.edit().putString("history", text).apply()
         decodedHistory = text to next

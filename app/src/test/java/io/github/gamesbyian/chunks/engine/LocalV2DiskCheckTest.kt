@@ -141,14 +141,14 @@ class LocalV2DiskCheckTest {
                 assertFalse(LocalDataBudget.mayPause(budget, pending, now, true, java.time.ZoneOffset.UTC))
                 device.pauseIfMatching(reviewed) { LocalDataBudget.mayPause(budget, it, now, true, java.time.ZoneOffset.UTC) }.outcome
             }
-            assertEquals(1, LocalDataBudget.tick(budget, over, device.list(), now, true, java.time.ZoneOffset.UTC).newlyHeld)
+            assertEquals(1, LocalDataBudget.tick(budget, over, device.list(), now, { true }, java.time.ZoneOffset.UTC).newlyHeld)
             val saved = LocalDataBudgetStore(app).read()
             assertEquals(mapOf(key to LocalDataBudgetPolicy.Mark.HELD), saved.marks)
             assertEquals(setOf(key), saved.usage?.counters?.keys)
             assertTrue(requireNotNull(device.exactStatus(id)).stopped)
             startDownload()
             assertEquals(0, LocalSpaceGuard.tick(storage, low, device.list()) { 0L }.newlyHeld)
-            assertEquals(0, LocalDataBudget.tick(budget, over, device.list(), now, true, java.time.ZoneOffset.UTC).newlyHeld)
+            assertEquals(0, LocalDataBudget.tick(budget, over, device.list(), now, { true }, java.time.ZoneOffset.UTC).newlyHeld)
             assertFalse(requireNotNull(device.exactStatus(id)).stopped)
         }
     }

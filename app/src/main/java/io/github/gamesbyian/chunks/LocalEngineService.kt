@@ -345,7 +345,10 @@ class LocalEngineService : Service() {
             // F04.11: drop expired exact-address blocks from the engine's filter; nothing is added here.
             try { liveEngine?.takeIf { observationCurrent() }?.let { LocalPeerBlocks.refresh(it, peerBlocks, System.currentTimeMillis()) } }
             catch (_: Exception) {}
-            if (liveEngine != null && observationCurrent()) try { LocalRollingBudget.tick(this, observed, System.currentTimeMillis()) }
+            val metered by lazy(LazyThreadSafetyMode.NONE) { LocalDataBudget.metered(this) }
+            if (liveEngine != null && observationCurrent()) try {
+                LocalRollingBudget.tick(this, observed, System.currentTimeMillis()) { metered }
+            }
             catch (_: Exception) { /* An unavailable warning never prevents monthly enforcement. */ }
             // Monthly data limit (opt-in): counted from payload counters; one journaled Pause, never a resume.
             try {
@@ -356,7 +359,7 @@ class LocalEngineService : Service() {
                             !stopping && LocalEngineHolder.current() === engine &&
                                 LocalDataBudget.mayPause(store, latest, System.currentTimeMillis(), LocalDataBudget.metered(this))
                         }.outcome
-                    }, observed, System.currentTimeMillis(), LocalDataBudget.metered(this)) }
+                    }, observed, System.currentTimeMillis(), { metered }) }
                     if (result.newlyHeld > 0) postDataLimitNotice(result)
                 }
             } catch (_: Exception) {}

@@ -123,12 +123,13 @@ class LocalDataBudgetPolicyTest {
         val samples = listOf(500L to false, 550L to true, 1000L to false, 1300L to false, 1315L to true)
         val cannotPause = LocalDataBudget.Port { error("This reading is below the limit or confirmed unmetered") }
         samples.forEachIndexed { index, (counter, network) ->
-            LocalDataBudget.tick(metered, cannotPause, listOf(t("a", counter)), now + index + 1, network, zone)
+            LocalDataBudget.tick(metered, cannotPause, listOf(t("a", counter)), now + index + 1, { network }, zone)
         }
         assertEquals(65L, metered.usage?.usedBytes)
         assertEquals(1315L, metered.usage?.counters?.get("a"))
         assertTrue(metered.marks.isEmpty())
-        val recent = LocalDataBudget.tick(allNetworks, cannotPause, listOf(t("a", 550L)), now + 1, true, zone)
+        val recent = LocalDataBudget.tick(allNetworks, cannotPause, listOf(t("a", 550L)), now + 1,
+            { error("The all-networks budget does not need metering") }, zone)
         assertEquals(450L, recent.usage?.usedBytes)
         assertEquals(initial, allNetworks.usage)
     }
@@ -160,13 +161,13 @@ class LocalDataBudgetPolicyTest {
         val period = LocalDataBudgetPolicy.periodStart(now, 1, zone)
         val seeded = { j: Journal -> j.usage = LocalDataBudgetPolicy.Usage(period, 0, mapOf("a" to 0L), now - 1, period); j }
         val broken = seeded(Journal(on, failWrites = true))
-        LocalDataBudget.tick(broken, uncertain, listOf(t("a", 5_000)), now, null, zone)
+        LocalDataBudget.tick(broken, uncertain, listOf(t("a", 5_000)), now, { null }, zone)
         assertTrue("an unsavable mark sends nothing", sent.isEmpty())
         val ok = seeded(Journal(on, failWrites = false))
-        LocalDataBudget.tick(ok, uncertain, listOf(t("a", 5_000)), now, null, zone)
+        LocalDataBudget.tick(ok, uncertain, listOf(t("a", 5_000)), now, { null }, zone)
         assertEquals(listOf("a"), sent)
         assertEquals(LocalDataBudgetPolicy.Mark.ATTEMPT, ok.marks["a"])
-        repeat(3) { LocalDataBudget.tick(ok, uncertain, listOf(t("a", 6_000, stopped = true)), now + 1_000, null, zone) }
+        repeat(3) { LocalDataBudget.tick(ok, uncertain, listOf(t("a", 6_000, stopped = true)), now + 1_000, { null }, zone) }
         assertEquals("uncertain is never resent", 1, sent.size)
         assertEquals(LocalDataBudgetPolicy.Mark.HELD, ok.marks["a"])
     }
