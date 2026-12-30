@@ -2,20 +2,13 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.net.Uri
-import android.os.CancellationSignal
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.Semaphore
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A provider can retain an already-open pipe or ignore cancellation while opening it. */
 internal object LocalChecksumManifestDocument {
-    private val reads = Semaphore(2)
+    private val reads = ProviderReadLane(2)
     private const val TIMEOUT_MILLIS = 20_000L
 
     suspend fun review(
@@ -37,45 +30,23 @@ internal object LocalChecksumManifestDocument {
 
     private suspend fun <T> read(context: Context, uri: Uri, unavailable: () -> T, busy: T,
         inspect: (java.io.InputStream, () -> Boolean) -> T): T? = withTimeoutOrNull(TIMEOUT_MILLIS) {
-        suspendCancellableCoroutine<T> { caller ->
-            if (!reads.tryAcquire()) {
-                caller.resume(busy)
-                return@suspendCancellableCoroutine
-            }
-            val signal = CancellationSignal()
-            caller.invokeOnCancellation {
-                // Cancelling an open can cross Binder. Keep that call off the UI thread.
-                Dispatchers.IO.dispatch(EmptyCoroutineContext) {
-                    try { signal.cancel() } catch (_: RuntimeException) {
-                        // The caller already stopped waiting. A held read keeps its capacity slot.
+        val result = reads.execute { read ->
+            val signal = read.documentSignal()
+            val value = try {
+                val resolver = context.contentResolver
+                resolver.acquireUnstableContentProviderClient(uri)?.use { provider ->
+                    provider.openAssetFile(uri, "r", signal)?.use { asset ->
+                        asset.createInputStream().use { input -> inspect(input) { !read.active } }
                     }
-                }
-            }
-            try {
-                Dispatchers.IO.dispatch(EmptyCoroutineContext) {
-                    val result = try {
-                        if (!caller.isActive) return@dispatch
-                        val resolver = context.contentResolver
-                        resolver.acquireUnstableContentProviderClient(uri)?.use { provider ->
-                            provider.openAssetFile(uri, "r", signal)?.use { asset ->
-                                asset.createInputStream().use { input ->
-                                    inspect(input) { !caller.isActive }
-                                }
-                            }
-                        } ?: unavailable()
-                    } catch (_: java.io.IOException) { unavailable() }
-                    catch (_: android.os.RemoteException) { unavailable() }
-                    catch (cancel: CancellationException) { caller.cancel(cancel); return@dispatch }
-                    catch (_: RuntimeException) { unavailable() }
-                    finally { reads.release() }
-                    // An absent caller cannot publish a review from a late result.
-                    caller.resume(result)
-                }
-            } catch (_: RejectedExecutionException) {
-                reads.release()
-                caller.resume(unavailable())
-            }
+                } ?: unavailable()
+            } catch (_: java.io.IOException) { unavailable() }
+            catch (_: android.os.RemoteException) { unavailable() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: RuntimeException) { unavailable() }
+            // A missing document is a completed nullable result, not a refused slot.
+            Result.success(value)
         }
+        if (result == null) busy else result.getOrThrow()
     }
 
     private fun unavailable() =
