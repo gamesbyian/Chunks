@@ -48,6 +48,27 @@ class CombinedReadOnlyProtocolSourcesTest {
             NewRemoteReadOnlyCapabilities.forBackend(kind, id, observedAt))
     }
 
+    @Test fun savedOwnerRequiresTheSameAccountAndVerification() {
+        val live = profile()
+        val saved = RememberedRemoteProtocolProfiles.Profile(
+            live.id, live.backend, live.label,
+            io.github.gamesbyian.chunks.rpc.RemoteCredentials("https://seedbox.example/tenant/qb/", "alice", "example"),
+            null, startedAt
+        )
+        fun current(stored: RememberedRemoteProtocolProfiles.Profile?, candidate: CombinedReadOnlyProtocolProfile = live) =
+            RemoteProtocolCombinedProfiles.ownerCurrent(candidate, saved, stored, null) {
+                error("A saved account does not consult the transient connection")
+            }
+
+        assertTrue(current(saved))
+        assertFalse(current(null))
+        assertFalse(current(saved.copy(credentials = saved.credentials.copy(password = "replaced"))))
+        assertFalse(current(saved, live.copy(verifiedAtMillis = startedAt + 1)))
+        assertTrue(RemoteProtocolCombinedProfiles.ownerCurrent(live, null, null, live) { live })
+        assertFalse(RemoteProtocolCombinedProfiles.ownerCurrent(live, null, saved, live) { live })
+        assertFalse(RemoteProtocolCombinedProfiles.ownerCurrent(live, null, null, live) { live.copy() })
+    }
+
     @Test fun realMatchingCompleteReadOnlyEvidencePassesAndPreservesExistingTransferKey() {
         val receipt = accepted()
         val result = CombinedReadOnlyProtocolAdmission.accept(profile(), receipt, startedAt + 1_000L)

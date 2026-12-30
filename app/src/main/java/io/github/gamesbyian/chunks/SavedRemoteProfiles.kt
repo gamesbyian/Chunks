@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,7 @@ internal class SavedRemoteProfiles private constructor(
     val remembered = mutableStateOf<RemoteCredentials?>(null)
     val rTorrent = mutableStateOf<List<RememberedRemoteProfileRoster.Profile>>(emptyList())
     val protocols = mutableStateOf<List<RememberedRemoteProtocolProfiles.Profile>>(emptyList())
+    val protocolsById by derivedStateOf { protocols.value.associateBy { it.id } }
     val remembering = mutableStateOf(false)
     val hasSaved = mutableStateOf(false)
     val notice = mutableStateOf<String?>(null)

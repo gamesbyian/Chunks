@@ -392,13 +392,7 @@ internal fun ChunksApp(
     var verifiedReadOnlyProfileId by remoteSession.verifiedProtocolProfileId
     var transientReadOnlyProfile by remoteSession.transientProtocolProfile
     val combinedProtocolProfiles = remember(savedProtocolProfiles, transientReadOnlyProfile) {
-        RemoteProtocolCombinedProfiles.saved(savedProtocolProfiles) +
-            listOfNotNull(transientReadOnlyProfile?.takeUnless { candidate ->
-                // Saved BiglyBT accounts grant inventory inspection only. A separate
-                // challenged read can open Transfers with optional stopped Add.
-                savedProtocolProfiles.any { it.id == candidate.id &&
-                    (candidate.backend != RemoteBackendKind.BIGLYBT || it.lastVerifiedAtMillis != candidate.verifiedAtMillis) }
-            })
+        RemoteProtocolCombinedProfiles.roster(savedProtocolProfiles, transientReadOnlyProfile)
     }
     var endpoint by rememberSaveable { mutableStateOf(remembered?.endpoint.orEmpty()) }
     // Advanced manual endpoint path; joined with a hostname-only address.
@@ -1607,7 +1601,7 @@ internal fun ChunksApp(
         finished = retainedAddOwner::addFinished, toTransfers = ::returnFromAdd)
     val protocolAddContent: (@Composable () -> Unit)? = if (protocolAddProfile == null) null else {
         val profile = protocolAddProfile
-        val savedOwner = savedProtocolProfiles.firstOrNull { it.id == profile.id }
+        val savedOwner = savedConnections.protocolsById[profile.id]
         // The exact client principal's privacy scope; Add never composes for an
         // unverifiable identity, and a locked client asks for authentication first.
         val protocolPrivacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(profile)
@@ -1622,7 +1616,7 @@ internal fun ChunksApp(
                 isSourceOwnerCurrent = {
                     section == Section.ADD_CHOOSE &&
                         addDestination == UniversalAddRouteTarget.Protocol(profile.id) &&
-                        savedProtocolProfiles.firstOrNull { it.id == profile.id }.let { current ->
+                        savedConnections.protocolsById[profile.id].let { current ->
                             if (savedOwner != null) current == savedOwner
                             else current == null && transientReadOnlyProfile === profile
                         }
@@ -1760,10 +1754,10 @@ internal fun ChunksApp(
                     },
                 lateCopyTargets = if (pane != LocalPane.ADD || routingPolicy?.enabled != true) emptyList() else
                     combinedProtocolProfiles.mapNotNull { profile ->
-                        val saved = profilesById(savedProtocolProfiles)[profile.id]
+                        val saved = savedConnections.protocolsById[profile.id]
                         val current = {
                             saved != null && saved.lastVerifiedAtMillis == profile.verifiedAtMillis &&
-                                savedProtocolProfiles.firstOrNull { it.id == profile.id } == saved
+                                savedConnections.protocolsById[profile.id] == saved
                         }
                         // The same Add that a saved permission uses later, read from BiglyBT as it runs now.
                         if (profile.backend == RemoteBackendKind.BIGLYBT) saved?.let { AdditionalClientFeedIntake.copyTarget(it, current) }
@@ -2015,14 +2009,14 @@ internal fun ChunksApp(
         // ProtocolPolicyLoop.kt; this host exposes only current state.
         LaunchedEffect(savedProtocolProfiles, transientReadOnlyProfile) {
             val host = object : ProtocolPolicyHost {
-                override fun savedProfiles() = savedProtocolProfiles
+                override fun savedProfile(id: String) = savedConnections.protocolsById[id]
                 override fun transientProfile() = transientReadOnlyProfile
                 override val connectInFlight get() = connectionUi.readOnlyConnectJob?.isActive == true
                 override fun mayRun() = policiesMayRun()
             }
             runProtocolPolicyLoop(
                 context, host, combinedProtocolProfiles,
-                expectedSaved = profilesById(savedProtocolProfiles),
+                expectedSaved = savedConnections.protocolsById,
                 expectedTransient = transientReadOnlyProfile
             )
         }
@@ -2108,17 +2102,14 @@ internal fun ChunksApp(
                 savedProfiles = combinedSavedProfiles(savedProfiles),
                 protocolProfiles = combinedProtocolProfiles,
                 protocolOwnerCurrent = run {
-                    val expectedSaved = profilesById(savedProtocolProfiles)
+                    val expectedSaved = savedConnections.protocolsById
                     val expectedTransient = transientReadOnlyProfile
                     val checkOwner: (CombinedReadOnlyProtocolProfile) -> Boolean = { candidate ->
                         section == Section.COMBINED &&
-                            savedProtocolProfiles.firstOrNull { it.id == candidate.id }.let { current ->
-                                val expected = expectedSaved[candidate.id]
-                                if (expected != null) current == expected &&
-                                    candidate.verifiedAtMillis == expected.lastVerifiedAtMillis
-                                else current == null && candidate === expectedTransient &&
-                                    transientReadOnlyProfile === expectedTransient
-                            }
+                            RemoteProtocolCombinedProfiles.ownerCurrent(
+                                candidate, expectedSaved[candidate.id],
+                                savedConnections.protocolsById[candidate.id], expectedTransient
+                            ) { transientReadOnlyProfile }
                     }
                     checkOwner
                 },
@@ -3335,9 +3326,6 @@ private fun otherSavedDestinations(
         eligibleUniversalAddRemote(verifiedAddRemoteScope,
             RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
     }.map { UniversalAddSavedDestination(it.id, it.label) }
-
-private fun profilesById(profiles: List<RememberedRemoteProtocolProfiles.Profile>) =
-    profiles.associateBy { it.id }
 
 private fun eligibleSeedingEnvironments(
     savedProfiles: List<RememberedRemoteProfileRoster.Profile>, aliasScope: String, connected: Boolean,
