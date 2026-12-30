@@ -28,8 +28,9 @@ import uuid
 from pathlib import Path
 from zipfile import ZipFile
 
+from verify_native_dependency_notices import ENGINE_PINS, apk_native_engine_digests, read_native_lock
+
 ROOT = Path(__file__).resolve().parents[1]
-LOCK = ROOT / "app/native/libtorrent4j-native.properties"
 TRIAGE = ROOT / "tools/dependency_advisory_triage.json"
 OSV_BATCH = "https://api.osv.dev/v1/querybatch"
 DISPOSITIONS = {"not-applicable", "mitigated", "fixed", "accepted-deferred", "applicable-pending"}
@@ -45,7 +46,6 @@ EMBEDDED = [
     ("usrsctp", None, "https://github.com/paullouisageneau/usrsctp", "fec583d54493f879d2ae44a743423bf8a04371ab", "BSD-3-Clause"),
     ("plog", None, "https://github.com/SergiusTheBest/plog", "94899e0b926ac1b0f4750bfbd495167b4a6ae9ef", "MIT"),
 ]
-NATIVE_PINS = {"arm64-v8a": "android_arm64_v8a_sha256", "x86_64": "android_x86_64_sha256"}
 
 _LINE = re.compile(r"^[|\\+\- ]*([A-Za-z0-9_.\-]+):([A-Za-z0-9_.\-]+)(?::([^\s]+))?(?: -> ([^\s]+))?(.*)$")
 
@@ -72,46 +72,29 @@ def resolved_maven(tree_text: str) -> list[tuple[str, str, str]]:
     return sorted(found)
 
 
-def read_lock(path: Path = LOCK) -> dict[str, str]:
-    values = {}
-    for line in path.read_text().splitlines():
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            values[key] = value
-    return values
-
-
 def native_libraries(apk: Path, lock: dict[str, str]) -> list[dict]:
     components = []
     with ZipFile(apk) as archive:
         entries = sorted((entry for entry in archive.infolist()
                           if entry.filename.startswith("lib/") and entry.filename.endswith(".so")),
                          key=lambda entry: entry.filename)
-        if not entries:
-            raise ValueError("APK contains no native libraries")
-        names = [entry.filename for entry in entries]
-        engines = [name for name in names if name.endswith("/libtorrent4j.so")]
-        expected = sorted(f"lib/{abi}/libtorrent4j.so" for abi in NATIVE_PINS)
-        if engines != expected:
-            raise ValueError(f"APK must contain exactly {expected} once each; found {engines}")
-        if len(set(names)) != len(names):
+        engines = apk_native_engine_digests(archive, lock)
+        if len({entry.filename for entry in entries}) != len(entries):
             raise ValueError("APK contains duplicate native libraries")
         for entry in entries:
             name = entry.filename
             abi = name.split("/")[1]
-            with archive.open(entry) as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            if name.endswith("/libtorrent4j.so"):
-                pinned = lock.get(NATIVE_PINS.get(abi, ""), "")
-                if digest != pinned:
-                    raise ValueError(f"{name} sha256 {digest} is not the pinned {pinned or 'value (unknown ABI)'}")
+            digest = engines.get(name)
+            if digest is None:
+                with archive.open(entry) as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
             components.append((name, abi, digest))
     out = []
     for name, abi, digest in components:
         entry = {"type": "file", "bom-ref": f"apk:{name}", "name": name,
                  "hashes": [{"alg": "SHA-256", "content": digest}],
                  "properties": [{"name": "chunks:abi", "value": abi}]}
-        if name.endswith("/libtorrent4j.so"):
+        if name in ENGINE_PINS:
             entry["version"] = "2.1.0-39"
             entry["externalReferences"] = [{"type": "distribution", "url":
                 f"https://github.com/gamesbyian/Chunks/releases/tag/{lock['release_tag']}"}]
@@ -133,7 +116,7 @@ def embedded_component(item, abi: str) -> dict:
 
 
 def sbom(tree_text: str, apk: Path, source_sha: str, lock: dict[str, str] | None = None) -> dict:
-    lock = lock or read_lock()
+    lock = lock or read_native_lock()
     if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
         raise ValueError("source sha must be a full commit id")
     maven = [{"type": "library", "bom-ref": f"pkg:maven/{g}/{n}@{v}", "group": g, "name": n, "version": v,

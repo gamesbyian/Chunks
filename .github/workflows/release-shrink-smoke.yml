@@ -68,15 +68,7 @@ jobs:
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
-          lock=app/native/libtorrent4j-native.properties
-          for pair in arm64-v8a:android_arm64_v8a_sha256 x86_64:android_x86_64_sha256; do
-            abi=${pair%%:*}; key=${pair#*:}
-            pinned=$(sed -n "s/^${key}=\([0-9a-f]\{64\}\)$/\1/p" "$lock"); test -n "$pinned"
-            actual=$(unzip -p "$apk" "lib/$abi/libtorrent4j.so" | sha256sum | cut -d' ' -f1)
-            echo "CHUNKS_PINNED_NATIVE: abi=$abi sha256=$actual pinned=$pinned" | tee -a "$GITHUB_STEP_SUMMARY"
-            test "$actual" = "$pinned"
-          done
-          python3 tools/verify_native_dependency_notices.py "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/verify_native_dependency_notices.py --verify-engine "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Static JNI/R8 witness
         run: |
           python3 tools/release_jni_witness.py app/build/outputs/apk/release/app-release-unsigned.apk \

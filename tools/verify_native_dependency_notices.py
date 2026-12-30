@@ -3,7 +3,48 @@
 import argparse
 import hashlib
 import sys
+from pathlib import Path
 from zipfile import BadZipFile, ZipFile
+
+
+NATIVE_LOCK = Path(__file__).resolve().parents[1] / "app/native/libtorrent4j-native.properties"
+ENGINE_NAME = "libtorrent4j.so"
+ENGINE_PINS = {
+    "lib/arm64-v8a/libtorrent4j.so": "android_arm64_v8a_sha256",
+    "lib/x86_64/libtorrent4j.so": "android_x86_64_sha256",
+}
+
+
+def read_native_lock(path=NATIVE_LOCK):
+    pins = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            if key in pins:
+                raise ValueError(f"duplicate native lock key {key}")
+            pins[key] = value
+    return pins
+
+
+def apk_native_engine_digests(archive, pins):
+    """Verify the APK's native engine inventory and hash each expected object once."""
+    engines = sorted(
+        (item for item in archive.infolist() if item.filename.rsplit("/", 1)[-1] == ENGINE_NAME),
+        key=lambda item: item.filename,
+    )
+    names = [item.filename for item in engines]
+    if names != sorted(ENGINE_PINS):
+        raise ValueError(f"APK must contain exactly {sorted(ENGINE_PINS)} once each; found {names}")
+    verified = {}
+    for item in engines:
+        path = item.filename
+        with archive.open(item) as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        pinned = pins.get(ENGINE_PINS[path])
+        if digest != pinned:
+            raise ValueError(f"{path} sha256 {digest} is not the pinned {pinned or 'value'}")
+        verified[path] = digest
+    return verified
 
 
 NOTICES = {
@@ -32,9 +73,13 @@ def verify_notice(archive, notices, path, expected):
         raise ValueError(f"unexpected bytes for {path}")
 
 
-def verify(apk, require_rar_worker=False):
+def verify(apk, require_rar_worker=False, engine_pins=None):
     expected = {"assets/licenses/" + name: digest for name, digest in NOTICES.items()}
     with ZipFile(apk) as archive:
+        if engine_pins is not None:
+            for path, digest in apk_native_engine_digests(archive, engine_pins).items():
+                abi = path.split("/")[1]
+                print(f"CHUNKS_PINNED_NATIVE: abi={abi} sha256={digest} pinned={engine_pins[ENGINE_PINS[path]]}")
         notices = {}
         workers = []
         for item in archive.infolist():
@@ -65,9 +110,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk")
     parser.add_argument("--require-rar-worker", action="store_true")
+    parser.add_argument("--verify-engine", action="store_true", help="Check the packaged libtorrent4j ABI inventory and digests")
     args = parser.parse_args()
     try:
-        has_rar_worker = verify(args.apk, require_rar_worker=args.require_rar_worker)
+        pins = read_native_lock() if args.verify_engine else None
+        has_rar_worker = verify(args.apk, require_rar_worker=args.require_rar_worker, engine_pins=pins)
     except (OSError, BadZipFile, ValueError, RuntimeError) as error:
         print(f"CHUNKS_NATIVE_NOTICES: {error}", file=sys.stderr)
         return 1
