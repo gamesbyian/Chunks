@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import androidx.compose.ui.graphics.Color
+import io.github.gamesbyian.chunks.contrast
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -47,14 +49,8 @@ class EnvironmentPaletteTest {
         assertNotEquals(EnvironmentHue.CYAN, next.hueOf(c))
     }
 
-    @Test fun contrastMatchesWcagAndLabelsUseHueOnlyWhenReadable() {
-        assertEquals(21.0, EnvironmentPalette.contrast(0xFF000000, 0xFFFFFFFF), 0.01)
-        assertEquals(1.0, EnvironmentPalette.contrast(0xFF3B82FF, 0xFF3B82FF), 0.001)
-        val surface = 0xFF1A1F2BL
-        assertTrue(EnvironmentPalette.labelIsReadable(EnvironmentHue.CYAN, surface))
-        assertTrue(EnvironmentPalette.labelIsReadable(EnvironmentHue.YELLOW, surface))
-        for (hue in EnvironmentHue.entries)
-            assertEquals(hue.name, EnvironmentPalette.contrast(hue.argb, surface) >= 4.5,
-                EnvironmentPalette.labelIsReadable(hue, surface))
+    @Test fun displayContrastMatchesReferenceEndpoints() {
+        assertEquals(21f, contrast(Color.Black, Color.White), 0.01f)
+        assertEquals(1f, contrast(Color(0xFF3B82FF), Color(0xFF3B82FF)), 0.01f)
     }
 }

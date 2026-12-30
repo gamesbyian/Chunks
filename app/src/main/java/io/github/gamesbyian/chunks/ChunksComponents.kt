@@ -395,8 +395,7 @@ internal fun EnvironmentBadge(
     androidx.compose.runtime.LaunchedEffect(context, environment, paletteRevision) {
         try {
             val (enabled, resolved) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val store = EnvironmentColourStore(context)
-                store.showEnvironmentColours() to environment?.let { store.load().hueOf(it) }
+                EnvironmentColourStore(context).badgeAppearance(environment)
             }
             coloursEnabled = enabled
             hue = resolved

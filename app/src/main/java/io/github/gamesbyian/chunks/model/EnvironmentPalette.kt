@@ -1,9 +1,5 @@
 package io.github.gamesbyian.chunks.model
 
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
-
 /**
  * Identity colours for environments, drawn from Chunks' own accent palette
  * (never black or white). Error red and warning yellow come last in the
@@ -41,18 +37,4 @@ object EnvironmentPalette {
         return state.copy(automatic = automatic)
     }
 
-    /** WCAG relative-luminance contrast ratio between two opaque ARGB colours. */
-    fun contrast(a: Long, b: Long): Double {
-        fun channel(c: Long): Double {
-            val v = c / 255.0
-            return if (v <= 0.03928) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
-        }
-        fun luminance(argb: Long) = 0.2126 * channel((argb shr 16) and 0xFF) +
-            0.7152 * channel((argb shr 8) and 0xFF) + 0.0722 * channel(argb and 0xFF)
-        val la = luminance(a); val lb = luminance(b)
-        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
-    }
-
-    /** Use the hue for small label text only where it is AA-readable on [surface]. */
-    fun labelIsReadable(hue: EnvironmentHue, surface: Long): Boolean = contrast(hue.argb, surface) >= 4.5
 }
