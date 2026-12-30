@@ -377,7 +377,6 @@ internal fun ChunksApp(
     val savedConnections = rememberSavedRemoteProfiles(credentialChanges) ?: return
     val vault = savedConnections.vault
     val profileRoster = savedConnections.rTorrentStore
-    val protocolProfileRoster = savedConnections.protocolStore
     var remembered by savedConnections.remembered
     var savedProfiles by savedConnections.rTorrent
     var savedProtocolProfiles by savedConnections.protocols
@@ -2301,10 +2300,7 @@ internal fun ChunksApp(
                     }
                     ticket == null -> "BiglyBT · Connected without saving"
                     else -> {
-                        val roster = withContext(Dispatchers.IO) {
-                            if (protocolProfileRoster.saveInventory(read, ticket, inventoryOwner.label))
-                                protocolProfileRoster.list() else null
-                        }
+                        val roster = savedConnections.rememberInventory(read, ticket)
                         check(inventoryAccount === inventoryOwner && RemoteCredentialLock.current(ticket))
                         val profile = roster?.firstOrNull { it.id == inventoryOwner.id }
                         if (roster != null && profile != null) {
@@ -2496,20 +2492,15 @@ internal fun ChunksApp(
                                 }
                                 connectWitness?.mark(TypedConnectStageWitness.Phase.VERIFIED)
                                 val config = verified.configuration
-                                val saved = saveThisLogin && withContext(Dispatchers.IO) {
+                                val roster = if (saveThisLogin) {
                                     connectWitness?.mark(TypedConnectStageWitness.Phase.SAVING)
-                                    runCatching {
-                                        protocolProfileRoster.saveVerified(kind, config.credentials,
-                                            config.delugeDaemonHostId, verified.read.snapshot,
-                                            verified.read.capabilities, credentialTicket, label)
-                                    }.getOrDefault(false)
-                                }
+                                    savedConnections.rememberProtocol(verified, credentialTicket, label)
+                                } else null
                                 connectWitness?.mark(when {
-                                    saved -> TypedConnectStageWitness.Phase.SAVE_ACCEPTED
+                                    roster != null -> TypedConnectStageWitness.Phase.SAVE_ACCEPTED
                                     saveThisLogin -> TypedConnectStageWitness.Phase.SAVE_REFUSED
                                     else -> TypedConnectStageWitness.Phase.SAVE_NOT_REQUESTED
                                 })
-                                val roster = if (saved) withContext(Dispatchers.IO) { protocolProfileRoster.list() } else null
                                 // A Forget/remember change or newer Connect during IO
                                 // owns the UI; a late result cannot resurrect anything.
                                 if (connectionUi.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) {
@@ -2517,7 +2508,7 @@ internal fun ChunksApp(
                                     return@launch
                                 }
                                 val id = verified.read.environment.value
-                                if (roster != null && roster.any { it.id == id }) {
+                                if (roster != null) {
                                     savedProtocolProfiles = roster
                                     transientReadOnlyProfile = null
                                     connectWitness?.mark(TypedConnectStageWitness.Phase.SAVED_PUBLISHED)
@@ -2536,7 +2527,7 @@ internal fun ChunksApp(
                                 savedLoginPresent = vault.hasSavedLogin() || savedProfiles.isNotEmpty() ||
                                     savedProtocolProfiles.isNotEmpty()
                                 credentialNotice = when {
-                                    saved -> null
+                                    roster != null -> null
                                     saveThisLogin -> "Connected, but this login could not be saved. " +
                                         "It stays available until you close Chunks."
                                     else -> "Connected without remembering credentials."

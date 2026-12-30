@@ -34,7 +34,7 @@ internal class SavedRemoteProfiles private constructor(
     private val edits: RemoteCredentialActionQueue,
     val vault: RememberedRemoteLogin,
     val rTorrentStore: RememberedRemoteProfileRoster,
-    val protocolStore: RememberedRemoteProtocolProfiles
+    private val protocolStore: RememberedRemoteProtocolProfiles
 ) {
     val remembered = mutableStateOf<RemoteCredentials?>(null)
     val rTorrent = mutableStateOf<List<RememberedRemoteProfileRoster.Profile>>(emptyList())
@@ -74,6 +74,23 @@ internal class SavedRemoteProfiles private constructor(
         val revision = edits.snapshotRevision()
         val roster = withContext(Dispatchers.IO) { readRoster() }
         if (edits.isLatest(revision)) publishRoster(roster)
+    }
+
+    suspend fun rememberProtocol(verified: RemoteProtocolConnect.Verified, ticket: Long, label: String?) =
+        rememberProtocol(verified.read.environment.value) {
+            val config = verified.configuration
+            protocolStore.saveVerified(config.backend, config.credentials, config.delugeDaemonHostId,
+                verified.read.snapshot, verified.read.capabilities, ticket, label)
+        }
+
+    suspend fun rememberInventory(read: BiglyAccount.Read, ticket: Long) =
+        rememberProtocol(read.owner.id) { protocolStore.saveInventory(read, ticket, read.owner.label) }
+
+    private suspend fun rememberProtocol(id: String, write: () -> Boolean) = withContext(Dispatchers.IO) {
+        synchronized(RemoteCredentialLock.monitor) {
+            if (writeSafely(write)) protocolStore.list().takeIf { roster -> roster.any { it.id == id } }
+            else null
+        }
     }
 
     suspend fun renameRTorrent(id: String, label: String): Boolean =
