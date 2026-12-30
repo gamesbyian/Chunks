@@ -28,11 +28,10 @@ internal object RTorrentFeedIntake {
             val id = RTorrentStallClient.idOf(remote) ?: return
             if (FeedAutoIntake.Store(context).rules().values.none { it.profileId == id && !it.paused }) return
             if (saved(remote, clients) == null) return
-            val gate = AutomationGate.forProfile(id)
-            if (!gate.tryLock()) return
+            val lease = AutomationGate.tryAcquire(id) ?: return
             try {
                 runner().tick(id, ownerCurrent, exclusive) { ClientOperations(RTorrentClientAdapter(remote)) }
-            } finally { gate.unlock() }
+            } finally { lease.close() }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {

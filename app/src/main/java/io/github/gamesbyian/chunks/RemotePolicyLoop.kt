@@ -215,8 +215,7 @@ internal suspend fun handOffCompletions(
         if (!copies && CompletionHandoff.Store(context).rules().none { it.profileId == id }) return
         val profile = clients().singleOrNull { it.id == id && it.backend == RemoteBackendKind.RTORRENT } ?: return
         if (!RemoteBackgroundMonitor.eligible(profile)) return
-        val gate = AutomationGate.forProfile(id)
-        if (!gate.tryLock()) return
+        val lease = AutomationGate.tryAcquire(id) ?: return
         try {
             try {
                 CompletionHandoff.runner(context).tick(id, CompletionHandoff.clientBinding(profile), ownerCurrent) {
@@ -230,7 +229,7 @@ internal suspend fun handOffCompletions(
             // O116: the original torrent comes only through the read-only ruTorrent source export.
             if (copies) RemoteStandingCopies.tick(context, id, CompletionHandoff.clientBinding(profile), ownerCurrent,
                 metainfo = { remote.readOriginalMetainfo(it) }) { RemoteBackgroundMonitor.reader(profile) }
-        } finally { gate.unlock() }
+        } finally { lease.close() }
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (_: Exception) {

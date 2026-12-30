@@ -29,17 +29,11 @@ import org.json.JSONObject
  * O097 / F14.10: opt-in background monitoring of every saved remote client.
  *
  * Each client is enabled separately. Android runs the check about every half hour when a network is available and
- * may delay or skip it (Doze, battery limits); it persists across a restart of the phone. A check reads the client's
- * transfer list only: it never adds, starts, stops or changes anything, and never runs feed intake or handoffs. A
+ * may delay or skip it (Doze, battery limits); it persists across a restart of the phone. The monitoring read
+ * reports inventory. Separately consented automation uses the same profile's exclusive lease. A
  * private notification counts newly completed transfers and new errors, without names. The first check records
  * the client as it is. rTorrent lists only one kind of error, a file check that could not finish. A client whose server or account changed, or that has a transfer lock, is skipped.
  */
-/** One automatic intake and handoff pass at a time per saved client, whether started in the foreground or background. */
-internal object AutomationGate {
-    private val gates = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
-    fun forProfile(profileId: String): kotlinx.coroutines.sync.Mutex = gates.getOrPut(profileId) { kotlinx.coroutines.sync.Mutex() }
-}
-
 internal object RemoteBackgroundMonitor {
     const val JOB_ID = 4113
     const val CHANNEL_ID = "chunks_remote_monitor"
@@ -407,11 +401,11 @@ internal object RemoteBackgroundMonitor {
                         } == true
                 }
                 // Never alongside the foreground's own intake and handoff for this client.
-                val gate = AutomationGate.forProfile(profile.id)
                 val unchanged = try {
                     profiles {}.firstOrNull { it.id == profile.id }?.let { it == profile && eligible(it) } == true
                 } catch (_: Exception) { false }
-                if (!unchanged || !owner() || !gate.tryLock()) continue
+                if (!unchanged || !owner()) continue
+                val lease = AutomationGate.tryAcquire(profile.id) ?: continue
                 try {
                     kotlinx.coroutines.withContext(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(owner)) {
                         automate(profile, client, owner)
@@ -422,7 +416,7 @@ internal object RemoteBackgroundMonitor {
                 } catch (_: Exception) {
                     // Each runner keeps its own records; an unavailable feed or manager waits for the next check.
                 } finally {
-                    gate.unlock()
+                    lease.close()
                 }
             }
         }

@@ -305,9 +305,9 @@ internal object TemporarySpeedMode {
                 continue
             }
             if (locked(profile)) { o.later(now()); continue }
-            val gate = AutomationGate.forProfile(profile.id)
             // The foreground is handling this client: look again later.
-            if (!gate.tryLock()) { o.later(now()); continue }
+            val lease = AutomationGate.tryAcquire(profile.id)
+            if (lease == null) { o.later(now()); continue }
             try {
                 val owner = { !cancelled() && RemoteCredentialLock.current(generation) && !locked(profile) &&
                     profiles().firstOrNull { it.id == profile.id } == profile }
@@ -321,7 +321,7 @@ internal object TemporarySpeedMode {
                 // The client could not be created; the change stays for a later try.
                 o.later(now())
             } finally {
-                gate.unlock()
+                lease.close()
             }
         }
     }
