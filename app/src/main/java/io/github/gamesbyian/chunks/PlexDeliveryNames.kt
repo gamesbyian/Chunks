@@ -49,14 +49,25 @@ internal object PlexDeliveryNames {
 
     /** Folders named with a season word Plex does not document, only where every episode agrees and no other folder has the new name. */
     private fun seasonFolders(roster: List<String>): Map<String, String> {
-        val folders = roster.map { it.substringBeforeLast('/', "") }.filter { it.isNotEmpty() }.distinct()
-        val taken = folders.flatMap { folder -> folder.split('/').runningReduce { a, b -> "$a/$b" } }.map { it.lowercase() }.toSet()
-        // A folder with folders of its own is left alone, because they would have to move with it.
-        return folders.filter { folder -> folders.none { it.startsWith("$folder/") } }.mapNotNull { folder ->
-            val name = LocalFolderRenamePlan.plexName(roster.filter { it.substringBeforeLast('/', "") == folder }) { it } ?: return@mapNotNull null
-            val next = folder.dropLast(LocalFileRenamePlan.leaf(folder).length) + name
-            if (next.lowercase() in taken) null else folder to next
-        }.toMap()
+        val byFolder = roster.groupBy { it.substringBeforeLast('/', "") }
+        val ancestors = mutableSetOf<String>()
+        for (folder in byFolder.keys) {
+            var parent = folder.substringBeforeLast('/', "")
+            while (parent.isNotEmpty() && ancestors.add(parent)) {
+                parent = parent.substringBeforeLast('/', "")
+            }
+        }
+        val taken = ancestors.mapTo(HashSet()) { it.lowercase() }
+        byFolder.keys.mapTo(taken) { it.lowercase() }
+        return buildMap {
+            for ((folder, files) in byFolder) {
+                // A folder that contains another folder must retain its path.
+                if (folder.isEmpty() || folder in ancestors) continue
+                val name = LocalFolderRenamePlan.plexName(files) { it } ?: continue
+                val next = folder.dropLast(LocalFileRenamePlan.leaf(folder).length) + name
+                if (next.lowercase() !in taken) put(folder, next)
+            }
+        }
     }
 
     private fun extension(path: String) = path.substringAfterLast('.', "").lowercase()
