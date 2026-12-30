@@ -350,11 +350,11 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
         val marker = "plex" + java.lang.Long.toHexString(System.nanoTime())
         val stem = "$marker.Show.1x05.720p.HDTV"
         val names = listOf("$stem.mkv", "$stem.srt", "$stem.eng.forced.srt")
-        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, names + "$stem.en.extra.srt"))
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexTargets(marker, names + "$stem.en.extra.srt"))
         val withEnglish = names + "$stem.en.srt"
-        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, withEnglish, withEnglish + "$stem.en.mkv"))
-        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames(marker, withEnglish, withEnglish + "${stem.uppercase()}.EN.MP4"))
-        assertNull(LocalMultiLibraryMediaStoreCopy.plexNames("Season 02", names))
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexTargets(marker, withEnglish, withEnglish + "$stem.en.mkv"))
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexTargets(marker, withEnglish, withEnglish + "${stem.uppercase()}.EN.MP4"))
+        assertNull(LocalMultiLibraryMediaStoreCopy.plexTargets("Season 02", names))
         // The builder makes a hybrid. Register its full identity as the app does: Plex pairing
         // refuses a roster whose native identity is unresolved.
         withCompletedBatch(marker, names, verifiedPureV2 = false) { engine, status, _, payload ->

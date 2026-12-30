@@ -38,7 +38,7 @@ internal object LocalDownloadsCopyDialog {
         val chosen = remember(source, shownSkipped) { source.files.filter { it.outputPath in targets && it.outputPath !in shownSkipped } }
         val other = remember(source) { source.files.filter { it.outputPath !in targets }.map { it.outputPath } }
         val proposed = remember(source, chosen) {
-            if (!source.allWanted) null else LocalMultiLibraryMediaStoreCopy.plexNames(source.sourceRoot.name,
+            if (!source.allWanted) null else LocalMultiLibraryMediaStoreCopy.plexTargets(source.sourceRoot.name,
                 chosen.map { it.outputPath }, source.files.map { it.outputPath })
         }
         var plex by remember(source, shownSkipped) { mutableStateOf(false) }
@@ -78,7 +78,7 @@ internal object LocalDownloadsCopyDialog {
                             }, verticalAlignment = Alignment.CenterVertically) {
                             Checkbox("LocalDownloadsCopyDialog.2", checked = include, onCheckedChange = null)
                             val target = targets.getValue(name)
-                            val label = if (shownPlex && include) "$name\nCopy as ${proposed?.get(name)} with the shared suffix"
+                            val label = if (shownPlex && include) "$name\nCopy as ${proposed?.get(name)?.name} with the shared suffix"
                                 else if (target != name) "$name\nCopy as $target with a unique suffix" else name
                             Text(label, Modifier.padding(start = 8.dp))
                         }

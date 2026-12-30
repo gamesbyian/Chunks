@@ -45,9 +45,11 @@ class LocalPlexRosterTest {
             val files = complete(engine, added)
             assertTrue(files.allWanted)
             val paths = files.files.map { it.outputPath }
-            val proposed = requireNotNull(LocalMultiLibraryMediaStoreCopy.plexNames("Source", paths, paths))
-            assertEquals("Some.Show.s01e05.720p.HDTV.eng.forced.srt", proposed["$stem.eng.forced.srt"])
-            assertEquals("Some.Show.s01e05.720p.HDTV.mkv", proposed["$stem.mkv"])
+            val proposed = requireNotNull(LocalMultiLibraryMediaStoreCopy.plexTargets("Source", paths, paths))
+            assertEquals("Some.Show.s01e05.720p.HDTV.eng.forced.srt", proposed["$stem.eng.forced.srt"]?.name)
+            assertEquals(".eng.forced", proposed["$stem.eng.forced.srt"]?.subtitleTag)
+            assertEquals("Some.Show.s01e05.720p.HDTV.mkv", proposed["$stem.mkv"]?.name)
+            assertEquals("", proposed["$stem.mkv"]?.subtitleTag)
 
             var namingReads = 0
             val delivery = requireNotNull(LocalLibraryCopySource.of(engine, requireNotNull(engine.status(added.status.infoHash))) { roster ->
@@ -57,7 +59,7 @@ class LocalPlexRosterTest {
             })
             assertEquals(1, namingReads)
             assertEquals(paths.associateWith { File(source, it) }, delivery.files.associate { it.source.name to it.source })
-            assertEquals(proposed, delivery.files.associate { it.source.name to it.outputPath })
+            assertEquals(proposed.mapValues { it.value.name }, delivery.files.associate { it.source.name to it.outputPath })
         }
     }
 }
