@@ -134,9 +134,13 @@ internal object LocalSevenZipDownloadsPublication {
             review.place, review.full, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return refused
         return staged.use { input ->
             if (!current() || input.sha256.size != candidate.files.size) return@use refused
-            fun key(member: LocalArchiveOutputManifest.Member) = operationId(context, review, candidate, member, input.sha256)
+            val directory = OwnedMediaStorePublicationJournal.journalRoot(context)
+            val keys = mutableMapOf<LocalArchiveOutputManifest.Member, String>()
+            fun key(member: LocalArchiveOutputManifest.Member) = keys.getOrPut(member) {
+                operationId(context, review, candidate, member, input.sha256)
+            }
             fun journaled(member: LocalArchiveOutputManifest.Member) =
-                Files.exists(OwnedMediaStorePublicationJournal.journalRoot(context).resolve("${key(member)}.log"), LinkOption.NOFOLLOW_LINKS)
+                Files.exists(directory.resolve("${key(member)}.log"), LinkOption.NOFOLLOW_LINKS)
             // Receipts are never replayed. When every reviewed file already has one, nothing is decoded.
             if (reviewed != null && reviewed.all(::journaled)) {
                 var previously = 0
@@ -174,7 +178,7 @@ internal object LocalSevenZipDownloadsPublication {
                         val counted = chosen.count { runCatching { check(context, key(it)) }.getOrNull() is Outcome.PreviouslyPublished }
                         AllOutcome(counted, 0, Outcome.Refused)
                     }
-                    recordWhole(context, review, candidate, null, manifest.members, input.sha256)
+                    recordWhole(context, review, candidate, null, manifest.members, input.sha256, ::key)
                     true
                 }
             }
@@ -192,13 +196,19 @@ internal object LocalSevenZipDownloadsPublication {
         var previously = 0
         val selected = chosen.toHashSet()
         val stream = LocalArchiveMemberStream(bytes)
+        val directory = OwnedMediaStorePublicationJournal.journalRoot(context)
         for (member in members) {
-            val id = key(member)
-            val journal = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$id.log")
-            if (member !in selected || Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
+            if (member !in selected) {
                 if (!stream.discard(member.size, cancelled))
                     return AllOutcome(saved, previously, Outcome.Refused, member.path)
-                if (member in selected) when (val prior = check(context, id)) {
+                continue
+            }
+            val id = key(member)
+            val journal = directory.resolve("$id.log")
+            if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
+                if (!stream.discard(member.size, cancelled))
+                    return AllOutcome(saved, previously, Outcome.Refused, member.path)
+                when (val prior = check(context, id)) {
                     is Outcome.PreviouslyPublished -> previously++
                     else -> return AllOutcome(saved, previously, prior, member.path)
                 }
@@ -230,10 +240,11 @@ internal object LocalSevenZipDownloadsPublication {
      */
     private fun recordWhole(
         context: Context, reviewed: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
-        approved: LocalArchiveOutputManifest.Member?, members: List<LocalArchiveOutputManifest.Member>, hashes: List<String>
+        approved: LocalArchiveOutputManifest.Member?, members: List<LocalArchiveOutputManifest.Member>, hashes: List<String>,
+        key: (LocalArchiveOutputManifest.Member) -> String = { operationId(context, reviewed, candidate, it, hashes) }
     ): Boolean {
         if (approved != null && approved !in members || members.size > LocalArchiveOutputManifest.MAX_MEMBERS) return false
-        val keys = members.map { operationId(context, reviewed, candidate, it, hashes) }
+        val keys = members.map(key)
         return keys.all { OwnedMediaStorePublicationJournal.assess(context, it).verdict ==
                 OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED } &&
             ArchiveGroupPublicationReceipts.record(context, groupId(context, reviewed, candidate, hashes), keys)

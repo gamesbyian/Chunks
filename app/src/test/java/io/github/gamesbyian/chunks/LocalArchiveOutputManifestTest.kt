@@ -48,7 +48,7 @@ class LocalArchiveOutputManifestTest {
         val single = requireNotNull(LocalArchiveOutputManifest.parse(row("only.bin", b), 2))
         assertEquals(group, LocalRarMember("token", group, single, 0).operationId)
         val nested = requireNotNull(LocalArchiveOutputManifest.parse(row("dir/only.bin", b), 2))
-        assertNotEquals(group, LocalRarMember("token", group, nested, 0).operationId)
+        assertEquals("fd352396e69cba9ef7db6e393b5a5ca8", LocalRarMember("token", group, nested, 0).operationId)
     }
 
     @Test fun orderedMembersIncludingEmptyRequireExactDigestAndEof() {
