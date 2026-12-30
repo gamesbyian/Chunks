@@ -96,7 +96,7 @@ internal object LocalArchiveCleanupIntents {
 
     /** Re-admit just the selected durable intent under one fresh registration and file observation. */
     fun recover(root: Path, engine: LocalTorrentEngine, origin: LocalArchiveSourceCleanup.Origin.Interrupted): Recovery? {
-        val record = try { read(root, origin.record.id) } catch (_: IOException) { null }
+        val record = (try { read(root, origin.record.id) } catch (_: IOException) { null }) ?: return null
         if (record != origin.record) return null
         val observed = observe(engine, origin.infoHash) ?: return null
         if (observed.origin(record) != origin) return null
