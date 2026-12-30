@@ -456,7 +456,7 @@ class RTorrentDisposableMutationTest {
             "$principal:$password".toByteArray(Charsets.UTF_8))
         val allowed = setOf(
             "system.client_version", "d.multicall2", "d.name", "d.hash",
-            "d.directory", "d.is_multi_file", "d.state", "d.is_active",
+            "d.directory", "d.is_multi_file", "d.state", "d.is_active", "dht.statistics",
             "load.raw_verbose", "d.erase"
         )
         val methods = Collections.synchronizedList(mutableListOf<String>())
@@ -542,6 +542,7 @@ class RTorrentDisposableMutationTest {
             assertEquals(root, job.directory)
             assertFalse(job.started)
             assertEquals(1, accepted.count { it == "load.raw_verbose" })
+            assertEquals(job.name, RTorrentClientAdapter(authenticated).torrent(infoHash)?.name)
 
             val removed = authenticated.eraseFromSession(infoHash, job.name, job.directory)
             assertTrue("Real session-only Remove must not be an ambiguous write: $removed",

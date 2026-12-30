@@ -260,6 +260,8 @@ class RTorrentRemoteFixtureTest {
         var faultCode: Int? = null
         Fixture { request, _ ->
             when {
+                request.contains("<methodName>download_list</methodName>") ->
+                    Reply(200, result("<array><data><value><string>$hash</string></value></data></array>"))
                 request.contains("<methodName>d.hash</methodName>") ->
                     Reply(200, result("<string>$hash</string>"))
                 request.contains("<methodName>d.is_multi_file</methodName>") ->
@@ -279,7 +281,10 @@ class RTorrentRemoteFixtureTest {
                 else -> Reply(200, fault(404, "Unexpected RPC method"))
             }
         }.use { fixture ->
-            val client = RTorrentClientAdapter(RTorrentRemote(RemoteCredentials(fixture.endpoint, "", "")))
+            val remote = RTorrentRemote(RemoteCredentials(fixture.endpoint, "", ""))
+            assertEquals(hash, remote.listTransfersPaged("main").single().hash)
+            fixture.methods.clear()
+            val client = RTorrentClientAdapter(remote)
             val loaded = requireNotNull(client.torrent(hash))
             assertEquals(hash, loaded.hash)
             assertEquals("/data", loaded.downloadDirectory)
@@ -314,8 +319,6 @@ class RTorrentRemoteFixtureTest {
         </data></array></value></data></array>"""
         Fixture { request, _ ->
             when {
-                request.contains("<methodName>system.multicall</methodName>") ->
-                    Reply(200, fault(-32601, "Method not found"))
                 request.contains("<methodName>d.hash</methodName>") ->
                     Reply(200, result("<string>$hash</string>"))
                 request.contains("<methodName>d.is_multi_file</methodName>") ->

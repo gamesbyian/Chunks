@@ -630,7 +630,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     internal suspend fun readClientTransfer(hash: String): RemoteTransfer? {
         val exact = ClientHashes.requireHash(hash)
         if (confirmedAbsentExactHash(exact)) return null
-        val row = try {
+        val row = if (!exactBatchObserved) readKnownTransferFromView(exact) else try {
             val fields = pagedRows(listOf(exact), EXACT_TRANSFER_GETTERS).single()
             val parsed = transferFromRow(fields, rich = true)
             check(parsed.hash.equals(exact, ignoreCase = true)) {
@@ -638,16 +638,18 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             }
             resolveInventoryDirectories(listOf(parsed)).single()
         } catch (fault: RpcFault) {
-            // Some older gateways lack multicall or an optional exact getter.
-            // The original view path still requires a complete default view.
             if (!fault.isUnsupportedOptionalGetter()) throw fault
-            listTransfers("main").singleOrNull { it.hash.equals(exact, true) }
-                ?: listCompleteSessionTransfers().singleOrNull { it.hash.equals(exact, true) }
-                ?: error("Known rTorrent transfer is missing from session observation")
+            exactBatchObserved = false
+            readKnownTransferFromView(exact)
         }
         check(sessionContainsExactHash(exact)) { "rTorrent identity changed during observation" }
         return row
     }
+
+    private suspend fun readKnownTransferFromView(exact: String): RemoteTransfer =
+        listTransfers("main").singleOrNull { it.hash.equals(exact, true) }
+            ?: listCompleteSessionTransfers().singleOrNull { it.hash.equals(exact, true) }
+            ?: error("Known rTorrent transfer is missing from session observation")
 
     /** Only server-owned view names, never XML-RPC command fragments. */
     suspend fun listTransfers(view: String = "main"): List<RemoteTransfer> {
@@ -871,6 +873,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return hashes
     }
 
+    // Named/numbered gateways may allow the view getters but refuse exact multicall.
+    // Reuse evidence on this transport from an existing paging request.
+    @Volatile private var exactBatchObserved = false
+
     private suspend fun pagedRows(hashes: List<String>, getters: List<String>): List<List<Any?>> {
         val calls = hashes.flatMap { hash -> getters.map {
             // "d.custom=addtime" is the getter d.custom with one fixed argument.
@@ -879,7 +885,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         } }
         val results = extractRows(call("system.multicall", listOf(calls)))
         require(results.size == calls.size) { "Incomplete rTorrent multicall reply" }
-        return results.chunked(getters.size).map { row ->
+        val rows = results.chunked(getters.size).map { row ->
             row.map { result ->
                 val fault = result as? Map<*, *>
                 if (fault != null) {
@@ -894,6 +900,9 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 single[0]
             }
         }
+        if (getters == EXACT_TRANSFER_GETTERS || getters.containsAll(EXACT_TRANSFER_GETTERS))
+            exactBatchObserved = true
+        return rows
     }
 
     /**
