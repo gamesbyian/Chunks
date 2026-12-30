@@ -89,9 +89,8 @@ object TorrentMetainfoReader {
      * trackers and private flag. The source document itself is never modified.
      */
     internal fun forNewRemoteAdd(bytes: ByteArray): ByteArray {
-        preview(bytes)
         val reader = Reader(bytes)
-        reader.readRoot()
+        reader.previewV1(reader.readRoot())
         val omitted = setOf("rtorrent", "libtorrent_resume")
         if (reader.rootEntries.keys.none { it in omitted }) return bytes.copyOf()
         return java.io.ByteArrayOutputStream(bytes.size).apply {
@@ -110,9 +109,9 @@ object TorrentMetainfoReader {
      * passkeys and other personal links live. The `info` dictionary itself is never edited.
      */
     internal fun infoOnlyCopy(bytes: ByteArray): InfoOnlyCopy {
-        preview(bytes)
         val reader = Reader(bytes)
         val root = reader.readRoot()
+        reader.previewV1(root)
         val info = root["info"] as Map<*, *>
         val copy = java.io.ByteArrayOutputStream(reader.infoEnd - reader.infoStart + 8).apply {
             write("d4:info".toByteArray(Charsets.US_ASCII))
@@ -393,13 +392,20 @@ object TorrentMetainfoReader {
         return plan
     }
 
-    fun preview(bytes: ByteArray): TorrentMetainfoPreview {
-        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { TOO_LARGE }
+    fun preview(bytes: ByteArray): TorrentMetainfoPreview =
+        Reader(bytes).let { it.previewV1(it.readRoot()) }
+
+    /** Observe the independently bounded share fields beside the validated v1 preview. */
+    internal fun previewWithShareAddresses(bytes: ByteArray): Pair<TorrentMetainfoPreview, ShareAddresses?> {
         val reader = Reader(bytes)
         val root = reader.readRoot()
+        return reader.previewV1(root) to shareAddresses(root)
+    }
+
+    private fun Reader.previewV1(root: Map<String, Any>): TorrentMetainfoPreview {
         val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
         require(info["meta version"] == null) { "BitTorrent v2/hybrid not yet supported" }
-        return v1Preview(root, info, reader.identity(v1 = true, v2 = false))
+        return v1Preview(root, info, identity(v1 = true, v2 = false))
     }
 
     const val V2_ONLY_ADD_REFUSED =
@@ -421,22 +427,28 @@ object TorrentMetainfoReader {
      * Only the Local engine's verified registration accepts a hybrid. Every remote
      * submission boundary re-runs the strict v1 [preview], which still refuses it.
      */
-    fun reviewForAdd(bytes: ByteArray): TorrentMetainfoPreview {
-        if (!declaresV2(bytes)) return preview(bytes)
-        val definition = inspectV2(bytes)
-        require(definition.identity.v1 != null) { V2_ONLY_ADD_REFUSED }
+    fun reviewForAdd(bytes: ByteArray): TorrentMetainfoPreview =
+        previewForV1Intake(bytes) ?: hybridPreview(bytes, inspectV2(bytes))
+
+    private fun previewForV1Intake(bytes: ByteArray): TorrentMetainfoPreview? {
         val reader = Reader(bytes)
         val root = reader.readRoot()
+        val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
+        return if (info["meta version"] == null) reader.previewV1(root) else null
+    }
+
+    private fun hybridPreview(bytes: ByteArray, definition: TorrentV2Definition): TorrentMetainfoPreview {
+        require(definition.identity.v1 != null) { V2_ONLY_ADD_REFUSED }
+        val root = Reader(bytes).readRoot()
         val info = root["info"] as Map<*, *>
-        val v1 = v1Preview(root, info, definition.identity)
-        return v1.copy(v2InfoHash = requireNotNull(definition.identity.v2))
+        return v1Preview(root, info, definition.identity).copy(v2InfoHash = requireNotNull(definition.identity.v2))
     }
 
     /** Only explicit Local file intake can mint this review. Other clients keep their existing gates. */
     internal fun reviewLocalFile(bytes: ByteArray): LocalMetainfoPreview {
-        if (!declaresV2(bytes)) return preview(bytes)
+        previewForV1Intake(bytes)?.let { return it }
         val definition = inspectV2(bytes)
-        if (definition.identity.v1 != null) return reviewForAdd(bytes)
+        if (definition.identity.v1 != null) return hybridPreview(bytes, definition)
         val root = Reader(bytes, canonicalBinaryKeys = true).readRoot()
         val info = root["info"] as Map<*, *>
         val files = definition.files.map { TorrentMetainfoFile(definition.declaredBackingPath(it), it.length, false) }
@@ -587,9 +599,10 @@ object TorrentMetainfoReader {
     } catch (_: Exception) { null }
 
     /** Only explicit BEP 19 web seeds and ordinary tracker URLs. Reject partial or ambiguous lists. */
-    internal fun shareAddresses(bytes: ByteArray): ShareAddresses? = try {
-        require(bytes.size in 1..MAX_BYTES)
-        val root = Reader(bytes).readRoot()
+    internal fun shareAddresses(bytes: ByteArray): ShareAddresses? =
+        try { shareAddresses(Reader(bytes).readRoot()) } catch (_: Exception) { null }
+
+    private fun shareAddresses(root: Map<String, Any>): ShareAddresses? = try {
         val trackers = mutableListOf<String>()
         val seeds = mutableListOf<String>()
         fun add(value: Any?, seed: Boolean) {
@@ -739,6 +752,7 @@ object TorrentMetainfoReader {
         fun identity(v1: Boolean, v2: Boolean): TorrentIdentity =
             TorrentIdentity.fromInfoBytes(source, infoStart, infoEnd, v1, v2)
         fun readRoot(): Map<String, Any> {
+            require(source.size in 1..MAX_BYTES) { TOO_LARGE }
             val root = parse(0, true) as? Map<String, Any> ?: error("Torrent root is not a dictionary")
             require(index == source.size) { "Extra bytes after torrent metadata" }
             require(infoStart >= 0 && infoEnd > infoStart) { "Missing info dictionary" }

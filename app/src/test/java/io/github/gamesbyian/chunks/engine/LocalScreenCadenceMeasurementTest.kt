@@ -91,6 +91,21 @@ class LocalScreenCadenceMeasurementTest {
                     assertEquals(expected, engine.list().any { !it.stopped })
                     assertEquals(expected, engine.hasRunningOrQueuedTransfers())
                 }
+                val counts = engine.diagnosticCounts()
+                assertEquals(policyInventory.groupingBy { it.state }.eachCount(), counts.states.filterValues { it > 0 })
+                assertEquals(policyInventory.count { it.stopped }, counts.stopped)
+                assertEquals(policyInventory.count { it.error != null }, counts.errors)
+                val diagnosticSamples = List(25) {
+                    val start = System.nanoTime()
+                    assertEquals(hashes.size, engine.baseInventory().size)
+                    val listed = System.nanoTime()
+                    assertEquals(hashes.size, engine.diagnosticCounts().states.values.sum())
+                    val counted = System.nanoTime()
+                    (listed - start) to (counted - listed)
+                }
+                val baseUs = diagnosticSamples.map { it.first }.sorted()[diagnosticSamples.size / 2] / 1_000
+                val leanUs = diagnosticSamples.map { it.second }.sorted()[diagnosticSamples.size / 2] / 1_000
+                println("CHUNKS_LOCAL_DIAGNOSTIC_COUNTS jobs=${hashes.size} base_us=$baseUs counts_us=$leanUs")
                 sameAnswer(false)
                 repeat(4) { sameAnswer(false) }
                 val paired = List(25) {
