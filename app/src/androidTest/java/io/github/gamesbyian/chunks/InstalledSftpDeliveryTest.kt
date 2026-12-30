@@ -254,7 +254,17 @@ class InstalledSftpDeliveryTest {
             assertEquals(6, verbs.size)
             val davCache = RetrievalCheckpoint.dav(context, member, destination, confirmed)
             assertNull(davCache.review { false })
-            val checkedCache = requireNotNull(davCache.review { true })
+            val preview = java.util.concurrent.FutureTask { davCache.review { true } }
+            val worker = Thread(preview, "checkpoint-preview")
+            val checkedCache = try {
+                synchronized(WebDavRetrieval) {
+                    worker.start()
+                    requireNotNull(preview.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                }
+            } finally {
+                preview.cancel(true)
+                worker.join(1_000)
+            }
             assertTrue(checkedCache.size > saved)
             assertFalse(davCache.discard(checkedCache) { false })
             assertFalse(RetrievalCheckpoint.dav(context, member, destination, pending.last()).discard(checkedCache) { true })
