@@ -132,10 +132,9 @@ class SelectScreenTextTest {
         val canSelectAll = SemanticsMatcher("has Select all text action") { node ->
             node.config.getOrNull(SemanticsActions.CustomActions)?.any { it.label == "Select all text" } == true
         }
-        rule.onNode(canSelectAll, useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.CustomActions) { actions ->
-                actions.single { it.label == "Select all text" }.action()
-            }
+        val selectAll = rule.onNode(canSelectAll, useUnmergedTree = true).fetchSemanticsNode()
+            .config[SemanticsActions.CustomActions].single { it.label == "Select all text" }
+        rule.runOnIdle { selectAll.action() }
         rule.runOnIdle { name = "Locked" }
         rule.onNode(inReview("Copy selected text")).performClick()
         rule.onNodeWithText("This screen has changed. Close and choose Select text again.").assertExists()
