@@ -69,6 +69,8 @@ jobs:
               print("selected=" + ("true" if filters else "false"), file=out)
           print("Selected focused test filters:", len(filters))
           PY
+      - name: Provision the disposable loopback OpenSSH fixture
+        run: bash tools/apt_install_retry.sh --ubuntu-only openssh-server
       - name: Retain lightweight safety and build invariants
         run: |
           python3 tools/check_network_traffic_census.py
