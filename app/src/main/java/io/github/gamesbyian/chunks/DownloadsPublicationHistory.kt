@@ -33,6 +33,8 @@ import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.PriorityQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,24 +48,48 @@ internal object DownloadsPublicationHistory {
     data class Row(val operationId: String, val recorded: OwnedMediaStorePublicationJournal.Evidence?)
     data class Inventory(val rows: List<Row>, val limited: Boolean)
 
-    /** The newest [shown] receipts that [keep] accepts. A receipt is opened only while the list still has room. */
-    fun recent(context: Context, shown: Int = MAX_DISPLAYED, keep: (Row) -> Boolean = { true }): Inventory? {
+    private data class Receipt(val path: Path, val modified: Long)
+
+    private val newestFirst = compareByDescending<Receipt> { it.modified }.thenBy { it.path.fileName }
+
+    /** The newest [shown] receipts matching [keep], opening receipts only while the list has room. */
+    fun recent(context: Context, shown: Int = MAX_DISPLAYED, keep: ((Row) -> Boolean)? = null): Inventory? {
+        require(shown >= 0)
+        val capacity = minOf(shown, MAX_SCANNED) + 1
         return try {
             val root = OwnedMediaStorePublicationJournal.journalRoot(context)
             if (!Files.exists(root, NOFOLLOW_LINKS)) return Inventory(emptyList(), false)
             if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return null
-            val candidates = Files.newDirectoryStream(root).use { entries ->
-                entries.asSequence().take(MAX_SCANNED + 1).toList()
+            // Filters inspect receipt contents, so they need candidates beyond the newest page.
+            val all = if (keep == null) null else ArrayList<Receipt>()
+            val newest = if (keep == null) PriorityQueue(newestFirst.reversed()) else null
+            var scanned = 0
+            val limited = Files.newDirectoryStream(root).use { entries ->
+                val iterator = entries.iterator()
+                while (scanned < MAX_SCANNED && iterator.hasNext()) {
+                    val path = iterator.next()
+                    scanned++
+                    if (!receiptName.matches(path.fileName.toString())) continue
+                    val receipt = receipt(path) ?: continue
+                    if (all != null) {
+                        all.add(receipt)
+                    } else if (newest != null) {
+                        if (newest.size < capacity) {
+                            newest.add(receipt)
+                        } else if (newestFirst.compare(receipt, newest.peek()) < 0) {
+                            newest.poll()
+                            newest.add(receipt)
+                        }
+                    }
+                }
+                iterator.hasNext()
             }
-            val byModified = candidates.take(MAX_SCANNED).filter {
-                receiptName.matches(it.fileName.toString()) && Files.isRegularFile(it, NOFOLLOW_LINKS)
-            }.map { path -> path to modified(path) }
-                .sortedWith(compareByDescending<Pair<Path, Long>> { it.second }.thenBy { it.first.fileName })
-            val rows = byModified.asSequence().map { (path, _) ->
-                val id = path.fileName.toString().removeSuffix(".log")
+            val candidates: Collection<Receipt> = all ?: checkNotNull(newest)
+            val rows = candidates.sortedWith(newestFirst).asSequence().map { receipt ->
+                val id = receipt.path.fileName.toString().removeSuffix(".log")
                 Row(id, OwnedMediaStorePublicationJournal.readEvidence(context, id))
-            }.filter(keep).take(shown + 1).toList()
-            Inventory(rows.take(shown), candidates.size > MAX_SCANNED || rows.size > shown)
+            }.filter { keep?.invoke(it) != false }.take(capacity).toList()
+            Inventory(rows.take(shown), limited || rows.size > shown)
         } catch (_: IOException) {
             null
         } catch (_: DirectoryIteratorException) {
@@ -118,10 +144,11 @@ internal object DownloadsPublicationHistory {
             "The current Downloads file could not be confirmed."
     }
 
-    private fun modified(path: Path): Long = try {
-        Files.getLastModifiedTime(path, NOFOLLOW_LINKS).toMillis()
+    private fun receipt(path: Path): Receipt? = try {
+        val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        if (attrs.isRegularFile) Receipt(path, attrs.lastModifiedTime().toMillis()) else null
     } catch (_: IOException) {
-        Long.MIN_VALUE
+        null
     }
 }
 
