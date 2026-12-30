@@ -12,7 +12,9 @@ internal object PublicShareAtom {
     data class Entry(val id: String, val title: String, val description: String,
                      val magnet: String, val reviewedAt: Instant)
 
-    fun encode(entries: List<Entry>): ByteArray {
+    fun encode(entries: List<Entry>): ByteArray = text(entries).toByteArray(Charsets.UTF_8)
+
+    fun text(entries: List<Entry>): String {
         require(entries.size in 1..32 && entries.map { it.id }.distinct().size == entries.size)
         entries.forEach(::validate)
         // Stable for the exact selected membership, independent of ordering and text revisions.
@@ -40,7 +42,7 @@ internal object PublicShareAtom {
                 append("</entry>\n")
             }
             append("</feed>\n")
-        }.toByteArray(Charsets.UTF_8)
+        }
     }
 
     private fun validate(entry: Entry) {

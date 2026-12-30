@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.create
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
+import io.github.gamesbyian.chunks.storage.sha256
 import java.time.Instant
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,6 +38,8 @@ internal class PublicShareManifest private constructor(
     fun revise(title: String, description: String, reviewedAt: Instant): PublicShareManifest =
         checkedEntry(identity, title, description, reviewedAt)
 
+    private fun atomEntry() = PublicShareAtom.Entry(shareId, title, description, magnet, reviewedAt)
+
     private fun json() = JSONObject()
         .put("id", shareId)
         .put("reviewedAt", reviewedAt.toString())
@@ -64,7 +67,19 @@ internal class PublicShareManifest private constructor(
             val items = parseItems(text) ?: return null
             val bytes = try { text.encodeToByteArray(throwOnInvalidSequence = true) }
                 catch (_: java.nio.charset.CharacterCodingException) { return null }
-            return CollectionPreview(items, io.github.gamesbyian.chunks.storage.sha256(bytes))
+            return CollectionPreview(items, sha256(bytes))
+        }
+
+        /** Read the exact source bytes. An immutable hosted address must match before parsing. */
+        fun previews(bytes: ByteArray, expectedDigest: String? = null, atomOnly: Boolean = false): CollectionPreview? {
+            if (bytes.size !in 1..MAX_INPUT) return null
+            val pinnedDigest = expectedDigest?.let {
+                sha256(bytes).takeIf { digest -> digest == it } ?: return null
+            }
+            val text = bytes.decodeToString(throwOnInvalidSequence = true)
+            if (atomOnly && !text.startsWith("<?xml")) return null
+            val items = parseItems(text) ?: return null
+            return CollectionPreview(items, pinnedDigest ?: sha256(bytes))
         }
 
         private fun parseItems(text: String): List<Preview>? {
@@ -104,7 +119,7 @@ internal class PublicShareManifest private constructor(
                 items += checkedEntry(identity, title, description, updated)
             }
             // Includes the feed membership ID, exact magnet parameters, order and visibility metadata.
-            require(collectionBytes(items, PublicShareExportFormat.ATOM).decodeToString() == text)
+            require(PublicShareAtom.text(items.map(PublicShareManifest::atomEntry)) == text)
             return items
         }
 
@@ -123,9 +138,7 @@ internal class PublicShareManifest private constructor(
             require(entries.isNotEmpty())
             return when (format) {
                 PublicShareExportFormat.JSON -> collectionJson(entries).toString(2).toByteArray(Charsets.UTF_8)
-                PublicShareExportFormat.ATOM -> PublicShareAtom.encode(entries.map {
-                    PublicShareAtom.Entry(it.shareId, it.title, it.description, it.magnet, it.reviewedAt)
-                })
+                PublicShareExportFormat.ATOM -> PublicShareAtom.encode(entries.map(PublicShareManifest::atomEntry))
             }
         }
 

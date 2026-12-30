@@ -63,7 +63,9 @@ class PublicShareAtomDiscoveryTest {
         payload = bytes
         val checksum = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
-        val revision = requireNotNull(PublicShareManifest.previews(bytes.decodeToString()))
+        val revision = requireNotNull(PublicShareManifest.previews(bytes, checksum, atomOnly = true))
+        assertEquals(checksum, revision.digest)
+        assertNull(PublicShareManifest.previews(bytes, "0".repeat(64), atomOnly = true))
         assertTrue(revision.accepts(checksum.uppercase()))
         assertFalse(revision.accepts(checksum.take(63)))
         assertFalse(revision.accepts(checksum + "0"))
@@ -93,7 +95,7 @@ class PublicShareAtomDiscoveryTest {
             TorrentMetainfoBuilder.buildForShare(request, true),
             TorrentMetainfoBuilder.build(request.copy(hybrid = true)))
         val reviews = variants.mapIndexed { index, result ->
-            PublicShareManifest.review(result, false, "Public & shared $index", "Reviewed description",
+            PublicShareManifest.review(result, false, "Public & shared café $index", "Reviewed description",
                 Instant.parse("2026-12-13T12:00:00Z").plusSeconds(index.toLong()))
         }
         val bytes = PublicShareManifest.collectionBytes(reviews, PublicShareExportFormat.ATOM)
@@ -104,6 +106,8 @@ class PublicShareAtomDiscoveryTest {
             val received = requireNotNull(readPublicCollection(content.inputStream()) { true })
             assertTrue(received.accepts(""))
             assertTrue(received.accepts(io.github.gamesbyian.chunks.storage.sha256(content)))
+            assertEquals(received.digest, PublicShareManifest.previews(content.decodeToString())?.digest)
+            assertEquals(reviews.map { it.title }, received.map { it.title })
             assertEquals(reviews.map { it.magnet }, received.map { it.magnet })
             assertEquals(reviews.map { it.description }, received.map { it.description })
             var active = true
