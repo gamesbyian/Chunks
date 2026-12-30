@@ -29,7 +29,9 @@ class LocalUniversalAddAdapterTest {
         assertTrue(LocalUniversalAddAdapter.review(session.coordinator, intent(start, child),
             inventoryConfirmed = true, inventoryStale = false).accepted)
         assertTrue(session.coordinator.authorizeByUser())
-        return session to requireNotNull(session.coordinator.beginSubmission(10_000L))
+        val ticket = requireNotNull(session.coordinator.beginSubmission(10_000L))
+        session.bindPlace(ticket, place)
+        return session to ticket
     }
 
     private fun status(stopped: Boolean = true, uploadOnly: Boolean = false,
@@ -100,7 +102,7 @@ class LocalUniversalAddAdapterTest {
             val pending = status(stopped = false, uploadOnly = true, metadataKnown = false)
             if (received) session.noteNativeResult(ticket, LocalAddResult.FetchingMetadata(pending), place)
             assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-                session.reconcileInventory(listOf(pending), 1001))
+                session.reconcileFixtureInventory(listOf(pending), 1001))
             assertNull(session.coordinator.receiptIdentity)
             assertNull(session.coordinator.beginSubmission(1002))
             return session
@@ -110,15 +112,15 @@ class LocalUniversalAddAdapterTest {
         assertFalse(lost.coordinator.acknowledgeObservedJob())
         val wrong = status().copy(verifiedV2Identity = pair.copy(v2 = "c".repeat(64)))
         val verified = status().copy(verifiedV2Identity = pair)
-        assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED, lost.reconcileInventory(listOf(verified), 1003))
+        assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED, lost.reconcileFixtureInventory(listOf(verified), 1003))
         assertEquals(pair, lost.coordinator.receiptIdentity)
-        assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED, lost.reconcileInventory(listOf(wrong), 1004))
+        assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED, lost.reconcileFixtureInventory(listOf(wrong), 1004))
         assertNull(lost.coordinator.receiptIdentity)
         assertNull(lost.coordinator.beginSubmission(1005))
         val session = attempt(true)
-        assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED, session.reconcileInventory(listOf(wrong), 1003))
+        assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED, session.reconcileFixtureInventory(listOf(wrong), 1003))
         assertFalse(session.coordinator.acknowledgeObservedJob())
-        assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileInventory(listOf(verified), 1004))
+        assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileFixtureInventory(listOf(verified), 1004))
         assertEquals(pair, session.coordinator.receiptIdentity)
     }
 
@@ -154,10 +156,10 @@ class LocalUniversalAddAdapterTest {
         assertNull(LocalUniversalAddAdapter.registrationToken(ticket, LocalAddResult.AddedStopped(wrong), place))
         session.noteNativeResult(ticket, LocalAddResult.AddedStopped(row), place)
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-            session.reconcileInventory(listOf(wrong), 1001))
+            session.reconcileFixtureInventory(listOf(wrong), 1001))
         assertFalse(session.coordinator.acknowledgeObservedJob())
         assertNull(session.coordinator.beginSubmission(1002))
-        assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileInventory(listOf(row), 1003))
+        assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileFixtureInventory(listOf(row), 1003))
     }
 
     @Test fun reviewedHybridRequiresNativeAndDurableIdentityForRegistrationAndEveryRead() {
@@ -185,11 +187,11 @@ class LocalUniversalAddAdapterTest {
         session.noteNativeResult(ticket, LocalAddResult.AddedStopped(row), place)
         for (ambiguous in listOf(wrong, row.copy(verifiedV2Identity = null))) {
             assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-                session.reconcileInventory(listOf(ambiguous), 1001))
+                session.reconcileFixtureInventory(listOf(ambiguous), 1001))
             assertFalse(session.coordinator.acknowledgeObservedJob())
             assertNull(session.coordinator.beginSubmission(1002))
         }
-        assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileInventory(listOf(row), 1003))
+        assertEquals(UniversalAddCoordinator.Readback.VERIFIED, session.reconcileFixtureInventory(listOf(row), 1003))
     }
 
     @Test fun stoppedAddFileCheckIsNotAPayloadStart() {
@@ -318,7 +320,7 @@ class LocalUniversalAddAdapterTest {
             session.announceNativeRegistrationOnce(ticket))
         assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED, session.coordinator.phase)
         assertEquals(UniversalAddCoordinator.Readback.VERIFIED,
-            session.reconcile(ticket, status(), place, 11_000L))
+            session.reconcileFixtureStatus(ticket, status(), 11_000L))
         assertEquals(UniversalAddCoordinator.Phase.VERIFIED, session.coordinator.phase)
         assertFalse("Fresh full-intent proof cannot duplicate the registration notice",
             session.announceVerifiedRegistrationOnce(ticket))
@@ -331,7 +333,7 @@ class LocalUniversalAddAdapterTest {
         val (session, ticket) = prepared()
         session.noteNativeResult(ticket, LocalAddResult.AddedStopped(status(nativeToken = "one")), place)
         assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
-            session.reconcile(ticket, status(nativeToken = "two"), place, 12_000L))
+            session.reconcileFixtureStatus(ticket, status(nativeToken = "two"), 12_000L))
         assertEquals(UniversalAddCoordinator.Phase.SESSION_CONFIRMED, session.coordinator.phase)
         assertTrue(session.finishReviewedAttempt())
         assertNull(session.attemptedTicket)
@@ -345,10 +347,10 @@ class LocalUniversalAddAdapterTest {
         assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED, session.coordinator.phase)
         assertNull(session.coordinator.beginSubmission(10_001L))
         assertEquals(UniversalAddCoordinator.Readback.NOT_OBSERVED,
-            session.reconcile(ticket, null, place, 11_000L))
+            session.reconcileFixtureStatus(ticket, null, 11_000L))
         assertFalse(session.finishReviewedAttempt())
         assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
-            session.reconcile(ticket, status(nativeToken = "new-but-unattributed"), place, 12_000L))
+            session.reconcileFixtureStatus(ticket, status(nativeToken = "new-but-unattributed"), 12_000L))
         assertTrue(session.finishReviewedAttempt())
     }
 
@@ -358,9 +360,9 @@ class LocalUniversalAddAdapterTest {
         session.noteNativeResult(ticket, LocalAddResult.AddedStopped(native), place)
         assertTrue(session.announceNativeRegistrationOnce(ticket))
         assertEquals(UniversalAddCoordinator.Readback.NEEDS_FRESH_INVENTORY,
-            session.reconcile(ticket, native, place, 9_999L))
+            session.reconcileFixtureStatus(ticket, native, 9_999L))
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-            session.reconcile(ticket, native.copy(savePath = "/tmp/other-folder"), place, 12_000L))
+            session.reconcileFixtureStatus(ticket, native.copy(savePath = "/tmp/other-folder"), 12_000L))
         assertEquals(UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN, session.coordinator.phase)
         assertFalse(session.finishReviewedAttempt())
     }
@@ -370,15 +372,15 @@ class LocalUniversalAddAdapterTest {
         val metadata = status(stopped = false, uploadOnly = true, metadataKnown = false)
         session.noteNativeResult(ticket, LocalAddResult.FetchingMetadata(metadata), place)
         assertEquals(UniversalAddCoordinator.Readback.VERIFIED,
-            session.reconcile(ticket, metadata, place, 11_000L))
+            session.reconcileFixtureStatus(ticket, metadata, 11_000L))
 
         val (startSession, startTicket) = prepared(start = true)
         startSession.noteNativeResult(startTicket, LocalAddResult.FetchingMetadata(metadata), place)
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-            startSession.reconcile(startTicket, metadata, place, 11_000L))
+            startSession.reconcileFixtureStatus(startTicket, metadata, 11_000L))
         assertEquals(UniversalAddCoordinator.Readback.VERIFIED,
-            startSession.reconcile(startTicket,
-                metadata.copy(stopped = false, uploadOnly = false, metadataKnown = true), place, 12_000L))
+            startSession.reconcileFixtureStatus(startTicket,
+                metadata.copy(stopped = false, uploadOnly = false, metadataKnown = true), 12_000L))
     }
 
     @Test fun peerlessMagnetWithStartRequestedAcknowledgesObservedJobWithoutStartingOrRetrying() {
@@ -387,7 +389,7 @@ class LocalUniversalAddAdapterTest {
         val metadataOnly = status(stopped = false, uploadOnly = true, metadataKnown = false)
         session.noteNativeResult(ticket, LocalAddResult.FetchingMetadata(metadataOnly), place)
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-            session.reconcileInventory(listOf(metadataOnly), 11_000L))
+            session.reconcileFixtureInventory(listOf(metadataOnly), 11_000L))
         assertEquals(UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED,
             session.coordinator.phase)
         assertFalse(session.finishReviewedAttempt())
@@ -400,7 +402,7 @@ class LocalUniversalAddAdapterTest {
         assertNull("Acknowledgement alone never authorizes a new native mutation",
             session.coordinator.beginSubmission(13_000L))
         assertEquals(UniversalAddCoordinator.Readback.WRONG_TICKET,
-            session.reconcile(ticket, metadataOnly, place, 14_000L))
+            session.reconcileFixtureStatus(ticket, metadataOnly, 14_000L))
     }
 
     @Test fun unknownOrWrongPlaceDoesNotUnlockPeerlessMagnetAcknowledgement() {
@@ -409,17 +411,17 @@ class LocalUniversalAddAdapterTest {
         val metadataOnly = status(stopped = false, uploadOnly = true, metadataKnown = false)
         session.noteNativeResult(ticket, LocalAddResult.FetchingMetadata(metadataOnly), place)
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-            session.reconcileInventory(
+            session.reconcileFixtureInventory(
                 listOf(metadataOnly.copy(savePath = File(root, "somewhere-else").path)), 11_000L))
         assertEquals(UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN,
             session.coordinator.phase)
         assertFalse(session.acknowledgeObservedJob())
         assertNotNull(session.attemptedTicket)
         assertEquals(UniversalAddCoordinator.Readback.NEEDS_FRESH_INVENTORY,
-            session.reconcile(ticket, metadataOnly, place, 9_999L))
+            session.reconcileFixtureStatus(ticket, metadataOnly, 9_999L))
         assertFalse(session.acknowledgeObservedJob())
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-            session.reconcileInventory(listOf(metadataOnly), 13_000L))
+            session.reconcileFixtureInventory(listOf(metadataOnly), 13_000L))
         assertEquals(UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED,
             session.coordinator.phase)
         assertTrue(session.acknowledgeObservedJob())
@@ -432,12 +434,12 @@ class LocalUniversalAddAdapterTest {
         val unowned = original.copy(nativeReviewToken = "pre-existing")
         session.noteNativeResult(ticket, LocalAddResult.AddedStopped(original), place)
         assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
-            session.reconcileInventory(listOf(unowned), 11_000L))
+            session.reconcileFixtureInventory(listOf(unowned), 11_000L))
         assertEquals(UniversalAddCoordinator.Phase.SESSION_CONFIRMED,
             session.coordinator.phase)
 
         assertEquals(UniversalAddCoordinator.Readback.NOT_OBSERVED,
-            session.reconcileInventory(emptyList(), 12_000L))
+            session.reconcileFixtureInventory(emptyList(), 12_000L))
         assertEquals(UniversalAddCoordinator.Phase.READBACK_REQUIRED,
             session.coordinator.phase)
         assertFalse(session.finishReviewedAttempt())
@@ -445,9 +447,9 @@ class LocalUniversalAddAdapterTest {
         assertNull("Missing session cannot authorize a second local Add",
             session.coordinator.beginSubmission(12_001L))
         assertEquals(UniversalAddCoordinator.Readback.NEEDS_FRESH_INVENTORY,
-            session.reconcileInventory(listOf(unowned), 11_500L))
+            session.reconcileFixtureInventory(listOf(unowned), 11_500L))
         assertEquals(UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED,
-            session.reconcileInventory(listOf(unowned), 13_000L))
+            session.reconcileFixtureInventory(listOf(unowned), 13_000L))
         assertTrue(session.finishReviewedAttempt())
     }
 
@@ -457,7 +459,7 @@ class LocalUniversalAddAdapterTest {
         val metadataOnly = status(stopped = false, uploadOnly = true, metadataKnown = false)
         session.noteNativeResult(ticket, LocalAddResult.FetchingMetadata(metadataOnly), place)
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-            session.reconcileInventory(listOf(metadataOnly), 11_000L))
+            session.reconcileFixtureInventory(listOf(metadataOnly), 11_000L))
         assertEquals(UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED,
             session.coordinator.phase)
 
@@ -465,7 +467,7 @@ class LocalUniversalAddAdapterTest {
         // job. Returning a naked OBSERVED_UNVERIFIED enum here would leave
         // the earlier acknowledgement button incorrectly enabled.
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-            session.reconcileInventory(listOf(metadataOnly,
+            session.reconcileFixtureInventory(listOf(metadataOnly,
                 metadataOnly.copy(nativeReviewToken = "duplicate")), 12_000L))
         // Present-but-ambiguous evidence is uncertain, not an absent job.
         assertEquals(UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN,
@@ -477,13 +479,13 @@ class LocalUniversalAddAdapterTest {
 
         // Older positive evidence cannot restore the CTA.
         assertEquals(UniversalAddCoordinator.Readback.NEEDS_FRESH_INVENTORY,
-            session.reconcileInventory(listOf(metadataOnly), 11_500L))
+            session.reconcileFixtureInventory(listOf(metadataOnly), 11_500L))
         assertFalse(session.acknowledgeObservedJob())
 
         // A newer unique exact job at the frozen Place may restore the
         // explicit acknowledgment without claiming requested payload Start.
         assertEquals(UniversalAddCoordinator.Readback.OBSERVED_UNVERIFIED,
-            session.reconcileInventory(listOf(metadataOnly), 13_000L))
+            session.reconcileFixtureInventory(listOf(metadataOnly), 13_000L))
         assertEquals(UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED,
             session.coordinator.phase)
         assertTrue(session.acknowledgeObservedJob())
@@ -498,3 +500,14 @@ class LocalUniversalAddAdapterTest {
         assertNotNull(session.coordinator.beginSubmission(12_000L))
     }
 }
+
+internal fun LocalAddAttemptSession.reconcileFixtureInventory(
+    rows: List<LocalTransferStatus>, at: Long, ticket: UniversalAddCoordinator.Ticket? = attemptedTicket
+): UniversalAddCoordinator.Readback? = ticket?.let { current ->
+    observationFor(current, rows, at)?.let { coordinator.reconcileExactSession(current, it) }
+}
+
+private fun LocalAddAttemptSession.reconcileFixtureStatus(
+    ticket: UniversalAddCoordinator.Ticket, row: LocalTransferStatus?, at: Long
+): UniversalAddCoordinator.Readback = reconcileFixtureInventory(listOfNotNull(row), at, ticket)
+    ?: UniversalAddCoordinator.Readback.WRONG_TICKET

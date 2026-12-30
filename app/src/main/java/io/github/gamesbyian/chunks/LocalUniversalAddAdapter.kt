@@ -286,26 +286,6 @@ internal class LocalAddAttemptSession(
         return true
     }
 
-    /** Called only for a new completed post-attempt engine observation. */
-    fun reconcile(ticket: UniversalAddCoordinator.Ticket, status: LocalTransferStatus?,
-                  place: LocalDownloadPlace, observedAtEpochMillis: Long):
-        UniversalAddCoordinator.Readback {
-        if (coordinator.retainedTicket !== ticket) return UniversalAddCoordinator.Readback.WRONG_TICKET
-        val exact = LocalUniversalAddAdapter.exactObservation(
-            ticket, status, place,
-            nativeGenerationReceipt.takeIf { ticketWithReceipt === ticket },
-            observedAtEpochMillis)
-        return coordinator.reconcileExactSession(ticket, exact)
-    }
-
-    /** Called only after a new completed, current-generation local inventory read. */
-    fun reconcileInventory(transfers: List<LocalTransferStatus>, observedAtEpochMillis: Long):
-        UniversalAddCoordinator.Readback? {
-        val ticket = attemptedTicket ?: return null
-        val observation = observationFor(ticket, transfers, observedAtEpochMillis) ?: return null
-        return coordinator.reconcileExactSession(ticket, observation)
-    }
-
     /**
      * The exact-session evidence one complete native list gives for [ticket],
      * without settling anything ([LocalNativeAddObserver] feeds it to the

@@ -81,6 +81,9 @@ internal class LocalAddReadbackReader(
 
     companion object {
         /** The running engine only; observation never starts libtorrent or networking. */
-        val shared = LocalAddReadbackReader({ LocalEngineHolder.current()?.list() })
+        val shared = LocalAddReadbackReader({
+            val engine = LocalEngineHolder.current()
+            engine?.completePolicyInventory()?.takeIf { LocalEngineHolder.current() === engine }
+        })
     }
 }
