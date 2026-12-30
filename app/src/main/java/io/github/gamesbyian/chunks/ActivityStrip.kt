@@ -256,6 +256,106 @@ internal fun addStripItem(receipt: UniversalAddTransferReceipt, review: (Environ
         dismiss = if (running) null else ({ dismissed = true }), tag = ChunksSemantics.TRANSFERS_ADD_RECEIPT)
 }
 
+/**
+ * Keep receipt projection and keyed Compose work out of ChunksApp's very large DEX method.
+ * This is a view of the retained Add owner, never a new owner or a dispatch path.
+ */
+internal fun rootActivityEnvironment(id: String?): EnvironmentId? = id?.let { EnvironmentId(it) }
+
+internal fun collectRootAddReceipts(
+    owner: LocalAddAttemptOwner,
+    remote: EnvironmentId?,
+    aliasScope: String,
+    activeAddDisplayName: String?,
+    profiles: List<CombinedReadOnlyProtocolProfile>
+): List<UniversalAddTransferReceipt> {
+    val controller = owner.attempts
+    val local = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
+    val localAttempt = owner.session
+    val protocol = owner.protocolAttempt
+    return buildList {
+        val localSubmitting = controller.isSubmitting(local)
+        controller.observationRevision(local)
+        localAttempt.coordinator.transferReceipt(local, "Local", localSubmitting,
+            localAttempt.registrationFromThisSubmission)?.let(::add)
+        if (remote != null) owner.remoteSessions.existingForAccount(aliasScope)?.let { attempt ->
+            controller.observationRevision(remote)
+            val submitting = attempt.submitting || controller.isSubmitting(remote)
+            attempt.coordinator.transferReceipt(remote,
+                attempt.submittedDisplayName ?: activeAddDisplayName ?: "rTorrent", submitting)?.let(::add)
+        }
+        // Observe the exact retained attempt even if its profile is not selected.
+        val protocolBusy = protocol.busy
+        val profileId = protocol.profileId
+        if (profileId != null) {
+            val profile = profiles.singleOrNull { it.id == profileId }
+            if (profile != null) {
+                controller.observationRevision(profile.environment)
+                val submitting = protocolBusy || controller.isSubmitting(profile.environment)
+                protocol.coordinator(profileId)
+                    .transferReceipt(profile.environment, profile.label, submitting)?.let(::add)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rootAddActivityItems(
+    owner: LocalAddAttemptOwner,
+    remote: EnvironmentId?,
+    aliasScope: String,
+    activeAddDisplayName: String?,
+    profiles: List<CombinedReadOnlyProtocolProfile>,
+    review: (EnvironmentId) -> Unit
+): List<Pair<EnvironmentId, StripItem>> {
+    val items = ArrayList<Pair<EnvironmentId, StripItem>>()
+    for (receipt in collectRootAddReceipts(owner, remote, aliasScope, activeAddDisplayName, profiles)) {
+        val item = androidx.compose.runtime.key(receipt.key) { addStripItem(receipt, review) }
+        if (item != null) items.add(receipt.key.environment to item)
+    }
+    return items
+}
+
+/** Composition-held display state only; the existing operation owners retain their receipts. */
+internal class RootOperationActivityState(
+    val local: MutableState<StripItem?>,
+    val remoteLifecycle: MutableState<StripItem?>,
+    val remoteCopy: MutableState<StripItem?>
+)
+
+@Composable
+internal fun rememberRootOperationActivity(
+    server: io.github.gamesbyian.chunks.rpc.RTorrentRemote?,
+    aliasScope: String
+): RootOperationActivityState {
+    val local = remember { mutableStateOf<StripItem?>(null) }
+    val remoteScope = server to aliasScope
+    val lifecycle = rememberRecoveryStripItem(remoteScope, TransferPrivacyRuntime.visibilityRevision)
+    val copy = rememberRecoveryStripItem(remoteScope, TransferPrivacyRuntime.visibilityRevision)
+    return remember(local, lifecycle, copy) { RootOperationActivityState(local, lifecycle, copy) }
+}
+
+@Composable
+internal fun RootTransferActivityForSection(
+    section: Section,
+    adds: List<Pair<EnvironmentId, StripItem>>,
+    reveal: AddReveal?,
+    review: (EnvironmentId) -> Unit,
+    remote: EnvironmentId?,
+    aliasScope: String,
+    profiles: List<CombinedReadOnlyProtocolProfile>,
+    verifiedProfileId: String?,
+    refresh: () -> Unit,
+    operations: RootOperationActivityState
+) {
+    if (section == Section.COMBINED) return
+    RootTransferActivity(adds, reveal, review, remote, aliasScope,
+        profiles.filter { it.id == verifiedProfileId }, refresh,
+        operations.local.value.takeIf { section == Section.LOCAL },
+        if (section == Section.TRANSFERS) listOfNotNull(operations.remoteLifecycle.value, operations.remoteCopy.value)
+        else emptyList())
+}
+
 private val NO_STEPS = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, MediaActivityStep>())
 
 private data class FooterTransferAdmission(
