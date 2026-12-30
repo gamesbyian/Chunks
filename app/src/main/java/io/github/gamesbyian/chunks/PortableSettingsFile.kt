@@ -102,9 +102,15 @@ internal object PortableSettingsFile {
             left(DevicePreferences.all.size - it.size, "preferences that could not be read were")
         }
         clients?.let { rows ->
-            val plan = PortableSetup.savedExportPlan(rows.filter { it.address != null }.map { PortableSetup.Entry(it.client, it.label, it.address!!) },
-                rows.filter { it.address != null }.map { it.id })
-            if (plan.entries.isNotEmpty()) parts.put("clients", JSONObject(PortableSetup.export(plan.entries)))
+            val entries = mutableListOf<PortableSetup.Entry>()
+            val ids = mutableListOf<String>()
+            for (row in rows) {
+                val address = row.address ?: continue
+                entries.add(PortableSetup.Entry(row.client, row.label, address))
+                ids.add(row.id)
+            }
+            val plan = PortableSetup.savedExportPlan(entries, ids)
+            if (plan.entries.isNotEmpty()) parts.put("clients", plan.document())
             left(rows.size - plan.entries.size, "clients without a portable HTTPS address were")
         }
         seeding?.let { rules ->

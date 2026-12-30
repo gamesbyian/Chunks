@@ -63,6 +63,16 @@ internal object PortableSetup {
     }
 
     data class ExportPlan(val entries: List<Entry>, val omitted: Int, val references: Map<Entry, String> = emptyMap()) {
+        fun document(selected: Set<Entry>? = null): JSONObject {
+            val profiles = JSONArray()
+            for (entry in entries) {
+                if (selected != null && entry !in selected) continue
+                profiles.put(JSONObject().put("client", clientKey(entry.client))
+                    .put("label", entry.label).put("address", entry.address))
+            }
+            return JSONObject().put("format", FORMAT).put("version", VERSION).put("profiles", profiles)
+        }
+
         override fun toString() = "PortableSetup.ExportPlan(count=${entries.size}, omitted=$omitted)"
     }
 
@@ -136,13 +146,7 @@ internal object PortableSetup {
         return ExportPlan(included, entries.size - included.size, references)
     }
 
-    fun export(entries: List<Entry>): String {
-        val profiles = JSONArray()
-        exportPlan(entries).entries.forEach {
-            profiles.put(JSONObject().put("client", clientKey(it.client)).put("label", it.label).put("address", it.address))
-        }
-        return JSONObject().put("format", FORMAT).put("version", VERSION).put("profiles", profiles).toString(2)
-    }
+    private val clientsByKey = RemoteBackendKind.entries.associateBy(::clientKey)
 
     fun parse(text: String): Parsed {
         if (text.length > MAX_TEXT) return Parsed.Refused("This setup is too large")
@@ -158,7 +162,7 @@ internal object PortableSetup {
         var skipped = 0
         for (i in 0 until profiles.length()) {
             val row = profiles.optJSONObject(i)
-            val client = RemoteBackendKind.values().firstOrNull { clientKey(it) == row?.optString("client") }
+            val client = row?.optString("client")?.let(clientsByKey::get)
             val label = (row?.opt("label") as? String).orEmpty().trim()
             val raw = row?.optString("address").orEmpty()
             // The address must already be in exported form: nothing hidden in user info or a query.
@@ -281,9 +285,10 @@ internal fun PortableSetupPanel(
         if (exporting) {
             var selected by remember(exportPlan) { mutableStateOf(exportPlan.entries.toSet()) }
             val reviewed = exportPlan.entries.filter { it in selected }
-            val text = remember(reviewed) { PortableSetup.export(reviewed) }
+            val selection = remember(reviewed) { reviewed.toSet() }
+            val text = remember(exportPlan, selection) { exportPlan.document(selection).toString(2) }
             val clipboard = rememberInformationClipboard(reviewed, sensitive = true) {
-                exporting && selected == reviewed.toSet()
+                exporting && selected == selection
             }
             Text("Included: each client's type, name and HTTPS address. Not included: usernames, passwords, " +
                 "tokens or anything after \"?\" in an address. Each client needs a fresh sign-in after import.",
@@ -316,7 +321,7 @@ internal fun PortableSetupPanel(
                 style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
-                    if (sharingFile || !exporting || selected.isEmpty() || selected != reviewed.toSet()) return@OutlinedButton
+                    if (sharingFile || !exporting || selected.isEmpty() || selected != selection) return@OutlinedButton
                     try {
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, text), "Share Chunks setup"))
@@ -326,18 +331,17 @@ internal fun PortableSetupPanel(
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text("Copy") }
             }
             OutlinedButton(onClick = {
-                if (exporting && selected.isNotEmpty() && selected == reviewed.toSet())
+                if (exporting && selected.isNotEmpty() && selected == selection)
                     SaveFile.start(context, "chunks-setup.json", "application/json", text.toByteArray(Charsets.UTF_8))
             }, enabled = !sharingFile && reviewed.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.save_file")) { Text("Save file…") }
             SaveFileNotice("chunks-setup.json")
             OutlinedButton(onClick = {
-                if (sharingFile || !exporting || selected.isEmpty() || selected != reviewed.toSet()) return@OutlinedButton
+                if (sharingFile || !exporting || selected.isEmpty() || selected != selection) return@OutlinedButton
                 // Same exact sanitized, reviewed document as Copy and Share text. The existing
                 // private export owner creates and verifies the bytes before handing a read-only
                 // grant to the chosen app.
                 val sourceRoster = saved.toList()
-                val selection = reviewed.toSet()
                 val policy = TransferPrivacyPolicyStore.revision
                 val lifecycle = TransferPrivacyRuntime.lifecycleRevision
                 val credential = RemoteCredentialLock.capture()

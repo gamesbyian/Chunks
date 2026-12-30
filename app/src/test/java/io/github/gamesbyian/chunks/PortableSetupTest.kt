@@ -39,7 +39,7 @@ class PortableSetupTest {
     @Test fun copyExportsOnlyTheReviewedSanitizedSetup() {
         val raw = Entry(RemoteBackendKind.DELUGE, "Équipe 雪",
             "https://alice:synthetic-password@box.example.net/json?token=synthetic-token")
-        val expected = PortableSetup.export(PortableSetup.exportPlan(listOf(raw)).entries)
+        val expected = PortableSetup.exportPlan(listOf(raw)).document().toString(2)
         val clipboard = ApplicationProvider.getApplicationContext<Context>()
             .getSystemService(ClipboardManager::class.java)
         clipboard.clearPrimaryClip()
@@ -70,7 +70,7 @@ class PortableSetupTest {
         rule.onNodeWithTag("$tag.include.0").performClick()
         rule.onNodeWithTag("$tag.copy").performClick()
         rule.runOnIdle {
-            assertEquals(PortableSetup.export(listOf(second)), clipboard.primaryClip!!.getItemAt(0).text.toString())
+            assertEquals(PortableSetup.exportPlan(listOf(second)).document().toString(2), clipboard.primaryClip!!.getItemAt(0).text.toString())
         }
         rule.onNodeWithTag("$tag.include.1").performClick()
         rule.onNodeWithTag("$tag.copy").assertIsNotEnabled()
@@ -91,7 +91,7 @@ class PortableSetupTest {
         rule.onNodeWithTag("$tag.include.0").performClick()
         rule.onNodeWithTag("$tag.copy").performClick()
         rule.runOnIdle {
-            assertEquals(PortableSetup.export(listOf(entry.copy(label = "Home (2)"))),
+            assertEquals(PortableSetup.exportPlan(listOf(entry.copy(label = "Home (2)"))).document().toString(2),
                 clipboard.primaryClip!!.getItemAt(0).text.toString())
             ids = ids.reversed()
         }
@@ -106,7 +106,7 @@ class PortableSetupTest {
         assertEquals(listOf("a".repeat(95) + " (2)", "a".repeat(95) + " (3)", reserved.label),
             plan.entries.map { it.label })
         assertEquals(1, plan.omitted)
-        assertEquals(Parsed.Ok(plan.entries, 0), PortableSetup.parse(PortableSetup.export(plan.entries)))
+        assertEquals(Parsed.Ok(plan.entries, 0), PortableSetup.parse(plan.document().toString(2)))
     }
 
     @Test fun shareSetupFileUsesReadOnlyGrantAndExactReviewedJsonBytes() {
@@ -136,7 +136,7 @@ class PortableSetupTest {
             (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
         val text = File(OwnedDiagnosticExportProvider.folder(context), requireNotNull(uri.lastPathSegment)).readText()
         val safe = second.copy(address = "https://box.example.net/jsonrpc")
-        assertEquals(PortableSetup.export(listOf(safe)), text)
+        assertEquals(PortableSetup.exportPlan(listOf(safe)).document().toString(2), text)
         assertEquals(Parsed.Ok(listOf(safe), 0), PortableSetup.parse(text))
         assertFalse(text.contains("secret"))
         assertFalse(text.contains("hidden"))
@@ -153,7 +153,7 @@ class PortableSetupTest {
     @Test fun exportCarriesNoSecretAndRoundTrips() {
         val entries = listOf(Entry(RemoteBackendKind.RTORRENT, "Seedbox", "https://seed.example.net/RPC2"),
             Entry(RemoteBackendKind.QBITTORRENT, "Home qB", "https://nas.example.org:8080/"))
-        val text = PortableSetup.export(entries)
+        val text = PortableSetup.exportPlan(entries).document().toString(2)
         listOf("password", "username", "alice", "token", "SECRET").forEach { assertFalse(it, text.contains(it)) }
         assertEquals(Parsed.Ok(entries, 0), PortableSetup.parse(text))
     }
@@ -181,7 +181,7 @@ class PortableSetupTest {
 
     @Test fun documentReadIsBoundedStrictUtf8AndClosesTheStream() {
         val entries = listOf(Entry(RemoteBackendKind.DELUGE, "Équipe", "https://d.example.com/json"))
-        val bytes = PortableSetup.export(entries).toByteArray(Charsets.UTF_8)
+        val bytes = PortableSetup.exportPlan(entries).document().toString(2).toByteArray(Charsets.UTF_8)
         var closed = false
         val stream = object : java.io.ByteArrayInputStream(bytes) {
             override fun read(b: ByteArray, off: Int, len: Int): Int =
@@ -212,7 +212,7 @@ class PortableSetupTest {
         val plan = PortableSetup.exportPlan(listOf(first, second, secretBearing, invalid, anotherAddress))
         assertEquals(listOf(first, second, anotherAddress), plan.entries)
         assertEquals(2, plan.omitted)
-        val exported = PortableSetup.export(listOf(first, second, secretBearing, invalid, anotherAddress))
+        val exported = PortableSetup.exportPlan(listOf(first, second, secretBearing, invalid, anotherAddress)).document().toString(2)
         assertFalse(exported.contains("SECRET"))
         assertEquals(Parsed.Ok(plan.entries, 0), PortableSetup.parse(exported))
         assertEquals(PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE, PortableSetup.conflict(first, listOf(first)))
@@ -230,7 +230,7 @@ class PortableSetupTest {
         val plan = PortableSetup.exportPlan(entries)
         assertEquals(24, plan.entries.size)
         assertEquals(6, plan.omitted)
-        assertEquals(Parsed.Ok(plan.entries, 0), PortableSetup.parse(PortableSetup.export(entries)))
+        assertEquals(Parsed.Ok(plan.entries, 0), PortableSetup.parse(PortableSetup.exportPlan(entries).document().toString(2)))
     }
 
     @Test fun sameAddressWithDifferentLabelCanPrefillButIdenticalTemplateCannot() {
@@ -247,7 +247,7 @@ class PortableSetupTest {
         }
         rule.onNodeWithTag("chunks.connections.portable_setup.import").performClick()
         rule.onNodeWithTag("chunks.connections.portable_setup.text")
-            .performTextInput(PortableSetup.export(listOf(first, second)))
+            .performTextInput(PortableSetup.exportPlan(listOf(first, second)).document().toString(2))
         rule.onNodeWithTag("chunks.connections.portable_setup.review").performScrollTo().performClick()
         rule.onNodeWithText("Set up Account A…").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithText("Set up Account B…").performScrollTo().assertIsEnabled().performClick()
@@ -311,7 +311,7 @@ class PortableSetupTest {
             }
         }
         rule.onNodeWithTag("$tag.import").performClick()
-        rule.onNodeWithTag("$tag.text").performTextInput(PortableSetup.export(listOf(first, second)))
+        rule.onNodeWithTag("$tag.text").performTextInput(PortableSetup.exportPlan(listOf(first, second)).document().toString(2))
         rule.onNodeWithTag("$tag.review").performScrollTo().performClick()
         rule.onNodeWithTag("$tag.keep").performScrollTo().performClick()
         rule.onNodeWithText("Set up First…").performScrollTo().performClick()
@@ -356,8 +356,8 @@ class PortableSetupTest {
         rule.onNodeWithTag("chunks.connections.portable_setup.export").assertIsNotEnabled()
         rule.onNodeWithTag("chunks.connections.portable_setup.import").performClick()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("chunks.connections.portable_setup.text"))
-        rule.onNodeWithTag("chunks.connections.portable_setup.text").performTextInput(PortableSetup.export(listOf(
-            Entry(RemoteBackendKind.TRANSMISSION, "Box", "https://box.example.com/transmission/rpc"))))
+        rule.onNodeWithTag("chunks.connections.portable_setup.text").performTextInput(PortableSetup.exportPlan(listOf(
+            Entry(RemoteBackendKind.TRANSMISSION, "Box", "https://box.example.com/transmission/rpc"))).document().toString(2))
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("chunks.connections.portable_setup.review"))
         rule.onNodeWithTag("chunks.connections.portable_setup.review").performClick()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("chunks.connections.portable_setup.use"))
