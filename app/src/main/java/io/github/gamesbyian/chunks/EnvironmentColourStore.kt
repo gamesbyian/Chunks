@@ -32,7 +32,7 @@ internal class EnvironmentColourStore(context: Context) {
                 key.startsWith("user_") -> chosen
                 else -> continue
             }
-            val id = key.substringAfter('_').takeIf { TransferListSortStore.validEnvironment(it) } ?: continue
+            val id = key.substringAfter('_').takeIf { EnvironmentId.isStoredKey(it) } ?: continue
             val hue = EnvironmentHue.entries.firstOrNull { it.name == value } ?: continue
             target[EnvironmentId(id)] = hue
         }
@@ -42,7 +42,7 @@ internal class EnvironmentColourStore(context: Context) {
     /** A badge observes the visibility and the effective hue for just its own environment. */
     fun badgeAppearance(environment: EnvironmentId?): Pair<Boolean, EnvironmentHue?> = synchronized(persistenceLock) {
         val enabled = showEnvironmentColours()
-        if (!enabled || environment == null || !TransferListSortStore.validEnvironment(environment.value))
+        if (!enabled || environment == null || !EnvironmentId.isStoredKey(environment.value))
             return@synchronized enabled to null
 
         fun savedHue(prefix: String): EnvironmentHue? {
@@ -84,14 +84,14 @@ internal class EnvironmentColourStore(context: Context) {
     }
 
     fun choose(id: EnvironmentId, hue: EnvironmentHue): Boolean = synchronized(persistenceLock) {
-        if (!TransferListSortStore.validEnvironment(id.value)) return@synchronized false
+        if (!EnvironmentId.isStoredKey(id.value)) return@synchronized false
         if (!preferences.edit().putString("user_" + id.value, hue.name).commit()) return@synchronized false
         changed()
         true
     }
 
     fun restoreAutomatic(id: EnvironmentId): Boolean = synchronized(persistenceLock) {
-        if (!TransferListSortStore.validEnvironment(id.value)) return@synchronized false
+        if (!EnvironmentId.isStoredKey(id.value)) return@synchronized false
         if (!preferences.edit().remove("user_" + id.value).commit()) return@synchronized false
         changed()
         true

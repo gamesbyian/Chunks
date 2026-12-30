@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
 
 /**
@@ -15,23 +16,18 @@ internal class TransferListSortStore(context: Context) {
     )
 
     fun <K : Enum<K>> get(environment: String, keys: Array<K>): Pair<K, UnifiedSortDirection>? {
-        if (!validEnvironment(environment)) return null
+        if (!EnvironmentId.isStoredKey(environment)) return null
         val raw = try { preferences.getString("sort_" + environment, null) }
             catch (_: ClassCastException) { null }
         return decode(raw, keys)
     }
 
     fun <K : Enum<K>> set(environment: String, key: K, direction: UnifiedSortDirection): Boolean {
-        if (!validEnvironment(environment)) return false
+        if (!EnvironmentId.isStoredKey(environment)) return false
         return preferences.edit().putString("sort_" + environment, encode(key, direction)).commit()
     }
 
     companion object {
-        const val LOCAL = "local"
-
-        fun validEnvironment(id: String): Boolean =
-            id == LOCAL || id.matches(Regex("[a-f0-9]{64}"))
-
         fun encode(key: Enum<*>, direction: UnifiedSortDirection): String = key.name + ":" + direction.name
 
         /** Unknown or renamed values fall back to the screen default instead of guessing. */

@@ -27,10 +27,10 @@ PHYSICAL_NAMES = {
 }
 PHYSICAL_FILES = {MAIN + "PhoneSpeedRules.kt", TEST + "PhoneSpeedRulesTest.kt"}
 EXPECTED = {
-    MAIN + "model/EnvironmentSnapshots.kt": 'EnvironmentId("local")',
-    MAIN + "TransferListSortStore.kt": 'const val LOCAL = "local"',
-    MAIN + "seeding/LocalSeeding.kt": 'const val ENVIRONMENT = "local"',
-    MAIN + "SeedingRulesScreen.kt": 'const val LOCAL_ID = "local"',
+    MAIN + "model/UnifiedTransferCatalog.kt": 'const val LOCAL_VALUE = "local"',
+    MAIN + "model/EnvironmentSnapshots.kt": "EnvironmentId(EnvironmentId.LOCAL_VALUE)",
+    MAIN + "seeding/LocalSeeding.kt": "const val ENVIRONMENT = EnvironmentId.LOCAL_VALUE",
+    MAIN + "SeedingRulesScreen.kt": "const val LOCAL_ID = EnvironmentId.LOCAL_VALUE",
 }
 
 

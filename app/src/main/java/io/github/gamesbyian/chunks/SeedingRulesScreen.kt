@@ -65,7 +65,7 @@ internal data class SeedingEnvironment(
     val ariaCapAuthority: String? = null
 ) {
     companion object {
-        const val LOCAL_ID = "local"
+        const val LOCAL_ID = EnvironmentId.LOCAL_VALUE
         fun local() = SeedingEnvironment(LOCAL_ID, LOCAL_ENVIRONMENT_LABEL, server = false)
         /** An rTorrent account. */
         fun server(endpoint: String, username: String) = SeedingEnvironment(
@@ -94,7 +94,7 @@ internal fun SeedingRulesScreen(
                 if (!saved.showEnvironmentColours()) return@withContext emptyMap<String, Color>()
                 val palette = saved.load()
                 environments.mapNotNull { env ->
-                    val id = env.id.removePrefix("remote:").takeIf { TransferListSortStore.validEnvironment(it) }
+                    val id = env.id.removePrefix("remote:").takeIf { EnvironmentId.isStoredKey(it) }
                     id?.let { palette.hueOf(EnvironmentId(it)) }?.let { env.id to it.displayColor }
                 }.toMap()
             }
@@ -311,7 +311,7 @@ internal fun SeedingRulesScreen(
                     visibleDefaults.forEach { env ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         EnvironmentBadge(env.label, env.server, environment = env.id.removePrefix("remote:")
-                            .takeIf { TransferListSortStore.validEnvironment(it) }
+                            .takeIf { EnvironmentId.isStoredKey(it) }
                             ?.let { io.github.gamesbyian.chunks.model.EnvironmentId(it) })
                         if (env.previewOnly) {
                             if (env.ariaCapAuthority != null) {

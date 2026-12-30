@@ -43,7 +43,7 @@ class LocalTerminologyTest(unittest.TestCase):
         self.assertEqual(2, sum("legacy phone execution ID" in error for error in self.errors()))
 
     def test_missing_canonical_identity_fails(self):
-        self.write(MAIN + "TransferListSortStore.kt", 'const val LOCAL = "other"')
+        self.write(MAIN + "model/UnifiedTransferCatalog.kt", 'const val LOCAL_VALUE = "other"')
         self.assertTrue(any("missing canonical local execution ID" in error for error in self.errors()))
 
 

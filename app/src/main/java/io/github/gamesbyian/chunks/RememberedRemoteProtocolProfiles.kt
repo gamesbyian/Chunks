@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.util.Base64
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.CapabilityEvidence
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentCapabilitySnapshot
@@ -49,7 +50,7 @@ internal class RememberedRemoteProtocolProfiles(
         /** Persisted alias and preference file; changing either strands saved profiles. */
         internal const val KEY_ALIAS = "io.github.gamesbyian.chunks.other-remote-profile-roster-v1"
         internal const val PREFS = "chunks_other_remote_profiles_encrypted_v1"
-        private val SHA_ID = Regex("[0-9a-f]{64}")
+
 
         internal fun validLabel(value: String): Boolean =
             value.length in 1..100 && value.none { it.isISOControl() }
@@ -82,7 +83,7 @@ internal class RememberedRemoteProtocolProfiles(
                 require(row.length() == 8)
                 val id = strictString(row, 0)
                 val kind = RemoteBackendKind.valueOf(strictString(row, 1))
-                require(kind != RemoteBackendKind.RTORRENT && SHA_ID.matches(id))
+                require(kind != RemoteBackendKind.RTORRENT && EnvironmentId.isRemoteProfileKey(id))
                 val label = strictString(row, 2)
                 require(validLabel(label))
                 val endpoint = strictString(row, 3)
@@ -170,7 +171,7 @@ internal class RememberedRemoteProtocolProfiles(
 
     fun rename(id: String, newLabel: String): Boolean = synchronized(RemoteCredentialLock.monitor) {
         val label = newLabel.trim()
-        if (!SHA_ID.matches(id) || !validLabel(label) ||
+        if (!EnvironmentId.isRemoteProfileKey(id) || !validLabel(label) ||
             !RememberedRemoteLogin(appContext).rememberingEnabled()) return false
         val current = list()
         if (unreadableRoster || current.none { it.id == id }) return false
@@ -178,7 +179,7 @@ internal class RememberedRemoteProtocolProfiles(
     }
 
     fun forget(id: String): Boolean = synchronized(RemoteCredentialLock.monitor) {
-        if (!SHA_ID.matches(id)) return false
+        if (!EnvironmentId.isRemoteProfileKey(id)) return false
         val current = list()
         if (unreadableRoster || current.none { it.id == id }) return false
         val saved = persist(current.filterNot { it.id == id })

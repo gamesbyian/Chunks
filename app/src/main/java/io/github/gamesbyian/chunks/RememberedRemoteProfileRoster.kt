@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.util.Base64
+import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import java.net.URI
 import org.json.JSONArray
@@ -64,7 +65,7 @@ internal class RememberedRemoteProfileRoster(
     }
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val validId = Regex("[a-f0-9]{64}")
+
     private val legacy = RememberedRemoteLogin(context.applicationContext)
     // A failed encrypted-ID migration must never let a subsequent save replace
     // the entire old vault as though it had been genuinely empty.
@@ -133,7 +134,7 @@ internal class RememberedRemoteProfileRoster(
                 val verifiedAt = if (entry.length() == 6) entry.getLong(5).takeIf { it > 0 } else null
                 val exactId = identity(credentials)
                 val legacyId = legacyIdentityOf(credentials.endpoint, credentials.username)
-                require(validId.matches(id) && valid(credentials) &&
+                require(EnvironmentId.isRemoteProfileKey(id) && valid(credentials) &&
                     (id == exactId || id == legacyId) &&
                     label.length in 1..100 && label.none { it.code < 32 || it.code == 127 } &&
                     seenStored.add(id) && seen.add(exactId))
@@ -191,14 +192,14 @@ internal class RememberedRemoteProfileRoster(
     /** Presentation-only rename of an already encrypted and authenticated profile. */
     fun rename(id: String, newLabel: String): Boolean = synchronized(RemoteCredentialLock.monitor) {
         val label = newLabel.trim()
-        if (!validId.matches(id) || !validFriendlyName(label)) return false
+        if (!EnvironmentId.isRemoteProfileKey(id) || !validFriendlyName(label)) return false
         val current = list()
         if (migrationBlocked || current.none { it.id == id }) return false
         persist(current.map { if (it.id == id) it.copy(label = label) else it })
     }
 
     fun forget(id: String): Boolean = synchronized(RemoteCredentialLock.monitor) {
-        if (!validId.matches(id)) return false
+        if (!EnvironmentId.isRemoteProfileKey(id)) return false
         val current = list()
         if (migrationBlocked || current.none { it.id == id }) return false
         val committed = persist(current.filterNot { it.id == id })
