@@ -363,7 +363,7 @@ internal object FinishInOrderController {
             override suspend fun sequential(infoHash: String) =
                 if (current(infoHash)) engine.sequentialDownload(infoHash) else null
             override suspend fun setSequential(infoHash: String, on: Boolean) =
-                engine.setSequentialDownload(infoHash, on, registration = row) && engine.saveOrderState(row, on)
+                infoHash == row.infoHash && engine.setSequentialDownload(row, on) && engine.saveOrderState(row, on)
         })
 
     /**
@@ -386,7 +386,7 @@ internal object FinishInOrderController {
             val pending = record.copy(suspendedReason =
                 "Turning off Sequential Playback was not confirmed. Review the files before turning off or resuming.")
             if (!store.update(owner, pending)) return@exclusive null
-            if (flagOn && !engine.setSequentialDownload(infoHash, false, registration = row)) return@exclusive null
+            if (flagOn && !engine.setSequentialDownload(row, false)) return@exclusive null
             if (!engine.saveOrderState(row, sequential = false)) return@exclusive null
         }
         if (!engine.registrationCurrent(row) || !store.remove(owner)) null

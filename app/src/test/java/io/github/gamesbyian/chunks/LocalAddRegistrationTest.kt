@@ -155,7 +155,7 @@ class LocalAddRegistrationTest {
                 assertFalse(engine.registrationCurrent(stale))
                 assertEquals(LocalFileBatchOutcome.STALE_REVIEW,
                     engine.applyFinishInOrder(hash, policy, listOf(change), registration = stale))
-                assertFalse(engine.setSequentialDownload(hash, true, registration = stale))
+                assertFalse(engine.setSequentialDownload(stale, true))
                 assertFalse(engine.beginStoppedVerification(hash, stale))
                 assertEquals(LocalCommandOutcome.REFUSED, engine.setRegisteredStarted(stale, true).outcome)
             }

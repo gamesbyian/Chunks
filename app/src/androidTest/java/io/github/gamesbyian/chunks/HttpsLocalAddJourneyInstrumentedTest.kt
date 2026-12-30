@@ -347,7 +347,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 // The in-test seed holds only piece 0 while the workflow's second real peer holds every
                 // piece, so rarest-first fetches piece 0 *last*; at the 128 KiB/s cap it may not arrive
                 // within the wait. Use the production "download in order" setting so it comes first.
-                assertTrue("Sequential download readback", local.setSequentialDownload(preview.infoHashV1, true))
+                assertTrue("Sequential download readback", local.setSequentialDownload(requireNotNull(local.status(preview.infoHashV1)), true))
                 stage("added-stopped")
                 // Add review never exposes a competing lifecycle executor.
                 // Start the positively registered job from Transfers.
