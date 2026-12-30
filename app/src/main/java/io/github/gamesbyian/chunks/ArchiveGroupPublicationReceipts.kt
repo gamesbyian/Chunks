@@ -39,7 +39,7 @@ internal object ArchiveGroupPublicationReceipts {
 
     private fun readSlot(directory: Path, groupId: String, slot: String): List<String>? {
         val lines = ExclusiveFsyncJournal.readCompleteLines(directory.resolve("$slot.log")) ?: return null
-        if (lines.size < 4 || lines[0] != HEADER || lines[1] != groupId || lines.last() != COMPLETE) return null
+        if (lines.size !in 4..(MAX_RECORDED + 3) || lines[0] != HEADER || lines[1] != groupId || lines.last() != COMPLETE) return null
         val members = lines.subList(2, lines.size - 1)
         return members.takeIf { list -> list.all { ID.matches(it) && it != groupId } && list.toSet().size == list.size }
     }
@@ -63,10 +63,12 @@ internal object ArchiveGroupPublicationReceipts {
             if (free != null) try {
                 Files.createDirectories(directory)
                 ExclusiveFsyncJournal.create(directory, free).use { journal ->
-                    journal.append(HEADER)
-                    journal.append(groupId)
-                    members.forEach(journal::append)
-                    journal.append(COMPLETE)
+                    journal.appendSnapshot(buildList {
+                        add(HEADER)
+                        add(groupId)
+                        addAll(members)
+                        add(COMPLETE)
+                    })
                 }
             } catch (_: Exception) { /* Reread below decides. */ }
         }

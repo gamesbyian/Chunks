@@ -43,12 +43,14 @@ internal object LocalArchiveCleanupIntents {
     fun write(root: Path, record: Record): Boolean = try {
         Files.createDirectories(root)
         ExclusiveFsyncJournal.create(root, record.id).use { journal ->
-            journal.append(HEADER)
-            journal.append(record.identity.encode())
-            journal.append(encode(record.place))
-            journal.append(record.operationId)
-            record.volumes.forEach { journal.append("${it.index} ${it.size} ${it.sha256} ${encode(it.path)}") }
-            journal.append(COMPLETE)
+            journal.appendSnapshot(buildList {
+                add(HEADER)
+                add(record.identity.encode())
+                add(encode(record.place))
+                add(record.operationId)
+                record.volumes.forEach { add("${it.index} ${it.size} ${it.sha256} ${encode(it.path)}") }
+                add(COMPLETE)
+            })
         }
         read(root, record.id) == record
     } catch (_: IOException) { false } catch (_: IllegalArgumentException) { false }
