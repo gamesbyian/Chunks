@@ -6,8 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.DeviceTransferConditions
 import io.github.gamesbyian.chunks.LocalCompletionWatches
 import io.github.gamesbyian.chunks.SealingKeys
-import io.github.gamesbyian.chunks.discovery.ServiceHttp
-import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
+import io.github.gamesbyian.chunks.ServiceHttp
+import io.github.gamesbyian.chunks.ServiceRequestNotSent
 import io.github.gamesbyian.chunks.media.CompletionHandoff.State
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
@@ -66,7 +66,9 @@ class CompletionHandoffTest {
                 else -> 404 to ByteArray(0)
             }
         }
-        override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> {
+        override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray,
+                             current: () -> Boolean): Pair<Int, ByteArray> {
+            if (!current()) throw ServiceRequestNotSent("The handoff changed.")
             val json = JSONObject(body.decodeToString())
             check(json.getString("importMode") == "Copy")
             if (json.getString("path") == rejectPath) return 400 to ByteArray(0)

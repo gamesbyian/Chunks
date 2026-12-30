@@ -37,6 +37,7 @@ on:
       - "tools/interop/**"
       - "tools/ci_deluge_exit_notice.py"
       - "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt"
+      - "app/src/main/java/io/github/gamesbyian/chunks/ServiceHttp.kt"
       - "app/src/test/java/io/github/gamesbyian/chunks/discovery/ProwlarrInteropTest.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt"
       - "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt"

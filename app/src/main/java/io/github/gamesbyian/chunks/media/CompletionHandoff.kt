@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.retainDispatches
 
@@ -11,7 +12,6 @@ import io.github.gamesbyian.chunks.LocalCompletionWatches
 import io.github.gamesbyian.chunks.PortableCompletionTemplate
 import io.github.gamesbyian.chunks.SealedBlob
 import io.github.gamesbyian.chunks.SealingKeys
-import io.github.gamesbyian.chunks.discovery.ProwlarrClient
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
@@ -999,7 +999,7 @@ internal object CompletionHandoff {
         collect = { rule, identity, current -> io.github.gamesbyian.chunks.CompletionRuleHere.collect(context, rule, identity, current) })
 
     /** A rule's manager address must normalize like the import request's own. */
-    fun validAddress(address: String) = ProwlarrClient.normalBase(address) != null
+    fun validAddress(address: String) = normalServiceBase(address) != null
 
     fun newId(): String = UUID.randomUUID().toString()
 }

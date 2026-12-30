@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.ServiceHttp
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.ui.semantics.getOrNull

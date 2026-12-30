@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
-import io.github.gamesbyian.chunks.discovery.ServiceHttp
-import io.github.gamesbyian.chunks.discovery.ServiceRequestNotSent
+import io.github.gamesbyian.chunks.ServiceHttp
+import io.github.gamesbyian.chunks.ServiceRequestNotSent
 import java.io.IOException
 import java.net.URI
 import kotlinx.coroutines.runBlocking
@@ -52,7 +52,9 @@ class MediaManagerImportTest {
             }
         }
 
-        override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> {
+        override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray,
+                             current: () -> Boolean): Pair<Int, ByteArray> {
+            if (!current()) throw ServiceRequestNotSent("The handoff changed.")
             check(uri.rawPath == "/api/v3/command" && headers["X-Api-Key"] != null)
             posts += JSONObject(body.decodeToString())
             return postReply()

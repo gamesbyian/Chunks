@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
-import io.github.gamesbyian.chunks.discovery.ServiceHttp
+import io.github.gamesbyian.chunks.ServiceHttp
 import java.net.URI
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

@@ -270,5 +270,5 @@ internal fun managerHttp(kind: io.github.gamesbyian.chunks.media.MediaManagerKin
     io.github.gamesbyian.chunks.media.MediaManagerKind.RADARR -> WebTraffic.RADARR
 })
 
-internal fun managerHttp(traffic: WebTraffic) = io.github.gamesbyian.chunks.discovery.PinnedServiceHttp(
+internal fun managerHttp(traffic: WebTraffic) = PinnedServiceHttp(
     use = HomeServices.Use.MEDIA, traffic = traffic)

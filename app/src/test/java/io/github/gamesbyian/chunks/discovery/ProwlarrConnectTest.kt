@@ -1,5 +1,12 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.PinnedServiceHttp
+import io.github.gamesbyian.chunks.ServiceHttp
+import io.github.gamesbyian.chunks.ServiceHttpFailure
+import io.github.gamesbyian.chunks.ServiceHttpProblem
+import io.github.gamesbyian.chunks.ServiceRequestNotSent
+import io.github.gamesbyian.chunks.WebTraffic
+import io.github.gamesbyian.chunks.normalServiceBase
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -99,7 +106,7 @@ class ProwlarrConnectTest {
                 override fun close() { closed = true }
             }
         }
-        val http = PinnedServiceHttp(resolve = { listOf(InetAddress.getByName("207.241.224.2")) },
+        val http = PinnedServiceHttp(traffic = WebTraffic.PROWLARR, resolve = { listOf(InetAddress.getByName("207.241.224.2")) },
             transport = transport)
         val error = org.junit.Assert.assertThrows(IOException::class.java) {
             http.sendGet(uri, emptyMap()) { current }
@@ -146,11 +153,11 @@ class ProwlarrConnectTest {
     }
 
     @Test fun addressesAreStrict() {
-        assertEquals("https://prowlarr.example/base", ProwlarrClient.normalBase(" https://Prowlarr.Example/base/ "))
-        assertEquals("https://prowlarr.example:9696", ProwlarrClient.normalBase("https://prowlarr.example:9696"))
+        assertEquals("https://prowlarr.example/base", normalServiceBase(" https://Prowlarr.Example/base/ "))
+        assertEquals("https://prowlarr.example:9696", normalServiceBase("https://prowlarr.example:9696"))
         listOf("http://prowlarr.example", "https://u:p@prowlarr.example", "https://prowlarr.example/?apikey=x",
             "https://prowlarr.example/#x", "https://prowlarr.example/../x", "prowlarr.example").forEach {
-            assertNull(it, ProwlarrClient.normalBase(it))
+            assertNull(it, normalServiceBase(it))
         }
     }
 
@@ -204,7 +211,7 @@ class ProwlarrConnectTest {
                                    headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop =
                 error("A revoked source cannot submit its authenticated request")
         }
-        val http = PinnedServiceHttp(resolve = {
+        val http = PinnedServiceHttp(traffic = WebTraffic.PROWLARR, resolve = {
             resolves++
             assertEquals(FeedSubscriptionStore.DisconnectResult.CONFIRMED, store.disconnectProwlarr(review))
             listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
@@ -218,11 +225,11 @@ class ProwlarrConnectTest {
     @Test fun theProductionTransportRefusesPlainHttpAndPrivateAddressesBeforeAnyRequest() {
         var sent = 0
         val transport = TorrentLinkTransport { _, _, _ -> sent++; error("no request") }
-        val local = PinnedServiceHttp(resolve = { listOf(InetAddress.getByName("192.168.1.5")) }, transport = transport)
+        val local = PinnedServiceHttp(traffic = WebTraffic.PROWLARR, resolve = { listOf(InetAddress.getByName("192.168.1.5")) }, transport = transport)
         val e = runCatching { local.get(URI("https://prowlarr.lan/api/v1/indexer"), mapOf("X-Api-Key" to key)) }.exceptionOrNull()
-        assertEquals(ProwlarrClient.LOCAL_NETWORK, e?.message)
+        assertEquals(ServiceHttpProblem.PRIVATE_ADDRESS, (e as? ServiceHttpFailure)?.problem)
         val plain = runCatching { local.get(URI("http://prowlarr.example/api/v1/indexer"), emptyMap()) }.exceptionOrNull()
-        assertEquals(ProwlarrClient.NOT_HTTPS, plain?.message)
+        assertEquals(ServiceHttpProblem.INVALID_ADDRESS, (plain as? ServiceHttpFailure)?.problem)
         assertEquals(0, sent)
         assertEquals(ProwlarrCheck.Refused(ProwlarrClient.LOCAL_NETWORK),
             ProwlarrClient(DiscoveryGate(Gate()), local).check("https://prowlarr.lan", key))

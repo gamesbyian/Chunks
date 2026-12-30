@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
-import io.github.gamesbyian.chunks.discovery.ServiceHttp
+import io.github.gamesbyian.chunks.ServiceRequestNotSent
+import io.github.gamesbyian.chunks.ServiceHttp
 import io.github.gamesbyian.chunks.media.MediaManagerImport.CommandState
 import io.github.gamesbyian.chunks.media.MediaManagerImport.Outcome
 import java.io.IOException
@@ -46,7 +47,9 @@ class MediaManagerImportInteropTest {
                     return result.statusCode() to result.body()
                 }
                 override fun get(uri: URI, headers: Map<String, String>) = call(uri, headers, null)
-                override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray): Pair<Int, ByteArray> {
+                override fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray,
+                                     current: () -> Boolean): Pair<Int, ByteArray> {
+                    if (!current()) throw ServiceRequestNotSent("The handoff changed.")
                     val scan = JSONObject(body.decodeToString())
                     val path = scan.getString("path")
                     require(uri.path == "/api/v3/command" && path in listOf("$root/ok", "$root/lost"))
