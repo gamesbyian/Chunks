@@ -222,9 +222,7 @@ internal fun LocalWatchedFolderPanel(
                 message = "Reading .torrent files…"
                 scope.launch {
                     val visibility = folderDisclosure(context)
-                    val result = withContext(Dispatchers.IO) {
-                        folderStore.scan(selected) { currentFolderDisclosure(context, visibility) }
-                    }
+                    val result = folderStore.scan(selected) { currentFolderDisclosure(context, visibility) }
                     busy = false
                     if (!currentFolderDisclosure(context, visibility)) {
                         message = null
@@ -241,6 +239,7 @@ internal fun LocalWatchedFolderPanel(
                             }
                         }
                         LocalWatchedFolder.Scan.Unavailable -> message = "The folder could not be read. Choose it again to restore access."
+                        LocalWatchedFolder.Scan.Busy -> message = "The folder provider is still reading. Try again shortly."
                     }
                 }
             }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)

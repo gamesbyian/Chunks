@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -21,7 +22,7 @@ import org.robolectric.annotation.Config
 class WatchedFolderNoticeTest {
     @get:Rule val temp = TemporaryFolder()
 
-    @Test fun markShownKeepsLaterArrivalsAndClearsTheLastAlertWithoutReplay() {
+    @Test fun markShownKeepsLaterArrivalsAndClearsTheLastAlertWithoutReplay() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)
         shadowOf(manager).setNotificationsEnabled(true)
@@ -31,7 +32,7 @@ class WatchedFolderNoticeTest {
         assertTrue(store.choose(folder))
         assertTrue(store.setBackground(folder, true))
         assertTrue(store.setNotices(folder, true))
-        fun scan() = store.scan(folder) as LocalWatchedFolder.Scan.Listed
+        suspend fun scan() = store.scan(folder) as LocalWatchedFolder.Scan.Listed
         store.checkInBackground { true }
         for (name in listOf("One", "Two")) File(root, "$name.torrent").writeText("file")
         store.checkInBackground { true }
@@ -60,7 +61,7 @@ class WatchedFolderNoticeTest {
         assertTrue(store.forget())
     }
 
-    @Test fun separateConsentCoversOnlyNewArrivalsAndNeverReplays() {
+    @Test fun separateConsentCoversOnlyNewArrivalsAndNeverReplays() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)
         val root = temp.newFolder()

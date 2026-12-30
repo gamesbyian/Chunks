@@ -12,7 +12,13 @@ import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
@@ -173,7 +179,7 @@ class LocalWatchedFolderTest {
         val document = File(root, "Album.torrent")
         for (mode in listOf("v1", "v2", "hybrid")) {
             val target = temp.newFolder().canonicalFile
-            fun review(other: List<String>): PendingLocalAdd {
+            suspend fun review(other: List<String>): PendingLocalAdd {
                 fun member(path: List<String>, count: Int) = TorrentMetainfoBuilder.Entry(path, count.toLong()) {
                     ByteArray(count) { it.toByte() }.inputStream()
                 }
@@ -241,7 +247,7 @@ class LocalWatchedFolderTest {
                 return TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request(
                     "clip", listOf(file), hybrid = !pure, webSeeds = mirrors), v2Only = pure).torrent
             }
-            fun review(): PendingLocalAdd {
+            suspend fun review(): PendingLocalAdd {
                 val entry = (store.scan(folder) as LocalWatchedFolder.Scan.Listed).files.single()
                 return requireNotNull(store.review(folder, entry)).review(context.contentResolver, localSelected = true)
             }
@@ -278,7 +284,7 @@ class LocalWatchedFolderTest {
         }
     }
 
-    @Test fun scheduledV2ArrivalNeedsTheCurrentFolderAndExplicitLocalReview() {
+    @Test fun scheduledV2ArrivalNeedsTheCurrentFolderAndExplicitLocalReview() = runBlocking<Unit> {
         val root = temp.newFolder()
         val folder = TestTreeProvider.install(root)
         val store = LocalWatchedFolder(context)
@@ -309,7 +315,7 @@ class LocalWatchedFolderTest {
         assertArrayEquals(bytes, document.readBytes())
     }
 
-    @Test fun savedReadGrantListsImmediateCandidatesWhileDiscoveryIsOff() {
+    @Test fun savedReadGrantListsImmediateCandidatesWhileDiscoveryIsOff() = runBlocking<Unit> {
         val root = temp.newFolder()
         val bytes = ("d4:infod6:lengthi5e4:name11:fixture.bin" +
             "12:piece lengthi16384e6:pieces20:01234567890123456789ee").toByteArray()
@@ -341,7 +347,7 @@ class LocalWatchedFolderTest {
         assertNull(saved.review(folder, item))
     }
 
-    @Test fun disclosureIsBoundedAndChangedOrForgottenCandidatesCannotOpenAdd() {
+    @Test fun disclosureIsBoundedAndChangedOrForgottenCandidatesCannotOpenAdd() = runBlocking<Unit> {
         val root = temp.newFolder()
         repeat(30) { File(root, "%02d.torrent".format(it)).writeText("before") }
         val folder = TestTreeProvider.install(root)
@@ -375,7 +381,7 @@ class LocalWatchedFolderTest {
         assertFalse(AndroidTreeReadGrants.hasRead(context, folder))
     }
 
-    @Test fun backgroundCheckRequiresOptInAndBaselinesBeforeCountingNewDocuments() {
+    @Test fun backgroundCheckRequiresOptInAndBaselinesBeforeCountingNewDocuments() = runBlocking<Unit> {
         val root = temp.newFolder()
         val existing = File(root, "Existing.torrent").apply { writeText("existing") }
         val folder = TestTreeProvider.install(root)
@@ -426,7 +432,7 @@ class LocalWatchedFolderTest {
         assertTrue(AndroidTreeReadGrants.hasRead(context, folder))
     }
 
-    @Test fun failedBackgroundEnableCannotReadOrBecomeEnabledThroughAnotherSavedEdit() {
+    @Test fun failedBackgroundEnableCannotReadOrBecomeEnabledThroughAnotherSavedEdit() = runBlocking<Unit> {
         val root = temp.newFolder()
         var reads = 0
         val folder = TestTreeProvider.install(root, afterRootRead = { reads++ })
@@ -492,7 +498,7 @@ class LocalWatchedFolderTest {
         }
     }
 
-    @Test fun incompleteAndRevokedChecksCannotEstablishOrReplaceTheBaseline() {
+    @Test fun incompleteAndRevokedChecksCannotEstablishOrReplaceTheBaseline() = runBlocking<Unit> {
         val root = temp.newFolder()
         repeat(30) { File(root, "$it.torrent").writeText("candidate") }
         val folder = TestTreeProvider.install(root)
@@ -514,7 +520,7 @@ class LocalWatchedFolderTest {
         assertFalse(AndroidTreeReadGrants.hasRead(context, folder))
     }
 
-    @Test fun stoppingTheBackgroundCheckAfterRootReadPreventsChildrenQuery() {
+    @Test fun stoppingTheBackgroundCheckAfterRootReadPreventsChildrenQuery() = runBlocking<Unit> {
         var active = true
         var childQueries = 0
         val folder = TestTreeProvider.install(temp.newFolder(),
@@ -528,7 +534,29 @@ class LocalWatchedFolderTest {
         assertEquals(LocalWatchedFolder.BackgroundStatus(true, 0, null), store.backgroundStatus(folder))
     }
 
-    @Test fun switchingOffAfterAdmissionPreventsEvenTheRootQuery() {
+    @Test fun cancellingABackgroundReadRetiresItWhileTheProviderStillHoldsTheRoot() = runBlocking<Unit> {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val children = AtomicInteger()
+        val folder = TestTreeProvider.install(temp.newFolder(), afterRootRead = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        }, onChildrenQuery = { children.incrementAndGet() })
+        val store = LocalWatchedFolder(context)
+        assertTrue(store.choose(folder))
+        assertTrue(store.setBackground(folder, true))
+        val check = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { store.checkInBackground { true } }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            withTimeout(2_000) { check.cancelAndJoin() }
+            assertEquals(0, children.get())
+            assertEquals(LocalWatchedFolder.BackgroundStatus(true, 0, null), store.backgroundStatus(folder))
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test fun switchingOffAfterAdmissionPreventsEvenTheRootQuery() = runBlocking<Unit> {
         var rootQueries = 0
         val folder = TestTreeProvider.install(temp.newFolder(), afterRootRead = { rootQueries++ })
         val store = LocalWatchedFolder(context)

@@ -7,6 +7,9 @@ import android.provider.DocumentsContract
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.WeakHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** A read-only, device-local folder chosen independently of Discovery. */
 internal class LocalWatchedFolder(
@@ -27,6 +30,7 @@ internal class LocalWatchedFolder(
             override fun toString() = "LocalWatchedFolder.Scan.Listed(private)"
         }
         data object Unavailable : Scan
+        data object Busy : Scan
     }
 
     data class BackgroundStatus(val enabled: Boolean, val waiting: Int, val checked: Boolean?, val notices: Boolean = false)
@@ -70,16 +74,22 @@ internal class LocalWatchedFolder(
         return true
     }
 
-    fun scan(folder: Uri, mayRead: () -> Boolean = { true }): Scan {
+    suspend fun scan(folder: Uri, mayRead: () -> Boolean = { true }): Scan = directoryReads.execute { read ->
+        scanFolder(folder, mayRead, read)
+    } ?: Scan.Busy
+
+    private fun scanFolder(folder: Uri, mayRead: () -> Boolean, read: ProviderReadLane.Read): Scan {
         val generation = selectedGeneration(folder) ?: return Scan.Unavailable
-        fun active() = mayRead() && selectedGeneration(folder) == generation &&
-            AndroidTreeReadGrants.hasRead(app, folder)
+        fun active(): Boolean {
+            read.checkActive()
+            return mayRead() && selectedGeneration(folder) == generation && AndroidTreeReadGrants.hasRead(app, folder)
+        }
         return try {
             if (!active()) return Scan.Unavailable
-            val tree = SafMappedTree(app, folder)
-            val root = tree.root(requireReportedId = true)?.takeIf { it.folder } ?: return Scan.Unavailable
+            val tree = SafMappedTree(app, folder).forDirectoryRead(read)
+            val root = tree.root()?.takeIf { it.folder } ?: return Scan.Unavailable
             if (!active()) return Scan.Unavailable
-            val listing = tree.children(root, MAX_ROWS)
+            val listing = tree.children(root, MAX_ROWS, read.checkActive)
             val ids = listing.nodes.groupingBy { it.id }.eachCount()
             val entries = listing.nodes.asSequence().filter { node ->
                 node.id != root.id && ids[node.id] == 1 &&
@@ -101,6 +111,8 @@ internal class LocalWatchedFolder(
                 listing.truncated || entries.size > MAX_MATCHES,
                 generation, pending
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: IOException) {
             Scan.Unavailable
         } catch (_: RuntimeException) {
@@ -150,7 +162,7 @@ internal class LocalWatchedFolder(
     }
 
     /** A background check lists candidate documents. Reading metainfo still requires manual review. */
-    fun checkInBackground(mayRead: () -> Boolean) {
+    suspend fun checkInBackground(mayRead: () -> Boolean) {
         val (folder, generation) = synchronized(selectionLock) {
             val tree = selected() ?: return
             if (!backgroundEnabled() || !mayRead()) return
@@ -160,8 +172,11 @@ internal class LocalWatchedFolder(
             generation == selectionGeneration && selected() == folder && backgroundEnabled()
         }
         val scan = scan(folder, ::active)
+        if (scan == Scan.Busy) return
         val entries = (scan as? Scan.Listed)?.takeUnless { it.truncated }?.files?.map(::digest)?.toSet()
+        val operation = currentCoroutineContext()
         synchronized(selectionLock) {
+            operation.ensureActive()
             if (!active()) return
             val complete = entries?.takeIf { AndroidTreeReadGrants.hasRead(app, folder) }
             val edit = preferences.edit().putBoolean(CHECKED, complete != null)
@@ -202,7 +217,7 @@ internal class LocalWatchedFolder(
         selectedGeneration(folder) == listing.generation && AndroidTreeReadGrants.hasRead(app, folder)
 
     /** Re-admit the chosen item in the exact folder before opening the shared Add review. */
-    fun review(
+    suspend fun review(
         folder: Uri,
         entry: Entry,
         mayRead: () -> Boolean = { true }
@@ -265,6 +280,7 @@ internal class LocalWatchedFolder(
         private const val WAITING = "background_waiting"
         private const val CHECKED = "background_check_complete"
         private val selectionLock = Any()
+        private val directoryReads = ProviderReadLane(2)
         private val unconfirmedBackground = WeakHashMap<SharedPreferences, Unit>()
         private var selectionGeneration = 0L
     }
