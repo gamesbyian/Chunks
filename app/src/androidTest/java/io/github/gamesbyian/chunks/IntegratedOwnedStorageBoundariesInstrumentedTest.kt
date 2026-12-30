@@ -5,7 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.create.CreatedTorrentProvider
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.snapshots.SnapshotDocumentWriterV1
 import java.io.ByteArrayOutputStream
@@ -72,7 +72,7 @@ class IntegratedOwnedStorageBoundariesInstrumentedTest {
                 requireNotNull(resolver.openInputStream(second)).use { it.readBytes() })
 
             val report = "{\"status\":\"owned\"}".toByteArray()
-            val reportUri = OwnedDiagnosticExportProvider.publish(
+            val reportUri = publishOwnedExportFixture(
                 context, "chunks-integrated.json", report)
             assertEquals("application/json", resolver.getType(reportUri))
             assertArrayEquals(report,

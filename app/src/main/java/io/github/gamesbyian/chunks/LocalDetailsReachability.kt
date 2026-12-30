@@ -319,14 +319,8 @@ internal suspend fun offerMetainfoShareCopy(context: android.content.Context, fi
 
 internal suspend fun offerMetainfoShareCopy(
     context: android.content.Context, filename: String, bytes: ByteArray, current: () -> Boolean
-) {
-    val uri = withContext(Dispatchers.IO) {
-        io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider.publish(context, filename, bytes)
-    }
-    check(current())
-    io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.openChooser(context, uri, "application/x-bittorrent",
-        ".torrent file")
-}
+) = io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.shareReviewed(
+    context, filename, bytes, "application/x-bittorrent", ".torrent file", current)
 
 private enum class AddressExport { FILE, SHARE, COPY }
 

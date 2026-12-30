@@ -37,7 +37,7 @@ import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotRestorePreviewPanel
 import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
 import io.github.gamesbyian.chunks.snapshots.LocalSnapshotPriorityRestore
@@ -136,7 +136,7 @@ class LocalSnapshotRestorePreviewPanelInstrumentedTest {
         val archive = SnapshotManifestV1.encode(SnapshotManifestV1.Manifest(
             "chunks-android", "2026-11-23T00:00:00Z", SnapshotManifestV1.Source.LOCAL,
             listOf(item)), emptyMap())
-        val uri = OwnedDiagnosticExportProvider.publish(context, "snapshot-alias-test.chunksnap", archive)
+        val uri = publishOwnedExportFixture(context, "snapshot-alias-test.chunksnap", archive)
         val registryOwner = documentPicker(uri)
         var generation by mutableStateOf(1L)
         var live = target
@@ -201,7 +201,7 @@ class LocalSnapshotRestorePreviewPanelInstrumentedTest {
             "chunks-android", "2026-11-23T00:00:00Z", SnapshotManifestV1.Source.LOCAL,
             listOf(item)), mapOf(hash to torrent))
         val registryOwner = documentPicker(
-            OwnedDiagnosticExportProvider.publish(context, "snapshot-priority-test.chunksnap", archive))
+            publishOwnedExportFixture(context, "snapshot-priority-test.chunksnap", archive))
         val engine = LocalTorrentEngine(LocalEngineConfig(
             listenInterfaces = "127.0.0.1:0", stateDirectory = state))
         try {

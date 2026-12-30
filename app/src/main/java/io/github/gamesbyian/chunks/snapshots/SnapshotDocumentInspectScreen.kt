@@ -54,7 +54,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 
 private val SnapshotManifestV1.Item.canMatchSeparateDocument: Boolean
@@ -218,19 +217,18 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                 if (inspected !== source) {
                     saveNotice = "Torrent selection expired or the source changed."
                 } else {
-                    val uri = withContext(Dispatchers.IO) {
+                    withContext(Dispatchers.Default) {
                         require(source.verifiedMetainfo(hash)?.contentEquals(bytes) == true)
-                        OwnedDiagnosticExportProvider.publish(context, "chunks-original-$hash.torrent", bytes)
                     }
-                    if (inspected === source) {
-                        OwnedDiagnosticShare.openChooser(context, uri, "application/x-bittorrent", "original .torrent")
-                        saveNotice = "The verified .torrent is available as a read-only share. Saving is unconfirmed. No transfer changed."
-                    }
+                    if (inspected !== source) return@launch
+                    OwnedDiagnosticShare.shareReviewed(context, "chunks-original-$hash.torrent", bytes,
+                        "application/x-bittorrent", "original .torrent") { inspected === source }
+                    saveNotice = "The verified .torrent is available as a read-only share. Saving is unconfirmed. No transfer changed."
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                saveNotice = "Could not share the verified definition. Check the snapshot and try again."
+                if (inspected === source) saveNotice = "Could not share the verified definition. Check the snapshot and try again."
             } finally { savingTorrent = false }
         }
     }

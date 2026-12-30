@@ -60,7 +60,6 @@ import io.github.gamesbyian.chunks.SelectableInformation
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.model.Units
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -527,20 +526,16 @@ internal fun CreateTorrentScreen(
             CreatedShareActions(finished, currentResult, resultClipboard) { active ->
                 scope.launch {
                     try {
-                        val uri = withContext(Dispatchers.IO) {
-                            val hash = if (done is TorrentMetainfoBuilder.Result) done.infoHashV1
-                                else requireNotNull(done.infoHashV2)
-                            OwnedDiagnosticExportProvider.publish(context,
-                                "chunks-created-$hash.torrent", done.torrent)
-                        }
                         if (!active()) return@launch
-                        OwnedDiagnosticShare.openChooser(context, uri,
-                            "application/x-bittorrent", ".torrent file")
+                        val hash = if (done is TorrentMetainfoBuilder.Result) done.infoHashV1
+                            else requireNotNull(done.infoHashV2)
+                        OwnedDiagnosticShare.shareReviewed(context, "chunks-created-$hash.torrent", done.torrent,
+                            "application/x-bittorrent", ".torrent file", active)
                         message = "A new read-only .torrent is ready to share or save. " +
                             "The receiving app controls where it goes. No torrent was added or started."
                     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                     catch (failure: Exception) {
-                        message = "Could not prepare .torrent sharing: " +
+                        if (active()) message = "Could not prepare .torrent sharing: " +
                             (failure.message ?: "Private export unavailable") +
                             ". Existing documents were left unchanged."
                     }

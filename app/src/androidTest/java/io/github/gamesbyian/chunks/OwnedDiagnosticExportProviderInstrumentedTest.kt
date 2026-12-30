@@ -6,6 +6,7 @@ import android.system.Os
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.file.Files
@@ -35,9 +36,9 @@ class OwnedDiagnosticExportProviderInstrumentedTest {
     @Test fun positiveNewOwnedSnapshotAndReportCanBeSharedReadOnly() {
         val source = "snapshot data: " + "hash".repeat(3000)
         val bytes = source.toByteArray()
-        val snapshot = OwnedDiagnosticExportProvider.publish(
+        val snapshot = publishOwnedExportFixture(
             context, "chunks-inventory.chunksnap", bytes)
-        val report = OwnedDiagnosticExportProvider.publish(
+        val report = publishOwnedExportFixture(
             context, "chunks-health.json", "{\"ready\":true}".toByteArray())
         assertEquals("application/octet-stream", context.contentResolver.getType(snapshot))
         assertEquals("application/json", context.contentResolver.getType(report))
@@ -60,8 +61,8 @@ class OwnedDiagnosticExportProviderInstrumentedTest {
             val name = "A" + "b".repeat(159) + "." + extension
             val firstBytes = byteArrayOf(3, 8, 13)
             val secondBytes = byteArrayOf(21, 34)
-            val first = OwnedDiagnosticExportProvider.publish(context, name, firstBytes)
-            val second = OwnedDiagnosticExportProvider.publish(context, name, secondBytes)
+            val first = publishOwnedExportFixture(context, name, firstBytes)
+            val second = publishOwnedExportFixture(context, name, secondBytes)
             assertNotEquals(first, second)
             for ((uri, expected) in listOf(first to firstBytes, second to secondBytes)) {
                 val filename = requireNotNull(uri.lastPathSegment)
@@ -85,8 +86,8 @@ class OwnedDiagnosticExportProviderInstrumentedTest {
 
     @Test fun repeatedNameAndForeignExistingBytesDoNotReplace() {
         val baseName = "health-" + UUID.randomUUID() + ".json"
-        val first = OwnedDiagnosticExportProvider.publish(context, baseName, byteArrayOf(1, 2, 3))
-        val second = OwnedDiagnosticExportProvider.publish(context, baseName, byteArrayOf(4, 5))
+        val first = publishOwnedExportFixture(context, baseName, byteArrayOf(1, 2, 3))
+        val second = publishOwnedExportFixture(context, baseName, byteArrayOf(4, 5))
         assertNotEquals(first, second)
         assertArrayEquals(byteArrayOf(1, 2, 3),
             requireNotNull(context.contentResolver.openInputStream(first)).use { it.readBytes() })
@@ -96,7 +97,7 @@ class OwnedDiagnosticExportProviderInstrumentedTest {
         val foreign = File(root, "foreign-" + UUID.randomUUID() + ".json")
         val original = "unrelated bytes must remain".toByteArray()
         foreign.writeBytes(original)
-        val share = OwnedDiagnosticExportProvider.publish(context, foreign.name, byteArrayOf(9))
+        val share = publishOwnedExportFixture(context, foreign.name, byteArrayOf(9))
         assertArrayEquals(original, foreign.readBytes())
         assertNotEquals(foreign.name, share.lastPathSegment)
     }

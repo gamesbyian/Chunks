@@ -13,7 +13,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.media.*
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -270,7 +270,7 @@ class InstalledAutomaticPublicMediaInstrumentedTest {
                 "12:piece lengthi16384e6:pieces20:012345678901234567897:privatei1eee").toByteArray()
             val hash = TorrentMetainfoReader.preview(raw).infoHashV1
             hashes += hash
-            val uri = OwnedDiagnosticExportProvider.publish(context, "public-${hash.take(12)}.torrent", raw)
+            val uri = publishOwnedExportFixture(context, "public-${hash.take(12)}.torrent", raw)
             val intent = Intent(context, MainActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
                 setDataAndType(uri, "application/x-bittorrent")

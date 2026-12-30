@@ -5,7 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
-import io.github.gamesbyian.chunks.shareReviewedPrivateDocument
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** User-initiated handoff only. The receiving app controls any final Save. */
 internal object OwnedDiagnosticShare {
@@ -30,5 +34,36 @@ internal object OwnedDiagnosticShare {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(share, "Share $label"))
+    }
+}
+
+internal suspend fun shareReviewedPrivateDocument(
+    context: Context, filename: String, reviewedBytes: () -> ByteArray?,
+    prepare: (Context, String, ByteArray) -> OwnedDiagnosticExportProvider.PreparedExport =
+        { ctx, name, bytes -> OwnedDiagnosticExportProvider.prepare(ctx, name, bytes) },
+    handoff: (Uri) -> Unit
+): Boolean {
+    var prepared: OwnedDiagnosticExportProvider.PreparedExport? = null
+    try {
+        val stillReviewed = withContext(Dispatchers.IO) {
+            val bytes = reviewedBytes() ?: return@withContext false
+            prepared = prepare(context, filename, bytes)
+            reviewedBytes()?.contentEquals(bytes) == true
+        }
+        if (!stillReviewed) return false
+        currentCoroutineContext().ensureActive()
+        val export = requireNotNull(prepared)
+        handoff(export.uri)
+        export.handoff()
+        prepared = null
+        return true
+    } finally {
+        prepared?.let { export ->
+            withContext(NonCancellable + Dispatchers.IO) {
+                try { export.close() } catch (_: java.io.IOException) {
+                    android.util.Log.w("ChunksPrivateExport", "Pending private export cleanup could not be confirmed")
+                }
+            }
+        }
     }
 }

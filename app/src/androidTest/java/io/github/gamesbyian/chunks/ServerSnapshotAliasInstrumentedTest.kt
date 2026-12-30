@@ -22,7 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
 import io.github.gamesbyian.chunks.snapshots.SnapshotRestorePreviewPanel
@@ -61,7 +61,7 @@ class ServerSnapshotAliasInstrumentedTest {
         val raw = SnapshotManifestV1.encode(SnapshotManifestV1.Manifest(
             "chunks-android", "2026-11-23T00:00:00Z", SnapshotManifestV1.Source.LOCAL,
             listOf(item)), emptyMap())
-        val uri = OwnedDiagnosticExportProvider.publish(
+        val uri = publishOwnedExportFixture(
             context, "snapshot-remote-alias-test.chunksnap", raw)
         var revision by mutableStateOf(1L)
         var principal by mutableStateOf(alice)

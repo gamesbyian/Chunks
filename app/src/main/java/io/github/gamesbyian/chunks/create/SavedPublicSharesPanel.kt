@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.SelectableInformation
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.rememberInformationClipboard
-import io.github.gamesbyian.chunks.shareReviewedPrivateDocument
+import io.github.gamesbyian.chunks.exports.shareReviewedPrivateDocument
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

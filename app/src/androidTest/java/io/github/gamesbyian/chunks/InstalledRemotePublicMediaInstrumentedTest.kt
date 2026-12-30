@@ -8,7 +8,7 @@ import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -297,7 +297,7 @@ class InstalledRemotePublicMediaInstrumentedTest {
             "4:infod6:lengthi5e4:name${name.length}:$name" +
             "12:piece lengthi16384e6:pieces20:012345678901234567897:privatei1eee").toByteArray()
         val hash = TorrentMetainfoReader.preview(raw).infoHashV1
-        val uri = OwnedDiagnosticExportProvider.publish(context, "remote-${hash.take(12)}.torrent", raw)
+        val uri = publishOwnedExportFixture(context, "remote-${hash.take(12)}.torrent", raw)
         context.startActivity(Intent(Intent.ACTION_VIEW, uri, context, MainActivity::class.java).apply {
             setDataAndType(uri, "application/x-bittorrent")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)

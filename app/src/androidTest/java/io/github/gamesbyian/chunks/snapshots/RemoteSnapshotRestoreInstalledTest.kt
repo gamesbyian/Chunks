@@ -23,7 +23,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
+import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.SessionEraseOutcome
@@ -68,7 +68,7 @@ class RemoteSnapshotRestoreInstalledTest {
         val raw = SnapshotManifestV1.encode(
             SnapshotManifestV1.Manifest("chunks-android", "2026-11-23T00:00:00Z",
                 SnapshotManifestV1.Source.LOCAL, listOf(item)), mapOf(hash to bytes))
-        val uri = OwnedDiagnosticExportProvider.publish(context, "disposable-remote-restore.chunksnap", raw)
+        val uri = publishOwnedExportFixture(context, "disposable-remote-restore.chunksnap", raw)
         val picker = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
                 override fun <I, O> onLaunch(

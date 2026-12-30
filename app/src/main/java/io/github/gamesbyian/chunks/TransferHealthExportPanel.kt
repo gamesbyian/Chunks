@@ -24,15 +24,12 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.TransferHealthReport
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
-import io.github.gamesbyian.chunks.exports.OwnedDiagnosticExportProvider
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * A single offline support artifact for diagnosing stalled downloads.
@@ -127,12 +124,8 @@ private fun TransferHealthDocumentPanel(
                             .withZone(ZoneOffset.UTC).format(Instant.now())
                         coroutine.launch {
                             try {
-                                val uri = withContext(Dispatchers.IO) {
-                                    OwnedDiagnosticExportProvider.publish(context,
-                                        "chunks-${scope}-health-${utc}.json", captured.bytes)
-                                }
-                                OwnedDiagnosticShare.openChooser(context, uri,
-                                    "application/json", "download-health report")
+                                OwnedDiagnosticShare.shareReviewed(context, "chunks-${scope}-health-${utc}.json",
+                                    captured.bytes, "application/json", "download-health report") { true }
                                 verified = true
                                 result = "Prepared a byte-verified read-only report with ${captured.reported} " +
                                     "of ${captured.observed} observed transfer records. " +
