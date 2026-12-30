@@ -63,11 +63,14 @@ internal class FtpsClient(
     class Refused(val code: Int) : IOException("The FTPS server answered $code")
 
     private class Reply(val code: Int, val text: String)
+    private class ControlChannel(val socket: SSLSocket) {
+        val input: InputStream = socket.inputStream.buffered()
+    }
 
     private val lease = WebTraffic.DELIVERY.lease()
     private var address: InetAddress? = null
     private var plain: Socket? = null
-    private var control: SSLSocket? = null
+    private var control: ControlChannel? = null
     private var features = ""
     private var protocol = "TLSv1.2"
 
@@ -110,14 +113,20 @@ internal class FtpsClient(
         val pinned = resolve(place.host)
         if (pinned.isEmpty() || !HomeServices.admits(place.uri, pinned, HomeServices.Use.WEBDAV)) throw IOException("The FTPS server is unavailable")
         val ip = pinned.first().also { address = it }
-        control = try { encrypted(ip) } catch (failure: SSLException) {
+        try {
+            val socket = try { encrypted(ip) } catch (_: SSLException) {
+                close()
+                protocol = "TLSv1.3"
+                encrypted(ip)
+            }
+            control = ControlChannel(socket)
+            if (place.port == IMPLICIT) expect(reply(input()), 220)
+            signIn()
+            return this
+        } catch (failure: Exception) {
             close()
-            protocol = "TLSv1.3"
-            encrypted(ip)
+            throw failure
         }
-        if (place.port == IMPLICIT) expect(reply(input()), 220)
-        signIn()
-        return this
     }
 
     private fun encrypted(ip: InetAddress): SSLSocket {
@@ -145,9 +154,9 @@ internal class FtpsClient(
         expect(ask("TYPE I"), 200)
     }
 
-    private fun input() = (control ?: throw IOException("Not connected")).inputStream
+    private fun input() = (control ?: throw IOException("Not connected")).input
 
-    /** One reply, of any number of lines, read byte by byte so nothing after it is taken. */
+    /** Parse exactly one reply. Post-TLS input preserves buffered bytes for the next reply. */
     private fun reply(input: InputStream): Reply {
         val text = StringBuilder()
         var first: String? = null
@@ -179,7 +188,7 @@ internal class FtpsClient(
 
     private fun ask(command: String): Reply {
         require(command.none { it == '\r' || it == '\n' || it == '\u0000' })
-        val output = (control ?: throw IOException("Not connected")).outputStream
+        val output = (control ?: throw IOException("Not connected")).socket.outputStream
         output.write((command + "\r\n").toByteArray())
         output.flush()
         return reply(input())
@@ -261,7 +270,7 @@ internal class FtpsClient(
     }
 
     override fun close() {
-        runCatching { control?.close() }
+        runCatching { control?.socket?.close() }
         runCatching { plain?.close() }
         control = null
         plain = null
