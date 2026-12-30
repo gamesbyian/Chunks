@@ -35,4 +35,13 @@ class LocalStorageLimitsTest {
         assertEquals(mapOf("sibling" to FITS, "inside" to OVER), LocalStorageLimits.project(limits,
             listOf(demand("inside", 6, "${root.path}/show"), demand("sibling", 5, "${root.path}-2")), emptySet()))
     }
+
+    @Test fun overcommittedOverridesCannotWrapAndMakeAnotherDownloadFit() {
+        val capped = listOf(limit(cap = 1, used = 0))
+        val demands = listOf(demand("first", Long.MAX_VALUE, overridden = true),
+            demand("second", Long.MAX_VALUE, overridden = true), demand("later", 1))
+
+        assertEquals(mapOf("first" to OVER, "second" to OVER, "later" to OVER),
+            LocalStorageLimits.project(capped, demands, emptySet()))
+    }
 }
