@@ -64,7 +64,13 @@ class LocalRecoveryRecordTest {
             val error = error_code()
             val decoded = libtorrent.read_resume_data_ex(libtorrent.write_resume_data_buf_ex(raw), error)
             assertEquals(0, error.value())
-            return LocalSavedBlocks.read(decoded, length + 16385L, length, 2) { layout }
+            val have = decoded.get_have_pieces()
+            try {
+                return LocalSavedBlocks.read(decoded, have, length + 16385L, length, 2) { layout }
+            } finally {
+                have.delete()
+                decoded.delete()
+            }
         }
         assertEquals(LocalSavedBlocks(2, 3, 18L), decode(1, 1))
         // Block 3 spans a file boundary and padding. Block 11 is entirely padding.
