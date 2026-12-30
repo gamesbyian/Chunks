@@ -10,9 +10,11 @@ import android.os.Looper
 import android.os.Parcel
 import android.os.Process
 import android.os.SystemClock
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -77,9 +79,11 @@ internal class LocalArchiveWorkerSession(
     fun <T> attempt(use: (IBinder) -> T?): T? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() ||
             Thread.currentThread().isInterrupted) return null
-        val ready = ArrayBlockingQueue<IBinder>(1)
+        val ready = CompletableFuture<IBinder?>()
         val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, service: IBinder) { ready.offer(service) }
+            override fun onServiceConnected(name: ComponentName, service: IBinder) { ready.complete(service) }
+            override fun onNullBinding(name: ComponentName) { ready.complete(null) }
+            override fun onBindingDied(name: ComponentName) { ready.complete(null) }
             override fun onServiceDisconnected(name: ComponentName) = Unit
         }
         val app = context.applicationContext
@@ -88,27 +92,20 @@ internal class LocalArchiveWorkerSession(
         }.getOrDefault(false)
         if (!bound) return null
 
-        val thread = Executors.newSingleThreadExecutor { action ->
-            Thread(action, "Chunks archive binder").apply { isDaemon = true }
-        }
+        var request: FutureTask<T?>? = null
         try {
-            val bound = SystemClock.elapsedRealtime() + LocalArchiveDecodeTime.BIND_MS
-            val endpoint = await(bound) { ready.poll(it, TimeUnit.MILLISECONDS) } ?: return null
+            val bindingDeadline = SystemClock.elapsedRealtime() + LocalArchiveDecodeTime.BIND_MS
+            val endpoint = await(bindingDeadline, ready) ?: return null
             // The (possibly size-derived) work allowance starts only once the worker is connected.
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
             val death = CountDownLatch(1)
             endpoint.linkToDeath({ death.countDown() }, 0)
             val reply = try {
                 onDispatch(deadline)
-                val request = thread.submit<T?> { use(endpoint) }
-                // A finished exchange ends the wait even when its answer is a refusal (null);
-                // only a reply accepted within the same allowance can reach readback.
-                await(deadline) { wait ->
-                    try {
-                        val result = request.get(wait, TimeUnit.MILLISECONDS)
-                        Result.success(result).takeIf { SystemClock.elapsedRealtime() <= deadline }
-                    } catch (_: TimeoutException) { null }
-                }?.getOrThrow()
+                val exchange = FutureTask<T?> { use(endpoint) }
+                request = exchange
+                Thread(exchange, "Chunks archive binder").apply { isDaemon = true }.start()
+                await(deadline, exchange)
             } finally {
                 retire(endpoint)
             }
@@ -120,16 +117,21 @@ internal class LocalArchiveWorkerSession(
         } catch (_: Exception) {
             return null
         } finally {
-            thread.shutdownNow()
+            request?.cancel(true)
             app.unbindService(connection)
         }
     }
 
-    private fun <T> await(deadline: Long, poll: (Long) -> T?): T? {
+    private fun <T> await(deadline: Long, outcome: Future<T>): T? {
         while (!cancelled()) {
             val remaining = deadline - SystemClock.elapsedRealtime()
             if (remaining <= 0) return null
-            poll(minOf(remaining, 100))?.let { return it }
+            try {
+                val value = outcome.get(minOf(remaining, 100), TimeUnit.MILLISECONDS)
+                return value.takeIf { SystemClock.elapsedRealtime() <= deadline }
+            } catch (_: TimeoutException) {
+                // Check cancellation before waiting on the same outcome again.
+            }
         }
         return null
     }
