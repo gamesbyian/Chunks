@@ -79,8 +79,12 @@ data class LocalReachability(
                     })
                 }
             }.getOrNull() ?: return AddressKind.UNKNOWN
-            return if (isPrivate(address)) AddressKind.PRIVATE else AddressKind.PUBLIC
+            return addressKind(address)
         }
+
+        /** An already parsed peer address needs the same classification, without a text round trip. */
+        fun addressKind(address: InetAddress): AddressKind =
+            if (isPrivate(address)) AddressKind.PRIVATE else AddressKind.PUBLIC
 
         private fun isPrivate(address: InetAddress): Boolean {
             if (address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress ||
