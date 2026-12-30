@@ -11,6 +11,9 @@ const report = (text) => {
   ui.status.textContent = text
 }
 let session
+const ownsSession = (s) =>
+  session === s && !document.hidden && (s.expires === undefined || performance.now() < s.expires)
+
 function stop(message) {
   const old = session
   session = null
@@ -204,7 +207,7 @@ ui.reviewSeed.onclick = async () => {
     const tracker = signaling(ui.createdTracker.value.trim())
     const data = new Uint8Array(await s.original.arrayBuffer())
     if (session !== s) return
-    const digest = await verify(s.plan, data)
+    const digest = await verify(s.plan, data, () => ownsSession(s))
     if (session !== s) return
     if (s.digest && digest !== s.digest) throw new Error()
     s.digest = digest
@@ -239,7 +242,7 @@ ui.review.onclick = async () => {
       const name = ui.publicName.value
       const compact = ui.pieceMode.value === 'compact'
       const data = new Uint8Array(await file.arrayBuffer())
-      const { plan, code } = await createDefinition(data, name, () => session === s, compact)
+      const { plan, code } = await createDefinition(data, name, () => ownsSession(s), compact)
       if (session !== s) return
       s.digest = await fileDigest(data)
       if (session !== s) return
@@ -251,10 +254,10 @@ ui.review.onclick = async () => {
     }
     if (!offline) s.tracker = signaling(ui.tracker.value.trim())
     if (ui.role.value === 'test') {
-      const sample = await testPeer()
+      const sample = await testPeer(() => ownsSession(s))
       if (session !== s) return
-      s.plan = await parse(fromCode(sample.code))
-      s.digest = await verify(s.plan, sample.data)
+      s.plan = sample.plan
+      s.digest = await fileDigest(sample.data)
       if (session !== s) return
       s.data = sample.data
       ui.testCode.value = sample.code
@@ -286,7 +289,7 @@ ui.review.onclick = async () => {
     }
     let original = ui.payload.files[0]
     if (ui.role.value === 'resume') {
-      const partial = await resumePieces(s.plan, original, () => session === s && !document.hidden, ui.secondCopy.files)
+      const partial = await resumePieces(s.plan, original, () => ownsSession(s), ui.secondCopy.files)
       if (session !== s) return
       if (!partial.reused) return stop('No complete pieces match. Choose another copy or Receive a file.')
       if (partial.reused === length && partial.used.length > 1)
@@ -297,7 +300,7 @@ ui.review.onclick = async () => {
     let recovered = ''
     let recoveredData
     if (repairing) {
-      const result = await recoverPieces(s.plan, [original, ...ui.secondCopy.files], () => session === s && !document.hidden)
+      const result = await recoverPieces(s.plan, [original, ...ui.secondCopy.files], () => ownsSession(s))
       if (session !== s) return
       recovered = 'Pieces used per copy in selection order: ' + result.used.join(', ') + '. '
       recoveredData = result.data
@@ -306,7 +309,7 @@ ui.review.onclick = async () => {
     if (offline || ui.role.value === 'seed') {
       if (original?.size !== length) throw new Error()
       const data = recoveredData ?? new Uint8Array(await original.arrayBuffer())
-      s.digest = await verify(s.plan, data)
+      s.digest = await verify(s.plan, data, () => ownsSession(s))
       if (!offline) s.data = data
       if (session !== s) return
       if (expected && expected !== s.digest)
@@ -359,7 +362,7 @@ ui.reviewRepair.onclick = async () => {
   try {
     const tracker = signaling(ui.repairTracker.value.trim())
     const partial = await resumePieces(s.plan, ui.payload.files[0],
-      () => session === s && !document.hidden, ui.secondCopy.files)
+      () => ownsSession(s), ui.secondCopy.files)
     if (session !== s) return
     if (!partial.reused) return stop('No complete pieces match. Choose another copy or Receive a file.')
     if (partial.reused === s.plan.length) return stop('All pieces now match. Check the changed files offline.')
@@ -464,7 +467,7 @@ ui.pause.onclick = async () => {
     const pieces = new Map()
     let reused = 0
     for (const [index, data] of captured) {
-      const checked = await checkPiece(s.plan, index, data, () => s === session && !document.hidden)
+      const checked = await checkPiece(s.plan, index, data, () => ownsSession(s))
       if (!checked) throw new Error()
       pieces.set(index, checked)
       reused += checked.length
@@ -491,7 +494,7 @@ ui.pause.onclick = async () => {
 ui.completeLocal.onclick = async () => {
   const s = session
   if (!s?.partial || !s.expires || document.hidden || ui.finishLocal.hidden || ui.finishLocal.disabled) return
-  const current = () => session === s && !document.hidden && performance.now() < s.expires
+  const current = () => ownsSession(s)
   if (!current()) return stop('Session expired.')
   ui.finishLocal.disabled = ui.start.disabled = true
   report('Checking remaining pieces offline…')
@@ -633,7 +636,7 @@ ui.start.onclick = async () => {
         ui.pause.hidden = true
         try {
           const data = new Uint8Array(await torrent.files[0].arrayBuffer())
-          s.digest = await verify(s.plan, data)
+          s.digest = await verify(s.plan, data, () => ownsSession(s))
           if (session !== s) return
           if (s.expected && s.expected !== s.digest)
             return stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
@@ -657,6 +660,9 @@ ui.start.onclick = async () => {
           ui.save.href = s.offerDownload('payload', new Blob([data], { type: 'application/octet-stream' }))
           ui.saveDefinition.href = s.offerDownload('definition', new Blob([bytes], { type: 'application/x-bittorrent' }))
           ui.save.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = false
+          s.expire(() => {
+            if (session === s) stop('Session expired.')
+          })
           report('Verified ' + length + ' bytes. ' +
             (s.partial ? 'Reused ' + byteCount(s.partial.reused, 'local') + '. ' : '') +
             (s.expected ? 'Expected SHA-256 matched. ' : '') + 'Still sharing until stopped.')

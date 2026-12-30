@@ -18,6 +18,14 @@ test('exact public Chunks grammar, including one-byte tail', async () => {
   data[data.length - 1] = 1
   await assert.rejects(verify(plan, data))
 })
+test('payload verification stops at the piece where its session expires', async () => {
+  const plan = await parse(bytes)
+  const data = Uint8Array.from({ length: plan.length }, (_, i) => i % 256)
+  let checkpoints = 0
+  await assert.rejects(verify(plan, data, () => ++checkpoints < 4))
+  assert.equal(checkpoints, 4)
+  await verify(plan, data, () => true)
+})
 test('reject hidden extensions, private keys, noncanonical lengths, traversal, truncation and excess', async () => {
   const text = bytes.toString('latin1')
   for (const value of [
