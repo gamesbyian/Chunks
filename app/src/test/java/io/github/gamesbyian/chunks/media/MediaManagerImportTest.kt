@@ -196,11 +196,13 @@ class MediaManagerImportTest {
         // Two matching commands are ambiguous; another folder's command never matches.
         fake.listReply = { "[${fake.command(41, "completed")},${fake.command(42, "completed")}]" }
         assertEquals(MediaManagerImport.Outcome.Uncertain, adapter.check("https://manager.example", key, path))
+        assertTrue(fake.gets.none { it == "/api/v3/command/41" || it == "/api/v3/command/42" })
         fake.listReply = { "[${fake.command(41, "completed")},${fake.command(42, "completed", "/other")}]" }
         // The single match is then read back fresh by id; its live state is what is reported.
         fake.statuses = ArrayDeque(listOf("completed"))
         assertEquals(MediaManagerImport.Outcome.Candidate(41, MediaManagerImport.CommandState.COMPLETED),
             adapter.check("https://manager.example", key, path))
+        assertEquals(1, fake.gets.count { it == "/api/v3/command/41" })
         assertEquals(1, fake.posts.size)
     }
 
