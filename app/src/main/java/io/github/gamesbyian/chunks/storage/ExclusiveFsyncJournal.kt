@@ -123,11 +123,27 @@ internal class ExclusiveFsyncJournal private constructor(
     }
 
     @Synchronized fun append(record: String) {
+        validate(record)
+        writeLine(record)
+        channel.force(true)
+    }
+
+    /** Write a single logical record whose reader requires every line and a final completion marker. */
+    @Synchronized fun appendSnapshot(records: List<String>) {
+        require(records.isNotEmpty())
+        records.forEach(::validate)
+        records.forEach(::writeLine)
+        channel.force(true)
+    }
+
+    private fun validate(record: String) {
         require(record.isNotEmpty() && record.length <= 4096 &&
             record.none { it == '\n' || it == '\r' || it == '\u0000' })
+    }
+
+    private fun writeLine(record: String) {
         val line = ByteBuffer.wrap((record + "\n").toByteArray(Charsets.UTF_8))
         while (line.hasRemaining()) channel.write(line)
-        channel.force(true)
     }
 
     override fun close() = channel.close()

@@ -5,6 +5,7 @@ import java.nio.file.FileAlreadyExistsException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
@@ -45,6 +46,19 @@ class ExclusiveFsyncJournalTest {
             throw AssertionError("Existing hardlink was accepted")
         } catch (_: FileAlreadyExistsException) { }
         assertArrayEquals("keep me".toByteArray(), Files.readAllBytes(foreign))
+    }
+
+    @Test fun snapshotValidatesEveryLineBeforeWritingAndPreservesExistingRecordFormat() {
+        val records = listOf("header", id, "member", "complete")
+        ExclusiveFsyncJournal.create(temp.newFolder("snapshots").toPath(), id).use { journal ->
+            assertThrows(IllegalArgumentException::class.java) {
+                journal.appendSnapshot(records + "bad\nrecord")
+            }
+            assertEquals(emptyList<String>(), ExclusiveFsyncJournal.readCompleteLines(journal.path))
+            journal.appendSnapshot(records)
+            assertEquals(records, ExclusiveFsyncJournal.readCompleteLines(journal.path))
+            assertArrayEquals(records.joinToString("\n", postfix = "\n").toByteArray(), Files.readAllBytes(journal.path))
+        }
     }
 
     @Test fun retainedDescriptorIgnoresSubstitutedJournalPath() {
