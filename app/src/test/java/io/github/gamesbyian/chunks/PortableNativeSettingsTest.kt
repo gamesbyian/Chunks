@@ -11,8 +11,8 @@ class PortableNativeSettingsTest {
     @Test fun everyDefaultIsAValueItsOwnSectionAcceptsAndOnlyRealDifferencesShow() {
         val sections = PortableNativeSettings.Client.entries.filter { ClientSettingDefaults.values(it) != null }
         for (kind in listOf("rTorrent", "Transmission", "qBittorrent", "Deluge")) {
-            assertTrue(requireNotNull(PortableBandwidthSettings.client(kind)) in sections)
-            assertTrue(requireNotNull(PortableNativeSettings.advancedSection(kind)) in sections)
+            assertTrue(requireNotNull(NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.BANDWIDTH)) in sections)
+            assertTrue(requireNotNull(NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.ADVANCED)) in sections)
         }
         for (section in sections) {
             val defaults = requireNotNull(ClientSettingDefaults.values(section))
@@ -39,8 +39,8 @@ class PortableNativeSettingsTest {
 
     @Test fun groupedReportsRejectMixedClientsDuplicateSectionsAndNonSettings() {
         for (kind in listOf("rTorrent", "Transmission", "qBittorrent", "Deluge")) {
-            val fields = mapOf(requireNotNull(PortableBandwidthSettings.client(kind)) to mapOf("download-policy" to 4096L),
-                requireNotNull(PortableNetworkSettings.client(kind)) to mapOf("peers_per_torrent" to 40L))
+            val fields = mapOf(requireNotNull(NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.BANDWIDTH)) to mapOf("download-policy" to 4096L),
+                requireNotNull(NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.NETWORK)) to mapOf("peers_per_torrent" to 40L))
             val text = NativeSettingsGroup.encode(kind, fields)
             assertEquals(fields, NativeSettingsGroup.read(kind, text.byteInputStream()))
             assertNull(NativeSettingsGroup.read(kind, (text + " ".repeat(4096)).byteInputStream()))
@@ -67,7 +67,7 @@ class PortableNativeSettingsTest {
             "qBittorrent" to setOf("add_paused", "partial_suffix", "preallocate", "queue_new_first"),
             "Deluge" to setOf("add_paused", "preallocate", "queue_new_first"))
         for ((kind, fields) in families) {
-            val family = requireNotNull(PortableDownloadSettings.client(kind))
+            val family = requireNotNull(NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.DOWNLOADS))
             val values = PortableDownloadSettings.capture(family, settings)
             assertEquals(fields, values.keys)
             val saved = PortableNativeSettings.export(family, values)
@@ -75,7 +75,7 @@ class PortableNativeSettingsTest {
             assertEquals(values, PortableNativeSettings.parse(family, saved))
             assertNull(PortableNativeSettings.parse(family, saved.replace("add_paused=1", "add_paused=2")))
             for (other in families.keys - kind)
-                assertNull(PortableNativeSettings.parse(requireNotNull(PortableDownloadSettings.client(other)), saved))
+                assertNull(PortableNativeSettings.parse(requireNotNull(NativeSettingsGroup.section(other, NativeSettingsGroup.Category.DOWNLOADS)), saved))
             assertNull(PortableDownloadSettings.review(family, settings, "add_paused", 1))
             assertNull(PortableDownloadSettings.review(family, settings.copy(queueNewFirst = null), "queue_new_first", 1))
             assertEquals(io.github.gamesbyian.chunks.rpc.DownloadsField.ADD_PAUSED,

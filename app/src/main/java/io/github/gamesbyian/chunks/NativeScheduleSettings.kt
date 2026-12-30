@@ -65,7 +65,7 @@ internal fun NativeScheduleSettings(label: String, kind: String, editor: ClientS
         val review = editing
         if (current != null && !read.loading && !applying) {
             if (review == null) {
-                PortableScheduleSettings.client(kind)?.let { client ->
+                NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.SCHEDULE)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableScheduleSettings.capture(client, current),
                         transferLabel = "Transfer speed schedule",
                         comparison = comparisonReport,

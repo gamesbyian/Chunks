@@ -121,7 +121,7 @@ internal fun NativeNetworkSettings(
                         release = { applying = false })
                 }
             } else if (field == null) {
-                PortableNetworkSettings.client(kind)?.let { client ->
+                NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.NETWORK)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableNetworkSettings.capture(client, current),
                         transferLabel = "Transfer peer limits",
                         comparison = comparisonReport,

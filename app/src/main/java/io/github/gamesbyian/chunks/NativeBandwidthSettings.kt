@@ -344,7 +344,7 @@ internal fun NativeBandwidthSettings(
             }
             null -> Unit
         }
-        val portableClient = PortableBandwidthSettings.client(kind)
+        val portableClient = NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.BANDWIDTH)
         if (portableClient != null && configured != null && editing == null && modeTarget == null && !loading && !applying) {
             val saved = comparisonReport.value
             val savedMode = if (modeEditor != null) PortableBandwidthSettings.mode(configured, saved) else null

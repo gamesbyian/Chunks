@@ -116,7 +116,7 @@ internal fun NativeSeedingLimitSettings(
         val field = editing
         if (current != null && !loading && !applying) {
             if (field == null) {
-                PortableSeedingLimits.client(kind)?.let { client ->
+                NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.SEEDING)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableSeedingLimits.capture(current),
                         transferLabel = "Transfer seeding limits",
                         comparison = comparisonReport,

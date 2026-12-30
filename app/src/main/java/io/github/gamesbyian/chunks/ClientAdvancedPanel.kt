@@ -56,7 +56,7 @@ internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSe
                     editor.settings.filter { it.group == group && it.key in reading.values }.forEach { setting ->
                         OutlinedButton(onClick = { edit(AdvancedDraft(setting)) }, modifier = touch.fillMaxWidth()) { Text(line(setting, reading)) }
                     }
-                    PortableNativeSettings.advancedSection(kind)?.let { section ->
+                    NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.ADVANCED)?.let { section ->
                         val byKey = editor.settings.associateBy { it.key }
                         PortableNativeSettingsControls(section, editor,
                             reading.values.mapNotNull { (key, value) -> byKey[key]?.number(value)?.let { key to it } }.toMap(),

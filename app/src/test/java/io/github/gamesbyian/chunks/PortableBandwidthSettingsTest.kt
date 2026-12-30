@@ -14,10 +14,10 @@ class PortableBandwidthSettingsTest {
         val captured = PortableBandwidthSettings.capture(value)
         assertEquals(0L, requireNotNull(captured["upload-policy"]))
         assertEquals(4096L, requireNotNull(captured["upload-stored"]))
-        val kind = requireNotNull(PortableBandwidthSettings.client("qBittorrent"))
+        val kind = requireNotNull(NativeSettingsGroup.section("qBittorrent", NativeSettingsGroup.Category.BANDWIDTH))
         val text = PortableNativeSettings.export(kind, captured)
         assertEquals(captured, PortableNativeSettings.parse(kind, text))
-        assertNull(PortableNativeSettings.parse(requireNotNull(PortableBandwidthSettings.client("Transmission")), text))
+        assertNull(PortableNativeSettings.parse(requireNotNull(NativeSettingsGroup.section("Transmission", NativeSettingsGroup.Category.BANDWIDTH)), text))
         assertNull(PortableNativeSettings.parse(kind, text + "\nunknown=7"))
     }
 

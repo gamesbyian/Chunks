@@ -8,14 +8,6 @@ import io.github.gamesbyian.chunks.rpc.NetworkTarget
 
 /** Only explicit counts cross the clipboard. Discovery and connectivity switches stay local. */
 internal object PortableNetworkSettings {
-    fun client(kind: String) = when (kind) {
-        "Transmission" -> Client.TRANSMISSION_NETWORK
-        "qBittorrent" -> Client.QBITTORRENT_NETWORK
-        "Deluge" -> Client.DELUGE_NETWORK
-        "rTorrent" -> Client.RTORRENT_NETWORK
-        else -> null
-    }
-
     private val peers = listOf(NetworkField.PEERS_GLOBAL, NetworkField.PEERS_PER_TORRENT)
     private val limits = peers + listOf(NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT,
         NetworkField.ATTEMPTS_PER_SECOND)

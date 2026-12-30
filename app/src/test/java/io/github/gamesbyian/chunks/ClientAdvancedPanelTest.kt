@@ -84,7 +84,7 @@ class ClientAdvancedPanelTest {
 
     @Test fun everySettingHasASnapshotNumberThatFitsTheFile() {
         for (kind in listOf("Transmission", "qBittorrent", "Deluge", "rTorrent")) {
-            val section = requireNotNull(PortableNativeSettings.advancedSection(kind))
+            val section = requireNotNull(NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.ADVANCED))
             val table = when (kind) { "Transmission" -> AdvancedSetting.transmission; "qBittorrent" -> AdvancedSetting.qBittorrent
                 "Deluge" -> AdvancedSetting.deluge; else -> AdvancedSetting.rTorrent }
             val largest = table.associate { setting -> setting.key to when (val shape = setting.shape) {

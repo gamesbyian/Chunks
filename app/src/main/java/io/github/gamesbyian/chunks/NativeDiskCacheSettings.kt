@@ -72,7 +72,7 @@ internal fun NativeDiskCacheSettings(
         val review = editing
         if (current != null && !read.loading && !applying) {
             if (review == null) {
-                PortableDiskSettings.client(kind)?.let { client ->
+                NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.DISK)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableDiskSettings.capture(client, current),
                         transferLabel = "Transfer disk and cache settings",
                         comparison = comparisonReport,

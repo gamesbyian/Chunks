@@ -199,15 +199,6 @@ internal object PortableNativeSettings {
         else -> AdvancedSetting.rTorrent
     }
 
-    /** The section for a client's [AdvancedSetting] table, by the client's shown name. */
-    fun advancedSection(kind: String): Client? = when (kind) {
-        "Transmission" -> Client.TRANSMISSION_ADVANCED
-        "qBittorrent" -> Client.QBITTORRENT_ADVANCED
-        "Deluge" -> Client.DELUGE_ADVANCED
-        "rTorrent" -> Client.RTORRENT_ADVANCED
-        else -> null
-    }
-
     private val bandwidthFields = mapOf(
         "download-policy" to Field("Normal download limit", { it >= 0 }, ::bandwidthPolicy),
         "upload-policy" to Field("Normal upload limit", { it >= 0 }, ::bandwidthPolicy),
