@@ -77,7 +77,8 @@ class InstalledMediaManagerFoldersTest {
             fun set(label: String, content: String) = LazyComposeActions.replaceText(rule, hasText(label), content)
             fun await(label: String) = rule.waitUntil(35_000) { rule.onAllNodes(hasText(label)).fetchSemanticsNodes().size == 1 }
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
-            press("Check a $manager connection")
+            LazyComposeActions.activateOnce(rule, hasTestTag(ConnectionTool.MANAGERS.tag))
+            press("Check $manager")
             set("$manager HTTPS address", "https://192.0.2.1")
             set("$manager API key", "0".repeat(32))
             press("Read configured library folders")
