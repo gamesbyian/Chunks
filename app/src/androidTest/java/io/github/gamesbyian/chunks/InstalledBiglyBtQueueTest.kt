@@ -6,7 +6,6 @@ import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -290,15 +289,10 @@ class InstalledBiglyBtQueueTest {
                 // The real client reports its default folder, and the folder its jobs were added to.
                 AddFormActions.place(rule)
                 press("Edit default path")
-                rule.waitUntil(5_000) {
-                    rule.onAllNodes(hasText("/fixture/default") and hasSetTextAction()).fetchSemanticsNodes().size == 1
-                }
+                AddFormActions.awaitDestination(rule, "/fixture/default")
                 press("Find folders used by transfers")
-                rule.waitUntil(45_000) { count("Use /fixture/payloads") == 1 }
                 press("Use /fixture/payloads")
-                rule.waitUntil(5_000) {
-                    rule.onAllNodes(hasText("/fixture/payloads") and hasSetTextAction()).fetchSemanticsNodes().size == 1
-                }
+                AddFormActions.awaitDestination(rule, "/fixture/payloads")
                 add.chooseStartPreference(androidx.compose.ui.state.ToggleableState.On)
                 add.requireSubmitBlocked()
                 add.chooseStopped()
