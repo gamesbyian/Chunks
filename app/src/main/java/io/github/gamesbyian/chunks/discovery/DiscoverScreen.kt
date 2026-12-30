@@ -365,7 +365,7 @@ internal fun DiscoverScreen(
     val providers = if (activeQuery == null) subs.filter { it.kind == FeedSubscription.Kind.FEED } else selectedIndexers
     var providerId by remember(activeQuery, providers) { mutableStateOf<String?>(null) }
     var latestOnly by remember(activeQuery) { mutableStateOf(false) }
-    val (shownRows, filteredOut) = remember(allRows, filter, now, watchOnly, hideSeen, seenRevision, seenStore,
+    val (shownRows, explanations, hiddenListings) = remember(allRows, filter, now, watchOnly, hideSeen, seenRevision, seenStore,
         sort, sourceFilter, providerId, latestOnly, groupFilter) {
         DiscoveryResults.filterRows(allRows, filter, now, sort, providerId, latestOnly, watchOnly, sourceFilter, groupFilter) {
             hideSeen && seenStore?.isSeen(it.reviewKey) == true
@@ -802,18 +802,18 @@ internal fun DiscoverScreen(
                     else -> "${shownRows.size} of ${allRows.size} items shown · $hidden hidden by filter or review history"
                 }, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("chunks.discover.count"))
-                if (filteredOut.isNotEmpty()) {
+                if (hiddenListings > 0) {
                     OutlinedButton(onClick = { showHidden = !showHidden },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.discover.why_hidden")
                             .semantics { stateDescription = if (showHidden) "Expanded" else "Collapsed" }) {
-                        Text(if (showHidden) "Hide the reasons" else if (filteredOut.size == 1) "Why 1 listing is hidden"
-                            else "Why ${filteredOut.size} listings are hidden")
+                        Text(if (showHidden) "Hide the reasons" else if (hiddenListings == 1) "Why 1 listing is hidden"
+                            else "Why $hiddenListings listings are hidden")
                     }
-                    if (showHidden) filteredOut.take(MAX_EXPLAINED).forEach { (listing, reason) ->
+                    if (showHidden) explanations.forEach { (listing, reason) ->
                         Text("${listing.entry.title} · ${listing.label} — hidden: $reason", style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("chunks.discover.hidden_reason"))
                     }
-                    if (showHidden && filteredOut.size > MAX_EXPLAINED) Text("and ${filteredOut.size - MAX_EXPLAINED} more",
+                    if (showHidden && hiddenListings > explanations.size) Text("and ${hiddenListings - explanations.size} more",
                         style = MaterialTheme.typography.bodySmall)
                 }
                 if (seenStore != null && seenStore.size > 0) OutlinedButton(onClick = {
@@ -1464,7 +1464,6 @@ private fun ResultInformation(listing: DiscoverListing, seen: Boolean) {
     Text(sourceLabel, style = MaterialTheme.typography.bodySmall)
 }
 
-private const val MAX_EXPLAINED = 50
 
 private fun sizeText(bytes: Long): String {
     val units = listOf("B", "KiB", "MiB", "GiB", "TiB")

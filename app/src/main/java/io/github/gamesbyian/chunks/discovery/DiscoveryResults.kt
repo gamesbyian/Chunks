@@ -126,8 +126,8 @@ object ReleaseTags {
     private val episodeTag = Regex("(?i)(?<![a-z0-9])(?:s(\\d{1,3})e|(\\d{1,3})x)(\\d{1,3})(?![a-z0-9])")
 
     /** Words split at anything that is not a letter or digit; "H.265" and "WEB-DL" are joined. */
-    fun words(title: String): List<String> {
-        val raw = title.lowercase(Locale.ROOT).split(wordBoundary).filter { it.isNotEmpty() }
+    private fun words(lowercaseTitle: String): List<String> {
+        val raw = lowercaseTitle.split(wordBoundary).filter { it.isNotEmpty() }
         val out = ArrayList<String>(raw.size)
         var i = 0
         while (i < raw.size) {
@@ -148,14 +148,15 @@ object ReleaseTags {
     }
 
     fun of(title: String): Tags {
-        val w = words(title)
+        val lowercase = title.lowercase(Locale.ROOT)
+        val w = words(lowercase)
         // The highest stated resolution: a title may mention an upscale source.
         return Tags(
             resolution = w.mapNotNull(::resolution).maxOrNull(),
             codec = Codec.entries.firstOrNull { c -> w.any { it in c.words } },
             source = Source.entries.firstOrNull { s -> w.any { it in s.words } },
             hdr = w.any { it == "hdr" || it == "hdr10" || it == "hdr10plus" || it == "dv" },
-            audio = audioToken.findAll(title.lowercase(Locale.ROOT)).mapNotNull { match ->
+            audio = audioToken.findAll(lowercase).mapNotNull { match ->
                 val alias = match.groupValues[1].replace("-", "")
                 Audio.entries.firstOrNull { alias in it.aliases }
             }.toSet(),
@@ -206,7 +207,7 @@ data class DiscoveryFilter(
         class TitlePattern(val expression: Pattern, val text: String, negated: Boolean) : Term(negated)
 
         /** True, false, or null when the title (or, for age, the feed) does not state the attribute. */
-        private inline fun holds(tags: () -> ReleaseTags.Tags, title: String, entry: FeedEntry?, host: String?,
+        internal fun holds(tags: () -> ReleaseTags.Tags, title: String, entry: FeedEntry?, host: String?,
             publishedAtMillis: Long?, now: Long?): Boolean? = when (this) {
             is MinResolution -> tags().resolution?.let { it >= p }
             is MaxResolution -> tags().resolution?.let { it <= p }
@@ -222,8 +223,9 @@ data class DiscoveryFilter(
             is Publication -> publishedAtMillis?.let { it >= start && it < endExclusive }
             is Age -> if (publishedAtMillis == null || now == null) null else now - publishedAtMillis <= millis
             is Category -> entry?.let { item ->
-                val categories = item.categoryCodes + listOfNotNull(item.category)
-                categories.takeIf { it.isNotEmpty() }?.any { it.equals(value, ignoreCase = true) }
+                if (item.categoryCodes.isEmpty() && item.category == null) null
+                else item.category.equals(value, ignoreCase = true) ||
+                    item.categoryCodes.any { it.equals(value, ignoreCase = true) }
             }
             is Provider -> host?.equals(this.host, ignoreCase = true)
             is Size -> entry?.sizeBytes?.let { if (minimum) it >= bytes else it <= bytes }
@@ -261,23 +263,20 @@ data class DiscoveryFilter(
             is TitlePattern -> "title matching $text"
         }
 
-        /** Why a title fails this term, or null when it passes. */
-        internal fun failure(tags: () -> ReleaseTags.Tags, title: String, entry: FeedEntry?, host: String?,
-            publishedAtMillis: Long?, now: Long?): String? {
-            val holds = holds(tags, title, entry, host, publishedAtMillis, now)
-            return when {
-                !negated && holds == true -> null
-                !negated && holds == null && (this is Age || this is Publication) -> "the feed does not state when it was published"
-                !negated && holds == null && this is Provider -> "the provider is unknown"
-                !negated && holds == null && (this is Category || this is Size || this is Seeders || this is Freeleech ||
+        internal fun accepts(held: Boolean?): Boolean = if (negated) held != true else held == true
+
+        /** Explain a failed term using the same observation that rejected it. */
+        internal fun whyRejected(held: Boolean?): String =
+            when {
+                negated -> "excluded: ${describe()}"
+                held == null && (this is Age || this is Publication) -> "the feed does not state when it was published"
+                held == null && this is Provider -> "the provider is unknown"
+                held == null && (this is Category || this is Size || this is Seeders || this is Freeleech ||
                     this is Files || this is Grabs) ->
                     "the listing does not state its ${attribute()}"
-                !negated && holds == null -> "the title does not state its ${attribute()}"
-                !negated -> "not ${describe()}"
-                holds == true -> "excluded: ${describe()}"
-                else -> null
+                held == null -> "the title does not state its ${attribute()}"
+                else -> "not ${describe()}"
             }
-        }
 
         private fun attribute() = when (this) {
             is MinResolution, is MaxResolution, is Resolution -> "resolution"
@@ -300,8 +299,9 @@ data class DiscoveryFilter(
         }
     }
 
-    fun matches(title: String): Boolean = explain(title) == null
-    fun matches(entry: FeedEntry, now: Long, host: String? = null): Boolean = explain(entry, now, host) == null
+    fun matches(title: String): Boolean = firstFailure(title, null, null, null, null, { _, _ -> Unit }, { _, _ -> Unit }) == null
+    fun matches(entry: FeedEntry, now: Long, host: String? = null): Boolean =
+        firstFailure(entry.title, entry.publishedAtMillis, now, entry, host, { _, _ -> Unit }, { _, _ -> Unit }) == null
     fun explain(entry: FeedEntry, now: Long, host: String? = null): String? =
         explain(entry.title, entry.publishedAtMillis, now, entry, host)
 
@@ -309,16 +309,27 @@ data class DiscoveryFilter(
     fun explain(title: String, publishedAtMillis: Long? = null, now: Long? = null): String? =
         explain(title, publishedAtMillis, now, null, null)
 
-    private fun explain(title: String, publishedAtMillis: Long?, now: Long?, entry: FeedEntry?, host: String?): String? {
+    private fun explain(title: String, publishedAtMillis: Long?, now: Long?, entry: FeedEntry?, host: String?): String? =
+        firstFailure(title, publishedAtMillis, now, entry, host,
+            { word, excluded -> if (excluded) "contains \"$word\"" else "missing \"$word\"" }, Term::whyRejected)
+
+    private inline fun <T : Any> firstFailure(
+        title: String, publishedAtMillis: Long?, now: Long?, entry: FeedEntry?, host: String?,
+        wordFailure: (String, Boolean) -> T, termFailure: (Term, Boolean?) -> T
+    ): T? {
         if (include.isNotEmpty() || exclude.isNotEmpty()) {
             val t = title.lowercase(Locale.ROOT)
-            include.firstOrNull { it !in t }?.let { return "missing \"$it\"" }
-            exclude.firstOrNull { it in t }?.let { return "contains \"$it\"" }
+            include.firstOrNull { it !in t }?.let { return wordFailure(it, false) }
+            exclude.firstOrNull { it in t }?.let { return wordFailure(it, true) }
         }
         if (terms.isEmpty()) return null
         val tags by lazy(LazyThreadSafetyMode.NONE) { ReleaseTags.of(title) }
         val readTags = { tags }
-        return terms.firstNotNullOfOrNull { it.failure(readTags, title, entry, host, publishedAtMillis, now) }
+        for (term in terms) {
+            val held = term.holds(readTags, title, entry, host, publishedAtMillis, now)
+            if (!term.accepts(held)) return termFailure(term, held)
+        }
+        return null
     }
 
     val isEmpty: Boolean get() = include.isEmpty() && exclude.isEmpty() && terms.isEmpty()
@@ -552,38 +563,52 @@ internal object DiscoveryResults {
             .thenByDescending { it.entry.publishedAtMillis ?: Long.MIN_VALUE })
     }
 
-    /** Keep the exact provider facts together, even when two indexers report the same magnet. */
+    data class FilteredRows(
+        val visible: List<DiscoverRow>,
+        val explanations: List<Pair<DiscoverListing, String>>,
+        val hiddenCount: Int
+    )
+
+    private const val MAX_EXPLAINED = 50
+
+    /** Keep exact provider facts together and retain only the explanations the screen can show. */
     internal fun filterRows(rows: List<DiscoverRow>, filter: DiscoveryFilter, now: Long, sort: DiscoverSort,
         providerId: String? = null, latestOnly: Boolean = false, watchOnly: Boolean = false,
         source: DiscoverySourceFilter = DiscoverySourceFilter.ALL,
         group: ListingGroupFilter = ListingGroupFilter.ALL,
-        hiddenByHistory: (DiscoverListing) -> Boolean): Pair<List<DiscoverRow>, List<Pair<DiscoverListing, String>>> {
-        fun reason(listing: DiscoverListing) = when {
-            providerId != null && listing.subscriptionId != providerId -> "from another subscription"
-            latestOnly && listing.earlier -> "earlier results retained after a failed refresh"
-            !source.accepts(listing.entry) -> "outside ${source.label}"
-            watchOnly && !listing.watchMatch -> "no background match"
-            hiddenByHistory(listing) -> "already reviewed"
-            else -> filter.explain(listing.entry, now, listing.host)
+        hiddenByHistory: (DiscoverListing) -> Boolean): FilteredRows {
+        val explanations = mutableListOf<Pair<DiscoverListing, String>>()
+        var hiddenCount = 0
+        fun hide(listing: DiscoverListing, reason: String? = null): Boolean {
+            hiddenCount++
+            if (reason != null && explanations.size < MAX_EXPLAINED) explanations += listing to reason
+            return true
         }
-        val hidden = mutableListOf<Pair<DiscoverListing, String>>()
+        fun excluded(listing: DiscoverListing): Boolean = when {
+            providerId != null && listing.subscriptionId != providerId -> hide(listing, "from another subscription")
+            latestOnly && listing.earlier -> hide(listing, "earlier results retained after a failed refresh")
+            !source.accepts(listing.entry) ->
+                hide(listing, if (explanations.size < MAX_EXPLAINED) "outside ${source.label}" else null)
+            watchOnly && !listing.watchMatch -> hide(listing, "no background match")
+            hiddenByHistory(listing) -> hide(listing, "already reviewed")
+            explanations.size < MAX_EXPLAINED ->
+                filter.explain(listing.entry, now, listing.host)?.let { hide(listing, it) } ?: false
+            !filter.matches(listing.entry, now, listing.host) -> hide(listing)
+            else -> false
+        }
         val filtered = rows.mapNotNull { row ->
-            val matching = row.listings.filter { listing ->
-                val exclusion = reason(listing)
-                if (exclusion != null) hidden += listing to exclusion
-                exclusion == null
-            }
+            val matching = row.listings.filterNot(::excluded)
             if (matching.isEmpty()) return@mapNotNull null
             val exclusion = group.exclusion(matching)
             if (exclusion == null) {
                 if (matching.size == row.listings.size) row else row.copy(listings = matching)
             }
             else {
-                matching.forEach { hidden += it to exclusion }
+                matching.forEach { hide(it, exclusion) }
                 null
             }
         }
-        return sortRows(filtered, sort) to hidden
+        return FilteredRows(sortRows(filtered, sort), explanations, hiddenCount)
     }
 
 }
