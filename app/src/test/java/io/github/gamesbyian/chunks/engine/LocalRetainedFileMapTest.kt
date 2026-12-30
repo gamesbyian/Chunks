@@ -43,15 +43,15 @@ class LocalRetainedFileMapTest {
         }
     }
 
-    @Test fun embedReadAndStripPreserveEveryNativeByte() {
+    @Test fun replacingTheMapPreservesEveryNativeByte() {
         val record = pending(mapOf(2 to "Series/Ã©/x.bin", 0 to "other.bin"), mapOf(2 to id2, 0 to id0))
         val embedded = requireNotNull(LocalRetainedFileMap.embed(native, record))
         assertEquals(record, LocalRetainedFileMap.read(embedded))
         assertArrayEquals(prior, LocalRetainedFileMap.read(embedded)!!.prior)
-        assertTrue(LocalRetainedFileMap.present(embedded))
+        assertTrue(LocalRetainedFileMap.Fields(embedded).hasRetainedMap)
         // Inserted in sorted key position: after "abcd", before "info".
         assertTrue(String(embedded, Charsets.ISO_8859_1).startsWith("d4:abcdi1e22:chunks-effective-filesd3:ids"))
-        assertArrayEquals(native, LocalRetainedFileMap.strip(embedded))
+        assertNativeEntries(embedded)
         // Promotion keeps the prior and identities until the binding is confirmed again.
         val replaced = requireNotNull(LocalRetainedFileMap.embed(embedded, record.promoted()))
         val promoted = requireNotNull(LocalRetainedFileMap.read(replaced))
@@ -59,7 +59,7 @@ class LocalRetainedFileMapTest {
         assertTrue(promoted.verified)
         assertArrayEquals(prior, promoted.prior)
         assertEquals(mapOf(2 to id2, 0 to id0), promoted.identities)
-        assertArrayEquals(native, LocalRetainedFileMap.strip(replaced))
+        assertNativeEntries(replaced)
         // Confirmation drops the prior and still keeps the identities.
         val confirmed = requireNotNull(LocalRetainedFileMap.read(
             requireNotNull(LocalRetainedFileMap.embed(replaced, record.confirmed()))))
@@ -68,6 +68,33 @@ class LocalRetainedFileMapTest {
         assertNull(confirmed.prior)
         assertEquals(mapOf(2 to id2, 0 to id0), confirmed.identities)
         assertTrue(confirmed != promoted)
+    }
+
+    private fun assertNativeEntries(snapshot: ByteArray) {
+        val prefix = "d4:abcdi1e"
+        val suffix = "4:infod4:name6:Seriese6:pieces3:xyz5:zzzzzli1ei2eee"
+        assertArrayEquals(native, snapshot.copyOfRange(0, prefix.length) +
+            snapshot.copyOfRange(snapshot.size - suffix.length, snapshot.size))
+    }
+
+    @Test fun allExtensionsUseTheSameExactSnapshotAndReplaceOnlySuppliedValues() {
+        val digest = ByteArray(32) { 0x61 }
+        val order = "1234567890abcdef".repeat(2)
+        val original = "d1:ai1e15:chunks-order-id32:${"0".repeat(32)}1:z3:abce".toByteArray()
+        val amended = requireNotNull(LocalRetainedFileMap.amend(
+            original, orderId = order, magnetWitness = digest, selectionNeedsReview = true
+        ))
+        val expected = "d1:ai1e21:chunks-magnet-request32:${"a".repeat(32)}" +
+            "15:chunks-order-id32:${order}23:chunks-review-selectioni1e1:z3:abce"
+        assertArrayEquals(expected.toByteArray(), amended)
+        val fields = LocalRetainedFileMap.Fields(amended)
+        assertEquals(order, fields.orderId())
+        assertTrue(fields.matchesMagnetRequest(digest, false))
+        assertFalse(fields.matchesMagnetRequest(ByteArray(32), false))
+        assertTrue(fields.needsSelectionReview)
+        assertNull(fields.heldSelection())
+        assertFalse(fields.hasRetainedMap)
+        assertArrayEquals(amended, LocalRetainedFileMap.amend(amended, orderId = order))
     }
 
     @Test fun aPendingRecordNeedsEveryIdentityAndItsPrior() {
@@ -84,8 +111,7 @@ class LocalRetainedFileMapTest {
 
     @Test fun absentMalformedOrUnsupportedRecordsReadAsNothing() {
         assertNull(LocalRetainedFileMap.read(native))
-        assertFalse(LocalRetainedFileMap.present(native))
-        assertArrayEquals(native, LocalRetainedFileMap.strip(native))
+        assertFalse(LocalRetainedFileMap.Fields(native).hasRetainedMap)
         val one = pending(mapOf(0 to "a"), mapOf(0 to id0))
         for (bad in listOf("", "le", "d3:abc", "d4:abcdi1e", "d4:abcdi1eex", "d1:ai1e1:ai2ee", "d1:a99:xe"))
             assertNull(bad, LocalRetainedFileMap.embed(bad.toByteArray(), one))
@@ -98,7 +124,7 @@ class LocalRetainedFileMapTest {
         assertArrayEquals("de".toByteArray(), promoted.prior)
         // The unshipped version 1 (no identities, no prior) is not admitted.
         val versionOne = field("d3:maplli0e1:aee1:vi1e8:verifiedi0ee")
-        assertTrue(LocalRetainedFileMap.present(versionOne))
+        assertTrue(LocalRetainedFileMap.Fields(versionOne).hasRetainedMap)
         assertNull(LocalRetainedFileMap.read(versionOne))
         for (body in listOf(
             "d${ids}3:maplli0e1:aee5:prior2:de1:vi2e8:verifiedi0e1:zi0ee",           // extra field

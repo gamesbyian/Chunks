@@ -11,8 +11,8 @@ package io.github.gamesbyian.chunks.engine
  * committed in-memory copy, and substituted for the native map before cold admission.
  * A snapshot whose native map is not covered by this record stays refused.
  *
- * The splice touches only the top-level dictionary entry for [KEY]; every other byte of
- * the native snapshot is preserved in order.
+ * Extension updates touch only the supplied top-level keys. All other native bytes
+ * are preserved in their stored order.
  */
 internal object LocalRetainedFileMap {
     const val KEY = "chunks-effective-files"
@@ -125,101 +125,107 @@ internal object LocalRetainedFileMap {
     fun nativeExportForm(map: Map<Int, String>, folder: String?): Map<Int, String> =
         if (folder == null) map else map.mapValues { (_, path) -> path.removePrefix("$folder/") }
 
-    fun read(resume: ByteArray): Record? {
-        val top = Scanner(resume).topLevel() ?: return null
-        val range = top[KEY] ?: return null
-        return try { decodeRecord(resume, range) } catch (_: IllegalArgumentException) { null }
-    }
-
-    /** True when [resume] parses and carries a Chunks record (valid or not). */
-    fun present(resume: ByteArray): Boolean = Scanner(resume).topLevel()?.containsKey(KEY) == true
-
-    /** Replace or insert the record; null when [resume] is not a bencoded dictionary. */
-    fun embed(resume: ByteArray, record: Record): ByteArray? {
-        require(record.map.size <= MAX_ENTRIES)
-        return insert(resume, KEY, encodeRecord(record))
-    }
-
-    // A warning only, never a file choice or permission to Start. Do not keep
-    // the URI or trust free-form text from a snapshot. Unknown values also warn.
+    // These fields record prior user choices only. None grants a new Start.
     private const val MAGNET_REQUEST = "chunks-magnet-request"
-
-    // Only the promotion checkpoint needs this. Native saves after retirement drop the digest.
-    fun withMagnetRequest(resume: ByteArray, digest: ByteArray): ByteArray? =
-        if (digest.size == 32) insert(resume, MAGNET_REQUEST, string(digest)) else null
-
-    fun matchesMagnetRequest(resume: ByteArray, digest: ByteArray, bareLegacy: Boolean): Boolean {
-        val fields = Scanner(resume).topLevel() ?: return false
-        val range = fields[MAGNET_REQUEST] ?: return bareLegacy
-        return digest.size == 32 && range.end - range.valueStart == 35 &&
-            resume.copyOfRange(range.valueStart, range.end).contentEquals(string(digest))
-    }
-
-    // A random per-Add identifier, never a magnet address or an instruction by itself.
     private const val ORDER_ID = "chunks-order-id"
-
-    fun withOrderId(resume: ByteArray, id: String): ByteArray? =
-        insert(resume, ORDER_ID, string(id.toByteArray(Charsets.US_ASCII)))
-
-    fun orderId(resume: ByteArray): String? {
-        val field = Scanner(resume).topLevel()?.get(ORDER_ID) ?: return null
-        if (field.end - field.valueStart != 35) return null
-        val encoded = resume.copyOfRange(field.valueStart, field.end).toString(Charsets.US_ASCII)
-        return encoded.removePrefix("32:").takeIf { Regex("[0-9a-f]{32}").matches(it) }
-    }
-
     private const val SELECTION_REVIEW = "chunks-review-selection"
+    private val orderIdFormat = Regex("[0-9a-f]{32}")
 
-    fun withSelectionReview(resume: ByteArray, requested: java.util.BitSet? = null): ByteArray? {
-        val ranges = requested?.let { LocalMagnetSelection.describe(it) }
-        val encoded = if (ranges == null) "i1e".toByteArray(Charsets.US_ASCII)
-            else string(ranges.toByteArray(Charsets.US_ASCII))
-        return insert(resume, SELECTION_REVIEW, encoded)
-    }
+    /** Parse one private snapshot for the extension fields its caller needs. */
+    class Fields(private val resume: ByteArray) {
+        private val top = Scanner(resume).topLevel()
+        val hasRetainedMap get() = top?.containsKey(KEY) == true
+        val needsSelectionReview get() = top?.containsKey(SELECTION_REVIEW) == true
 
-    fun heldSelection(resume: ByteArray): java.util.BitSet? {
-        val field = Scanner(resume).topLevel()?.get(SELECTION_REVIEW) ?: return null
-        if (field.end - field.valueStart !in 3..4096) return null
-        val encoded = resume.copyOfRange(field.valueStart, field.end)
-        val colon = encoded.indexOf(':'.code.toByte())
-        if (colon !in 1..4) return null
-        val payload = encoded.copyOfRange(colon + 1, encoded.size)
-        if (!string(payload).contentEquals(encoded)) return null
-        return LocalMagnetSelection.restoredRanges(payload.toString(Charsets.US_ASCII))
-    }
-
-    fun needsSelectionReview(resume: ByteArray) = Scanner(resume).topLevel()?.containsKey(SELECTION_REVIEW) == true
-
-    private fun insert(resume: ByteArray, field: String, encoded: ByteArray): ByteArray? {
-        val top = Scanner(resume).topLevel() ?: return null
-        val out = java.io.ByteArrayOutputStream(resume.size + encoded.size + field.length + 8)
-        out.write('d'.code)
-        var inserted = false
-        // Keys are visited in their stored order; bencode requires sorted keys, so insert at the sorted place.
-        for ((key, range) in top) {
-            if (key == field) continue
-            if (!inserted && key > field) { writeEntry(out, field, encoded); inserted = true }
-            out.write(resume, range.keyStart, range.end - range.keyStart)
+        fun readMap(): Record? {
+            val range = top?.get(KEY) ?: return null
+            return try { decodeRecord(resume, range) } catch (_: IllegalArgumentException) { null }
         }
-        if (!inserted) writeEntry(out, field, encoded)
-        out.write('e'.code)
-        return out.toByteArray()
+
+        fun matchesMagnetRequest(digest: ByteArray, bareLegacy: Boolean): Boolean {
+            val fields = top ?: return false
+            val range = fields[MAGNET_REQUEST] ?: return bareLegacy
+            return digest.size == 32 && range.end - range.valueStart == 35 &&
+                resume.copyOfRange(range.valueStart, range.end).contentEquals(string(digest))
+        }
+
+        fun orderId(): String? {
+            val field = top?.get(ORDER_ID) ?: return null
+            if (field.end - field.valueStart != 35) return null
+            val encoded = String(resume, field.valueStart, 35, Charsets.US_ASCII)
+            return encoded.removePrefix("32:").takeIf(orderIdFormat::matches)
+        }
+
+        fun heldSelection(): java.util.BitSet? {
+            val field = top?.get(SELECTION_REVIEW) ?: return null
+            if (field.end - field.valueStart !in 3..4096) return null
+            val encoded = resume.copyOfRange(field.valueStart, field.end)
+            val colon = encoded.indexOf(':'.code.toByte())
+            if (colon !in 1..4) return null
+            val payload = encoded.copyOfRange(colon + 1, encoded.size)
+            if (!string(payload).contentEquals(encoded)) return null
+            return LocalMagnetSelection.restoredRanges(payload.toString(Charsets.US_ASCII))
+        }
     }
 
-    /** Remove the record; returns the input unchanged when absent, null when unparseable. */
-    fun strip(resume: ByteArray): ByteArray? {
+    fun read(resume: ByteArray): Record? = Fields(resume).readMap()
+
+    fun embed(resume: ByteArray, record: Record): ByteArray? = amend(resume, record = record)
+
+    /** Insert or replace all supplied extensions in one scan, preserving every other entry. */
+    fun amend(
+        resume: ByteArray,
+        record: Record? = null,
+        orderId: String? = null,
+        magnetWitness: ByteArray? = null,
+        selectionNeedsReview: Boolean = false,
+        requestedSelection: java.util.BitSet? = null
+    ): ByteArray? {
+        if (magnetWitness != null && magnetWitness.size != 32) return null
+        if (record == null && orderId == null && magnetWitness == null && !selectionNeedsReview) return resume
         val top = Scanner(resume).topLevel() ?: return null
-        if (KEY !in top) return resume
-        val out = java.io.ByteArrayOutputStream(resume.size)
-        out.write('d'.code)
-        for ((key, range) in top) if (key != KEY) out.write(resume, range.keyStart, range.end - range.keyStart)
-        out.write('e'.code)
-        return out.toByteArray()
-    }
-
-    private fun writeEntry(out: java.io.ByteArrayOutputStream, field: String, value: ByteArray) {
-        out.write(string(field.toByteArray(Charsets.UTF_8)))
-        out.write(value)
+        val values = buildMap {
+            if (record != null) {
+                require(record.map.size <= MAX_ENTRIES)
+                put(KEY, encodeRecord(record))
+            }
+            if (magnetWitness != null) put(MAGNET_REQUEST, string(magnetWitness))
+            if (orderId != null) put(ORDER_ID, string(orderId.toByteArray(Charsets.US_ASCII)))
+            if (selectionNeedsReview) {
+                val ranges = requestedSelection?.let(LocalMagnetSelection::describe)
+                put(SELECTION_REVIEW, if (ranges == null) "i1e".toByteArray(Charsets.US_ASCII)
+                    else string(ranges.toByteArray(Charsets.US_ASCII)))
+            }
+        }
+        val keys = values.keys.sorted()
+        val encodedKeys = keys.map { string(it.toByteArray(Charsets.US_ASCII)) }
+        val length = keys.withIndex().fold(resume.size.toLong()) { size, (index, key) ->
+            val old = top[key]
+            size + encodedKeys[index].size + values.getValue(key).size -
+                (if (old == null) 0 else old.end - old.keyStart)
+        }
+        if (length > Int.MAX_VALUE) return null
+        val output = ByteArray(length.toInt())
+        output[0] = 'd'.code.toByte()
+        var offset = 1
+        var next = 0
+        fun writeNext() {
+            val key = encodedKeys[next]
+            val value = values.getValue(keys[next++])
+            key.copyInto(output, destinationOffset = offset)
+            offset += key.size
+            value.copyInto(output, destinationOffset = offset)
+            offset += value.size
+        }
+        for ((key, range) in top) {
+            if (key in values) continue
+            while (next < keys.size && keys[next] < key) writeNext()
+            resume.copyInto(output, offset, range.keyStart, range.end)
+            offset += range.end - range.keyStart
+        }
+        while (next < keys.size) writeNext()
+        output[offset] = 'e'.code.toByte()
+        return output
     }
 
     private fun string(bytes: ByteArray) = "${bytes.size}:".toByteArray(Charsets.US_ASCII) + bytes
