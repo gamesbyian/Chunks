@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -74,7 +75,7 @@ class RemoteSessionRecreationTest {
         owner: LocalAddAttemptOwner = LocalAddAttemptOwner()
     ) {
         restoration.setContent { ChunksTheme { ChunksApp(owner, session) } }
-        rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
+        LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS), scrollToTarget = false)
         rule.openConnectionFormIfNeeded(allowConnected = false)
         rule.onNodeWithText("Seedbox hostname, ruTorrent URL or RPC address").performTextInput(endpoint)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(
