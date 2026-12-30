@@ -699,7 +699,7 @@ internal object FeedAutoIntake {
                 filterText in filters() && active()
             if (!selected()) return 0
             val entries = result.parse.entries
-            val digests = entries.map { feedItemDigest(it.magnetIdentity ?: it.key) }
+            val digests = feedItemDigests(entries)
             val baseline = rule.baseline
             val now = clock()
             if (baseline == null) {
@@ -710,7 +710,7 @@ internal object FeedAutoIntake {
                     return 0
                 }
                 val present = digests.distinct()
-                val exclusions = (present + rule.priorBaseline.orEmpty()).distinct().take(maxOf(MAX_BASELINE, present.size))
+                val exclusions = recentFeedDigests(present, rule.priorBaseline.orEmpty(), maxOf(MAX_BASELINE, present.size))
                 store.advance(rule, rule.copy(baseline = exclusions, priorBaseline = null,
                     nextDueMillis = now + rule.intervalMillis, failures = 0, issue = null))
                 return 0
@@ -829,7 +829,7 @@ internal object FeedAutoIntake {
             }
             // Items left for a later check stay outside the baseline. Everything the feed still lists stays known.
             val kept = digests.filter { it !in deferred }.distinct()
-            val next = (kept + baseline).distinct().take(maxOf(MAX_BASELINE, kept.size))
+            val next = recentFeedDigests(kept, baseline, maxOf(MAX_BASELINE, kept.size))
             store.advance(rule, rule.copy(baseline = next, nextDueMillis = now + rule.intervalMillis, failures = 0, issue = null))
             return sent
         }
