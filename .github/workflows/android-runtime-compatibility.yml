@@ -15,7 +15,7 @@ on:
       scope:
         description: 'Paired runtime journeys'
         type: choice
-        options: [smoke, storage, remote, resume-death, e1-registration, reviewed-qbit-queue, reviewed-deluge-queue, remote-piece-maps, media-manager-read-only, media-manager-import, additional-client-inspection, archive-family, saved-views, archive-and-saved-views, local-observations, local-observations-and-e1, local-observations-e1-and-archives, metered-budget, reviewed-aria2-queue, reviewed-biglybt-queue, reviewed-additional-client-queues, browser-sharing, cross-seed-copy, ssl-torrent, sftp-delivery, secret-input, local-intake, plex-batch, local-layout]
+        options: [smoke, storage, remote, resume-death, e1-registration, reviewed-qbit-queue, reviewed-deluge-queue, remote-piece-maps, media-manager-read-only, media-manager-import, additional-client-inspection, bitcomet-inspection, archive-family, saved-views, archive-and-saved-views, local-observations, local-observations-and-e1, local-observations-e1-and-archives, metered-budget, reviewed-aria2-queue, reviewed-biglybt-queue, reviewed-additional-client-queues, browser-sharing, cross-seed-copy, ssl-torrent, sftp-delivery, secret-input, local-intake, plex-batch, local-layout]
         default: smoke
 
 permissions:
@@ -257,7 +257,7 @@ jobs:
           bash tools/apt_install_retry.sh aria2
           test "$(dpkg-query -W -f='${Version}' aria2)" = '1.37.0+debian-4'
       - name: Fetch the exact official BitComet Linux package
-        if: env.CHUNKS_RUNTIME_SCOPE == 'reviewed-additional-client-queues'
+        if: env.CHUNKS_RUNTIME_SCOPE == 'bitcomet-inspection' || env.CHUNKS_RUNTIME_SCOPE == 'reviewed-additional-client-queues'
         run: |
           set -euo pipefail
           curl --silent --show-error --fail --location --max-time 90 --max-filesize 134217728 \

@@ -2,15 +2,12 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
 import java.io.StringReader
-import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.ByteBuffer
 import javax.xml.parsers.SAXParserFactory
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
@@ -21,6 +18,13 @@ internal object BitCometInventory {
     private const val PATH = "/panel/task_list_xml"
     private const val MAX_BYTES = 524288
     private const val MAX_TASKS = 256
+    private val reportedV1 = Regex("[0-9a-f]{40}")
+    private val absentV2 = "0".repeat(64)
+    private val totalFields = setOf("up_time", "running_task_num", "total_task_num", "down_rate", "up_rate")
+    private val unsafeNameCategories = setOf(CharCategory.FORMAT, CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR)
+    private val retained = setOf("type", "id", "size", "name", "state", "infohash", "infohash_v2",
+        "bytes_downloaded", "progress_permillage")
+
     class Task(val name: String, val hash: String, val size: Long, val running: Boolean,
                val downloadedBytes: Long?, val progressPermille: Int?)
     class Report(val tasks: List<Task>, val others: Int)
@@ -34,42 +38,30 @@ internal object BitCometInventory {
         return root.resolve(PATH)
     }
 
-    suspend fun inspect(credentials: RemoteCredentials): Report = withContext(Dispatchers.IO) {
-        val url = endpoint(credentials.endpoint).toURL()
+    suspend fun inspect(credentials: RemoteCredentials): Report {
+        val target = endpoint(credentials.endpoint)
         require(credentials.password.length in 1..512)
-        var authorization: String? = null
-        for (attempt in 0..1) {
-            currentCoroutineContext().ensureActive()
-            val connection = ClientTrusts.open(url, credentials.username)
-            try {
-                connection.connectTimeout = 8_000
-                connection.readTimeout = 15_000
-                connection.instanceFollowRedirects = false
-                connection.useCaches = false
-                connection.setRequestProperty("Accept", "text/xml")
-                authorization?.let { connection.setRequestProperty("Authorization", it) }
-                val code = connection.responseCode
-                if (attempt == 0) {
-                    require(code == 401)
-                    val challenges = connection.headerFields.entries.filter {
-                        it.key?.equals("WWW-Authenticate", ignoreCase = true) == true
-                    }.flatMap { it.value.orEmpty() }
-                    authorization = HttpRpcAuthorization.fromChallenge(challenges, credentials, "GET", PATH)
-                } else {
-                    require(code == 200 && connection.contentType?.substringBefore(';')?.trim() == "text/xml")
-                    val bytes = connection.inputStream.use { it.readAtMost(MAX_BYTES + 1) }
-                    currentCoroutineContext().ensureActive()
-                    return@withContext parse(bytes)
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                throw TransportFailure.wrap("Could not confirm BitComet inventory", failure)
-            } finally {
-                connection.disconnect()
+        val context = currentCoroutineContext()
+        val accept = mapOf("Accept" to "text/xml")
+        try {
+            val challenges = ClientRpcHttp.exchange(target, credentials.username, "GET",
+                null, null, accept) { response ->
+                require(response.code == 401)
+                response.headers.values("WWW-Authenticate")
             }
+            val authorization = HttpRpcAuthorization.fromChallenge(challenges, credentials, "GET", PATH)
+            return ClientRpcHttp.exchange(target, credentials.username, "GET", null, null,
+                accept + ("Authorization" to authorization)) { response ->
+                require(response.code == 200 &&
+                    response.header("Content-Type")?.substringBefore(';')?.trim() == "text/xml")
+                val bytes = response.body.byteStream().readAtMost(MAX_BYTES + 1) { context.ensureActive() }
+                parse(bytes)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            throw TransportFailure.wrap("Could not confirm BitComet inventory", failure)
         }
-        throw IOException("No authenticated inventory")
     }
 
     fun parse(bytes: ByteArray): Report {
@@ -109,7 +101,7 @@ internal object BitCometInventory {
                 1 -> if (qName == "task") {
                     require(ids.size < MAX_TASKS)
                     fields.clear()
-                } else require(qName in setOf("up_time", "running_task_num", "total_task_num", "down_rate", "up_rate"))
+                } else require(qName in totalFields)
                 2 -> require(path.last() == "task" && qName != "task")
                 3 -> require(path.last() == "trackers" && qName == "URL")
                 else -> throw SAXException()
@@ -144,11 +136,10 @@ internal object BitCometInventory {
                 else -> throw SAXException()
             }
             val hash = fields.getValue("infohash").lowercase()
-            require(hash.matches(Regex("[0-9a-f]{40}")) && hash.any { it != '0' } && hashes.add(hash))
-            require(fields.getValue("infohash_v2") == "0".repeat(64))
+            require(reportedV1.matches(hash) && hash.any { it != '0' } && hashes.add(hash))
+            require(fields.getValue("infohash_v2") == absentV2)
             val name = fields.getValue("name")
-            require(name.isNotBlank() && name.none { it.isISOControl() || it.category in setOf(
-                CharCategory.FORMAT, CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR) })
+            require(name.isNotBlank() && name.none { it.isISOControl() || it.category in unsafeNameCategories })
             val size = fields.getValue("size").toLong()
             require(size > 0)
             // Optional WebUI 2.23.1 counters. Traffic does not prove completed or verified payload.
@@ -162,8 +153,5 @@ internal object BitCometInventory {
                 totals.getValue("running_task_num").toInt() in 0..ids.size)
             return Report(jobs.toList(), other)
         }
-
-        private val retained = setOf("type", "id", "size", "name", "state", "infohash", "infohash_v2",
-            "bytes_downloaded", "progress_permillage")
     }
 }
