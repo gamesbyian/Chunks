@@ -439,10 +439,10 @@ internal object LocalEngineHolder {
         // F13.01: DHT cannot go through the peer proxy, so it cannot be turned on while one is saved.
         if (enabled && peerProxySaved(context)) return false
         val running = engine
-        return LocalDhtPreferenceTransaction.commitIfApplied(
+        return saveAfterLocalReadback(
             requested = enabled,
-            applyToRunningEngine = running?.let { { it.setDhtEnabled(enabled) } },
-            savePreference = { value -> prefs(context).edit().putBoolean("dht", value).commit() }
+            applyToRunningEngine = running?.let { live -> { requested -> live.setDhtEnabled(requested) } },
+            savePreference = { prefs(context).edit().putBoolean("dht", enabled).commit() }
         )
     }
 
@@ -479,9 +479,11 @@ internal object LocalEngineHolder {
         val calendar = LocalSpeedCalendarStore.shared(context).read() ?: return false
         val desired = effectiveSpeed(context, calendar, limits, Instant.now()) ?: return false
         val running = engine
-        return LocalRateLimitPreferenceTransaction.commitIfApplied(
+        return saveAfterLocalReadback(
             requested = desired,
-            applyToRunningEngine = running?.let { live -> { speedEnforcement.applyReviewed(desired, live::setRateLimits) } },
+            applyToRunningEngine = running?.let { live ->
+                { requested -> speedEnforcement.applyReviewed(requested, live::setRateLimits) }
+            },
             savePreference = {
                 prefs(context).edit()
                     .putInt("download-limit", limits.downloadBytesPerSecond)

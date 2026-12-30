@@ -14,10 +14,10 @@ class LocalRateLimitPreferenceTransactionTest {
     @Test fun absentEngineCanSavePreferenceWithoutStartingNativeSession() {
         val calls = mutableListOf<String>()
         var saved = previous
-        assertTrue(LocalRateLimitPreferenceTransaction.commitIfApplied(
+        assertTrue(saveAfterLocalReadback(
             requested,
             applyToRunningEngine = null,
-            savePreference = { calls += "save"; saved = it; true }
+            savePreference = { calls += "save"; saved = requested; true }
         ))
         assertEquals(listOf("save"), calls)
         assertEquals(requested, saved)
@@ -26,10 +26,10 @@ class LocalRateLimitPreferenceTransactionTest {
     @Test fun readbackMismatchLeavesPreviousPreferenceUnchanged() {
         val calls = mutableListOf<String>()
         var saved = previous
-        assertFalse(LocalRateLimitPreferenceTransaction.commitIfApplied(
+        assertFalse(saveAfterLocalReadback(
             requested,
             applyToRunningEngine = { calls += "native"; previous },
-            savePreference = { calls += "save"; saved = it; true }
+            savePreference = { calls += "save"; saved = requested; true }
         ))
         assertEquals(listOf("native"), calls)
         assertEquals(previous, saved)
@@ -38,7 +38,7 @@ class LocalRateLimitPreferenceTransactionTest {
     @Test fun nativeExceptionNeverRecordsUnverifiedLimits() {
         var saveCalls = 0
         try {
-            LocalRateLimitPreferenceTransaction.commitIfApplied(
+            saveAfterLocalReadback(
                 requested,
                 applyToRunningEngine = { throw IllegalStateException("libtorrent unavailable") },
                 savePreference = { saveCalls++; true }
@@ -50,7 +50,7 @@ class LocalRateLimitPreferenceTransactionTest {
 
     @Test fun exactReadbackMustPrecedeDurableSave() {
         val calls = mutableListOf<String>()
-        assertTrue(LocalRateLimitPreferenceTransaction.commitIfApplied(
+        assertTrue(saveAfterLocalReadback(
             requested,
             applyToRunningEngine = { calls += "native"; requested },
             savePreference = { calls += "save"; true }
@@ -59,7 +59,7 @@ class LocalRateLimitPreferenceTransactionTest {
     }
 
     @Test fun failedPreferenceCommitDoesNotClaimSuccess() {
-        assertFalse(LocalRateLimitPreferenceTransaction.commitIfApplied(
+        assertFalse(saveAfterLocalReadback(
             requested,
             applyToRunningEngine = { requested },
             savePreference = { false }
@@ -70,12 +70,12 @@ class LocalRateLimitPreferenceTransactionTest {
         val unlimited = LocalRateLimits(0, 0)
         val asymmetric = LocalRateLimits(0, 12 * 1024)
         var saveCalls = 0
-        assertFalse(LocalRateLimitPreferenceTransaction.commitIfApplied(
+        assertFalse(saveAfterLocalReadback(
             unlimited, applyToRunningEngine = { asymmetric },
             savePreference = { saveCalls++; true }
         ))
         assertEquals(0, saveCalls)
-        assertTrue(LocalRateLimitPreferenceTransaction.commitIfApplied(
+        assertTrue(saveAfterLocalReadback(
             unlimited, applyToRunningEngine = { unlimited },
             savePreference = { saveCalls++; true }
         ))
