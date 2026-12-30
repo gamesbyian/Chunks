@@ -785,14 +785,7 @@ internal fun ConnectionScreen(
                         selected = chosenBackend == backend,
                         onClick = { if (!loading) onChosenBackend(backend) },
                         enabled = !loading,
-                        label = { Text(when (backend) {
-                            RemoteBackendKind.RTORRENT -> "rTorrent"
-                            RemoteBackendKind.TRANSMISSION -> "Transmission"
-                            RemoteBackendKind.QBITTORRENT -> "qBittorrent"
-                            RemoteBackendKind.BIGLYBT -> "BiglyBT"
-                            RemoteBackendKind.ARIA2 -> "aria2"
-                            RemoteBackendKind.DELUGE -> "Deluge"
-                        }) },
+                        label = { Text(RemoteProtocolLabels.kind(backend)) },
                         modifier = Modifier.heightIn(min = 48.dp)
                             .testTag("connection-backend-" + backend.name.lowercase())
                     )
@@ -952,15 +945,7 @@ internal fun ConnectionScreen(
             ) { Text(when {
                 loading && isRTorrentForm -> "Finding secure rTorrent…"
                 loading -> "Checking connection…"
-                isRTorrentForm -> "Connect to rTorrent"
-                else -> "Connect to " + when (chosenBackend) {
-                    RemoteBackendKind.TRANSMISSION -> "Transmission"
-                    RemoteBackendKind.QBITTORRENT -> "qBittorrent"
-                    RemoteBackendKind.BIGLYBT -> "BiglyBT"
-                    RemoteBackendKind.ARIA2 -> "aria2"
-                    RemoteBackendKind.DELUGE -> "Deluge"
-                    else -> "rTorrent"
-                }
+                else -> "Connect to " + RemoteProtocolLabels.kind(if (isRTorrentForm) RemoteBackendKind.RTORRENT else chosenBackend)
             }) }
         }
         if (connectedSessionName == null) {

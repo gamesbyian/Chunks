@@ -139,12 +139,11 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
         return
     }
     val operations = profile.operations ?: return
-    val kind = when (profile.backend) {
-        RemoteBackendKind.TRANSMISSION -> "Transmission"
-        RemoteBackendKind.QBITTORRENT -> "qBittorrent"
-        RemoteBackendKind.DELUGE -> "Deluge"
+    when (profile.backend) {
+        RemoteBackendKind.TRANSMISSION, RemoteBackendKind.QBITTORRENT, RemoteBackendKind.DELUGE -> Unit
         RemoteBackendKind.BIGLYBT, RemoteBackendKind.ARIA2, RemoteBackendKind.RTORRENT -> return
     }
+    val kind = RemoteProtocolLabels.kind(profile.backend)
     var opened by remember(profile, reconnect) { mutableStateOf(initiallyOpen) }
     val latestWitness = androidx.compose.runtime.rememberUpdatedState(profile.identityWitness)
     BandwidthSettingsToggle(opened) { opened = !opened }

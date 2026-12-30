@@ -96,13 +96,15 @@ internal object PortableSetup {
 
     fun clientKey(kind: RemoteBackendKind) = kind.name.lowercase(Locale.ROOT)
 
+    private fun normalizedEntry(entry: Entry): Entry? {
+        val label = entry.label.trim()
+        if (!RememberedRemoteProfileRoster.validFriendlyName(label)) return null
+        val safeAddress = address(entry.address) ?: return null
+        return entry.copy(label = label, address = safeAddress)
+    }
+
     fun exportPlan(entries: List<Entry>): ExportPlan {
-        val included = entries.mapNotNull { entry ->
-            val label = entry.label.trim()
-            val safeAddress = address(entry.address)
-            if (safeAddress == null || !RememberedRemoteProfileRoster.validFriendlyName(label)) null
-            else Entry(entry.client, label, safeAddress)
-        }.distinct().take(MAX_PROFILES)
+        val included = entries.asSequence().mapNotNull(::normalizedEntry).distinct().take(MAX_PROFILES).toList()
         return ExportPlan(included, entries.size - included.size)
     }
 
@@ -111,7 +113,7 @@ internal object PortableSetup {
         if (ids.size != entries.size) return exportPlan(entries)
         val seen = mutableSetOf<Pair<RemoteBackendKind, String>>()
         val rows = entries.mapIndexedNotNull { index, raw ->
-            val entry = exportPlan(listOf(raw)).entries.singleOrNull() ?: return@mapIndexedNotNull null
+            val entry = normalizedEntry(raw) ?: return@mapIndexedNotNull null
             val id = ids[index]
             if (!seen.add(entry.client to id)) return@mapIndexedNotNull null
             entry to protocolAccountReference(id)
@@ -197,15 +199,6 @@ internal object PortableSetup {
         } catch (_: Exception) {
             Parsed.Refused("The selected setup file is not readable UTF-8")
         }
-    }
-
-    fun clientName(kind: RemoteBackendKind) = when (kind) {
-        RemoteBackendKind.RTORRENT -> "rTorrent"
-        RemoteBackendKind.TRANSMISSION -> "Transmission"
-        RemoteBackendKind.QBITTORRENT -> "qBittorrent"
-        RemoteBackendKind.BIGLYBT -> "BiglyBT"
-        RemoteBackendKind.ARIA2 -> "aria2"
-        RemoteBackendKind.DELUGE -> "Deluge"
     }
 }
 
@@ -310,7 +303,7 @@ internal fun PortableSetupPanel(
                 style = MaterialTheme.typography.bodySmall)
             exportPlan.entries.forEachIndexed { index, entry ->
                 exportPlan.references[entry]?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
-                val label = "${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}"
+                val label = "${entry.label} · ${RemoteProtocolLabels.kind(entry.client)} · ${entry.address}"
                 Row(Modifier.fillMaxWidth()) {
                     if (exportPlan.entries.size > 1) Checkbox("PortableSetup.1", checked = entry in selected, enabled = !sharingFile, onCheckedChange = { include ->
                         selected = if (include) selected + entry else selected - entry
@@ -447,7 +440,7 @@ private fun SetupTemplateChoice(entry: PortableSetup.Entry, result: PortableSetu
         else RememberedRemoteProtocolProfiles.validLabel(label) &&
             saved.none { it.label.equals(label, true) } && result.entries.none { it.label.equals(label, true) }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    Text("${entry.label} · ${PortableSetup.clientName(entry.client)} · ${entry.address}",
+    Text("${entry.label} · ${RemoteProtocolLabels.kind(entry.client)} · ${entry.address}",
         style = MaterialTheme.typography.bodySmall)
     val explanation = when {
         !available -> "This client is unavailable in this version."

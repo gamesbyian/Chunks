@@ -406,7 +406,7 @@ private fun PreferencePart(text: String) {
 private fun ClientPart(setup: PortableSetup.Parsed.Ok, known: PortableClients) {
     val review = known.setup
     PartHeading("Remote clients in the file")
-    setup.entries.forEach { Text("${it.label} · ${PortableSetup.clientName(it.client)} · ${it.address}") }
+    setup.entries.forEach { Text("${it.label} · ${RemoteProtocolLabels.kind(it.client)} · ${it.address}") }
     if (setup.skipped > 0) Text("${setup.skipped} unusable or repeated entries were skipped.")
     if (review == null) return
     if (review.templates == setup) Text("Ready in Connections > More offline tools. Each client needs its own sign-in, and " +
@@ -539,7 +539,7 @@ private fun RoutingPart(routes: List<PortableSettingsFile.Route>, known: Portabl
     val done = said
     if (done != null) { Text(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite }); return }
     targets.forEach { target ->
-        Text("Use which client here for ${target.name?.let { "$it (${PortableSetup.clientName(requireNotNull(target.client))})" } ?: "This device"}?")
+        Text("Use which client here for ${target.name?.let { "$it (${RemoteProtocolLabels.kind(requireNotNull(target.client))})" } ?: "This device"}?")
         known.targets.forEach { choice ->
             FilterChip(selected = chosen[target] == choice.environmentId, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp),
                 onClick = { chosen = if (chosen[target] == choice.environmentId) chosen - target else chosen + (target to choice.environmentId) },
