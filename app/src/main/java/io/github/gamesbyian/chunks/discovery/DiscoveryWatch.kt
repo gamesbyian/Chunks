@@ -11,7 +11,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import io.github.gamesbyian.chunks.ScheduledReadJob
+import io.github.gamesbyian.chunks.ScheduledJobRun
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -638,7 +638,7 @@ internal object DiscoveryWatch {
 
 /** Android-scheduled background feed check; does nothing unless both switches are on. */
 class DiscoveryWatchJobService : JobService() {
-    private val job = ScheduledReadJob(this)
+    private val job = ScheduledJobRun(this)
 
     override fun onStartJob(params: JobParameters): Boolean = job.start(params) { active, publish ->
         DiscoveryWatch.runOnce(applicationContext, cancelled = { !active() }, publishRows = publish)

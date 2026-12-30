@@ -11,8 +11,6 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
 import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
@@ -21,7 +19,7 @@ import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -645,40 +643,20 @@ internal class BiglyMonitorClient(private val rpc: io.github.gamesbyian.chunks.r
         }
 }
 
-/** Android-scheduled background check of the clients the person chose to monitor. Read-only. */
+/** Android-scheduled check of the clients the person chose to monitor. */
 class RemoteBackgroundMonitorJobService : JobService() {
-    @Volatile private var current: kotlinx.coroutines.Job? = null
+    private val job = ScheduledJobRun(this)
 
-    override fun onStartJob(params: JobParameters): Boolean {
-        val main = Handler(Looper.getMainLooper())
-        // A stop from Android cancels the read in flight, not only the next client.
-        lateinit var run: kotlinx.coroutines.Job
-        run = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            try {
-                RemoteBackgroundMonitor.runOnce(applicationContext, cancelled = { current !== run })
-                // Copies that a rule began run on their own lane. They end when Android ends this job.
-                while (current === run && RemoteFolderCopies.active > 0) kotlinx.coroutines.delay(500)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                // An unavailable client must not terminate the app process.
-            } finally {
-                main.post {
-                    if (current === run) {
-                        current = null
-                        jobFinished(params, false)
-                    }
-                }
-            }
-        }
-        current = run
-        run.start()
-        return true
+    override fun onStartJob(params: JobParameters): Boolean = job.start(params) { active, _ ->
+        RemoteBackgroundMonitor.runOnce(applicationContext, cancelled = { !active() })
+        // Copies that a rule began run on their own lane. They end when Android ends this job.
+        while (active() && RemoteFolderCopies.active > 0) delay(500)
     }
 
-    override fun onStopJob(params: JobParameters): Boolean {
-        current?.cancel()
-        current = null
-        return false
+    override fun onStopJob(params: JobParameters): Boolean = job.stop(params)
+
+    override fun onDestroy() {
+        job.close()
+        super.onDestroy()
     }
 }
