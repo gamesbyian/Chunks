@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -38,8 +39,10 @@ class LocalScreenInventoryProducerTest {
         val release = CountDownLatch(1)
         val calls = AtomicInteger()
         val fence = LocalScreenObservationRevision()
-        val producer = LocalScreenInventoryProducer(scope, pump, fence) { _, mayRestore ->
+        val demand = LocalInventoryDetailDemand(trackerRegistrations = setOf("locator" to "registration"))
+        val producer = LocalScreenInventoryProducer(scope, pump, fence) { _, mayRestore, requested ->
             assertTrue(mayRestore())
+            assertEquals(demand, requested)
             calls.incrementAndGet()
             entered.countDown()
             assertTrue(release.await(5, TimeUnit.SECONDS))
@@ -47,7 +50,9 @@ class LocalScreenInventoryProducerTest {
         }
         val device = CompletableDeferred<LocalInventoryUpdate>()
         val combined = CompletableDeferred<LocalInventoryUpdate>()
-        val deviceJob = launch(start = CoroutineStart.UNDISPATCHED) { producer.observe(context, { true }) { device.complete(it) } }
+        val deviceJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            producer.observe(context, { true }, details = { demand }) { device.complete(it) }
+        }
         val combinedJob = launch(start = CoroutineStart.UNDISPATCHED) { producer.observe(context, { false }) { combined.complete(it) } }
         try {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
@@ -75,7 +80,7 @@ class LocalScreenInventoryProducerTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val checked = CompletableDeferred<Boolean>()
-        val producer = LocalScreenInventoryProducer(scope, pump, LocalScreenObservationRevision()) { _, mayRestore ->
+        val producer = LocalScreenInventoryProducer(scope, pump, LocalScreenObservationRevision()) { _, mayRestore, _ ->
             entered.countDown()
             assertTrue(release.await(5, TimeUnit.SECONDS))
             val allowed = mayRestore()

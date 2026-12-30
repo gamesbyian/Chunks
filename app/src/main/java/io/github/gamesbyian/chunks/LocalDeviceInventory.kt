@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -54,6 +56,16 @@ internal fun ObserveDeviceInventory(inventory: LocalDeviceInventory) {
 internal class LocalDeviceInventory {
     private val fence = LocalMutationFence.revision
     private val progressHistory = LocalProgressHistory()
+    private val trackerRegistrations = mutableSetOf<Pair<String, String>>()
+
+    @Composable
+    fun RequestTrackers(transfer: LocalTransferStatus) {
+        val registration = transfer.infoHash to transfer.nativeReviewToken
+        DisposableEffect(registration) {
+            trackerRegistrations.add(registration)
+            onDispose { trackerRegistrations.remove(registration) }
+        }
+    }
 
     var frame by mutableStateOf(LocalInventoryFrame<LocalTransferStatus>(emptyList(), stale = fence.blocksMutations()))
         private set
@@ -85,7 +97,9 @@ internal class LocalDeviceInventory {
     suspend fun observe(context: Context, mayRestore: () -> Boolean): Unit = coroutineScope {
         markStale()
         launch { observeExtras() }
-        LocalScreenInventoryReader.producer.observe(context, mayRestore) { update ->
+        LocalScreenInventoryReader.producer.observe(context, mayRestore,
+            details = { LocalInventoryDetailDemand(trackerRegistrations = trackerRegistrations.toSet()) }
+        ) { update ->
             when (update) {
                 is LocalInventoryUpdate.Observed -> accept(context, update)
                 LocalInventoryUpdate.Unavailable -> invalidateForMutation()

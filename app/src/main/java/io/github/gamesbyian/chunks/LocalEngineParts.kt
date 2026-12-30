@@ -317,7 +317,8 @@ internal fun LocalTransferCard(
     dhtEnabled: Boolean = false,
     definitionReview: (@Composable () -> Unit)? = null,
     /** Similar Transfers in this card's details; null hides it. */
-    similar: (@Composable () -> Unit)? = null
+    similar: (@Composable () -> Unit)? = null,
+    requestTrackers: (@Composable () -> Unit)? = null
 ) {
     // An open confirmation belongs to the identity the user reviewed, not
     // just a hash that may now describe a moved or changed transfer. A stale
@@ -402,6 +403,7 @@ internal fun LocalTransferCard(
                     }, fresh = !stale)
             }
             if (diagnosticsOpen) {
+                requestTrackers?.invoke()
                 definitionReview?.invoke()
                 LocalTrackerSummaryText.describe(transfer.trackers, transfer.stopped, dhtEnabled)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall)

@@ -2618,6 +2618,7 @@ internal fun LocalEngineScreen(
                 }
             }
             LocalTransferCard(transfer, busy || inventoryStale, dhtEnabled = dht,
+                requestTrackers = { inventory.RequestTrackers(transfer) },
                 definitionReview = {
                     if (!busy && !inventoryStale && LocalDefinitionBinding.eligible(transfer)) {
                         LocalDefinitionBindingPanel(transfer) { review ->

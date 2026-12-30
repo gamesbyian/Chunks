@@ -211,6 +211,21 @@ class LocalPeerProxy(
 
 enum class LocalTransferState { CHECKING, DOWNLOADING_METADATA, DOWNLOADING, FINISHED, SEEDING, UNKNOWN }
 
+/** Optional work requested by the mounted Local inventory views. */
+internal data class LocalInventoryDetailDemand(
+    val allTrackers: Boolean = false,
+    val allAvailability: Boolean = false,
+    val trackerRegistrations: Set<Pair<String, String>> = emptySet(),
+    val availabilityLocators: Set<String> = emptySet()
+) {
+    fun merge(other: LocalInventoryDetailDemand) = LocalInventoryDetailDemand(
+        allTrackers = allTrackers || other.allTrackers,
+        allAvailability = allAvailability || other.allAvailability,
+        trackerRegistrations = trackerRegistrations + other.trackerRegistrations,
+        availabilityLocators = availabilityLocators + other.availabilityLocators
+    )
+}
+
 data class LocalTransferStatus(
     /**
      * 40 hex lower-case Local locator: the v1 hash, or for a v2-only torrent libtorrent's
@@ -8261,9 +8276,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
-    @Synchronized
     fun list(): List<LocalTransferStatus> =
-        synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) -> snapshot(hash, handle) }
+        screenInventory(LocalInventoryDetailDemand(allTrackers = true, allAvailability = true))
+
+    /** The screen roster remains fresh even when no view needs expensive row facts. */
+    @Synchronized
+    internal fun screenInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> =
+        synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) ->
+            val trackers = details.allTrackers ||
+                (details.trackerRegistrations.isNotEmpty() &&
+                    (hash to nativeReviewTokens[hash].orEmpty()) in details.trackerRegistrations)
+            snapshot(hash, handle, trackers, details.allAvailability || hash in details.availabilityLocators)
+        }
 
     /** A fresh post-policy proof for the foreground service. No row or tracker projections. */
     @Synchronized
@@ -9437,10 +9461,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     } catch (_: Exception) { null }
 
-    private fun snapshot(hash: String, handle: TorrentHandle): LocalTransferStatus? {
+    private fun snapshot(
+        hash: String,
+        handle: TorrentHandle,
+        readTrackers: Boolean = true,
+        readAvailability: Boolean = true
+    ): LocalTransferStatus? {
         if (!handle.isValid) return null
-        // F08.11: distributed copies are computed only when asked for (as qBittorrent's refresh does).
-        val status = handle.status(TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES))
+        val status = if (!readAvailability) handle.status(TorrentHandle.QUERY_NAME) else {
+            val fields = TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES)
+            try { handle.status(fields) } finally { fields.delete() }
+        }
         val flags = status.flags()
         val paused = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
         val automaticallyManaged = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
@@ -9478,10 +9509,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
                 (error != null || storageFileErrors[hash]?.first == handle),
             uploadOnlyChosen = observed != null && uploadOnlyIntents.chosen(observed) == true,
-            trackers = trackerSummary(handle),
+            trackers = if (readTrackers) trackerSummary(handle) else null,
             swarm = try {
                 io.github.gamesbyian.chunks.model.SwarmHealthFacts.libtorrent(status.numPeers(), status.numSeeds(),
-                    status.numComplete(), status.numIncomplete(), status.listPeers(), status.distributedCopies())
+                    status.numComplete(), status.numIncomplete(), status.listPeers(),
+                    if (readAvailability) status.distributedCopies() else -1f)
             } catch (_: RuntimeException) { null },
             downloadPayloadRateBytesPerSecond = status.downloadPayloadRate().coerceAtLeast(0),
             uploadPayloadRateBytesPerSecond = status.uploadPayloadRate().coerceAtLeast(0),
