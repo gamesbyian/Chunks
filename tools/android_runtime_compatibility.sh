@@ -118,6 +118,7 @@ if [[ "$scope" == archive-family || "$scope" == archive-and-saved-views || "$sco
         'LocalNestedZipWitnessTest#stopButtonCancelsWhileTheExactSourceDocumentIsHeld'
         'LocalMultiZipMediaStoreExportInstrumentedTest#checkedMediaAndSubtitleRowsKeepExactBytesMimeAndCompletedJournal'
         'InstalledSevenZipSaveTest#detailsPublishesOnlyTheExplicitlySelectedMemberOfAnEncryptedSolidArchive'
+        'LocalSevenZipWorkerInstrumentedTest#isolatedWorkerThatMissesItsReplyAllowanceCannotPublishALateResult'
         'InstalledPlexNamedLibraryCopyTest#reviewedNamePublishesOneVerifiedCopyAndOldRegistrationCannotPublishAgain'
     )
 fi

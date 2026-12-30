@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.os.ParcelFileDescriptor
+import android.os.IBinder
 import android.system.Os
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,7 +12,9 @@ import io.github.gamesbyian.chunks.storage.openAnonymousDiskFile
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +22,20 @@ import org.junit.runner.RunWith
 /** The actual manifest-declared worker processes a 7-Zip 25.01 encrypted split fixture. */
 @RunWith(AndroidJUnit4::class)
 class LocalSevenZipWorkerInstrumentedTest {
+    @Test fun isolatedWorkerThatMissesItsReplyAllowanceCannotPublishALateResult() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val worker = LocalArchiveWorkerSession(context, LocalSevenZipWorkerService::class.java,
+            LocalSevenZipWorkerService.DESCRIPTOR, LocalSevenZipWorkerService.RETIRE, { false }, timeoutMs = 500)
+        val connected = AtomicReference<IBinder>()
+        val reply = worker.attempt { endpoint ->
+            connected.set(endpoint)
+            Thread.sleep(1_500)
+            "late result"
+        }
+        assertNull(reply)
+        assertFalse(requireNotNull(connected.get()).isBinderAlive)
+    }
+
     @Test fun encryptedSplitRequiresExactBoundsAndPasswordAndRetiresBeforeReportingTheDigest() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
