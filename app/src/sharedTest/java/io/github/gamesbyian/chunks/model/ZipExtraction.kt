@@ -7,8 +7,7 @@ import java.io.OutputStream
 internal const val LEGACY_ZIP_PARTIAL_PREFIX = ".chunks-partial-"
 
 /**
- * A destination the user explicitly approved (an Android SAF tree, or a plain
- * directory in tests). Implementations must be conservative:
+ * A destination in the historical generic extraction contract fixtures. Implementations must be conservative:
  * - [createDirectory]/[createFile] return null if the name already exists or the
  *   provider would substitute a different name. They never reuse existing nodes.
  * - [rename] returns null rather than replacing an existing sibling.

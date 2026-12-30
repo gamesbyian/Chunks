@@ -10,15 +10,12 @@ import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.exports.SaveFile
 import org.junit.Assert.assertNotNull
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -93,7 +90,7 @@ class IntegratedOwnedStorageBoundariesInstrumentedTest {
         }
     }
 
-    @Test fun existingProviderDocumentCannotBeTruncatedDeletedOrRenamedByLegacyPaths() {
+    @Test fun existingProviderDocumentSurvivesSaveRefusalAndReadOnlyZipInspection() {
         val tree = FixtureDocumentsProvider.treeUri(context)
         val root = DocumentsContract.buildDocumentUriUsingTree(
             tree, DocumentsContract.getTreeDocumentId(tree))
@@ -104,25 +101,14 @@ class IntegratedOwnedStorageBoundariesInstrumentedTest {
             requireNotNull(resolver.openOutputStream(document, "w")).use {
                 it.write(original)
             }
-            val legacy = SafZipExtractionTarget(resolver, tree)
-            assertNull(legacy.createDirectory(legacy.root, "new-folder"))
-            assertNull(legacy.createFile(legacy.root, "new-file.txt"))
-            assertNull(legacy.rename(document, legacy.root, "renamed.txt"))
-            assertFalse(legacy.delete(document))
-            try {
-                legacy.openNewOutput(document)
-                throw AssertionError("SAF legacy adapter admitted an unproven output")
-            } catch (_: IOException) { }
             assertNotNull("Save file must refuse the nonempty provider document",
                 SaveFile.write(resolver, document, "replacement bytes".toByteArray()))
             assertArrayEquals(original,
                 requireNotNull(resolver.openInputStream(document)).use {
                     it.readBytes()
                 })
-            val refused = LocalZipExtraction.extract(context, document, tree, "foreign.zip",
-                true) { false }
-            assertEquals(io.github.gamesbyian.chunks.model.ZipExtractionStatus.BLOCKED,
-                refused.status)
+            val review = LocalZipDocumentInspector.inspect(context, document)
+            assertEquals(io.github.gamesbyian.chunks.model.ZipPreflightStatus.BLOCKED, review.inventory?.status)
             assertArrayEquals(original,
                 requireNotNull(resolver.openInputStream(document)).use {
                     it.readBytes()

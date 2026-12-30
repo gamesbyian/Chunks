@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsEnabled
@@ -14,7 +12,6 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
-import io.github.gamesbyian.chunks.model.ZipExtractionStatus
 import java.io.File
 import java.nio.file.Files
 import java.util.Random
@@ -91,15 +88,11 @@ class LocalLibraryCopyInstrumentedTest {
         MultipleFailureException.assertEmpty(failures)
     }
 
-    private fun createDestination(): Pair<File, Uri> {
+    private fun createDestination(): File {
         assertTrue(base.isDirectory || base.mkdirs())
-        val directory = Files.createTempDirectory(base.toPath(), "library-copy-destination-").toFile()
-        destination = directory
-        val rootId = DocumentsContract.getTreeDocumentId(FixtureDocumentsProvider.treeUri(context))
-        val tree = DocumentsContract.buildTreeDocumentUri(
-            FixtureDocumentsProvider.authority(context), "$rootId/${directory.name}"
-        )
-        return directory to tree
+        return Files.createTempDirectory(base.toPath(), "library-copy-destination-").toFile().also {
+            destination = it
+        }
     }
 
     private fun startEngine(): LocalTorrentEngine =
@@ -118,7 +111,7 @@ class LocalLibraryCopyInstrumentedTest {
         }
     }
 
-    @Test fun finishedTransferCopyIsRefusedAndKeepsSeeding() {
+    @Test fun singleFileCopyRefusesAMultiFileTransferAndKeepsSeeding() {
         val root = File(work, "Library fixture").apply { mkdirs() }
         val random = Random(11)
         val payload = linkedMapOf(
@@ -136,9 +129,7 @@ class LocalLibraryCopyInstrumentedTest {
         val source = assertNotNullAndGet(LocalLibraryCopySource.of(local, status))
         assertEquals(setOf("Episode 1.bin", "Extras/notes.txt"), source.files.map { it.outputPath }.toSet())
 
-        val (target, tree) = createDestination()
-        assertEquals("The SAF tree resolves to the owned fixture", target.name,
-            LocalZipExtraction.destinationLabel(context, tree))
+        val target = createDestination()
         val sibling = File.createTempFile("library-copy-sibling-", ".bin", base)
         retainedProviderFile = sibling
         sibling.writeText(priorJournalContents)
@@ -154,10 +145,9 @@ class LocalLibraryCopyInstrumentedTest {
         journal.writeText(priorJournalContents)
         val earlierJournals = requireNotNull(journals.list()).toSet()
 
-        val result = LocalZipExtraction.copyFinished(context, source.sourceRoot, source.files, status.name, tree,
-            allowUnknownFreeSpace = true) { false }
-        assertEquals(result.reason, ZipExtractionStatus.BLOCKED, result.status)
-        assertNull(result.folderName)
+        val result = LocalSingleLibraryMediaStoreCopy.copyNew(context, local, added.infoHash, status.nativeReviewToken)
+        assertEquals(result.message, LocalSingleLibraryMediaStoreCopy.State.BLOCKED, result.state)
+        assertNull(result.publishedName)
         assertTrue(!File(target, "Library fixture (2)").exists())
         for ((path, bytes) in payload) {
             assertArrayEquals(path, bytes, File(root, path).readBytes())
