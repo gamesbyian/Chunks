@@ -316,8 +316,7 @@ internal class LocalPreviewReader(
         const val SHARED_WITH_SKIPPED = "This part of the file shares a piece with a file you skipped, so Chunks " +
             "cannot check it. Select the neighbouring file to preview this part."
 
-        fun sha1Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-1").digest(bytes)
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        fun sha1Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-1").digest(bytes).toHexString()
     }
 }
 

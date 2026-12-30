@@ -258,7 +258,7 @@ internal object LocalArchiveSourceCleanup {
         } catch (stop: Stop) { throw stop } catch (_: Exception) { fail("\"${file.path}\" could not be read") }
         if (read != file.sizeBytes || LocalExclusiveRename.exactFolder(root.toPath(), relative, parent) == null ||
             LocalExclusiveRename.observe(path) != before) fail("\"${file.path}\" changed while it was checked")
-        return Volume(file.index, file.path, digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }, before.identity, parent)
+        return Volume(file.index, file.path, digest.digest().toHexString(), before.identity, parent)
     }
 
     private fun verifiedOutput(context: Context, key: String, cancelled: () -> Boolean):

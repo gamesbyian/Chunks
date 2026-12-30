@@ -168,10 +168,10 @@ internal object HttpRpcAuthorization {
             throw IOException("Invalid Digest request target")
         }
         val random = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val cnonce = hex(random)
+        val cnonce = random.toHexString()
         val nc = "00000001"
-        fun hash(value: String): String = hex(MessageDigest.getInstance(digestAlgorithm)
-            .digest(value.toByteArray(Charsets.UTF_8)))
+        fun hash(value: String): String = MessageDigest.getInstance(digestAlgorithm)
+            .digest(value.toByteArray(Charsets.UTF_8)).toHexString()
         val initialHa1 = hash(auth.username + ":" + realm + ":" + auth.password)
         val ha1 = if (algorithm.endsWith("-SESS")) hash(initialHa1 + ":" + nonce + ":" + cnonce)
                   else initialHa1
@@ -198,7 +198,4 @@ internal object HttpRpcAuthorization {
         p["opaque"]?.let { fields += "opaque=" + q(it) }
         return "Digest " + fields.joinToString(", ")
     }
-
-    private fun hex(bytes: ByteArray): String =
-        bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }

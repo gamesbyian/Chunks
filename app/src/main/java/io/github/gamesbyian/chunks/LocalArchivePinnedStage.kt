@@ -111,7 +111,7 @@ internal class LocalArchivePinnedStage private constructor(
                 }, cancelled) { file, _, chunk -> digests.getValue(file.index).update(chunk) }
                 if (!verified || cancelled() || pinned.any { !unchanged(it) }) return null
                 val hashes = plan.selected.map { file ->
-                    digests.getValue(file.index).digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                    digests.getValue(file.index).digest().toHexString()
                 }
                 return LocalArchivePinnedStage(pinned.toList(), hashes).also { success = true }
             } catch (_: Exception) {

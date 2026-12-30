@@ -130,15 +130,20 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
         fun fingerprint(text: String): String? {
             val value = text.trim()
             if (value.startsWith("sha256/"))
-                return try { Base64.getDecoder().decode(value.substringAfter('/').removePrefix("/")).takeIf { it.size == 32 }?.let(::hex) }
+                return try {
+                    Base64.getDecoder().decode(value.substringAfter('/').removePrefix("/"))
+                        .takeIf { it.size == 32 }?.toHexString()
+                }
                     catch (_: IllegalArgumentException) { null }
             val digits = value.replace(Regex("(?i)^sha-?256(?: fingerprint)?\\s*[=:]\\s*"), "").replace(Regex("[: ]"), "").lowercase(Locale.ROOT)
             return digits.takeIf(HEX::matches)
         }
 
-        fun certificateDigest(certificate: X509Certificate) = hex(MessageDigest.getInstance("SHA-256").digest(certificate.encoded))
-        fun keyDigest(certificate: X509Certificate) = hex(MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded))
-        private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+        fun certificateDigest(certificate: X509Certificate) =
+            MessageDigest.getInstance("SHA-256").digest(certificate.encoded).toHexString()
+
+        fun keyDigest(certificate: X509Certificate) =
+            MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded).toHexString()
 
         private const val NOT_CERTIFICATE = "This is not one X.509 certificate file."
         private const val NOT_AUTHORITY = "This certificate is for a single server, not a certificate authority. Use its fingerprint instead."

@@ -110,7 +110,7 @@ internal class RemotePathRuleStore(private val context: Context) {
     }
 
     private fun key(clientId: String) = "rules_" + MessageDigest.getInstance("SHA-256")
-        .digest(clientId.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+        .digest(clientId.toByteArray()).toHexString()
 
     private fun encode(rules: List<RemotePathRule>) = JSONArray().apply {
         rules.forEach { r ->

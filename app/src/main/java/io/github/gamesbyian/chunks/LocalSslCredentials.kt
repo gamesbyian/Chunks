@@ -34,7 +34,7 @@ internal object LocalSslCredentialImport {
         CertificateFile.read(pem.toByteArray()).first()
 
     fun fingerprint(pem: String): String =
-        MessageDigest.getInstance("SHA-256").digest(certificate(pem).encoded).joinToString("") { "%02x".format(it) }
+        MessageDigest.getInstance("SHA-256").digest(certificate(pem).encoded).toHexString()
 
     fun read(pkcs12: ByteArray, password: CharArray, rootPem: String, torrentName: String,
              now: java.util.Date = java.util.Date()): Result {

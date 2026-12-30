@@ -519,7 +519,7 @@ internal object RemotePathMapper {
                 }
             }
             if (capture) {
-                val digest = member.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                val digest = member.digest().toHexString()
                 checked += MappingCheck.Found(file.path, requireNotNull(nodes[index]), digest, ranges)
             }
         }
@@ -685,7 +685,7 @@ internal object RemotePathMapper {
                 }
             }
             operation.ensureActive()
-            val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            val actual = digest.digest().toHexString()
             if (actual != expected || !current()) return null
             HeaderWindows(size, bytes)
         } catch (_: IOException) { null } catch (_: SecurityException) { null }

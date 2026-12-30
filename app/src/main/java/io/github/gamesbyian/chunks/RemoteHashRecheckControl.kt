@@ -54,8 +54,7 @@ internal fun RemoteHashRecheckControl(
     val identity = remember(remote, aliasScope, transfer.hash, transfer.name, transfer.directory) {
         val exact = listOf(remote.addAccountScope(), aliasScope, transfer.hash.uppercase(),
             transfer.name, transfer.directory).joinToString("") { "${it.length}:$it" }
-        MessageDigest.getInstance("SHA-256").digest(exact.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+        MessageDigest.getInstance("SHA-256").digest(exact.toByteArray()).toHexString()
     }
     val latestIdentity = rememberUpdatedState(identity)
     var attemptedIdentity by rememberSaveable { mutableStateOf<String?>(null) }

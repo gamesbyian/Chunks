@@ -245,8 +245,7 @@ internal class TransferMoveStore(context: Context) {
 
         /** Opaque identity of one rTorrent endpoint + account; the URL is not stored. */
         fun scopeDigest(aliasScope: String): String =
-            MessageDigest.getInstance("SHA-256").digest(aliasScope.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            MessageDigest.getInstance("SHA-256").digest(aliasScope.toByteArray(Charsets.UTF_8)).toHexString()
 
         fun hostLabel(aliasScope: String): String = try {
             URI(aliasScope.substringBefore('\u0000').trim()).host ?: "your remote client"

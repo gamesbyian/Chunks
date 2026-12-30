@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.gamesbyian.chunks.ActionTile
 import io.github.gamesbyian.chunks.ChunkedProgressBar
 import io.github.gamesbyian.chunks.ChunksBanner
@@ -62,9 +63,30 @@ import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private class CreateWork {
+    val bytes = MutableStateFlow(0L)
+    val cancelled = AtomicBoolean()
+}
+
+@Composable
+private fun CreateWorkProgress(
+    work: CreateWork, total: Long, tone: ChunksTone = ChunksTone.ACTIVE, label: (String, String) -> String
+) {
+    val done by work.bytes.collectAsStateWithLifecycle()
+    Text(label(Units.bytes(done), Units.bytes(total)), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    ChunkedProgressBar(done.toFloat() / total.coerceAtLeast(1), Modifier.fillMaxWidth(), tone = tone)
+    OutlinedButton(onClick = { work.cancelled.set(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text("Cancel")
+    }
+}
 
 /**
  * Create & Share, first journey: pick a local file or folder, review what
@@ -96,7 +118,7 @@ internal fun CreateTorrentScreen(
     val scope = rememberCoroutineScope()
     val sourceHolder = retainedSourceState ?: remember { mutableStateOf(initialSource) }
     var source by sourceHolder
-    var scanning by remember { mutableStateOf(false) }
+    var scanJob by remember { mutableStateOf<Job?>(null) }
     var scanRevision by remember { mutableStateOf(0) }
     var similar by remember(source) { mutableStateOf("") }
     var collectionNames by remember(source) { mutableStateOf("") }
@@ -109,34 +131,38 @@ internal fun CreateTorrentScreen(
     var peerRoot by remember(source) { mutableStateOf<PeerCertificateRoot?>(null) }
     var alignFiles by remember(source) { mutableStateOf(false) }
     var format by remember { mutableStateOf(CreationFormat.V1) }
-    var progress by remember { mutableStateOf<Long?>(null) }
     var created by remember { mutableStateOf<CreatedTorrentReview?>(null) }
-    var buildSignal by remember { mutableStateOf<AtomicBoolean?>(null) }
+    var building by remember { mutableStateOf<CreateWork?>(null) }
     var seedReview by remember { mutableStateOf<SeedReview?>(null) }
     var superSeed by remember { mutableStateOf(false) }
     var seeding by remember { mutableStateOf<CreateSeedCopy.Outcome.Seeding?>(null) }
     var unconfirmed by remember { mutableStateOf<CreateSeedCopy.Outcome.Unconfirmed?>(null) }
-    var copying by remember { mutableStateOf<Long?>(null) }
+    var copying by remember { mutableStateOf<CreateWork?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    val cancel = remember { AtomicBoolean(false) }
 
-    fun scan(block: () -> CreateTorrentSource, onHandled: () -> Unit = {}) {
+    fun retireSourceWork() {
+        scanJob?.cancel()
+        scanJob = null
+        building?.cancelled?.set(true)
+        building = null
+        // Keep the copying slot until the old worker settles.
+        copying?.cancelled?.set(true)
+    }
+
+    fun scan(block: (() -> Boolean) -> CreateTorrentSource, onHandled: () -> Unit = {}) {
         val currentRevision = ++scanRevision
+        retireSourceWork()
         source = null
         created = null
-        progress = null
-        buildSignal?.set(true)
-        buildSignal = null
         message = null
-        scanning = true
-        cancel.set(false)
-        scope.launch {
+        val task = scope.launch(start = CoroutineStart.LAZY) {
             // A configuration change cancels this read-only scan. Keep the
             // shared request queued, so the new Activity can read it again.
             // A later explicit source outranks any older scan completion.
             var settled = false
             try {
-                val reviewed = withContext(Dispatchers.IO) { block() }
+                val job = coroutineContext.job
+                val reviewed = withContext(Dispatchers.IO) { block { !job.isActive } }
                 if (scanRevision == currentRevision) source = reviewed
                 settled = true
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -149,18 +175,20 @@ internal fun CreateTorrentScreen(
                     message = e.message ?: "These files could not be read."
                 settled = true
             } finally {
-                if (scanRevision == currentRevision) scanning = false
+                if (scanRevision == currentRevision) scanJob = null
                 // Only a completed read/refusal consumes this one-shot source.
                 // Lifecycle cancellation may not erase the only retained URI.
                 if (settled) onHandled()
             }
         }
+        scanJob = task
+        task.start()
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scan(block = { CreateTorrentSource.fromDocument(sourceContext, uri) })
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) scan(block = { CreateTorrentSource.fromTree(sourceContext, uri) { cancel.get() } })
+        if (uri != null) scan(block = { cancelled -> CreateTorrentSource.fromTree(sourceContext, uri, cancelled) })
     }
     LaunchedEffect(shared) {
         when (val request = shared?.request) {
@@ -170,19 +198,16 @@ internal fun CreateTorrentScreen(
             )
             is SharedCreateDocument.Request.Unusable -> {
                 ++scanRevision
+                retireSourceWork()
                 source = null
                 created = null
-                progress = null
-                buildSignal?.set(true)
-                buildSignal = null
-                scanning = false
                 message = request.reason
                 onSharedConsumed()
             }
             null -> return@LaunchedEffect
         }
     }
-    val busy = scanning || progress != null || copying != null
+    val busy = scanJob != null || building != null || copying != null
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -201,17 +226,19 @@ internal fun CreateTorrentScreen(
             ActionTile("Choose a folder", ChunksColors.Yellow, { folderPicker.launch(null) },
                 Modifier.weight(1f).fillMaxHeight(), enabled = !busy, icon = R.drawable.chunks_glyph_folder)
         }
-        if (scanning) Text("Reading the file list…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (scanJob != null) Text("Reading the file list…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 
         source?.let { picked ->
             val sourceClipboard = rememberInformationClipboard(picked, sensitive = true) {
                 isSourceCurrent() && sourceHolder.value === picked
             }
             CreateReview(picked, sourceClipboard)
-            CreatedPaths(picked, !busy) { isSourceCurrent() && sourceHolder.value === picked && !scanning && buildSignal == null && copying == null }
+            CreatedPaths(picked, !busy) {
+                isSourceCurrent() && sourceHolder.value === picked && scanJob == null && building == null && copying == null
+            }
             if (created == null) CreationFileReview(picked, !busy) { replacement ->
-                if (sourceHolder.value === picked && isSourceCurrent() && buildSignal == null &&
-                    created == null && copying == null && !scanning) {
+                if (sourceHolder.value === picked && isSourceCurrent() && building == null &&
+                    created == null && copying == null && scanJob == null) {
                     source = replacement
                     seedReview = null
                     message = null
@@ -231,7 +258,7 @@ internal fun CreateTorrentScreen(
             }
             PeerCertificateRootSection(peerRoot, !busy) { chosen ->
                 // A build in progress keeps the choice it started with.
-                if (sourceHolder.value === picked && buildSignal == null && copying == null) {
+                if (sourceHolder.value === picked && building == null && copying == null) {
                     peerRoot = chosen
                     created = null
                     seedReview = null
@@ -348,19 +375,16 @@ internal fun CreateTorrentScreen(
                 Text("Uses virtual padding in the v1 torrent for clients that support BEP 47.",
                     style = MaterialTheme.typography.bodySmall)
             }
-            val hashed = progress
-            if (hashed != null) {
-                Text("Building: ${Units.bytes(hashed)} of ${Units.bytes(picked.totalBytes)} checked",
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                ChunkedProgressBar(if (picked.totalBytes > 0) hashed.toFloat() / picked.totalBytes else 0f,
-                    Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { buildSignal?.set(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Cancel")
+            val build = building
+            if (build != null) {
+                CreateWorkProgress(build, picked.totalBytes) { hashed, total ->
+                    "Building: $hashed of $total checked"
                 }
             } else if (created?.source !== picked) ActionTile("Create torrent", ChunksColors.Green, build@{
-                if (sourceHolder.value !== picked || !isSourceCurrent() || buildSignal != null) return@build
+                if (sourceHolder.value !== picked || !isSourceCurrent() ||
+                    building != null || copying != null || scanJob != null) return@build
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
-                cancel.set(false); message = null; progress = 0L; seeding = null; unconfirmed = null; seedReview = null
+                message = null; seeding = null; unconfirmed = null; seedReview = null
                 val request = TorrentMetainfoBuilder.Request(picked.name, picked.entries, tiers, private,
                     pieceLength = if (compact && compactLength != null) compactLength else 0,
                     alignFiles = alignFiles && format == CreationFormat.V1, hybrid = format == CreationFormat.HYBRID,
@@ -371,20 +395,21 @@ internal fun CreateTorrentScreen(
                     peerRoot = peerRoot)
                 val v2Only = format == CreationFormat.V2
                 val revision = scanRevision
-                val signal = AtomicBoolean(false)
-                buildSignal = signal
-                fun currentBuild() = scanRevision == revision && sourceHolder.value === picked && isSourceCurrent()
+                val work = CreateWork()
+                building = work
+                fun currentBuild() = building === work && scanRevision == revision &&
+                    sourceHolder.value === picked && isSourceCurrent()
                 scope.launch {
                     try {
+                        val job = coroutineContext.job
+                        val cancelled = { work.cancelled.get() || !job.isActive }
                         val finished = withContext(Dispatchers.IO) {
                             val metainfo = TorrentMetainfoBuilder.buildForShare(
                                 request, v2Only,
-                                onProgress = { done -> scope.launch {
-                                    if (currentBuild() && progress != null) progress = done
-                                } },
-                                isCancelled = signal::get)
+                                onProgress = { work.bytes.value = it },
+                                isCancelled = cancelled)
                             val selection = CreatedFileSelection.prepare(metainfo)
-                            if (signal.get()) throw TorrentMetainfoBuilder.Cancelled()
+                            if (cancelled()) throw TorrentMetainfoBuilder.Cancelled()
                             CreatedTorrentReview(picked, metainfo, request, selection)
                         }
                         if (currentBuild()) created = finished
@@ -395,10 +420,7 @@ internal fun CreateTorrentScreen(
                     } catch (e: Exception) {
                         if (currentBuild()) message = e.message ?: "The torrent could not be created."
                     } finally {
-                        if (currentBuild()) {
-                            progress = null
-                            buildSignal = null
-                        }
+                        if (building === work) building = null
                     }
                 }
             }, Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_glyph_add_torrent, stacked = false)
@@ -466,12 +488,8 @@ internal fun CreateTorrentScreen(
                 val review = seedReview
                 when {
                     copied != null -> {
-                        Text("Copying and checking: ${Units.bytes(copied)} of ${Units.bytes(done.totalBytes)}",
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                        ChunkedProgressBar(copied.toFloat() / done.totalBytes.coerceAtLeast(1), Modifier.fillMaxWidth(),
-                            tone = ChunksTone.COMPLETE)
-                        OutlinedButton(onClick = { cancel.set(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Cancel")
+                        CreateWorkProgress(copied, done.totalBytes, ChunksTone.COMPLETE) { copiedBytes, total ->
+                            "Copying and checking: $copiedBytes of $total"
                         }
                     }
                     review != null -> {
@@ -490,20 +508,25 @@ internal fun CreateTorrentScreen(
                                 if (!currentResult() || copying != null || seedReview !== review) return@ActionTile
                                 val request = finished.request
                                 val asSuperSeed = superSeed
-                                seedReview = null; cancel.set(false); copying = 0L; message = null
+                                val work = CreateWork()
+                                seedReview = null; copying = work; message = null
                                 scope.launch {
-                                    val outcome = withContext(Dispatchers.IO) {
-                                        seedCopyOnLocal(context, request, done, review, asSuperSeed,
-                                            onProgress = { n -> scope.launch {
-                                                if (copying != null && currentResult()) copying = n
-                                            } }) { cancel.get() }
-                                    }
-                                    copying = null
-                                    if (!currentResult()) return@launch
-                                    when (outcome) {
-                                        is CreateSeedCopy.Outcome.Seeding -> seeding = outcome
-                                        is CreateSeedCopy.Outcome.Unconfirmed -> unconfirmed = outcome
-                                        is CreateSeedCopy.Outcome.Refused -> message = outcome.reason
+                                    try {
+                                        val job = coroutineContext.job
+                                        val outcome = withContext(Dispatchers.IO) {
+                                            seedCopyOnLocal(context, request, done, review, asSuperSeed,
+                                                onProgress = { work.bytes.value = it }) {
+                                                work.cancelled.get() || !job.isActive
+                                            }
+                                        }
+                                        if (!currentResult()) return@launch
+                                        when (outcome) {
+                                            is CreateSeedCopy.Outcome.Seeding -> seeding = outcome
+                                            is CreateSeedCopy.Outcome.Unconfirmed -> unconfirmed = outcome
+                                            is CreateSeedCopy.Outcome.Refused -> message = outcome.reason
+                                        }
+                                    } finally {
+                                        if (copying === work) copying = null
                                     }
                                 }
                             }, Modifier.weight(1f), enabled = review.place != null, stacked = false)

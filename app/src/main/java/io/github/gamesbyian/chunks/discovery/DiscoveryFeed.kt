@@ -337,18 +337,7 @@ object FeedParser {
     internal fun normalizeHash(raw: String?): String? {
         val v = raw?.trim() ?: return null
         if (v.length == 40 && v.all { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' }) return v.lowercase(Locale.ROOT)
-        if (v.length == 32) {
-            val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-            var bits = 0L; var count = 0
-            val out = StringBuilder()
-            for (c in v.uppercase(Locale.ROOT)) {
-                val i = alphabet.indexOf(c); if (i < 0) return null
-                bits = (bits shl 5) or i.toLong(); count += 5
-                while (count >= 4) { count -= 4; out.append("0123456789abcdef"[((bits shr count) and 0xF).toInt()]) }
-            }
-            return out.toString().takeIf { it.length == 40 }
-        }
-        return null
+        return TorrentMagnetTopics.decodeBase32Btih(v)
     }
 
     internal fun parseSize(raw: String): Long? {

@@ -62,7 +62,7 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
             val body = Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(root.encoded)
             return PeerCertificateRoot("-----BEGIN CERTIFICATE-----\n$body\n-----END CERTIFICATE-----\n",
                 root.subjectX500Principal.name,
-                MessageDigest.getInstance("SHA-256").digest(root.encoded).joinToString("") { "%02x".format(it.toInt() and 255) },
+                MessageDigest.getInstance("SHA-256").digest(root.encoded).toHexString(),
                 root.notAfter)
         }
 

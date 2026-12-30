@@ -17,8 +17,7 @@ internal object PublicShareAtom {
         entries.forEach(::validate)
         // Stable for the exact selected membership, independent of ordering and text revisions.
         val members = entries.map { it.id }.sorted().joinToString("\n")
-        val digest = MessageDigest.getInstance("SHA-256").digest(members.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(java.util.Locale.ROOT, it.toInt() and 255) }
+        val digest = MessageDigest.getInstance("SHA-256").digest(members.toByteArray(Charsets.UTF_8)).toHexString()
         return buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
             append("<feed xmlns=\"http://www.w3.org/2005/Atom\">\n")

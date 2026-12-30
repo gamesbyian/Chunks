@@ -11,8 +11,7 @@ internal class LocalDefinitionBinding private constructor(
     val identity: TorrentIdentity,
     private val definition: ByteArray
 ) {
-    val sha256 = MessageDigest.getInstance("SHA-256").digest(definition)
-        .joinToString("") { "%02x".format(it.toInt() and 255) }
+    val sha256 = MessageDigest.getInstance("SHA-256").digest(definition).toHexString()
     fun bytes() = definition.copyOf()
 
     enum class Outcome(val message: String) {

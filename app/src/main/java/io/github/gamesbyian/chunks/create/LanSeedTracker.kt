@@ -234,7 +234,7 @@ internal class LanSeedTracker private constructor(
         private val HTTP_VERSIONS = setOf("HTTP/1.0", "HTTP/1.1")
         private val random = SecureRandom()
 
-        private fun newToken() = ByteArray(24).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+        private fun newToken() = ByteArray(24).also(random::nextBytes).toHexString()
 
         private fun compact(address: Inet4Address, port: Int) = address.address + byteArrayOf((port shr 8).toByte(), port.toByte())
 

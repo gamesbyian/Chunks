@@ -123,8 +123,7 @@ internal object LocalPlaceWriteProbe {
         } catch (_: Exception) {
             return LocalPlaceFailure.ROOT_INSPECTION
         }
-        val token = ByteArray(8).also(random::nextBytes)
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val token = ByteArray(8).also(random::nextBytes).toHexString()
         val probe = File(folder, ".chunks-write-probe-$token.tmp")
         val renamed = File(folder, ".chunks-write-probe-$token.ok")
         val head = ByteArray(BLOCK).also(random::nextBytes)
