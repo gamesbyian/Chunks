@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 /** The one text form of a value. [read] accepts exactly what [write] produces for a value in range. */
@@ -451,17 +452,24 @@ internal object DevicePreferences {
     private val changes = MutableStateFlow(0L)
     val revision: StateFlow<Long> get() = changes
 
-    /** Saved values as text. A setting whose store cannot be read, or holds an unknown value, is left out. */
-    suspend fun read(context: Context): Map<String, String> {
-        val values = linkedMapOf<String, String>()
-        for ((owner, fields) in all.groupBy { it.owner }) values += read(context, owner, fields)
-        return all.mapNotNull { field -> values[field.id]?.let { field.id to it } }.toMap()
+    /** Read each requested owner once. Unavailable or unrecognized saved values stay absent. */
+    suspend fun read(context: Context, keys: Set<String>? = null): Map<String, String> {
+        val requested = if (keys == null) all else all.filter { it.id in keys }
+        val values = HashMap<String, String>()
+        for ((owner, fields) in requested.groupBy { it.owner }) read(context, owner, fields, values)
+        return buildMap(values.size) {
+            for (field in requested) values[field.id]?.let { put(field.id, it) }
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
-    private suspend fun <P : Any> read(context: Context, owner: PreferenceOwner<P>, fields: List<DevicePreference<*, *>>): Map<String, String> {
-        val state = owner.open(context) ?: return emptyMap()
-        return (fields as List<DevicePreference<P, *>>).mapNotNull { field -> field.current(state)?.let { field.id to it } }.toMap()
+    private suspend fun <P : Any> read(
+        context: Context, owner: PreferenceOwner<P>, fields: List<DevicePreference<*, *>>,
+        values: MutableMap<String, String>
+    ) {
+        val state = owner.open(context) ?: return
+        for (field in fields as List<DevicePreference<P, *>>)
+            field.current(state)?.let { values[field.id] = it }
     }
 
     enum class Result(val text: String) {
@@ -481,7 +489,7 @@ internal object DevicePreferences {
         try {
             for ((owner, fields) in all.filter { it.id in targets }.groupBy { it.owner })
                 results += withContext(NonCancellable) { apply(context, owner, fields, reviewed, targets) }
-        } finally { changes.value++ }
+        } finally { changes.update { it + 1 } }
         return results
     }
 
@@ -507,6 +515,7 @@ internal object DevicePreferences {
             waiting = left
         }
         waiting.forEach { results[it.id] = Result.CONFLICT }
+        if (taken.isEmpty()) return results
         if (owner.refuses(context, target)) return results + taken.associate { it.id to Result.NOT_SAVED }
         val saved = target == before || owner.write(context, before, target)
         val after = owner.open(context)
