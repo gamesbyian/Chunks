@@ -126,11 +126,13 @@ data class SeedingPolicy(
 
 /** Exact tracker host matching on whole DNS labels; never substrings, names or titles. */
 object TrackerHosts {
+    private val schemes = setOf("http", "https", "udp")
+
     /** Host of a tracker URL, lower-cased; null for credentials, opaque or unparsable input. Never keeps paths or passkeys. */
     fun host(url: String): String? = try {
         val uri = URI(url.trim())
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
-        if (scheme !in setOf("http", "https", "udp") || uri.rawUserInfo != null || uri.host.isNullOrBlank()) null
+        if (scheme !in schemes || uri.rawUserInfo != null || uri.host.isNullOrBlank()) null
         else uri.host.lowercase(Locale.ROOT).trimEnd('.')
     } catch (_: Exception) { null }
 
@@ -138,6 +140,8 @@ object TrackerHosts {
         val d = domain.lowercase(Locale.ROOT).trim().trimEnd('.')
         return d.isNotEmpty() && (host == d || host.endsWith(".$d"))
     }
+
+    internal fun observed(urls: List<String>?): Set<String>? = urls?.mapNotNullTo(LinkedHashSet(), ::host)
 }
 
 data class SeedingRule(
@@ -159,6 +163,12 @@ data class SeedingRule(
 ) {
     fun appliesTo(environment: String) = environment in environments ||
         (includeFutureEnvironments && environment !in knownEnvironments)
+
+    /** An edited rule retains its precedence. A new rule follows the existing saved rules. */
+    internal fun inSavedOrder(saved: List<SeedingRule>): List<SeedingRule> {
+        val index = saved.indexOfFirst { it.id == id }
+        return if (index < 0) saved + this else saved.toMutableList().apply { this[index] = this@SeedingRule }
+    }
 
     /** Recompute the suggested name unless the user has made it their own. */
     fun withConditions(domains: Set<String>, policy: SeedingPolicy): SeedingRule =
@@ -220,11 +230,19 @@ object SeedingRuleEngine {
                     listOf("Chosen for this transfer: ${it.name}"))
             }
         }
-        val urls = facts.trackerUrls ?: return SeedingResolution(default, SeedingResolution.Source.PENDING, null,
+        return resolveTrackerRules(TrackerHosts.observed(facts.trackerUrls), facts.isPrivate, usable, default)
+    }
+
+    /** Resolve rules already scoped to one exact environment against one normalized observation. */
+    internal fun resolveTrackerRules(
+        hosts: Set<String>?, privateTorrent: Boolean?, applicable: List<SeedingRule>, default: SeedingPolicy
+    ): SeedingResolution {
+        if (hosts == null) return SeedingResolution(default, SeedingResolution.Source.PENDING, null,
             listOf("Tracker details are not known yet; the default applies until they are."))
-        val hosts = urls.mapNotNull(TrackerHosts::host).distinct()
-        val matching = mutableListOf<Pair<SeedingRule, String>>()
-        for (rule in usable) {
+        var winner: SeedingRule? = null
+        var winningHost = ""
+        var conflicts: MutableList<String>? = null
+        for (rule in applicable) {
             val hit = hosts.firstOrNull { host -> rule.trackerDomains.any { TrackerHosts.matches(host, it) } }
                 ?: continue
             if (rule.privateOnly != null) {
@@ -232,24 +250,28 @@ object SeedingRuleEngine {
                 // Missing private/public evidence cannot satisfy either condition.
                 // An earlier known match keeps its precedence, but an unknown
                 // higher-priority match blocks lower rules from silently winning.
-                if (facts.isPrivate == null) {
-                    if (matching.isEmpty()) return SeedingResolution(
+                if (privateTorrent == null) {
+                    if (winner == null) return SeedingResolution(
                         default, SeedingResolution.Source.PENDING, null,
                         listOf("The private/public torrent flag is not verified yet; " +
                             "a matching tracker rule needs it. No seeding rule was selected."))
                     continue
                 }
-                if (rule.privateOnly != facts.isPrivate) continue
+                if (rule.privateOnly != privateTorrent) continue
             }
-            matching += rule to hit
+            if (winner == null) {
+                winner = rule
+                winningHost = hit
+            } else if (rule.policy != winner.policy) {
+                val others = conflicts ?: mutableListOf<String>().also { conflicts = it }
+                others += rule.name
+            }
         }
-        if (matching.isEmpty()) return SeedingResolution(default, SeedingResolution.Source.DEFAULT, null,
+        if (winner == null) return SeedingResolution(default, SeedingResolution.Source.DEFAULT, null,
             listOf(if (hosts.isEmpty()) "No tracker, so no rule matched; the default applies."
                 else "No rule matched ${hosts.size} tracker host(s); the default applies."))
-        val (winner, host) = matching.first()
         return SeedingResolution(winner.policy, SeedingResolution.Source.RULE, winner.id,
-            listOf("Tracker host $host matches ${winner.name}"),
-            matching.drop(1).filter { it.first.policy != winner.policy }.map { it.first.name })
+            listOf("Tracker host $winningHost matches ${winner.name}"), conflicts.orEmpty())
     }
 }
 

@@ -32,9 +32,9 @@ object SeedingRuleApply {
         transfers: List<SeedingController.Facts>, assignment: (String) -> SeedingController.Assignment?
     ): Plan {
         if (!rule.appliesTo(environment)) return Plan(environment, rule, emptyList())
-        val after = SeedingRuleDryRun.rulesAfterSave(rule, saved)
+        val after = rule.inSavedOrder(saved).filter { it.appliesTo(environment) }
         val changes = transfers.mapNotNull { t ->
-            val r = SeedingRuleEngine.resolve(TransferFacts(environment, t.trackerUrls, t.isPrivate), after, default)
+            val r = SeedingRuleEngine.resolveTrackerRules(TrackerHosts.observed(t.trackerUrls), t.isPrivate, after, default)
             if (r.source != SeedingResolution.Source.RULE || r.ruleId != rule.id) return@mapNotNull null
             val frozen = assignment(t.infoHash) ?: return@mapNotNull null
             val policy = frozen.policy ?: return@mapNotNull null

@@ -53,8 +53,25 @@ class SeedingRuleDryRunTest {
         // Editing a rule that is already first keeps it first, exactly as Save does.
         val edited = rule("new", "tracker.example.org", SeedingPolicy(ratioGoal = BigDecimal("3")))
         val saved = listOf(draftNew, broad)
-        assertEquals(listOf(edited, broad), SeedingRuleDryRun.rulesAfterSave(edited, saved))
+        assertEquals(listOf(edited, broad), edited.inSavedOrder(saved))
         assertEquals(2, SeedingRuleDryRun.evaluate(edited, saved, "local", SeedingPolicy(), t) { null }.wouldApply)
+    }
+
+    @Test fun draftAndSavedOrderShareOneTrackerObservationForEachTransfer() {
+        var reads = 0
+        val urls = object : AbstractList<String>() {
+            override val size = 3
+            override fun get(index: Int): String {
+                reads++
+                return "https://tracker$index.example.org/announce"
+            }
+        }
+        val winner = rule("broad", "example.org", ratio2)
+        val draft = rule("draft", "example.org", ratio1)
+        val t = listOf(SeedingController.Facts("a", 2_000, urls, false))
+        val summary = SeedingRuleDryRun.evaluate(draft, listOf(winner), "local", SeedingPolicy(), t) { null }
+        assertEquals(mapOf(winner.name to 1), summary.takenBy)
+        assertEquals(urls.size, reads)
     }
 
     @Test fun anUnknownPrivateFlagIsPendingAndOtherEnvironmentsAreNeverChecked() {
