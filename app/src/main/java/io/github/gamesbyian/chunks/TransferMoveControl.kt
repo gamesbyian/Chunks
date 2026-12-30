@@ -179,21 +179,26 @@ internal class TransferMoveStore(context: Context) {
     }.also { if (it && record.targetScopeDigest != null) clientRevision.value++ }
 
     /** Forget one exact journal only, never another account's same-hash job. */
+    fun remove(record: TransferMove.Record): Boolean =
+        removeMatching(record) { it == TransferMove.recovered(record) }
+
+    fun removeAfterSourceAbsence(record: TransferMove.Record, source: Observation, currentScope: () -> String?): Boolean =
+        removeMatching(record) { saved -> TransferMove.mayClearUncertainReminder(record, saved, currentScope(), source) }
+
     @Synchronized
-    fun remove(record: TransferMove.Record): Boolean = synchronized(JOURNAL_LOCK) { try {
-        // A stale callback cannot discard a newer stage or a replacement
-        // source review, even within the same exact server/hash identity.
-        if (stored(record) !=
-            TransferMove.recovered(record)) false
-        else {
-            val old = prefs.getString(legacyKey(record.direction, record.infoHash), null)
-                ?.let(TransferMove::decode)
-            val edit = prefs.edit().remove(scopedKey(record))
-            if (exactlyMatches(old, record.direction, record.infoHash, record.serverScopeDigest))
-                edit.remove(legacyKey(record.direction, record.infoHash))
-            edit.commit()
-        }
-    } catch (_: RuntimeException) { false } }.also { if (it && record.targetScopeDigest != null) clientRevision.value++ }
+    private fun removeMatching(record: TransferMove.Record, confirmed: (TransferMove.Record?) -> Boolean): Boolean =
+        synchronized(JOURNAL_LOCK) {
+            try {
+                // A stale callback cannot discard a newer stage or replacement source review.
+                if (!confirmed(stored(record))) return@synchronized false
+                val old = prefs.getString(legacyKey(record.direction, record.infoHash), null)
+                    ?.let(TransferMove::decode)
+                val edit = prefs.edit().remove(scopedKey(record))
+                if (exactlyMatches(old, record.direction, record.infoHash, record.serverScopeDigest))
+                    edit.remove(legacyKey(record.direction, record.infoHash))
+                edit.commit()
+            } catch (_: RuntimeException) { false }
+        }.also { if (it && record.targetScopeDigest != null) clientRevision.value++ }
 
     /** Compatibility for existing batch callers until they pass exact records.
      * Multiple accounts sharing a hash must fail closed, not guess which one. */

@@ -28,45 +28,46 @@ class OrphanMoveRecoveryTest {
         val awaiting = move(stage = Stage.AWAITING_TARGET)
         val eligible = OrphanMoveRecovery.candidates(
             listOf(a, b, otherDirection, awaiting),
-            Direction.LOCAL_TO_SERVER, accountA, emptySet()
+            Direction.LOCAL_TO_SERVER, accountA
         )
         assertEquals(listOf(a), eligible)
         assertEquals(listOf(b), OrphanMoveRecovery.candidates(
-            listOf(a,b), Direction.LOCAL_TO_SERVER, accountB, emptySet()
+            listOf(a,b), Direction.LOCAL_TO_SERVER, accountB
         ))
         assertTrue(OrphanMoveRecovery.candidates(
-            listOf(a), Direction.LOCAL_TO_SERVER, "not-an-account", emptySet()
+            listOf(a), Direction.LOCAL_TO_SERVER, "not-an-account"
         ).isEmpty())
-        assertTrue(OrphanMoveRecovery.candidates(
-            listOf(a), Direction.LOCAL_TO_SERVER, accountA, listOf(hash.uppercase())
-        ).isEmpty())
+        assertTrue(OrphanMoveRecovery.missingFrom(eligible, listOf(hash.uppercase())).isEmpty())
         assertEquals(listOf(otherDirection), OrphanMoveRecovery.candidates(
-            listOf(otherDirection), Direction.SERVER_TO_LOCAL, accountA, emptySet()
+            listOf(otherDirection), Direction.SERVER_TO_LOCAL, accountA
         ))
     }
 
     @Test fun onlyUnchangedUncertainJournalAndSecondFreshAbsentReadPermitLocalCleanup() {
         val expected = move()
-        assertTrue(OrphanMoveRecovery.mayClear(
+        assertTrue(TransferMove.mayClearUncertainReminder(
             expected, expected, accountA, Observation.Absent
         ))
-        assertFalse(OrphanMoveRecovery.mayClear(
+        assertFalse(TransferMove.mayClearUncertainReminder(
             expected, expected, accountB, Observation.Absent
         ))
-        assertFalse(OrphanMoveRecovery.mayClear(
+        assertFalse(TransferMove.mayClearUncertainReminder(
             expected, null, accountA, Observation.Absent
         ))
-        assertFalse(OrphanMoveRecovery.mayClear(
+        assertFalse(TransferMove.mayClearUncertainReminder(
+            expected, expected, null, Observation.Absent
+        ))
+        assertFalse(TransferMove.mayClearUncertainReminder(
             expected, expected, accountA, Observation.Unknown
         ))
-        assertFalse(OrphanMoveRecovery.mayClear(
+        assertFalse(TransferMove.mayClearUncertainReminder(
             expected, expected, accountA, Observation.Present
         ))
-        assertFalse(OrphanMoveRecovery.mayClear(
+        assertFalse(TransferMove.mayClearUncertainReminder(
             expected, expected.copy(stage = Stage.TARGET_VERIFIED),
             accountA, Observation.Absent
         ))
-        assertFalse(OrphanMoveRecovery.mayClear(
+        assertFalse(TransferMove.mayClearUncertainReminder(
             expected.copy(stage = Stage.AWAITING_TARGET),
             expected.copy(stage = Stage.AWAITING_TARGET),
             accountA, Observation.Absent
@@ -80,7 +81,7 @@ class OrphanMoveRecoveryTest {
         assertEquals(listOf(recovered), OrphanMoveRecovery.candidates(
             listOf(recovered), Direction.LOCAL_TO_SERVER, accountA, emptyList()
         ))
-        assertFalse(OrphanMoveRecovery.mayClear(
+        assertFalse(TransferMove.mayClearUncertainReminder(
             recovered, recovered, accountA, Observation.Unknown
         ))
     }
