@@ -289,9 +289,9 @@ class ClientProxyTest {
         rule.onNodeWithTag("$CONNECTION_STEPS_TAG.start").performClick()
         shown("Find the address: OK · 12 ms")
         rule.onNodeWithTag("$CONNECTION_STEPS_TAG.stop").performClick()
-        rule.waitUntil(10_000) { retired.get() }
-        gate.complete(Unit)
         shown("No login was sent. Connect checks the login.")
+        rule.runOnIdle { assertTrue("Stop retires the held query before it gets a reply", retired.get()) }
+        gate.complete(Unit)
         rule.onNodeWithTag("$CONNECTION_STEPS_TAG.start").performClick()
         shown("Reach the port: Failed")
     }
