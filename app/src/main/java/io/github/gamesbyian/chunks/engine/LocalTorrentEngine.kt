@@ -1804,6 +1804,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (pendingPeerNetworkReadback != null) return LocalPeerProxyChange.REFUSED
                 if (appliedRoute != null) return if (proxy == null) LocalPeerProxyChange.VERIFIED else LocalPeerProxyChange.REFUSED
                 if (proxy == null) {
+                    pendingPeerNetworkReadback = ticket
+                    dispatched = appliedPeerProxy != null || proxyReadbackHeld
                     peerReview.invalidate()
                     dhtReadbackGeneration++
                     session.applySettings(peerNetwork.proxy(null))
@@ -1812,6 +1814,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         return LocalPeerProxyChange.UNCONFIRMED
                     releaseProxyHold()
                     appliedPeerProxy = null
+                    verified = true
                     return LocalPeerProxyChange.VERIFIED
                 }
                 if (hasRunningOrQueuedTransfers()) return LocalPeerProxyChange.ACTIVE_TRANSFERS
