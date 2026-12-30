@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.model.SmartRoutingPreview.Evidence
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview.Kind
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview.Outcome
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview.Rule
+import io.github.gamesbyian.chunks.routing.RoutingCondition
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -31,6 +32,29 @@ class SmartRoutingPreviewTest {
         assertEquals(Outcome.ASK, choose(listOf("a.mp3", "cover.jpg")))
         assertNull(SmartRoutingConditionInput.FILE_COUNT.parse("2001"))
         assertNull(SmartRoutingConditionInput.EVERY_EXTENSION.parse("a/b"))
+    }
+
+    @Test fun orderedRulesReadTheExactFileExtensionsOncePerDecision() {
+        var fileReads = 0
+        val files = object : AbstractList<String>() {
+            override val size = 2_000
+            override fun get(index: Int): String {
+                fileReads++
+                return "$index.mkv"
+            }
+        }
+        val evidence = Evidence("Clips.2000.1080p", files)
+        fileReads = 0
+        val everyVideo = RoutingCondition.EveryExtension("mkv")
+        val alternatives = List(200) { n ->
+            Rule("earlier-$n", n + 1, null, 80, local.environmentId,
+                listOf(everyVideo, RoutingCondition.NameContains("missing-$n")))
+        }
+        val fallbackRule = Rule("video", 0, null, 80, server.environmentId, listOf(everyVideo))
+        val decision = SmartRoutingPreview.decide(evidence, alternatives + fallbackRule, listOf(local, server))
+        assertEquals(Outcome.PROPOSED, decision.outcome)
+        assertEquals("video", decision.ruleId)
+        assertEquals(4_000, fileReads)
     }
 
     @Test fun knownEpisodeIsClassifiedLocallyWithoutExternalMetadata() {

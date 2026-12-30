@@ -1,12 +1,10 @@
 package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.media.MediaConfidence
-import io.github.gamesbyian.chunks.media.MediaFileHint
 import io.github.gamesbyian.chunks.routing.RoutingCondition
-import io.github.gamesbyian.chunks.routing.RoutingEvidence
+import io.github.gamesbyian.chunks.routing.RoutingConditionEvaluator
 import io.github.gamesbyian.chunks.routing.RoutingEvidenceField
 import io.github.gamesbyian.chunks.routing.RoutingRuleStatus
-import io.github.gamesbyian.chunks.routing.SmartRoutingEvaluator
 import java.util.Locale
 
 /**
@@ -128,7 +126,8 @@ internal object SmartRoutingPreview {
         if (!evidence.completeFileList) return Classification(null, 0, listOf("incomplete-file-list"), true)
         val candidates = if (evidence.fileNames.isEmpty()) listOf(evidence.title)
             else evidence.fileNames
-        val counts = linkedMapOf<Kind, Int>()
+        val titleHasEpisode by lazy(LazyThreadSafetyMode.NONE) { episode.containsMatchIn(evidence.title) }
+        val counts = linkedSetOf<Kind>()
         for (name in candidates) {
             // Classify only the final file extension, not a directory that
             // happens to contain a dot or a private tracker host.
@@ -136,7 +135,7 @@ internal object SmartRoutingPreview {
             val ext = leaf.substringAfterLast('.', "").lowercase(Locale.ROOT)
             val kind = when {
                 ext in video -> if (episode.containsMatchIn(leaf) ||
-                    episode.containsMatchIn(evidence.title)) Kind.TV else Kind.MOVIE
+                    titleHasEpisode) Kind.TV else Kind.MOVIE
                 ext in comics -> Kind.COMIC
                 ext in books -> Kind.BOOK
                 ext in audiobooks -> Kind.AUDIOBOOK
@@ -148,14 +147,14 @@ internal object SmartRoutingPreview {
                 ext in games -> Kind.GAME
                 else -> null
             }
-            if (kind != null) counts[kind] = (counts[kind] ?: 0) + 1
+            if (kind != null) counts.add(kind)
         }
         if (counts.isEmpty()) return Classification(null, 0, listOf("no-recognized-file-types"), false)
         // Different recognized types are evidence of a mixed torrent. Never
         // guess that an archive, image or document is its "main" payload.
         if (counts.size != 1)
             return Classification(null, 0, listOf("mixed-file-types"), true)
-        val kind = counts.keys.single()
+        val kind = counts.single()
         val confidence = when (kind) {
             // Video files are also clips, concerts and tutorials, unless the name has a film release's year and quality.
             Kind.MOVIE -> if (film(evidence.title) || candidates.any { film(it.substringAfterLast('/')) }) FILM_RELEASE else 65
@@ -192,11 +191,10 @@ internal object SmartRoutingPreview {
             else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category,
                 reason = "explicit-exact-target-unavailable")
         }
-        val extraEvidence by lazy {
-            RoutingEvidence("review", evidence.title,
-                evidence.fileNames.takeIf { it.isNotEmpty() && evidence.completeFileList }?.map { MediaFileHint(it) },
-                evidence.trackerHosts, sizeBytes = evidence.sizeBytes, displayName = evidence.displayName,
-                privateTorrent = evidence.privateTorrent)
+        val conditions by lazy(LazyThreadSafetyMode.NONE) {
+            RoutingConditionEvaluator(evidence.title,
+                evidence.fileNames.takeIf { it.isNotEmpty() && evidence.completeFileList },
+                evidence.trackerHosts, evidence.sizeBytes, evidence.displayName, evidence.privateTorrent)
         }
         val missing = linkedSetOf<RoutingEvidenceField>()
         // Rule order is a person's explicit preference when priorities tie.
@@ -205,7 +203,7 @@ internal object SmartRoutingPreview {
             val matchesKind = rule.kind == null || (rule.kind == category.kind && category.confidence >= rule.minimumConfidence)
             if (!matchesKind) return@firstOrNull false
             if (rule.conditions.isEmpty()) return@firstOrNull true
-            val match = SmartRoutingEvaluator.evaluateConditions(extraEvidence, rule.conditions, MediaConfidence.MEDIUM)
+            val match = conditions.evaluate(rule.conditions, MediaConfidence.MEDIUM)
             if (match.status == RoutingRuleStatus.MISSING_EVIDENCE) missing += match.missing
             match.status == RoutingRuleStatus.MATCHED
         }
