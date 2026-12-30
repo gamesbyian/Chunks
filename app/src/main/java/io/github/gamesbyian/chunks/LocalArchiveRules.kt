@@ -54,7 +54,7 @@ internal class LocalArchiveRuleChoices(val saved: List<LocalArchiveRule>, val av
             val names = CollectionNameRegistry(context).names(scope) +
                 LocalEngineHolder.current()?.baseInventory().orEmpty().mapNotNull { it.seedingIdentity() }
                     .flatMap { memberships.forTransfer(scope, it) }
-            val collections = CollectionMembershipRules.ordered(names.toSet()).distinctBy { it.lowercase() }
+            val collections = CollectionMembershipRules.ordered(names.toSet())
                 .map(LocalArchiveRule::Collection)
             return (places + collections).filter { choice -> LocalArchiveRule.decode(choice.encoded) == choice }
         }

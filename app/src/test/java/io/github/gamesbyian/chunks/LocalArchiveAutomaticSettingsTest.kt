@@ -105,6 +105,25 @@ class LocalArchiveAutomaticSettingsTest {
         } finally { assertTrue(settings.revokeAll()) }
     }
 
+    @Test fun repeatedRuleObservationsFollowTheExactPersistedSet() {
+        val prefs = context.getSharedPreferences("local-archive-automatic", Context.MODE_PRIVATE)
+        val local = LocalArchiveRule.Place(LocalPlaceKind.APP_STORAGE, place)
+        val replacement = LocalArchiveRule.Place(LocalPlaceKind.APP_STORAGE, otherPlace)
+        assertTrue(settings.save(enabled))
+        assertTrue(settings.setRule(local, true))
+        try {
+            val original = settings.rules()
+            org.junit.Assert.assertSame(original, LocalArchiveAutomaticSettings(context).rules())
+            val grant = requireNotNull(settings.automaticApproval(hash, place, token, recordIdentity = hash))
+
+            assertTrue(prefs.edit().putStringSet("standing-rules", setOf(replacement.encoded)).commit())
+            assertEquals(listOf(replacement), settings.rules())
+            assertFalse(settings.stillApproved(grant))
+            assertTrue(prefs.edit().putString("standing-rules", "damaged").commit())
+            assertEquals(emptyList<LocalArchiveRule>(), settings.rules())
+        } finally { assertTrue(settings.revokeAll()) }
+    }
+
     @Test fun anUnconfirmedExclusionRemovalDoesNotReenableTheStandingRule() {
         val prefs = context.getSharedPreferences("local-archive-automatic", Context.MODE_PRIVATE)
         val refusing = object : ContextWrapper(context) {
