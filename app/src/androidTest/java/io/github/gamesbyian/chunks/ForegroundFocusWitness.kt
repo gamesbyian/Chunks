@@ -23,6 +23,7 @@ internal object ForegroundFocusWitness {
         ZIP_KEYBOARD_RETURN("zip-keyboard-return"),
         SEEDING_KEYBOARD_RETURN("seeding-keyboard-return"),
         CREATE_HASH_READBACK("create-hash-readback"),
+        CREATE_EXPORT_READBACK("create-export-readback"),
         DISCOVERY_ACTION("discovery-action"),
         ARTWORK_DISCLOSURE("artwork-disclosure"),
         ARTWORK_TOGGLE("artwork-toggle"),
