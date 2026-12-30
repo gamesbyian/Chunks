@@ -138,10 +138,6 @@ class PortableSetupTest {
         val safe = second.copy(address = "https://box.example.net/jsonrpc")
         assertEquals(PortableSetup.export(listOf(safe)), text)
         assertEquals(Parsed.Ok(listOf(safe), 0), PortableSetup.parse(text))
-        assertEquals(Parsed.Ok(listOf(safe), 0), kotlinx.coroutines.runBlocking {
-            PortableSetup.readDocument(context.contentResolver, uri)
-        })
-        assertEquals(text, File(OwnedDiagnosticExportProvider.folder(context), requireNotNull(uri.lastPathSegment)).readText())
         assertFalse(text.contains("secret"))
         assertFalse(text.contains("hidden"))
         assertFalse(text.contains("Exclude"))

@@ -80,6 +80,16 @@ class SaveFileTest {
         assertEquals("a longer file is told apart", 3, SaveFile.read(resolver, uri(taken), 2).size)
     }
 
+    @Test fun portableSetupReopensTheSelectedDocumentWithoutWriting() {
+        val entry = PortableSetup.Entry(RemoteBackendKind.DELUGE, "Home", "https://d.example.com/json")
+        val contents = PortableSetup.export(listOf(entry))
+        val fixture = temp.newFile("portable.json").apply { writeText(contents) }
+        provider.beforeWrite = { error("A portable review only opens its source for reading") }
+        val parsed = kotlinx.coroutines.runBlocking { PortableSetup.readDocument(resolver, uri(fixture)) }
+        assertEquals(PortableSetup.Parsed.Ok(listOf(entry), 0), parsed)
+        assertEquals(contents, fixture.readText())
+    }
+
     @Test fun aSetupIsSavedWhereThePersonChoosesAndCancellingIsTold() {
         val entry = PortableSetup.Entry(RemoteBackendKind.DELUGE, "Home", "https://d.example.com/json")
         rule.setContent { PortableSetupPanel(listOf(entry), true) {} }
