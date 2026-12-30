@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.snapshots.SnapshotDocumentInspectScreen
 import io.github.gamesbyian.chunks.snapshots.SnapshotDocumentReaderV1
 import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -51,7 +52,7 @@ class SnapshotDocumentInspectInstrumentedTest {
                     SnapshotManifestV1.Recovery.INVENTORY))
         )
         val uri = doc(SnapshotManifestV1.encode(manifest, emptyMap()))
-        val checked = SnapshotDocumentReaderV1.inspect(context.contentResolver, uri)
+        val checked = runBlocking { SnapshotDocumentReaderV1.inspect(context.contentResolver, uri) }
         assertEquals(manifest, checked.manifest)
         assertEquals(0, checked.restorableCount)
         assertEquals(1, checked.inventoryOnlyCount)
@@ -61,7 +62,7 @@ class SnapshotDocumentInspectInstrumentedTest {
     @Test fun corruptedDocumentIsRefusedBeforeAnyTorrentMutation() {
         val uri = doc("not a snapshot".toByteArray(Charsets.UTF_8))
         try {
-            SnapshotDocumentReaderV1.inspect(context.contentResolver, uri)
+            runBlocking { SnapshotDocumentReaderV1.inspect(context.contentResolver, uri) }
             fail("Malformed archive must fail closed")
         } catch (_: IllegalArgumentException) { }
     }

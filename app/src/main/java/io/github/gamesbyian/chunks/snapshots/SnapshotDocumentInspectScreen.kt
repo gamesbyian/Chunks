@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.PendingLocalAdd
+import io.github.gamesbyian.chunks.ProviderDocumentRead
 import io.github.gamesbyian.chunks.SharedTorrentDocument
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import androidx.compose.runtime.key
@@ -48,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -123,32 +123,20 @@ internal sealed interface SnapshotAddDraft {
 
 /** Bounded Android document reader. Never creates files or contacts any torrent engine. */
 internal object SnapshotDocumentReaderV1 {
-    private const val MAX_BYTES = 64 * 1024 * 1024
-    fun inspect(resolver: ContentResolver, uri: Uri): SnapshotManifestV1.Verified {
-        val input = resolver.openInputStream(uri)
-            ?: throw IOException("Android could not open this document")
-        val bytes = input.use { stream ->
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(16_384)
-            var emptyReads = 0
-            while (true) {
-                val n = stream.read(buffer)
-                if (n < 0) break
-                if (n == 0) {
-                    if (++emptyReads > 16) throw IOException("This file appears to be empty")
-                    continue
-                }
-                emptyReads = 0
-                if (output.size().toLong() + n > MAX_BYTES)
-                    throw IOException("This backup exceeds the 64 MiB limit")
-                output.write(buffer, 0, n)
+    suspend fun inspect(resolver: ContentResolver, uri: Uri): SnapshotManifestV1.Verified =
+        ProviderDocumentRead.read<Result<SnapshotManifestV1.Verified>>(
+            resolver, uri,
+            unavailable = { Result.failure(IOException("Android could not open this document")) },
+            busy = { Result.failure(IOException("Another document is still being read")) }
+        ) { stream, read ->
+            try {
+                Result.success(SnapshotManifestV1.decode(stream, read.checkActive))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                Result.failure(failure)
             }
-            output.toByteArray()
-        }
-        // Only the schema validator proves archive version, membership, checksum
-        // and v1 .torrent metainfo identity. This method never extracts any member.
-        return SnapshotManifestV1.decode(bytes)
-    }
+        }.getOrThrow()
 }
 
 /**
@@ -244,9 +232,7 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
             saveNotice = null
             scope.launch {
                 try {
-                    inspected = withContext(Dispatchers.IO) {
-                        SnapshotDocumentReaderV1.inspect(context.contentResolver, uri)
-                    }
+                    inspected = SnapshotDocumentReaderV1.inspect(context.contentResolver, uri)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (failure: Exception) {

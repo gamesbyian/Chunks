@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.snapshots
 import io.github.gamesbyian.chunks.model.TransferDisplayNames
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -189,8 +190,12 @@ internal object SnapshotManifestV1 {
     }
 
     /** Import-side trust boundary. Call this, not raw transport decode, before preview. */
-    fun decode(archive: ByteArray): Verified {
-        val contents = SnapshotArchiveV1.decode(archive)
+    fun decode(archive: ByteArray): Verified = verifyContents(SnapshotArchiveV1.decode(archive))
+
+    fun decode(archive: InputStream, checkActive: () -> Unit): Verified =
+        verifyContents(SnapshotArchiveV1.decode(archive, checkActive))
+
+    private fun verifyContents(contents: SnapshotArchiveV1.Contents): Verified {
         val json = strictUtf8(contents.manifestJson)
         val reader = Json(json)
         val root = reader.parse() as? Map<*, *>

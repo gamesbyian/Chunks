@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks.snapshots
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -117,7 +120,7 @@ internal object SnapshotArchiveV1 {
      * claim, and never materializes more than the remaining byte budget.
      */
     internal fun readBoundedMember(
-        input: java.io.InputStream,
+        input: InputStream,
         individualLimit: Int,
         remainingTotal: Long
     ): ByteArray {
@@ -151,9 +154,51 @@ internal object SnapshotArchiveV1 {
         require(archive.isNotEmpty() && archive.size <= MAX_ARCHIVE_BYTES) {
             "Snapshot archive is empty or too large"
         }
+        return readContents(ByteArrayInputStream(archive)) {}
+    }
+
+    fun decode(stream: InputStream, checkActive: () -> Unit): Contents {
+        val bounded = BoundedArchiveInput(stream, checkActive)
+        return readContents(bounded, bounded::finish)
+    }
+
+    /** Accounts for compressed bytes, including data following the last local ZIP entry. */
+    private class BoundedArchiveInput(input: InputStream, private val checkActive: () -> Unit) : FilterInputStream(input) {
+        private var remaining = MAX_ARCHIVE_BYTES
+
+        private fun consume(count: Int) {
+            require(count <= remaining) { "This backup exceeds the 64 MiB limit" }
+            remaining -= count
+        }
+
+        override fun read(): Int {
+            checkActive()
+            return super.read().also { if (it >= 0) consume(1) }
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            checkActive()
+            val count = super.read(buffer, offset, minOf(length, remaining + 1))
+            if (count == 0) throw IOException("Snapshot input made no progress")
+            if (count > 0) consume(count)
+            return count
+        }
+
+        fun finish() {
+            val buffer = ByteArray(8192)
+            while (read(buffer) != -1) {
+                // ZipInputStream has already consumed the entries and buffered input is counted.
+            }
+            checkActive()
+            require(remaining < MAX_ARCHIVE_BYTES) { "Snapshot archive is empty or too large" }
+        }
+    }
+
+    private fun readContents(input: InputStream, finishInput: () -> Unit): Contents {
         val members = linkedMapOf<String, ByteArray>()
         var expandedBytes = 0L
-        ZipInputStream(ByteArrayInputStream(archive)).use { zip ->
+        ZipInputStream(input).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 val name = entry.name
@@ -175,6 +220,7 @@ internal object SnapshotArchiveV1 {
                 members[name] = bytes
                 zip.closeEntry()
             }
+            finishInput()
         }
         val manifest = members[MANIFEST_NAME] ?: throw IllegalArgumentException("Missing manifest")
         checkManifest(manifest)

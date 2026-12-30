@@ -18,6 +18,8 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.PortableSetup
 import io.github.gamesbyian.chunks.PortableSetupPanel
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.snapshots.SnapshotDocumentReaderV1
+import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.concurrent.CountDownLatch
@@ -67,6 +69,18 @@ class SaveFileTest {
     private fun uri(file: File) = Uri.parse("content://save.test${file.path}")
     private lateinit var provider: Documents
     @Before fun setUpProvider() { provider = Robolectric.setupContentProvider(Documents::class.java, "save.test") }
+
+    @Test fun snapshotStreamsFromTheChosenDocumentWithoutWriting() {
+        val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-12-30T09:00:00Z",
+            SnapshotManifestV1.Source.RTORRENT, listOf(
+                SnapshotManifestV1.Item("7".repeat(40), "Fixture", SnapshotManifestV1.Recovery.INVENTORY)))
+        val encoded = SnapshotManifestV1.encode(manifest, emptyMap())
+        val file = temp.newFile("snapshot.chunksnap").apply { writeBytes(encoded) }
+        provider.beforeWrite = { error("Snapshot inspection is read-only") }
+        val verified = kotlinx.coroutines.runBlocking { SnapshotDocumentReaderV1.inspect(resolver, uri(file)) }
+        assertEquals(manifest, verified.manifest)
+        assertArrayEquals(encoded, file.readBytes())
+    }
 
     @Test fun onlyAnEmptyFileIsWrittenToAndEveryProblemIsTold() {
         val fresh = temp.newFile("fresh")

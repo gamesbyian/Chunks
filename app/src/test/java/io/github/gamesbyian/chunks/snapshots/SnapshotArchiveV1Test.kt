@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks.snapshots
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.SequenceInputStream
+import kotlinx.coroutines.CancellationException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -20,6 +23,31 @@ class SnapshotArchiveV1Test {
         assertArrayEquals(manifest, decoded.manifestJson)
         assertEquals(setOf(hash), decoded.metainfoByHash.keys)
         assertArrayEquals(sample, decoded.metainfoByHash.getValue(hash))
+    }
+
+    @Test fun streamChecksTheCompleteCompressedInputAndObservesRevocationAtEof() {
+        val archive = SnapshotArchiveV1.encode(manifest, emptyMap())
+        assertArrayEquals(manifest, SnapshotArchiveV1.decode(archive.inputStream()) {}.manifestJson)
+
+        val tail = object : InputStream() {
+            override fun read() = 0
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                buffer.fill(0, offset, offset + length)
+                return length
+            }
+        }
+        val tooLarge = SequenceInputStream(archive.inputStream(), tail)
+        val failure = assertThrows(IllegalArgumentException::class.java) { SnapshotArchiveV1.decode(tooLarge) {} }
+        assertEquals("This backup exceeds the 64 MiB limit", failure.message)
+
+        var revoked = false
+        val source = object : ByteArrayInputStream(archive) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                super.read(buffer, offset, length).also { if (it == -1) revoked = true }
+        }
+        assertThrows(CancellationException::class.java) {
+            SnapshotArchiveV1.decode(source) { if (revoked) throw CancellationException("Document closed") }
+        }
     }
 
     @Test fun rejectTamperedPayloadEvenWhenZipCrcWasRecomputed() {

@@ -71,7 +71,7 @@ internal class ProviderReadLane(capacity: Int) {
     }
 }
 
-/** One read-only descriptor lifetime for small documents explicitly chosen for review. */
+/** One read-only descriptor lifetime for bounded documents explicitly chosen for review. */
 internal object ProviderDocumentRead {
     private val reads = ProviderReadLane(2)
 
