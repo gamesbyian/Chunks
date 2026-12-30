@@ -39,13 +39,13 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun LocalDetailsTrackers(
-    infoHash: String,
+    expected: UnifiedTransferObservation,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
     change: (block: (LocalDetailsPort) -> String?) -> Unit,
-    expected: UnifiedTransferObservation? = null,
-    owner: DetailCopyOwner? = null
+    owner: DetailCopyOwner?
 ) {
+    val infoHash = expected.key.identity.legacyLocator()
     val startOpen = startsOpen()
     var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
     var view by remember(infoHash) { mutableStateOf<List<LocalTrackerEntry>?>(null) }
@@ -55,8 +55,7 @@ internal fun LocalDetailsTrackers(
         if (!expanded) return@LaunchedEffect
         view = withContext(Dispatchers.IO) {
             try {
-                if (expected == null) engine()?.trackerEntries(infoHash)
-                else engine()?.verifiedTrackerList(expected)
+                engine()?.verifiedTrackerList(expected)
             }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
@@ -71,17 +70,16 @@ internal fun LocalDetailsTrackers(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val entries = view
         fun edit(port: LocalDetailsPort, value: String, remove: Boolean): LocalTrackerEditOutcome {
-            if (expected == null) return if (remove) port.removeTracker(infoHash, value) else port.addTracker(infoHash, value)
             if (entries == null || owner == null || !owner.current() || expected.localIdentityUnresolved ||
-                expected.key.environment != EnvironmentSnapshots.LOCAL || expected.key.identity.legacyLocator() != infoHash)
+                expected.key.environment != EnvironmentSnapshots.LOCAL)
                 return LocalTrackerEditOutcome.CHANGED
             val review = LocalTrackerEditReview(expected.key.identity, expected.localRegistration.orEmpty(),
                 expected.reportedSaveFolder.orEmpty(), entries.map { it.token }, owner.current)
             return port.editReviewedTracker(review, value, remove)
         }
+        Text(localTrackerRosterDescription(entries), style = MaterialTheme.typography.bodySmall)
         if (entries == null || entries.isEmpty()) {
-            for (line in localTrackerLines(entries)) Text(line, style = MaterialTheme.typography.bodySmall)
-            if (entries != null && expected != null && expected.started == false && owner != null &&
+            if (entries != null && expected.started == false && owner != null &&
                 !expected.localIdentityUnresolved && expected.metadataPending == false && confirming == null) {
                 androidx.compose.runtime.key(expected.key, expected.localRegistration, expected.reportedSaveFolder,
                     owner.generation, refresh, revision) {
@@ -89,7 +87,6 @@ internal fun LocalDetailsTrackers(
                 }
             }
         } else {
-            Text(localTrackerLines(entries).first(), style = MaterialTheme.typography.bodySmall)
             if (confirming == null && LocalTrackerTierOrder(infoHash, entries, locked, refresh, revision, change))
                 return@Column
             for (entry in entries) {
@@ -133,16 +130,12 @@ internal fun LocalDetailsTrackers(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ADD)
             ) { Text("Add tracker as a backup") }
         }
-        if (expected != null) Text("Requests contact this transfer’s trackers. Counts use up to eight trackers. Each action has a one-minute wait.")
-        val any = entries?.isNotEmpty() == true && (expected == null || owner != null)
+        Text("Requests contact this transfer’s trackers. Counts use up to eight trackers. Each action has a one-minute wait.")
+        val any = entries?.isNotEmpty() == true && owner != null
         fun request(announce: Boolean) {
             val tokens = entries.orEmpty().map { it.token }
             change { port ->
-                val result = when {
-                    expected == null -> if (announce) port.requestReannounce(infoHash) else port.requestScrape(infoHash)
-                    owner == null || !owner.current() -> null
-                    else -> port.reviewedTrackerRequest(expected, tokens, announce, owner.current)
-                }
+                val result = owner?.let { port.reviewedTrackerRequest(expected, tokens, announce, it.current) }
                 if (result == null) "Request withheld. Check this transfer, tracker list and network conditions."
                 else localTrackerFeedback(result, announce)
             }
@@ -153,7 +146,7 @@ internal fun LocalDetailsTrackers(
             ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh tracker list") }
             OutlinedButton(
                 onClick = { request(true) },
-                enabled = !locked && any && expected?.started != false,
+                enabled = !locked && any && expected.started != false,
                 modifier = cell.testTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE)
             ) { Text("Announce to trackers now") }
             OutlinedButton(
@@ -165,13 +158,12 @@ internal fun LocalDetailsTrackers(
     }
 }
 
-internal fun localTrackerLines(view: List<LocalTrackerEntry>?): List<String> {
-    if (view == null) return listOf("Trackers could not be read. The local engine may not be running.")
-    if (view.isEmpty()) return listOf("This transfer has no trackers.")
-    val explain = "Trackers are shown by address only; the rest of a tracker address can hold a private key and is " +
+private fun localTrackerRosterDescription(view: List<LocalTrackerEntry>?): String = when {
+    view == null -> "Trackers could not be read. The local engine may not be running."
+    view.isEmpty() -> "This transfer has no trackers."
+    else -> "Trackers are shown by address only; the rest of a tracker address can hold a private key and is " +
         "never shown. Changes here apply to this transfer and to a .torrent file or link shared from it; its identity " +
         "does not change."
-    return listOf(explain) + view.map(::localTrackerLine)
 }
 
 internal fun localTrackerName(entry: LocalTrackerEntry): String =

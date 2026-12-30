@@ -122,8 +122,6 @@ internal interface LocalDetailsPort {
     /** O219: the person's own announce request; keeps each tracker's minimum interval. */
     fun requestReviewedTrackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
                           current: () -> Boolean): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome? = null
-    fun requestReannounce(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome =
-        io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.NOT_FOUND
     /** O220: add one BEP 19 web seed; refused for private torrents and credential-bearing addresses. */
     fun addWebSeed(infoHash: String, witness: String, url: String): io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.NOT_FOUND
@@ -136,8 +134,6 @@ internal interface LocalDetailsPort {
     /** O219: add one tracker as a new last tier; refused for private torrents. */
     fun editReviewedTracker(review: LocalTrackerEditReview, value: String, remove: Boolean): LocalTrackerEditOutcome =
         LocalTrackerEditOutcome.CHANGED
-    fun addTracker(infoHash: String, url: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
-        io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
     fun promoteTrackerTier(infoHash: String, witness: String, tier: Int): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
         io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
     /** O217: native share flag and recorded original file choices; null when unknown. */
@@ -160,12 +156,6 @@ internal interface LocalDetailsPort {
         io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
     fun stopBrowserSharing(infoHash: String): io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome =
         io.github.gamesbyian.chunks.engine.LocalBrowserShareOutcome.NOT_FOUND
-    /** O219: remove the exact reviewed tracker entry; refused for private torrents. */
-    fun removeTracker(infoHash: String, token: String): io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome =
-        io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.NOT_FOUND
-    /** O219: the person's own swarm-count (scrape) request; never announces. */
-    fun requestScrape(infoHash: String): io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome =
-        io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.NOT_FOUND
     /** Read-only: whether DHT can supply peers (for the tracker line). */
     fun dhtEnabled(): Boolean = false
     /** F08.07 read-only reachability for one exact transfer; null when it cannot be read. */
@@ -314,19 +304,15 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun webSeedView(infoHash: String) = engine.webSeedView(infoHash)
     override fun requestReviewedTrackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
                                    current: () -> Boolean) = engine.requestReviewedTrackers(reviewed, tokens, announce, current)
-    override fun requestReannounce(infoHash: String) = engine.requestReannounce(infoHash)
-    override fun requestScrape(infoHash: String) = engine.requestScrape(infoHash)
     override fun editReviewedTracker(review: LocalTrackerEditReview, value: String, remove: Boolean) =
         if (remove) engine.removeTracker(review.identity.legacyLocator(), value, review = review)
         else engine.addTracker(review.identity.legacyLocator(), value, review = review)
-    override fun addTracker(infoHash: String, url: String) = engine.addTracker(infoHash, url)
     override fun addWebSeed(infoHash: String, witness: String, url: String) = engine.addWebSeed(infoHash, witness, url)
     override fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String) =
         engine.replaceWebSeed(infoHash, witness, token, url)
     override fun removeWebSeed(infoHash: String, witness: String, token: String) = engine.removeWebSeed(infoHash, witness, token)
     override fun promoteTrackerTier(infoHash: String, witness: String, tier: Int) =
         engine.promoteTrackerTier(infoHash, witness, tier)
-    override fun removeTracker(infoHash: String, token: String) = engine.removeTracker(infoHash, token)
     override fun browserSharing(infoHash: String) = engine.browserSharing(infoHash)
     override fun shareMode(infoHash: String) = engine.shareMode(infoHash)
     override fun sslStatus(infoHash: String) = engine.sslStatus(infoHash)
@@ -585,7 +571,8 @@ internal fun LocalDetailsOperations(
                     if (reviewedRegistration != null) VerifiedDiscoveryControl(reviewedRegistration, locked, engine, ::change)
                     else LocalDetailsDiscovery(infoHash, locked, engine, ::change)
                     if (reviewedRegistration?.localIdentityUnresolved != true) {
-                        LocalDetailsTrackers(infoHash, locked, engine, ::change, reviewedRegistration, copyOwner)
+                        if (reviewedRegistration != null)
+                            LocalDetailsTrackers(reviewedRegistration, locked, engine, ::change, copyOwner)
                         LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
                         LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
                         LocalDetailsSslCertificate(infoHash, locked, engine, ::changeSuspending, reviewedRegistration)
@@ -658,7 +645,7 @@ private fun LocalV2DetailsOperations(
     }
     InSection(DetailsSection.PEERS) {
         VerifiedDiscoveryControl(registration, locked, engine, change)
-        LocalDetailsTrackers(locator, locked, engine, change, registration, copyOwner)
+        LocalDetailsTrackers(registration, locked, engine, change, copyOwner)
         LocalDetailsWebSeeds(locator, locked, engine, change, registration)
         LocalDetailsSslCertificate(locator, locked, engine, changeSuspending, registration)
     }
