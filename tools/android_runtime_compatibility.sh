@@ -450,6 +450,11 @@ for name in "${cases[@]}"; do
     if (( status != 0 || receipt != 0 )); then
         failed=1
         record_platform_failure | tee "$out/$method-failure.txt"
+        if [[ "$scope" == reviewed-qbit-queue ]]; then
+            timeout 10s adb logcat -d -v raw -s ChunksQueueWitness:I '*:S' |
+                grep -Ex 'CHUNKS_SAFE_DIAG qbit-admission bystandersStopped=([0-2]|unavailable) target=[A-Z_]+ receipt=(confirmed|cancelled|refused|pending|interrupted|approval-visible|unobserved)' |
+                tail -n 1 | tee -a "$out/$method-failure.txt" || true
+        fi
         if (( aligned_create_marked )); then
             record_aligned_create_focus | tee -a "$out/$method-failure.txt" || true
         fi

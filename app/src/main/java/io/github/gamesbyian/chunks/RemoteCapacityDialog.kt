@@ -13,7 +13,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +40,6 @@ import io.github.gamesbyian.chunks.rpc.ReviewedAdmissionClient
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
 
 /** Details already owns the target ticket and connection fence. Each selected action gets its own ticket. */
@@ -53,9 +51,8 @@ internal class RemoteCapacityDialog(
 ) {
     /** [deletes] are the [removals] whose downloaded files go too. */
     class Choice(val mode: Mode, val holds: Set<String>, val removals: Set<String>, val deletes: Set<String> = emptySet())
-    private class Pending(val plan: RemoteAdmission, val deletable: Set<String>, val result: CompletableDeferred<Choice?>)
-    private var pending by mutableStateOf<Pending?>(null)
-    @Volatile private var visibleLease: Any? = null
+    private class Request(val plan: RemoteAdmission, val deletable: Set<String>)
+    private val consent = CapacityReviewHost<Request, Choice>()
     var confirmed: String? = null
         private set
     private var evidence by mutableStateOf<List<String>>(emptyList())
@@ -73,7 +70,7 @@ internal class RemoteCapacityDialog(
         evidence = emptyList()
         fun refuse(reason: String) = ClientOperationOutcome.Refused(receiptHash, reason)
         val unready = "Could not verify this transfer's files. Check them in the client before starting"
-        val lease = visibleLease ?: return refuse("Open this transfer again")
+        val lease = consent.lease ?: return refuse("Open this transfer again")
         if (operations.client !== client) return refuse("Reconnect to this account")
         val plan = try { client.reviewAdmission(hash) }
             catch (cancel: CancellationException) { throw cancel }
@@ -85,21 +82,20 @@ internal class RemoteCapacityDialog(
                     "Check that this WebUI has one daemon and up to 16 automatic v1 transfers without ratio stops or completion moves. Refresh before starting."
                 else "Could not confirm this queue. Check for transfers that are being checked, moved or have errors, and refresh")
             }
-            ?: return if (plain != null) plain() else operations.setStarted(hash, true)
-        if (!ready()) return refuse(unready)
         RemoteWriteOwnerFence.check()
-        if (visibleLease !== lease || pending != null) return refuse("Open this transfer again")
+        if (consent.lease !== lease) return refuse("Open this transfer again")
+        if (plan == null) return if (plain != null) plain() else operations.setStarted(hash, true)
+        if (!ready()) return refuse(unready)
         // Deletion uses the same exact-folder and shared-file proof as Details. v2 and hybrid jobs keep their own review there.
         val deletable = if (plan.stopOnly || ClientCapability.REMOVE_WITH_DATA !in operations.session().capabilities) emptySet()
             else plan.active.filter { it.key.registration == null && ClientHashes.usableDirectory(it.directory) }.mapTo(mutableSetOf()) { it.hash }
-        val prompt = Pending(plan, deletable, CompletableDeferred())
-        pending = prompt
-        val choice = try { prompt.result.await() } finally { pending = null }
+        RemoteWriteOwnerFence.check()
+        val choice = consent.review(Request(plan, deletable), lease)
             ?: return refuse("Review cancelled. No changes sent")
         val holds = choice.holds.toSet()
         val removals = choice.removals.toSet()
         val deletes = choice.deletes.toSet()
-        if (visibleLease !== lease || !plan.permits(choice.mode, holds, removals) ||
+        if (consent.lease !== lease || !plan.permits(choice.mode, holds, removals) ||
             !removals.containsAll(deletes) || !deletable.containsAll(deletes) || plan.active.any { it.hash in holds && receipts.blocksWrite(key(it.receiptHash)) })
             return refuse("Check pending commands and review the queue again")
         val selected = plan.active.filter { it.hash in holds }
@@ -120,7 +116,7 @@ internal class RemoteCapacityDialog(
                 ?: return refuse("Start withheld. Check prior requests")
             try {
                 val outcome = withContext(ClientOperationWriteBoundary {
-                    if (visibleLease !== lease || !receipts.possibleWrite(ticket)) throw ClientRefusedException("Action unavailable")
+                    if (consent.lease !== lease || !receipts.possibleWrite(ticket)) throw ClientRefusedException("Action unavailable")
                     lines[index] = "${row.name} · ${action(row)} unconfirmed"
                 }) {
                     // The next step compares the complete queue, so a job that is still there stops the sequence.
@@ -145,8 +141,10 @@ internal class RemoteCapacityDialog(
             }
         }
         RemoteWriteOwnerFence.check()
-        if (visibleLease !== lease || done != holds) return refuse("Refresh before starting")
+        if (consent.lease !== lease || done != holds) return refuse("Refresh before starting")
         if (!ready()) return refuse(unready)
+        RemoteWriteOwnerFence.check()
+        if (consent.lease !== lease) return refuse("Refresh before starting")
         val result = client.applyAdmissionStep(plan, choice.mode, holds, done, removals).under(receiptHash)
         val backend = when {
             plan.transmission -> "Transmission"
@@ -167,20 +165,10 @@ internal class RemoteCapacityDialog(
 
     @Composable
     fun Host(label: String, visible: Boolean) {
-        DisposableEffect(this, visible) {
-            visibleLease = if (visible) Any() else null
-            onDispose {
-                visibleLease = null
-                pending?.result?.complete(null)
-            }
-        }
-        if (visible) {
-            evidence.forEach { Text(it) }
-            pending?.let { request ->
-                RemoteCapacityPrompt(request.plan, label, request.deletable, { RemoteDeleteSpace(it, label, client as TorrentClient) }) {
-                    request.result.complete(it)
-                }
-            }
+        if (visible) evidence.forEach { Text(it) }
+        consent.Host(visible) { request, finish ->
+            RemoteCapacityPrompt(request.plan, label, request.deletable,
+                { RemoteDeleteSpace(it, label, client as TorrentClient) }, finish)
         }
     }
 }

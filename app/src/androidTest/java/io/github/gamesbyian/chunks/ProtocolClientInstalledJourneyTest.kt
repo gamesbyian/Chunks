@@ -492,6 +492,7 @@ class ProtocolClientInstalledJourneyTest {
             val details = hasContentDescription("Details for $name", substring = true)
             waitFor("exact queue fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
+            DetailsActions.section(rule, DetailsSection.PRIORITY)
             activate("Review queue order")
             activate("Move to front…")
             // Require the Chunks window itself, with the same one-shot system
@@ -568,9 +569,34 @@ class ProtocolClientInstalledJourneyTest {
             activate("Review Make room and start")
             assertTrue("No Stops before the final confirmation", matches(active))
             activate("Apply stops and start")
-            waitFor("two confirmed stops and admission") {
-                visible("Download admitted on qBittorrent after 2 confirmed stops") && matches(setOf(exact))
+            try {
+                waitFor("daemon confirms two stopped bystanders and an active target") { matches(setOf(exact)) }
+                mappingStage("reviewed-queue-admission-daemon-verified")
+                waitFor("app confirms admission after both stops") {
+                    visible("Download admitted on qBittorrent after 2 confirmed stops")
+                }
+            } catch (failure: AssertionError) {
+                val states = runCatching { runBlocking {
+                    withTimeout(4_000L) { queue.torrents().associate { it.hash to it.runState } }
+                } }.getOrNull()
+                val stopped = states?.let { roster -> active.count { roster[it] == ClientRunState.STOPPED } }
+                val target = states?.get(exact)?.name ?: "UNAVAILABLE"
+                val receipt = runCatching {
+                    when {
+                        visible("Download admitted on qBittorrent") -> "confirmed"
+                        visible("Review cancelled") -> "cancelled"
+                        visible("Start withheld") || visible("Start: refused") -> "refused"
+                        visible("not yet confirmed") -> "pending"
+                        visible("Command interrupted") -> "interrupted"
+                        visible("Apply stops and start") -> "approval-visible"
+                        else -> "unobserved"
+                    }
+                }.getOrDefault("unobserved")
+                android.util.Log.i("ChunksQueueWitness", "CHUNKS_SAFE_DIAG qbit-admission " +
+                    "bystandersStopped=${stopped ?: "unavailable"} target=$target receipt=$receipt")
+                throw failure
             }
+            assertTrue("The daemon admission still holds after the app reports confirmation", matches(setOf(exact)))
             mappingStage("reviewed-queue-admission-verified")
 
             // Restore the same pressure, then pick different actions on the two active jobs.
@@ -637,7 +663,10 @@ class ProtocolClientInstalledJourneyTest {
         }
         val plan = requireNotNull(queue.reviewAdmission(target))
         assertTrue(plan.ready && plan.target.seed && plan.seeds == 2 && plan.downloads == 1)
-        assertTrue(!plan.canWait && !plan.canForce)
+        // On this qualified WebUI, regular queueing offers no safe seed choice in
+        // a mixed roster. Force remains a separately reviewed manual override.
+        assertFalse(plan.canWait)
+        assertTrue(plan.canForce)
         val mode = RemoteAdmission.Mode.MAKE_ROOM
         assertTrue(!plan.permits(mode, setOf(download)))
         val drop = setOf(seeds[1])

@@ -14,7 +14,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,35 +31,15 @@ import io.github.gamesbyian.chunks.LocalCapacityStartReview.Approval
 import io.github.gamesbyian.chunks.LocalCapacityStartReview.Request
 import io.github.gamesbyian.chunks.LocalStartCapacity.Action
 import io.github.gamesbyian.chunks.LocalStartCapacity.Slot
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** Owned by the authenticated view, never by an evictable row. Consent does not survive recreation. */
 internal class LocalCapacityDialog {
-    private class Pending(val request: Request, val result: CompletableDeferred<Approval?>)
-    private var pending by mutableStateOf<Pending?>(null)
-    private var disposed = false
+    private val consent = CapacityReviewHost<Request, Approval>()
 
-    suspend fun review(request: Request): Approval? = withContext(Dispatchers.Main.immediate) {
-        if (disposed || pending != null) return@withContext null
-        val prompt = Pending(request, CompletableDeferred())
-        pending = prompt
-        try { prompt.result.await() } finally { if (pending === prompt) pending = null }
-    }
+    suspend fun review(request: Request): Approval? = consent.review(request)
 
     @Composable
-    fun Host() {
-        DisposableEffect(this) {
-            onDispose {
-                disposed = true
-                pending?.result?.complete(null)
-            }
-        }
-        pending?.let { prompt ->
-            LocalCapacityPrompt(prompt.request) { prompt.result.complete(it) }
-        }
-    }
+    fun Host() = consent.Host { request, finish -> LocalCapacityPrompt(request, finish) }
 }
 
 @Composable
