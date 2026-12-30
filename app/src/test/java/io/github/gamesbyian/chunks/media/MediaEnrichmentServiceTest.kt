@@ -80,7 +80,7 @@ class MediaEnrichmentServiceTest {
             .on("api.tvmaze.com/search", body = "[]")
             .on("api.themoviedb.org/3/search/tv", body = """{"results":[]}""")
         val query = (MediaQuerySanitizer.manual(MediaKind.TV_SERIES, "Babylon 5") as MediaQueryDecision.Allowed).query
-        val ordinary = service(wire, TvMazeProvider(), TmdbProvider { "test-key" }, cache = cache)
+        val ordinary = service(wire, TvMazeProvider(), TmdbProvider { "0123456789abcdef0123456789abcdef" }, cache = cache)
         assertEquals(MediaLookupStatus.NOT_FOUND, ordinary.lookup(query, consent, online).status)
         assertEquals(2, wire.requests.size)
         assertEquals(2, cache.size)
@@ -94,7 +94,7 @@ class MediaEnrichmentServiceTest {
                 return wire.get(url, hosts, headers, maxBytes)
             }
         }
-        clearingService = service(clearingWire, TvMazeProvider(), TmdbProvider { "test-key" }, cache = cache)
+        clearingService = service(clearingWire, TvMazeProvider(), TmdbProvider { "0123456789abcdef0123456789abcdef" }, cache = cache)
         assertEquals(MediaLookupStatus.NOT_FOUND, clearingService.lookup(query, consent, online).status)
         assertEquals(0, cache.size)
         assertEquals(3, cache.saves)
