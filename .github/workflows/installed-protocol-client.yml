@@ -121,8 +121,26 @@ jobs:
           mkdir -p app/build/outputs/apk/{debug,androidTest/debug}
           cp "$RUNNER_TEMP/protocol-apks/app.apk" app/build/outputs/apk/debug/app-debug.apk
           cp "$RUNNER_TEMP/protocol-apks/test.apk" app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-      - name: Start disposable Transmission, qBittorrent, Deluge and rTorrent
-        if: matrix.lane != 'local-document'
+      - name: Start the disposable Transmission fixtures
+        if: matrix.lane == 'transmission-fault' || matrix.lane == 'transmission-rtorrent'
+        env:
+          PROTOCOL_LANE: ${{ matrix.lane }}
+        run: |
+          packages=(transmission-daemon)
+          fixtures=transmission
+          if [[ "$PROTOCOL_LANE" == transmission-rtorrent ]]; then
+            packages+=(rtorrent nginx)
+            fixtures=transmission-rtorrent
+          fi
+          bash tools/apt_install_retry.sh --ubuntu-only "${packages[@]}"
+          sudo systemctl stop transmission-daemon 2>/dev/null || true
+          sudo pkill -x transmission-da 2>/dev/null || true
+          if [ -f /etc/apparmor.d/transmission ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
+          fi
+          SUDO=sudo timeout 180s tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop" "$fixtures"
+      - name: Start the disposable qBittorrent and corrected Deluge fixtures
+        if: matrix.lane == 'qbittorrent-deluge' || matrix.lane == 'deluge-positive'
         run: |
           bash tools/apt_install_retry.sh --ubuntu-only transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
           sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true

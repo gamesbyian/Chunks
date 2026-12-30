@@ -20,13 +20,16 @@ internal object LocalEpisodeFocusPlanner {
     private val episode = Regex("""(?i)(?:^|[^a-z0-9])(?:episode|ep)[ ._-]*(\d{1,3})(?=[^0-9]|$)""")
     private val extras = Regex("""(?i)(?:^|[/ ._-])(sample|trailer|featurette|extras?|behind.the.scenes)(?:[/ ._-]|$)""")
 
+    private val sidecarExtensions = setOf("srt", "ass", "ssa", "sub", "nfo", "txt", "jpg", "png")
+
+    fun isExtra(path: String): Boolean = extras.containsMatchIn(path)
+
     data class EpisodeKey(val season: Int, val episode: Int)
 
     fun episodeKey(path: String): EpisodeKey? {
         val name = path.substringAfterLast('/')
-        if (extras.containsMatchIn(path)) return null
-        if (name.substringAfterLast('.', "").lowercase(Locale.ROOT) in
-            setOf("srt", "ass", "ssa", "sub", "nfo", "txt", "jpg", "png")) return null
+        if (isExtra(path)) return null
+        if (name.substringAfterLast('.', "").lowercase(Locale.ROOT) in sidecarExtensions) return null
         // Use ALL matches: S01E01.S02E02 is ambiguous, not episode one.
         val candidates = buildList {
             seasonEpisode.findAll(name).forEach {
@@ -46,6 +49,12 @@ internal object LocalEpisodeFocusPlanner {
         }
     }
 
+    fun orderedEpisodes(files: List<LocalTransferFile>) = files.mapNotNull { file ->
+        episodeKey(file.path)?.let { key -> file to key }
+    }.sortedWith(compareBy<Pair<LocalTransferFile, EpisodeKey>>(
+        { it.second.season }, { it.second.episode },
+        { it.first.path.lowercase(Locale.ROOT) }, { it.first.index }))
+
     /**
      * Require at least two distinguishable episode labels, one future wanted
      * episode and a bounded complete file list. The preview tells the user
@@ -54,11 +63,7 @@ internal object LocalEpisodeFocusPlanner {
     fun plan(files: List<LocalTransferFile>): Plan? {
         if (files.size !in 2..256 || files.map { it.index }.toSet().size != files.size)
             return null
-        val identified = files.mapNotNull { file ->
-            episodeKey(file.path)?.let { key -> file to key }
-        }.sortedWith(compareBy<Pair<LocalTransferFile, EpisodeKey>>(
-            { it.second.season }, { it.second.episode },
-            { it.first.path.lowercase(Locale.ROOT) }, { it.first.index }))
+        val identified = orderedEpisodes(files)
         if (identified.map { it.second }.distinct().size < 2) return null
         val unfinished = identified.map { it.first }.filter {
             it.wanted && it.sizeBytes > 0L && it.doneBytes < it.sizeBytes

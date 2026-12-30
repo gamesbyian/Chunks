@@ -95,7 +95,6 @@ internal object FinishInOrderPlanner {
 
     private val sidecar = setOf("srt", "ass", "ssa", "sub", "idx", "vtt", "nfo", "txt",
         "jpg", "jpeg", "png", "gif", "sfv", "md5", "url", "db")
-    private val extras = Regex("""(?i)(?:^|[/ ._-])(sample|trailer|featurette|extras?|behind.the.scenes)(?:[/ ._-]|$)""")
     private val digits = Regex("""\d+""")
 
     /**
@@ -107,15 +106,11 @@ internal object FinishInOrderPlanner {
     fun suggest(files: List<LocalTransferFile>): Suggestion? {
         if (files.size !in 2..MAX_FILES || files.map { it.index }.toSet().size != files.size)
             return null
-        val episodes = files.filter { it.wanted }.mapNotNull { file ->
-            LocalEpisodeFocusPlanner.episodeKey(file.path)?.let { file to it }
-        }.sortedWith(compareBy<Pair<LocalTransferFile, LocalEpisodeFocusPlanner.EpisodeKey>>(
-            { it.second.season }, { it.second.episode },
-            { it.first.path.lowercase(Locale.ROOT) }, { it.first.index }))
+        val episodes = LocalEpisodeFocusPlanner.orderedEpisodes(files.filter { it.wanted })
         if (episodes.map { it.second }.distinct().size >= 2)
             return Suggestion(OrderSource.EPISODES, episodes.map { it.first.index })
         val content = files.filter { file ->
-            file.wanted && file.sizeBytes > 0 && !extras.containsMatchIn(file.path) &&
+            file.wanted && file.sizeBytes > 0 && !LocalEpisodeFocusPlanner.isExtra(file.path) &&
                 file.path.substringAfterLast('/').substringAfterLast('.', "")
                     .lowercase(Locale.ROOT) !in sidecar
         }
@@ -134,7 +129,7 @@ internal object FinishInOrderPlanner {
         if (order.any { it !in byIndex } || order.distinct() != order) return order
         val added = files.filter { it.wanted && it.sizeBytes > 0 && it.index !in order }
             .sortedWith { a, b -> naturalCompare(a.path, b.path) }
-        if (includeExtras) return order + added.filter { extras.containsMatchIn(it.path) }.map { it.index }
+        if (includeExtras) return order + added.filter { LocalEpisodeFocusPlanner.isExtra(it.path) }.map { it.index }
 
         // Same directory and exact stem only. A language suffix is allowed for subtitles.
         // Ambiguous sidecars (e.g. two encodes with the same stem) stay unmanaged.
@@ -175,9 +170,8 @@ internal object FinishInOrderPlanner {
     }
 
     /** Exact policy identity, including unrelated duplicate indices, before any use of priorities. */
-    fun identityProblem(policy: Policy, observed: List<Observed>): String? {
-        val byIndex = observed.associateBy { it.file.index }
-        if (byIndex.size != observed.size) return "Duplicate file observation"
+    fun identityProblem(policy: Policy, byIndex: Map<Int, Observed>, observationCount: Int): String? {
+        if (byIndex.size != observationCount) return "Duplicate file observation"
         for (entry in policy.order) {
             val now = byIndex[entry.index] ?: return "A file in the reviewed order is missing"
             if (now.file.path != entry.path || now.file.sizeBytes != entry.sizeBytes)
@@ -202,8 +196,8 @@ internal object FinishInOrderPlanner {
          */
         twoBands: Boolean = false
     ): Decision {
-        identityProblem(policy, observed)?.let { return Decision.Refused(it) }
         val byIndex = observed.associateBy { it.file.index }
+        identityProblem(policy, byIndex, observed.size)?.let { return Decision.Refused(it) }
         val roles = LinkedHashMap<Int, FileRole>()
         val newlyPinned = LinkedHashSet<Int>()
         val managed = ArrayList<Observed>()

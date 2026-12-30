@@ -62,6 +62,27 @@ class FinishInOrderRunnerTest {
         assertEquals(mapOf(6 to 7, 9 to 4), second.plan.changes.associate { it.index to it.requestedPriority })
     }
 
+    @Test fun idlePollingTraversesEachObservedFileOnceAndDoesNotWrite() = kotlinx.coroutines.runBlocking {
+        val fixture = FakePort(episodes(3))
+        val settled = FinishInOrderRunner(fixture).step(hash, record(fixture)) as Step.Applied
+        val observed = fixture.observe(hash)
+        var visits = 0
+        val port = object : FinishInOrderRunner.Port by fixture {
+            override suspend fun observe(infoHash: String): List<Observed> = object : AbstractList<Observed>() {
+                override val size = observed.size
+                override fun get(index: Int): Observed {
+                    visits++
+                    return observed[index]
+                }
+            }
+        }
+        fixture.log.clear()
+        val idle = FinishInOrderRunner(port).step(hash, settled.record) as Step.Idle
+        assertSame(settled.record, idle.record)
+        assertEquals(observed.size, visits)
+        assertTrue(fixture.log.isEmpty())
+    }
+
     @Test fun journalFailurePreventsAnyNativeWrite() = kotlinx.coroutines.runBlocking {
         val port = FakePort(episodes(3)).apply { saveWorks = false }
         assertTrue(FinishInOrderRunner(port).step(hash, record(port)) is Step.StorageFailed)

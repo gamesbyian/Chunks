@@ -44,12 +44,11 @@ internal class FinishInOrderRunner(private val port: Port) {
     suspend fun step(infoHash: String, current: FinishInOrderRecord): Step {
         if (current.suspendedReason != null) return Step.Suspended(current)
         val observed = port.observe(infoHash) ?: return Step.NotObservable
-        val byIndex = observed.associateBy { it.file.index }
-
         if (current.pending.isNotEmpty()) {
+            val byIndex = observed.associateBy { it.file.index }
             // Observation only: never replay an interrupted batch or clear its
             // journal using priorities from a different or ambiguous file layout.
-            val identityProblem = FinishInOrderPlanner.identityProblem(current.policy, observed)
+            val identityProblem = FinishInOrderPlanner.identityProblem(current.policy, byIndex, observed.size)
             val pendingIndices = current.pending.map { it.index }
             val validPending = pendingIndices.toSet().size == pendingIndices.size &&
                 current.policy.order.map { it.index }.toSet().containsAll(pendingIndices)
@@ -60,16 +59,15 @@ internal class FinishInOrderRunner(private val port: Port) {
                 return if (port.save(infoHash, suspended)) Step.Suspended(suspended)
                 else Step.StorageFailed(current)
             }
-            val now = current.pending.map { byIndex[it.index]?.file?.priority }
             val reconciled = when {
-                current.pending.zip(now).all { (change, seen) -> seen == change.requestedPriority } ->
+                current.pending.all { byIndex[it.index]?.file?.priority == it.requestedPriority } ->
                     if (!port.confirmRecovered(infoHash, observed.map { it.file }))
                         current.copy(suspendedReason =
                             "The priorities match, but saving them is still unconfirmed. Review the files before resuming.")
                     else current.copy(pending = emptyList(),
                         lastApplied = current.lastApplied +
                             current.pending.associate { it.index to it.requestedPriority })
-                current.pending.zip(now).all { (change, seen) -> seen == change.expectedPriority } ->
+                current.pending.all { byIndex[it.index]?.file?.priority == it.expectedPriority } ->
                     current.copy(pending = emptyList())
                 else -> current.copy(suspendedReason =
                     "An earlier priority change was interrupted and only partly landed. " +
@@ -97,7 +95,8 @@ internal class FinishInOrderRunner(private val port: Port) {
         if (plan.finished != record.finished) record = record.copy(finished = plan.finished)
         if (plan.changes.isEmpty()) {
             // Already matching: adopt them as the baseline for manual-edit detection.
-            record = record.copy(lastApplied = record.lastApplied + plan.desired)
+            if (plan.desired.any { (index, priority) -> record.lastApplied[index] != priority })
+                record = record.copy(lastApplied = record.lastApplied + plan.desired)
             if (record != current) port.save(infoHash, record)
             syncSequential(infoHash, record)?.let { return Step.Suspended(it) }
             return Step.Idle(record, plan)
