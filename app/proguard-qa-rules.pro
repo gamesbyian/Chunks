@@ -77,6 +77,7 @@
 -keep class io.github.gamesbyian.chunks.LocalArchiveSourceCleanup$Removal$Removed { public int getFiles(); }
 -keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalSevenZipDownloadsPublication {
     public static *** INSTANCE;
+    public java.lang.String requestedName(java.lang.String);
     public static *** extractAutomatically$default(...);
 }
 -keep,includedescriptorclasses class io.github.gamesbyian.chunks.LocalSevenZipDownloadsPublication$AllOutcome {

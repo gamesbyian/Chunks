@@ -72,7 +72,7 @@ def main() -> int:
         if not found:
             parser.error(f'Missing compiled archive case: {pattern}')
         cases.extend(found)
-    bytecode = subprocess.check_output([args.javap, '-verbose', *cases], text=True)
+    bytecode = subprocess.check_output([args.javap, '-p', '-verbose', *cases], text=True)
     dump = subprocess.check_output([args.dexdump, args.apk], text=True, errors='replace')
     count, missing = missing_links(bytecode, dump, args.app_classes)
     print(f'CHUNKS_ARCHIVE_QA_LINKAGE: classes={len(cases)} links={count} missing={len(missing)}')
