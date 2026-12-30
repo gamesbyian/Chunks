@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.media.SubtitlePairing
+
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalFileRelink
 import org.junit.Assert.assertEquals
@@ -30,12 +32,27 @@ class LocalFileRenamePlanTest {
             io.github.gamesbyian.chunks.engine.LocalTransferFile(index, path, 10, 10, true)
         }
         fun found(video: String, vararg others: String) =
-            LocalFileRenamePlan.subtitles(video, roster(video, *others)).map { it.first.path to it.second }
+            SubtitlePairing(roster(video, *others)) { it.path }.forVideo(video).map { it.first.path to it.second }
         assertEquals(listOf("A/f.srt" to "", "A/f.en.ass" to ".en", "A/f.eng.forced.srt" to ".eng.forced"),
             found("A/f.mkv", "A/f.srt", "A/f.en.ass", "A/f.eng.forced.srt", "B/f.srt", "A/f.2.srt", "A/other.srt", "A/f.nfo"))
         assertTrue("two videos share the name", found("A/f.mkv", "A/f.mp4", "A/f.srt").isEmpty())
         assertTrue("the longer name owns it", found("A/f.mkv", "A/f.en.mkv", "A/f.en.srt").isEmpty())
         assertTrue(found("A/f.srt", "A/f.en.srt").isEmpty())
+        assertTrue(found("A/f.mkv", "A/F.mp4", "A/f.en.srt").isEmpty())
+        assertTrue(found("A/f.mkv", "A/f.EN.srt").isEmpty())
+    }
+
+    @Test fun oneFolderObservationServesEveryVideoInThatFolder() {
+        val paths = (1..50).flatMap { listOf("Show/episode$it.mkv", "Show/episode$it.en.srt") }
+        var pathReads = 0
+        val subtitles = SubtitlePairing(paths) { path -> pathReads++; path }
+        assertEquals(listOf("Show/episode1.en.srt" to ".en"), subtitles.forVideo("Show/episode1.mkv"))
+        val readsForFolder = pathReads
+        for (episode in 2..50) {
+            assertEquals(listOf("Show/episode$episode.en.srt" to ".en"), subtitles.forVideo("Show/episode$episode.mkv"))
+        }
+        assertEquals(400, readsForFolder)
+        assertEquals(readsForFolder, pathReads)
     }
 
     @Test fun folderSuggestionsNeedEveryFileToAgree() {

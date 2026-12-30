@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
+import io.github.gamesbyian.chunks.media.SubtitlePairing
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientRename
@@ -55,10 +56,11 @@ internal object RemoteFileRename {
     /** Suggested names that this transfer can take. Two suggestions for one name leave the later file out. */
     fun plexNames(files: List<ClientFile>): List<PlexName> {
         val found = mutableListOf<PlexName>()
+        val subtitles = SubtitlePairing(files, ClientFile::path)
         for (choice in choices(files, "")) {
             if (choice.index == null || LocalFileRenamePlan.folderDisagrees(choice.path)) continue
             val (name, bucket) = LocalFileRenamePlan.plexLeaf(choice.path) ?: continue
-            val changes = changes(files, choice, name)
+            val changes = changes(subtitles, choice, name)
             val all = found.flatMap { it.changes }
             if (all.size + changes.size > ClientRename.MAX_CHANGES) break
             if (changes.any { change -> all.any { it.index == change.index } } ||
@@ -69,12 +71,15 @@ internal object RemoteFileRename {
     }
 
     /** The chosen new name first, then each subtitle of that video under the matching name. */
-    fun changes(files: List<ClientFile>, choice: Choice, name: String): List<ClientRename> {
+    fun changes(files: List<ClientFile>, choice: Choice, name: String): List<ClientRename> =
+        changes(SubtitlePairing(files, ClientFile::path), choice, name)
+
+    private fun changes(subtitles: SubtitlePairing<ClientFile>, choice: Choice, name: String): List<ClientRename> {
         val main = ClientRename.named(choice.index, choice.path, name)
         val extension = choice.path.substringAfterLast('.', "")
         if (choice.index == null || extension.isEmpty() || !name.endsWith(".$extension")) return listOf(main)
         val stem = name.removeSuffix(".$extension")
-        return listOf(main) + LocalFileRenamePlan.subtitles(choice.path, files) { it.path }.map { (file, tag) ->
+        return listOf(main) + subtitles.forVideo(choice.path).map { (file, tag) ->
             ClientRename.named(file.index, file.path, stem + tag + "." + file.path.substringAfterLast('.'))
         }.filter { it.from != it.to }
     }
