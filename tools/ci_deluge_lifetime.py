@@ -68,6 +68,8 @@ INSTALLED_STAGES = (
     "move-from-device-dispatched-once",
     "move-back-copy-verified-on-remote",
     "move-back-local-retired-independently",
+    "choices-source-review-applied",
+    "choices-source-review-preserved-with-blank-draft",
     "move-timeout-device-read-present",
     "move-timeout-device-read-not-observed",
     "move-timeout-device-read-unavailable",
