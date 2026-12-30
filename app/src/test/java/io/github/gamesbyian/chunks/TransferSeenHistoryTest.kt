@@ -107,6 +107,23 @@ class TransferSeenHistoryTest {
         assertNull(seenReport(emptyList()))
     }
 
+    @Test fun unchangedPollAdvancesTheLiveBaselineWithoutReadingCommandsOrWriting() {
+        var commandReads = 0
+        val history = TransferSeenStore(context) { commandReads++; emptyList() }
+        assertTrue(history.setEnabled(true))
+        history.observe(client, at, listOf(row(1), row(2)))
+        val file = File(context.noBackupFilesDir, "transfer-seen-v1.json")
+        val first = file.readText()
+        val unchangedAt = at + 60_000
+        history.observe(client, unchangedAt, listOf(row(1), row(2)))
+        assertEquals(first, file.readText())
+        assertEquals(0, commandReads)
+
+        history.observe(client, unchangedAt + 60_000, listOf(row(1, started = false), row(2)))
+        assertEquals(unchangedAt, history.read().single().since)
+        assertEquals(1, commandReads)
+    }
+
     @Test fun optionsTurnsItOnShowsWhatWasSeenAndErasesItOnlyAfterAsking() {
         rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column { TransferSeenHistoryOptions() } } }
         rule.waitForIdle()
