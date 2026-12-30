@@ -946,7 +946,7 @@ class MediaEnrichmentServiceTest {
                 )),
             )
             val oldest = entry("oldest", "界".repeat(700_000))
-            val middle = entry("middle", "界".repeat(700_000))
+            val middle = entry("middle", "a".repeat(2_100_000))
             val latest = entry("latest", "Small answer")
             val tooLarge = entry("too-large", "界".repeat(1_400_000))
             FileMediaQueryCache(file).putAll(listOf(oldest, middle, latest, tooLarge))
@@ -959,6 +959,28 @@ class MediaEnrichmentServiceTest {
             val limited = FileMediaQueryCache(file, maxEntries = 1)
             assertEquals(1, limited.size)
             assertEquals(latest, limited.get(latest.receipt.key))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun densePersistedQueryAnswersUseTheSnapshotBudget() {
+        val dir = Files.createTempDirectory("media-cache-dense").toFile()
+        try {
+            val file = dir.resolve("queries.json")
+            val entries = (1..600).map { n ->
+                val receipt = MediaMetadataCacheReceipt(MediaMetadataCacheKey("tvmaze", "query", "$n"),
+                    1, 1, n.toLong(), 1_000, MediaMetadataReceiptState.VERIFIED)
+                val candidates = (1..3).map { match ->
+                    MediaCandidate(MediaMetadataCacheKey("tvmaze", "show", "$n-$match"),
+                        MediaKind.TV_SERIES, "Series $n", attribution = MediaAttribution("TVmaze", "CC BY-SA", null))
+                }
+                CachedLookup(receipt, candidates)
+            }
+            FileMediaQueryCache(file).putAll(entries)
+            val reopened = FileMediaQueryCache(file)
+            assertEquals(entries.size, reopened.size)
+            assertEquals(entries, entries.map { reopened.get(it.receipt.key) })
         } finally {
             dir.deleteRecursively()
         }

@@ -60,8 +60,10 @@ class FileMediaQueryCache(private val file: File, maxEntries: Int = 600) : InMem
     init {
         runCatching {
             if (file.isFile && file.length() <= MAX_FILE_BYTES) {
-                val saved = Json.parse(file.readText())["entries"]?.array.orEmpty()
-                remember(saved.mapNotNull { entry ->
+                // The private snapshot is bounded by encoded bytes. Provider-response limits
+                // would reject valid snapshots with long strings or many small typed answers.
+                val snapshot = Json.parseUnique(file.readText(), MAX_FILE_BYTES, MAX_FILE_BYTES / 2)
+                remember(snapshot["entries"]?.array.orEmpty().mapNotNull { entry ->
                     val receipt = MediaCodec.receipt(entry["r"]) ?: return@mapNotNull null
                     val candidates = entry["c"]?.array.orEmpty().mapNotNull(MediaCodec::candidate)
                     CachedLookup(receipt, candidates)
