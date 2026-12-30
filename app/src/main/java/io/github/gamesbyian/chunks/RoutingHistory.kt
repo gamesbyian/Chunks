@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.util.AtomicFile
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.FullJob
@@ -124,15 +125,7 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
     fun earlierAutomatic() = synchronized(lock) { runCatching { load(priorAutomatic) } }
 
     private fun save(entry: Entry, file: AtomicFile = this.file): Entry {
-        val stream = file.startWrite()
-        try {
-            stream.write(entry.encode().toByteArray())
-            stream.fd.sync()
-            file.finishWrite(stream)
-        } catch (error: java.io.IOException) {
-            file.failWrite(stream)
-            throw error
-        }
+        file.writeDurableRecord { it.write(entry.encode().toByteArray()) }
         check(load(file) == entry)
         revision.value++
         return entry

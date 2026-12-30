@@ -34,6 +34,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -83,7 +84,7 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
             }
         }
     }
-    private class Base(val at: Long, val rows: Map<String, Listed>)
+    private data class Base(val at: Long, val rows: Map<String, Listed>, val checkpointAt: Long = at)
     private class Saved(val rows: List<TransferSeen>, val bases: Map<String, Base>)
     private var loaded: Saved? = null
 
@@ -118,21 +119,22 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
         if (before != null && at <= before.at) return@synchronized
         // A client that has just started can show an empty list before it has loaded its transfers.
         if (transfers.isEmpty() && (before?.rows?.size ?: 0) > 1) return@synchronized
-        val now = LinkedHashMap<String, UnifiedTransferObservation>(transfers.size)
+        val listed = LinkedHashMap<String, Listed>(transfers.size)
+        val hybridKeys = mutableMapOf<String, UnifiedTransferKey>()
         for (row in transfers) {
             val key = row.privateRecordKey ?: return@synchronized
             // A magnet can learn its second digest later; the first one stays the same.
-            digest(environment, key.identity.v1 ?: key.storedIdentity())?.let { now[it] = row }
-        }
-        val listed = now.mapValues { (digest, row) ->
+            val digest = digest(environment, key.identity.v1 ?: key.storedIdentity()) ?: continue
             val last = before?.rows?.get(digest)
-            Listed(row.started ?: last?.started, if (row.metadataPending == true) false
+            listed[digest] = Listed(row.started ?: last?.started, if (row.metadataPending == true) false
                 else row.progressPpm?.let { it == 1_000_000 } ?: last?.complete, row.hasError)
+            if (key.identity.v1 != null && key.identity.v2 != null) hybridKeys[digest] = key
+            else hybridKeys.remove(digest)
         }
-        // A saved list that is only a little older costs nothing: the next difference is still found against it.
+        // Every accepted read advances the live baseline. The durable checkpoint has its own cadence.
         val unchanged = before?.rows == listed
-        if (before != null && unchanged && at - before.at < SAVE_EVERY_MS) {
-            loaded = Saved(saved.rows, saved.bases + (client to Base(at, before.rows)))
+        if (before != null && unchanged && at - before.checkpointAt < SAVE_EVERY_MS) {
+            loaded = Saved(saved.rows, saved.bases + (client to before.copy(at = at)))
             return@synchronized
         }
         val events = if (before == null || unchanged) emptyList() else changes(client, before.rows, listed)
@@ -146,13 +148,13 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
                 event == TransferSeenEvent.FINISHED || event == TransferSeenEvent.FAILED || event == TransferSeenEvent.RECOVERED || sent == null -> TransferSeenCause.UNKNOWN
                 // A command may have named a hybrid by its v1 digest.
                 sent.isEmpty() -> TransferSeenCause.NOT_CHUNKS
-                digest in sent || spellings(environment, now[digest]).any { it in sent } -> TransferSeenCause.THIS_TRANSFER
+                digest in sent || spellings(environment, hybridKeys[digest]).any { it in sent } -> TransferSeenCause.THIS_TRANSFER
                 else -> TransferSeenCause.THIS_CLIENT
             })
         }
-        write(Saved((saved.rows + rows).recent(at),
+        val committed = write(Saved((saved.rows + rows).recent(at),
             saved.bases.filterValues { at - it.at < RETENTION_MS } + (client to Base(at, listed))))
-        if (rows.isNotEmpty()) revision.value++
+        if (committed && rows.isNotEmpty()) revision.value++
     }
 
     private fun changes(client: String, before: Map<String, Listed>, after: Map<String, Listed>) = buildList {
@@ -180,8 +182,8 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
     }
 
     private fun digest(environment: String, identity: String) = runCatching { privateTransferRecordKey(environment, identity) }.getOrNull()
-    private fun spellings(environment: String, row: UnifiedTransferObservation?) =
-        row?.key?.actionIdentities()?.mapNotNull { digest(environment, it) }.orEmpty()
+    private fun spellings(environment: String, key: UnifiedTransferKey?) =
+        key?.actionIdentities()?.mapNotNull { digest(environment, it) }.orEmpty()
 
     private fun List<TransferSeen>.recent(now: Long) = filter { it.at > now - RETENTION_MS }.takeLast(MAX_ROWS)
 
@@ -189,17 +191,12 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
         decode(JSONObject(String(file.readFully(), Charsets.UTF_8)))
     } catch (_: Exception) { Saved(emptyList(), emptyMap()) }).also { loaded = it }
 
-    private fun write(next: Saved): Boolean {
-        val output = try { file.startWrite() } catch (_: IOException) { return false }
-        return try {
-            output.write(encode(next).toString().toByteArray(Charsets.UTF_8))
-            file.finishWrite(output)
-            loaded = next
-            true
-        } catch (_: IOException) {
-            file.failWrite(output)
-            false
-        }
+    private fun write(next: Saved): Boolean = try {
+        file.writeDurableRecord { it.write(encode(next).toString().toByteArray(Charsets.UTF_8)) }
+        loaded = Saved(next.rows, next.bases.mapValues { (_, base) -> base.copy(checkpointAt = base.at) })
+        true
+    } catch (_: IOException) {
+        false
     }
 
     private fun encode(saved: Saved) = JSONObject().put("rows", JSONArray(saved.rows.map {
