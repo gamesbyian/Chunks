@@ -84,7 +84,9 @@ class InstalledMediaManagerImportTest {
             }
 
             override fun postJsonSigned(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
-                                        headers: Map<String, String>, body: ByteArray): TorrentLinkHop {
+                                        headers: Map<String, String>, body: ByteArray,
+                                        current: () -> Boolean): TorrentLinkHop {
+                if (!current()) throw TorrentLinkTransportRefusal(SOURCE_AUTHORITY_CHANGED)
                 check(uri.rawPath == "/api/v3/command" && headers["X-Api-Key"] == fixtureKey)
                 posts += body.decodeToString()
                 return relay(uri, timeoutMs, headers, body)
