@@ -116,6 +116,20 @@ class FtpsFolderDeliveryTest {
         }
     }
 
+    @Test fun aRefusedSignInRetiresTheControlChannelBeforeTheNextOperation() {
+        val root = temp.newFolder("refused")
+        File(root, "disk").mkdir()
+        LocalFtps(temp.root, root).use { server ->
+            server.client(password = "wrong-fixture-password").use { client ->
+                repeat(2) {
+                    assertThrows(WebDavDelivery.SignInRefused::class.java) { client.kind("/disk") }
+                }
+            }
+            assertEquals(2, server.commands.count { it.startsWith("USER ") })
+            assertFalse(server.commands.any { it.startsWith("CWD ") || it.startsWith("MLST ") })
+        }
+    }
+
     @Test fun theSignInIsNeverSentWithoutATrustedEncryptedConnection() {
         val root = temp.newFolder("server")
         File(root, "disk").mkdir()
