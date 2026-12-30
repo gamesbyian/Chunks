@@ -66,6 +66,10 @@ internal class RemoteCapacityDialog(
     suspend fun start(hash: String, operations: ClientOperations, receiptHash: String = hash,
         ready: suspend () -> Boolean = { true },
         plain: (suspend () -> ClientOperationOutcome)? = null): ClientOperationOutcome {
+        fun stage(value: String) {
+            if (client is io.github.gamesbyian.chunks.rpc.QBittorrentClient)
+                android.util.Log.i("ChunksQueueWitness", "CHUNKS_SAFE_DIAG qbit-step stage=$value")
+        }
         confirmed = null
         evidence = emptyList()
         fun refuse(reason: String) = ClientOperationOutcome.Refused(receiptHash, reason)
@@ -90,6 +94,7 @@ internal class RemoteCapacityDialog(
         val deletable = if (plan.stopOnly || ClientCapability.REMOVE_WITH_DATA !in operations.session().capabilities) emptySet()
             else plan.active.filter { it.key.registration == null && ClientHashes.usableDirectory(it.directory) }.mapTo(mutableSetOf()) { it.hash }
         RemoteWriteOwnerFence.check()
+        stage("before-approval")
         val choice = consent.review(Request(plan, deletable), lease)
             ?: return refuse("Review cancelled. No changes sent")
         val holds = choice.holds.toSet()
@@ -98,6 +103,7 @@ internal class RemoteCapacityDialog(
         if (consent.lease !== lease || !plan.permits(choice.mode, holds, removals) ||
             !removals.containsAll(deletes) || !deletable.containsAll(deletes) || plan.active.any { it.hash in holds && receipts.blocksWrite(key(it.receiptHash)) })
             return refuse("Check pending commands and review the queue again")
+        stage("after-approval")
         val selected = plan.active.filter { it.hash in holds }
         val done = linkedSetOf<String>()
         fun action(row: RemoteAdmission.Job) = when (row.hash) {
@@ -108,6 +114,7 @@ internal class RemoteCapacityDialog(
         val lines = selected.map { "${it.name} · ${action(it)} not attempted" }.toMutableList()
         evidence = lines.toList()
         for ((index, row) in selected.withIndex()) {
+            stage("before-stop-$index")
             RemoteWriteOwnerFence.check()
             val full = row.key.registration != null
             val kind = if (row.hash in deletes) ProtocolOperationKind.REMOVE_DATA else if (row.hash in removals) { if (full) ProtocolOperationKind.FULL_REMOVE_JOB else ProtocolOperationKind.REMOVE }
@@ -123,6 +130,7 @@ internal class RemoteCapacityDialog(
                     if (row.hash in deletes) operations.removeReviewedPayload(row.hash, row.directory)
                     else client.applyAdmissionStep(plan, choice.mode, holds, done, removals)
                 }
+                stage("after-stop-read-$index")
                 val cleared = receipts.completeAdmissionStep(ticket, if (outcome.hash == row.hash) outcome.under(row.receiptHash) else outcome)
                 if (receipts.receipt(ticket.key)?.clearancePending == true) {
                     lines[index] = "${row.name} · ${action(row)} · $RECEIPT_SAVE_FAILURE"
@@ -135,6 +143,7 @@ internal class RemoteCapacityDialog(
                 lines[index] = "${row.name} · ${action(row)} " +
                     if (row.hash in deletes) "· Job removed. File deletion is not independently verified" else "confirmed"
                 done += row.hash
+                stage("after-stop-commit-$index")
             } finally {
                 receipts.cancel(ticket)
                 evidence = lines.toList()
@@ -145,7 +154,9 @@ internal class RemoteCapacityDialog(
         if (!ready()) return refuse(unready)
         RemoteWriteOwnerFence.check()
         if (consent.lease !== lease) return refuse("Refresh before starting")
+        stage("before-target")
         val result = client.applyAdmissionStep(plan, choice.mode, holds, done, removals).under(receiptHash)
+        stage("after-target")
         val backend = when {
             plan.transmission -> "Transmission"
             plan.deluge -> "Deluge"

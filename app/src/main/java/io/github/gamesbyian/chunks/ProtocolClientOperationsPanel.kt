@@ -360,6 +360,17 @@ internal fun ProtocolClientOperationsPanel(
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
             } catch (cancel: CancellationException) {
+                if (capacityClient is QBittorrentClient && kind == ProtocolOperationKind.START) {
+                    val active = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true
+                    val exact = currentOwner === operations
+                    val focus = isOwnerCurrent()
+                    val privacy = policyEpoch == TransferPrivacyPolicyStore.revision &&
+                        lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
+                    val login = RemoteCredentialLock.current(credentialEpoch)
+                    val timeout = cancel is kotlinx.coroutines.TimeoutCancellationException
+                    android.util.Log.i("ChunksQueueWitness", "CHUNKS_SAFE_DIAG qbit-cancel job=$active " +
+                        "current=$exact owner=$focus privacy=$privacy login=$login timeout=$timeout")
+                }
                 if (ownerCurrent() && operationActivity != null) showResult("Command interrupted. Check its receipt before retrying.")
                 throw cancel
             } finally {
