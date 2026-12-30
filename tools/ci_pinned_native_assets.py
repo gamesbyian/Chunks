@@ -23,7 +23,10 @@ def release_tag(lock):
 
 def verify_assets(directory, lock=LOCK):
     release_tag(lock)
-    pins = native_pins(lock)
+    return verify_members(directory, native_pins(lock))
+
+
+def verify_members(directory, pins):
     require(directory.is_dir() and not directory.is_symlink(), "missing native asset directory")
     require({p.name for p in directory.iterdir()} == set(NATIVES), "unexpected native asset inventory")
     total = 0
@@ -53,7 +56,7 @@ def download(tag, name, target):
 
 def fetch_assets(directory, lock=LOCK, fetch=download):
     tag = release_tag(lock)
-    native_pins(lock)
+    pins = native_pins(lock)
     require(not directory.exists() and not directory.is_symlink(),
             "native asset destination already exists")
     require(directory.parent.is_dir(), "native asset parent unavailable")
@@ -63,7 +66,7 @@ def fetch_assets(directory, lock=LOCK, fetch=download):
         staged.mkdir()
         for name in NATIVES:
             fetch(tag, name, staged / name)
-        total = verify_assets(staged, lock)
+        total = verify_members(staged, pins)
         staged.rename(directory)
     return total
 
