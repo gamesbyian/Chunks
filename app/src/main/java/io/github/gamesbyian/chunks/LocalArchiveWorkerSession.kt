@@ -8,6 +8,7 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import android.os.Process
 import android.os.SystemClock
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
@@ -54,6 +55,25 @@ internal class LocalArchiveWorkerSession(
     private val timeoutMs: Long = 20_000L,
     private val onDispatch: (Long) -> Unit = {}
 ) {
+    /** The typed reply belongs to the isolated worker only after its Binder has died. */
+    fun <T : Any> transact(code: Int, writeRequest: (Parcel) -> Unit, readReply: (Parcel) -> T?): T? = attempt { endpoint ->
+        val input = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            input.writeInterfaceToken(descriptor)
+            writeRequest(input)
+            if (!endpoint.transact(code, input, reply, 0)) return@attempt null
+            reply.readException()
+            val uid = reply.readInt()
+            val pid = reply.readInt()
+            if (uid <= 0 || uid == Process.myUid() || pid <= 0 || pid == Process.myPid()) return@attempt null
+            readReply(reply).takeIf { reply.dataAvail() == 0 }
+        } finally {
+            reply.recycle()
+            input.recycle()
+        }
+    }
+
     fun <T> attempt(use: (IBinder) -> T?): T? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() ||
             Thread.currentThread().isInterrupted) return null
