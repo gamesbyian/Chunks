@@ -18,7 +18,7 @@ import kotlinx.coroutines.CancellationException
  */
 internal class RTorrentClientAdapter(
     private val remote: RTorrentRemote
-) : TorrentClient, AdvancedSettingsClient, PeerBindingClient {
+) : TorrentClient, AdvancedSettingsClient, PeerBindingClient, AssignedClientLabels {
     override val kind = TorrentClientKind.RTORRENT
     override val advancedSettings get() = AdvancedSetting.rTorrent
     override suspend fun advancedValues() = remote.advancedValues()
@@ -56,6 +56,8 @@ internal class RTorrentClientAdapter(
     override val supportsAnnounce: Boolean get() = true
     override suspend fun trackerStatus(hash: String) = remote.readTrackerStatus(hash)
     override val reportsLabels: Boolean get() = true
+    override suspend fun assignedLabelValues(hash: String, word: String): List<String>? =
+        if (word != "label") null else remote.readAssignedLabel(hash)?.let { listOfNotNull(it.takeIf(String::isNotEmpty)) }
     override suspend fun labels(hash: String): List<ClientLabelField>? = remote.readLabels(hash)?.let { (label, known) ->
         listOf(ClientLabelField("label", single = true, listOfNotNull(label.takeIf { it.isNotEmpty() }), ClientLabelText.known(known)))
     }

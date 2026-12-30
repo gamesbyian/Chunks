@@ -10,7 +10,7 @@ import java.io.IOException
  */
 internal class QBittorrentRegisteredView(
     private val client: QBittorrentClient, val registration: QBittorrentReportedIdentity
-) : TorrentClient {
+) : TorrentClient, AssignedClientLabels {
     private val locator = registration.locator
     override val actionEnvironment get() = client.actionEnvironment
     private class Changed : IOException("qBittorrent no longer lists this exact transfer")
@@ -59,6 +59,7 @@ internal class QBittorrentRegisteredView(
     override suspend fun freeSpaceFor(hash: String) = read(hash) { client.reportedTransfer(registration)?.let { client.freeSpaceOf(it) } }
     override val reportsLabels get() = client.reportsLabels
     override suspend fun labels(hash: String) = read(hash) { client.labels(hash) }
+    override suspend fun assignedLabelValues(hash: String, word: String) = read(hash) { client.assignedLabelValues(hash, word) }
     override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) =
         write(hash) { client.changeLabel(hash, fresh, label, on) }
     override val sourceKinds get() = client.sourceKinds

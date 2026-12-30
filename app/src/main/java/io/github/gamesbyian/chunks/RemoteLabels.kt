@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionLog
 import io.github.gamesbyian.chunks.model.TransferActionResult
+import io.github.gamesbyian.chunks.rpc.AssignedClientLabels
 import io.github.gamesbyian.chunks.rpc.ClientLabelField
 import io.github.gamesbyian.chunks.rpc.ClientLabelRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientLabelText
@@ -72,7 +73,15 @@ internal object RemoteLabels {
         var last: Set<String>? = null
         repeat(8) { attempt ->
             if (attempt > 0) delay(waitMs)
-            last = read(client, hash, before.word)?.values?.toSet() ?: last
+            last = try {
+                val values = if (client is AssignedClientLabels) client.assignedLabelValues(hash, before.word)
+                    else read(client, hash, before.word)?.values
+                values?.toSet() ?: last
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                last
+            }
             if (last == wanted) return RemotePeerBans.Result.Verified
         }
         val unchanged = last == before.values.toSet()

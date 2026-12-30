@@ -30,6 +30,11 @@ internal data class ClientLabelField(
     override fun toString() = "ClientLabelField($word, private values)"
 }
 
+/** A backend can prove the assigned values without listing its server-wide label choices. */
+internal interface AssignedClientLabels {
+    suspend fun assignedLabelValues(hash: String, word: String): List<String>?
+}
+
 /** Refused for a reason that Chunks worded itself, so it can be shown. */
 internal class ClientLabelRefusedException(val reason: String) : ClientRefusedException(reason)
 

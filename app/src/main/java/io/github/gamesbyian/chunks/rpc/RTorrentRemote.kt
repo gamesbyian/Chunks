@@ -3008,14 +3008,24 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     /** ruTorrent's label for this transfer, and every label in use. rTorrent itself gives the field no meaning. */
+    internal suspend fun readAssignedLabel(hash: String): String? {
+        guardPeerTransfer(hash)
+        val own = assignedLabelValue(hash) ?: return null
+        guardPeerTransfer(hash)
+        return own
+    }
+
+    private suspend fun assignedLabelValue(hash: String): String? =
+        (call("d.custom1", listOf(hash)) as? String)?.let(ClientLabelText::ruTorrent)
+
     internal suspend fun readLabels(hash: String): Pair<String, List<String>>? {
         guardPeerTransfer(hash)
-        val own = call("d.custom1", listOf(hash)) as? String ?: return null
+        val own = assignedLabelValue(hash) ?: return null
         val all = extractRows(call("d.multicall2", listOf("", "main", "d.custom1="))).map { row ->
             (row as? List<*>)?.singleOrNull() as? String ?: throw IOException("Invalid rTorrent label row")
         }
         guardPeerTransfer(hash)
-        return ClientLabelText.ruTorrent(own) to all.map(ClientLabelText::ruTorrent)
+        return own to all.map(ClientLabelText::ruTorrent)
     }
 
     internal suspend fun setLabel(hash: String, label: String) {

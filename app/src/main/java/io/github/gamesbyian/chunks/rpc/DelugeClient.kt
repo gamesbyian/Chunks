@@ -56,7 +56,7 @@ internal class DelugeClient(
     wire: DelugeReadOnlyRpc.Wire = DelugeReadOnlyRpc.HttpWire,
     private val routing: DelugeRoutingOwner = DelugeRoutingOwner.forEndpoint(
         DelugeReadOnlyRpc.validateEndpoint(credentials.endpoint))
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient, AssignedClientLabels {
     private val core = DelugeClientCore(credentials, daemonHostId, wire, routing)
     private val host = daemonHostId
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE, credentials, daemonHostId) }
@@ -69,6 +69,7 @@ internal class DelugeClient(
     override suspend fun latestTrackerAnnounce(hash: String) = routed { core.latestTrackerAnnounce(hash) }
     override val reportsLabels get() = core.reportsLabels
     override suspend fun labels(hash: String) = routed { core.labels(hash) }
+    override suspend fun assignedLabelValues(hash: String, word: String) = routed { core.assignedLabelValues(hash, word) }
     override suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean) =
         routed { core.changeLabel(hash, fresh, label, on) }
     override val sourceKinds get() = core.sourceKinds
@@ -208,7 +209,7 @@ internal class DelugeClientCore(
     private val daemonHostId: String,
     private val wire: DelugeReadOnlyRpc.Wire,
     private val routing: DelugeRoutingOwner
-) : TorrentClient {
+) : TorrentClient, AssignedClientLabels {
     override val kind = TorrentClientKind.DELUGE
     private val auth = credentials
     private val endpoint: URI = DelugeReadOnlyRpc.validateEndpoint(credentials.endpoint)
@@ -366,14 +367,20 @@ internal class DelugeClientCore(
     override val reportsLabels: Boolean get() = true
 
     /** Only while Deluge's Label plugin is on: then every transfer has a `label`, empty for none. */
-    override suspend fun labels(hash: String): List<ClientLabelField>? {
+    override suspend fun assignedLabelValues(hash: String, word: String): List<String>? {
+        if (word != "label") return null
         val exact = ClientHashes.requireHash(hash)
         connect()
         val row = readFileRow(exact, listOf("hash", "label"), searchBounded = false)
         if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException("Deluge reported another transfer")
         val label = row.opt("label") as? String ?: return null
+        return listOfNotNull(label.takeIf { it.isNotEmpty() })
+    }
+
+    override suspend fun labels(hash: String): List<ClientLabelField>? {
+        val values = assignedLabelValues(hash, "label") ?: return null
         val known = call("label.get_labels", JSONArray()) as? JSONArray ?: return null
-        return listOf(ClientLabelField("label", single = true, listOfNotNull(label.takeIf { it.isNotEmpty() }),
+        return listOf(ClientLabelField("label", single = true, values,
             ClientLabelText.known(ClientLabelText.strings(known)), createdFirst = true, plainNames = true))
     }
 
