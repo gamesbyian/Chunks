@@ -6,7 +6,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.database.Cursor
-import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
@@ -14,7 +13,6 @@ import android.os.ParcelFileDescriptor
 import android.os.ProxyFileDescriptorCallback
 import android.os.SystemClock
 import android.os.storage.StorageManager
-import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
@@ -25,6 +23,7 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.inspection.FileMediaByteSource
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.storage.openableDocumentCursor
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Locale
@@ -170,14 +169,7 @@ class LocalPreviewProvider : ContentProvider() {
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                        selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
         val source = grant(uri).source
-        val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-        return MatrixCursor(columns).apply {
-            addRow(columns.map { when (it) {
-                OpenableColumns.DISPLAY_NAME -> source.name
-                OpenableColumns.SIZE -> source.file.sizeBytes
-                else -> null
-            } }.toTypedArray())
-        }
+        return openableDocumentCursor(projection, source.name, source.file.sizeBytes)
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
