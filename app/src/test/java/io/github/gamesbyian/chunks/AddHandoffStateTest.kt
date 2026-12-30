@@ -123,6 +123,29 @@ class AddHandoffStateTest {
         appScope.cancel()
     }
 
+    @Test fun retiredRemotePreparationPreservesAnUnrelatedAndroidHandoff() = runBlocking {
+        val state = AddHandoffState()
+        val appScope = scope()
+        val shared = state.stage("magnet:?xt=urn:btih:$hashA")
+        val origin = RemoteSessionStamp(sessionA, scopeA)
+        val live = { sessionA to scopeA }
+        for (retire in listOf<() -> Unit>(
+            { state.dropIfSessionChanged(null, "") },
+            { state.revokeIfLocked { false } }
+        )) {
+            val waiting = CompletableDeferred<String?>()
+            val lookup = state.prepare(appScope, origin, live) { waiting.await() }
+            retire()
+            assertTrue(lookup.isCancelled)
+            assertSame(shared, state.staged)
+        }
+        val failed = state.prepare(appScope, origin, live) { throw CancellationException("retired") }
+        failed.join()
+        state.dropIfSessionChanged(null, "")
+        assertSame(shared, state.staged)
+        appScope.cancel()
+    }
+
     @Test fun aFailedLookupStagesNothingButTheSlotStaysUsable() = runBlocking {
         val state = AddHandoffState()
         val appScope = scope()
