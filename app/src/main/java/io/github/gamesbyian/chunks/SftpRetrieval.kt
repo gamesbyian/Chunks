@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.sha256
@@ -8,7 +9,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
-import java.security.MessageDigest
 
 /** Only bytes received from the server enter the private checkpoint and Downloads. */
 internal object SftpRetrieval {
@@ -181,17 +181,11 @@ internal object SftpRetrieval {
                 throw failure
             }
         } ?: return null
-        val hash = MessageDigest.getInstance("SHA-256")
-        stage.inputStream().use { input ->
-            val block = ByteArray(64 * 1024)
-            while (true) {
-                if (!current()) return null
-                val count = input.read(block)
-                if (count < 0) break
-                hash.update(block, 0, count)
-            }
+        val received = stage.inputStream().use {
+            IndependentReadbackWitness.checkedDigest(it, record.size) { !current() }
         }
-        if (hash.digest().toHexString() != record.digest) {
+        if (!current() || Thread.currentThread().isInterrupted) return null
+        if (received?.sha256 != record.digest) {
             if (large) stage.delete()
             return null
         }

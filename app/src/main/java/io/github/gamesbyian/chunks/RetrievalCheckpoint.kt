@@ -2,58 +2,68 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.net.Uri
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.sha256
-import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.io.File
+import java.io.FileInputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 
 /** Only the private Downloads read cache. Never resolves a path from a remote filename or caller input. */
 internal class RetrievalCheckpoint private constructor(
     private val owner: Any, private val file: File, private val valid: () -> Boolean
 ) {
-    class Review internal constructor(internal val checkpoint: RetrievalCheckpoint, val size: Long,
-                                      internal val device: Long, internal val inode: Long,
-                                      internal val modified: Long, internal val digest: String)
+    class Review internal constructor(
+        internal val checkpoint: RetrievalCheckpoint,
+        internal val physical: LocalPinnedReadIdentity,
+        internal val digest: String
+    ) {
+        val size get() = physical.size
+    }
+
+    private fun namedMatches(physical: LocalPinnedReadIdentity): Boolean = try {
+        val named = Os.lstat(file.path)
+        named.st_nlink == 1L && physical.matches(named)
+    } catch (failure: ErrnoException) {
+        if (failure.errno == OsConstants.ENOENT) false else throw failure
+    }
 
     private fun read(current: () -> Boolean): Review? {
-        if (!current() || !valid() || !current() || !file.exists()) return null
-        val st = Os.lstat(file.path)
-        if (!OsConstants.S_ISREG(st.st_mode) || st.st_nlink != 1L ||
-            st.st_uid != android.os.Process.myUid() || st.st_size !in 0L..MAX_DAV_STREAM_BYTES) return null
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        var length = 0L
-        file.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                if (!current()) return null
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-                length += count
-            }
+        if (!current() || !valid() || !current()) return null
+        val descriptor = try {
+            Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or
+                OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)
+        } catch (failure: ErrnoException) {
+            if (failure.errno == OsConstants.ENOENT || failure.errno == OsConstants.ELOOP) return null
+            throw failure
         }
-        if (length != st.st_size || !current()) return null
-        return Review(this, st.st_size, st.st_dev, st.st_ino, st.st_mtime,
-            digest.digest().joinToString("") { "%02x".format(it) })
+        try {
+            val stat = Os.fstat(descriptor)
+            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L ||
+                stat.st_uid != android.os.Process.myUid() || stat.st_size !in 0L..MAX_DAV_STREAM_BYTES) return null
+            val physical = LocalPinnedReadIdentity.from(stat)
+            // Android's FileInputStream borrows the descriptor opened above.
+            val digest = FileInputStream(descriptor).use {
+                IndependentReadbackWitness.checkedDigest(it, physical.size) { !current() }
+            } ?: return null
+            if (!namedMatches(physical) || !current()) return null
+            return Review(this, physical, digest.sha256)
+        } finally {
+            Os.close(descriptor)
+        }
     }
 
     fun review(current: () -> Boolean) = synchronized(owner) { read(current) }
     fun discard(expected: Review, current: () -> Boolean): Boolean = synchronized(owner) {
         if (expected.checkpoint !== this) return@synchronized false
         val fresh = read(current) ?: return@synchronized false
-        if (expected.size != fresh.size || expected.inode != fresh.inode || expected.device != fresh.device ||
-            expected.modified != fresh.modified || expected.digest != fresh.digest || !current() || !valid() || !current()) return@synchronized false
+        if (expected.physical != fresh.physical || expected.digest != fresh.digest ||
+            !current() || !valid() || !namedMatches(fresh.physical) || !current()) return@synchronized false
         file.delete() && !file.exists()
     }
 
@@ -102,65 +112,4 @@ internal class RetrievalCheckpoint private constructor(
             }
         }
     }
-}
-
-@Composable
-internal fun ReviewReadCache(record: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean,
-                             checkpoint: () -> RetrievalCheckpoint?) {
-    val foreground = TransferPrivacyRuntime.lifecycleRevision
-    val visibility = TransferPrivacyRuntime.visibilityRevision
-    val allowed by rememberUpdatedState(enabled)
-    key(record, enabled, foreground, visibility) {
-        val fence = remember { LocalMutationFence.revision.snapshot() }
-        CheckpointControls(record, enabled, {
-            allowed && foreground == TransferPrivacyRuntime.lifecycleRevision &&
-                visibility == TransferPrivacyRuntime.visibilityRevision &&
-                LocalMutationFence.revision.isCurrent(fence) && current()
-        }, checkpoint)
-    }
-}
-
-@Composable
-private fun CheckpointControls(record: LocalWebDavReceiptJournal.Pending, enabled: Boolean, current: () -> Boolean,
-                               checkpoint: () -> RetrievalCheckpoint?) {
-    val scope = rememberCoroutineScope()
-    var review by remember(record) { mutableStateOf<RetrievalCheckpoint.Review?>(null) }
-    var busy by remember(record) { mutableStateOf(false) }
-    var message by remember(record) { mutableStateOf("") }
-    val expected = review
-    fun run(remove: Boolean) {
-        if (busy || !enabled || !current() || review !== expected) return
-        busy = true
-        scope.launch {
-            try {
-                var removed = false
-                val found = withContext(Dispatchers.IO) {
-                    val job = kotlinx.coroutines.currentCoroutineContext()
-                    fun active() = job.isActive && current() && review === expected
-                    if (remove && expected != null) {
-                        removed = expected.checkpoint.discard(expected, ::active)
-                        null
-                    } else checkpoint()?.review(::active)
-                }
-                if (current()) {
-                    review = found
-                    message = when {
-                        removed -> "Private checkpoint discarded."
-                        remove -> "Could not confirm removal. Check the cache again."
-                        found == null -> "No private Downloads checkpoint confirmed."
-                        else -> ""
-                    }
-                }
-            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { review = null; message = "Could not confirm this checkpoint." }
-            finally { busy = false }
-        }
-    }
-    OutlinedButton({ run(false) }, enabled = enabled && !busy) { Text("Check Downloads cache for ${record.name}") }
-    if (expected != null) {
-        Text("${expected.size} bytes in private cache, including any resume metadata. Discarding loses this checkpoint. " +
-            "Local, published and remote files and receipts stay unchanged. A new read may need the entire file.")
-        OutlinedButton({ run(true) }, enabled = enabled && !busy) { Text("Discard only this private checkpoint") }
-    }
-    if (message.isNotEmpty()) Text(message)
 }

@@ -305,7 +305,7 @@ internal object LocalWebDavDelivery {
         if (!active()) return refused
         if (journal.hasDelivery(source.scope, to.place.scope)) {
             // No further attempt can use what a cut-off copy to this folder left behind.
-            relayStage(context, record, to).delete()
+            WebDavRetrieval.relayStage(context, record, to.place.scope).delete()
             return refused
         }
         if (source.size > MAX_DAV_UPLOAD_BYTES)
@@ -322,7 +322,7 @@ internal object LocalWebDavDelivery {
                             from: WebDavDelivery.ReviewedPlace, record: LocalWebDavReceiptJournal.Pending,
                             to: WebDavDelivery.ReviewedPlace, checkpoint: (Long) -> Unit, current: () -> Boolean,
                             active: () -> Boolean): Outcome {
-        val stage = relayStage(context, record, to)
+        val stage = WebDavRetrieval.relayStage(context, record, to.place.scope)
         // A partial read stays for the next attempt. Once complete it is sent or discarded now.
         if (!WebDavRetrieval.download(context, source, from, record, stage, checkpoint, current))
             return Outcome.Refused("The saved source copy could not be verified, or there is not room for twice its size. " +
@@ -341,12 +341,6 @@ internal object LocalWebDavDelivery {
             }, digest, false, active, true, readback = periodically(permitted, active)) {}
         }
     } finally { stage.delete() }
-
-    private fun relayStage(context: Context, record: LocalWebDavReceiptJournal.Pending,
-                           to: WebDavDelivery.ReviewedPlace): java.io.File {
-        val key = "relay-v1:${to.place.scope}:${record.place}:${record.source}:${record.id}:${record.digest}"
-        return java.io.File(context.cacheDir, "dav-${io.github.gamesbyian.chunks.storage.sha256(key.toByteArray())}.part")
-    }
 
     internal fun publishVerifiedRelay(journal: LocalWebDavReceiptJournal, source: Source,
                                       to: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String,

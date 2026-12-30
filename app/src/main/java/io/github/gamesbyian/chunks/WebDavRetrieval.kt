@@ -85,8 +85,7 @@ internal object WebDavRetrieval {
     @Synchronized internal fun relayBytes(context: Context, source: LocalWebDavDelivery.Source,
         place: WebDavDelivery.ReviewedPlace, record: LocalWebDavReceiptJournal.Pending, target: String,
         checkpoint: (Long) -> Unit, current: () -> Boolean): ByteArray? {
-        val key = "relay-v1:$target:${record.place}:${record.source}:${record.id}:${record.digest}"
-        val stage = File(context.cacheDir, "dav-${sha256(key.toByteArray())}.part")
+        val stage = relayStage(context, record, target)
         val (bytes, _) = receive(context, source, place, record, stage, checkpoint, current) ?: return null
         stage.delete()
         return bytes.takeIf { current() }
@@ -99,10 +98,14 @@ internal object WebDavRetrieval {
         if (record.size <= MAX_DAV_UPLOAD_BYTES)
             return relayBytes(context, source, place, record, target, {}, current)
                 ?.let { use(io.github.gamesbyian.chunks.storage.SftpDelivery.Content.of(it)) }
-        val stage = File(context.cacheDir,
-            "dav-${sha256("relay-v1:$target:${record.place}:${record.source}:${record.id}:${record.digest}".toByteArray())}.part")
+        val stage = relayStage(context, record, target)
         if (!download(context, source, place, record, stage, {}, current)) return null
         return try { SftpFileContent(stage).use { use(it) } } finally { stage.delete() }
+    }
+
+    internal fun relayStage(context: Context, record: LocalWebDavReceiptJournal.Pending, target: String): File {
+        val key = "relay-v1:$target:${record.place}:${record.source}:${record.id}:${record.digest}"
+        return File(context.cacheDir, "dav-${sha256(key.toByteArray())}.part")
     }
 
     private fun receive(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
