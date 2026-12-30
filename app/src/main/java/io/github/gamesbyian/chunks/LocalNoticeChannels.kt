@@ -33,7 +33,13 @@ internal enum class LocalNoticeChannel(val id: String, val label: String, privat
             return manager.notificationChannels.associate { it.id to it.importance }
         }
 
-        fun open(manager: NotificationManager, channel: LocalNoticeChannel?): Boolean {
+        /** Read one existing event channel directly. Only a missing channel needs legacy migration. */
+        fun canPost(manager: NotificationManager, channel: LocalNoticeChannel?): Boolean {
+            if (channel != null) {
+                manager.getNotificationChannel(channel.id)?.let {
+                    return it.importance != NotificationManager.IMPORTANCE_NONE
+                }
+            }
             val current = ensure(manager)
             return if (channel != null) current[channel.id] != NotificationManager.IMPORTANCE_NONE
             else entries.any { current[it.id] != NotificationManager.IMPORTANCE_NONE }
