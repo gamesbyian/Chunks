@@ -10,7 +10,7 @@ import org.libtorrent4j.StatsMetric
 internal class LocalSessionStatistics {
     private class Request(val indexes: Map<String, Int>, val compare: Boolean) {
         var first: Frame? = null
-        val response = CompletableDeferred<List<String>?>()
+        val response = CompletableDeferred<Frame?>()
     }
 
     @Volatile private var closed = false
@@ -23,23 +23,16 @@ internal class LocalSessionStatistics {
 
     private suspend fun read(compare: Boolean): List<String>? {
         if (closed) return null
-        val metrics = LibTorrent.sessionStatsMetrics()
-        if (metrics.isEmpty() || metrics.size > 4096 ||
-            metrics.map { it.valueIndex }.toSet() != metrics.indices.toSet() ||
-            metrics.map { it.name }.distinct().size != metrics.size) return null
-        val counters = if (compare) rates.keys + events.keys + transport.keys + requests.keys else totals.keys
-        val indexes = metrics.filter {
-            it.type == when (it.name) {
-                in counters -> StatsMetric.TYPE_COUNTER
-                in gauges -> if (compare) return@filter false else StatsMetric.TYPE_GAUGE
-                else -> return@filter false
-            }
-        }.associate { it.name to it.valueIndex }
+        val observed = metricIndexes ?: return null
+        val indexes = if (compare) observed.interval else observed.snapshot
         if (indexes.isEmpty()) return null
         val request = Request(indexes, compare)
         if (!pending.compareAndSet(null, request)) return null
         return try {
-            if (closed) null else withTimeoutOrNull(4_000) { request.response.await() }
+            if (closed) return null
+            val frame = withTimeoutOrNull(4_000) { request.response.await() } ?: return null
+            if (closed) return null
+            if (compare) request.first?.let { interval(it, frame) } else report(frame.values)
         } finally {
             pending.compareAndSet(request, null)
         }
@@ -48,22 +41,16 @@ internal class LocalSessionStatistics {
     /** The alert thread must never acquire the engine monitor, even on close. */
     fun deliver(timestamp: Long = 0L, value: (Int) -> Long) {
         val request = pending.get() ?: return
-        val rows = try {
-            val observed = System.nanoTime()
-            val values = request.indexes.mapValues { value(it.value) }
-            if (!request.compare) report(values) else {
-                val frame = Frame(timestamp, observed, values)
-                val first = request.first
-                if (first == null) {
-                    request.first = frame
-                    return
-                }
-                interval(first, frame)
-            }
+        val frame = try {
+            Frame(timestamp, System.nanoTime(), request.indexes.mapValues { value(it.value) })
         } catch (_: Exception) {
             null
         }
-        if (pending.compareAndSet(request, null)) request.response.complete(if (closed) null else rows)
+        if (frame != null && request.compare && request.first == null) {
+            request.first = frame
+            return
+        }
+        if (pending.compareAndSet(request, null)) request.response.complete(if (closed) null else frame)
     }
 
     fun close() {
@@ -219,6 +206,31 @@ internal class LocalSessionStatistics {
             "disk.queued_write_bytes" to "Queued write bytes",
             "disk.file_pool_size" to "File pool size"
         )
+
+        // The packaged binding exposes one library-wide descriptor table, independent of engine sessions.
+        // Materialize just the requested indexes once and carry no native references into an alert or report.
+        private data class MetricIndexes(val snapshot: Map<String, Int>, val interval: Map<String, Int>)
+
+        private val metricIndexes: MetricIndexes? by lazy {
+            val metrics = LibTorrent.sessionStatsMetrics()
+            if (metrics.isEmpty() || metrics.size > 4096 ||
+                metrics.map { it.valueIndex }.toSet() != metrics.indices.toSet() ||
+                metrics.map { it.name }.distinct().size != metrics.size) return@lazy null
+            val intervalCounters = rates.keys + events.keys + transport.keys + requests.keys
+            val snapshot = mutableMapOf<String, Int>()
+            val interval = mutableMapOf<String, Int>()
+            for (metric in metrics) {
+                val name = metric.name
+                when (metric.type) {
+                    StatsMetric.TYPE_COUNTER -> {
+                        if (name in totals) snapshot[name] = metric.valueIndex
+                        if (name in intervalCounters) interval[name] = metric.valueIndex
+                    }
+                    StatsMetric.TYPE_GAUGE -> if (name in gauges) snapshot[name] = metric.valueIndex
+                }
+            }
+            MetricIndexes(snapshot, interval)
+        }
 
         fun report(sample: Map<String, Long>): List<String> = buildList {
             fun group(title: String, fields: Map<String, String>) {
