@@ -242,14 +242,6 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "runCatching",
-  "fingerprint": "0be8892b6c95cec21c17f501",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RememberedRemoteProtocolProfiles.saveVerified is a plain fun; the suspending connect/withTimeout happen before and outside runCatching."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "runCatching",
   "fingerprint": "2b50aedf385d4bfad386ecc5",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
