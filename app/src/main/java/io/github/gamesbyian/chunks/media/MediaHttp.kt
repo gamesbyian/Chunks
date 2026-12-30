@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.PinnedTorrentLinkTransport
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -115,20 +116,13 @@ class UrlConnectionMediaHttp(
                             current = uri.resolve(next).toString()
                             return@repeat
                         }
-                        if (it.contentLength > maxBytes) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Response too large")
-                        val data = ByteArrayOutputStream()
-                        val buffer = ByteArray(16384)
-                        val input = it.body()
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            if (count > maxBytes - data.size()) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Response too large")
-                            data.write(buffer, 0, count)
-                        }
+                        val length = it.contentLength
+                        checkMediaBodyLength(length, maxBytes)
+                        val data = readMediaBody(it.body(), length, maxBytes)
                         val fields = listOf("content-type", "retry-after").mapNotNull { name ->
                             it.header(name)?.let { value -> name to value }
                         }.toMap()
-                        MediaHttpResponse(it.status, fields, data.toByteArray(), current)
+                        MediaHttpResponse(it.status, fields, data, current)
                     }
                 } catch (failure: MediaHttpException) { throw failure }
                   catch (_: Exception) { throw MediaHttpException(MediaHttpFailure.IO, "Media proxy unavailable") }
@@ -167,21 +161,9 @@ class UrlConnectionMediaHttp(
                     return@repeat
                 }
                 val length = conn.contentLengthLong
-                if (length > maxBytes) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Response too large")
+                checkMediaBodyLength(length, maxBytes)
                 val stream = if (status >= 400) conn.errorStream else conn.inputStream
-                val body = stream?.use { input ->
-                    val out = ByteArrayOutputStream(minOf(maxOf(length, 0L), maxBytes.toLong()).toInt().coerceAtLeast(1024))
-                    val buf = ByteArray(16 * 1024)
-                    var total = 0
-                    while (true) {
-                        val n = try { input.read(buf) } catch (e: SocketTimeoutException) { throw MediaHttpException(MediaHttpFailure.TIMEOUT, "Timed out") }
-                        if (n < 0) break
-                        total += n
-                        if (total > maxBytes) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Response too large")
-                        out.write(buf, 0, n)
-                    }
-                    out.toByteArray()
-                } ?: ByteArray(0)
+                val body = stream?.use { readMediaBody(it, length, maxBytes) } ?: ByteArray(0)
                 val hdrs = conn.headerFields.filterKeys { it != null }.mapKeys { it.key.lowercase(Locale.ROOT) }
                     .mapValues { it.value.firstOrNull() ?: "" }
                 return MediaHttpResponse(status, hdrs, body, current)
@@ -192,6 +174,23 @@ class UrlConnectionMediaHttp(
             } finally { conn.disconnect() }
         }
         throw MediaHttpException(MediaHttpFailure.TOO_MANY_REDIRECTS, "Too many redirects")
+    }
+}
+
+internal fun checkMediaBodyLength(length: Long, maxBytes: Int) {
+    if (length > maxBytes) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Response too large")
+}
+
+/** Reads one transport-owned body, including responses without a Content-Length. */
+internal fun readMediaBody(input: InputStream, length: Long, maxBytes: Int): ByteArray {
+    val output = ByteArrayOutputStream(length.coerceIn(32L, 64 * 1024L).toInt())
+    val buffer = ByteArray(maxBytes.coerceIn(0, 16 * 1024 - 1) + 1)
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) return output.toByteArray()
+        if (count == 0) throw IOException("Media response stalled")
+        checkMediaBodyLength(output.size().toLong() + count, maxBytes)
+        output.write(buffer, 0, count)
     }
 }
 
