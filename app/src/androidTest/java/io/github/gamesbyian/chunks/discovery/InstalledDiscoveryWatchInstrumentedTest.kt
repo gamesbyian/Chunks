@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -37,6 +38,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
+import io.github.gamesbyian.chunks.ADD_CHOSEN_SOURCE
 import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.DebugTorrentLinkTransportOverride
 import io.github.gamesbyian.chunks.DownloadSignIn
@@ -335,10 +337,10 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 rule.onNodeWithText("19 seeders (reported by indexer)", substring = true).assertExists()
                 tap("chunks.discover.review_add", ForegroundFocusWitness.Stage.DISCOVERY_REVIEW)
             // Marking the listing seen is independent of Compose consuming the retained Add offer.
-            val sourceField = hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD)
-            rule.waitUntil(15_000) { rule.onAllNodes(sourceField).fetchSemanticsNodes().isNotEmpty() }
             val selectedMagnet = "magnet:?xt=urn:btih:$hash&dn=second"
-            rule.onNode(sourceField and hasText(selectedMagnet)).assertExists()
+            val chosen = hasTestTag(ADD_CHOSEN_SOURCE) and hasAnyDescendant(hasText("second")) and
+                hasAnyDescendant(hasText("Size and files arrive later"))
+            rule.waitUntil(15_000) { rule.onAllNodes(chosen).fetchSemanticsNodes().size == 1 }
                 scenario.onActivity {
                     val add = ViewModelProvider(it)[LocalAddAttemptOwner::class.java]
                 assertEquals(selectedMagnet, add.sourceDraft.value)
