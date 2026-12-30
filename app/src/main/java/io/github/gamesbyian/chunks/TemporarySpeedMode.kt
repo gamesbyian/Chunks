@@ -8,8 +8,6 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
@@ -20,10 +18,11 @@ import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -258,24 +257,37 @@ internal object TemporarySpeedMode {
         }
     }
 
-    /** True while the Android job runs; it reschedules itself when done, so others never restart it midway. */
-    @Volatile internal var jobRunning = false
+    private val jobOwnerLock = Any()
+    @Volatile private var jobOwner: Any? = null
+
+    internal fun startScheduledRun(owner: Any) {
+        synchronized(jobOwnerLock) { jobOwner = owner }
+    }
+
+    internal fun retireScheduledRun(owner: Any): Boolean = synchronized(jobOwnerLock) {
+        if (jobOwner !== owner) return@synchronized false
+        jobOwner = null
+        true
+    }
 
     /** The one-shot Android job at the earliest due change, or none. */
     fun sync(context: Context): Boolean {
-        if (jobRunning) return true
+        if (jobOwner != null) return true
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
         return try {
             val next = changes(context).minOfOrNull { it.nextTryMillis }
-            if (next == null) { scheduler.cancel(JOB_ID); return true }
-            // Never back to back, even if a pass could not record its next try.
-            val delay = (next - System.currentTimeMillis()).coerceAtLeast(MIN_DELAY_MS)
-            scheduler.schedule(JobInfo.Builder(JOB_ID, ComponentName(context, TemporarySpeedModeJobService::class.java))
-                .setMinimumLatency(delay)
-                .setOverrideDeadline(delay + RETRY_MS)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPersisted(true)
-                .build()) == JobScheduler.RESULT_SUCCESS
+            synchronized(jobOwnerLock) {
+                if (jobOwner != null) return true
+                if (next == null) { scheduler.cancel(JOB_ID); return true }
+                // Never back to back, even if a pass could not record its next try.
+                val delay = (next - System.currentTimeMillis()).coerceAtLeast(MIN_DELAY_MS)
+                scheduler.schedule(JobInfo.Builder(JOB_ID, ComponentName(context, TemporarySpeedModeJobService::class.java))
+                    .setMinimumLatency(delay)
+                    .setOverrideDeadline(delay + RETRY_MS)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPersisted(true)
+                    .build()) == JobScheduler.RESULT_SUCCESS
+            }
         } catch (_: RuntimeException) { false }
     }
 
@@ -359,41 +371,26 @@ internal object TemporarySpeedMode {
 
 /** Android-scheduled end of timed limits and timed peer bans. */
 class TemporarySpeedModeJobService : JobService() {
-    @Volatile private var current: kotlinx.coroutines.Job? = null
-
-    override fun onStartJob(params: JobParameters): Boolean {
-        val main = Handler(Looper.getMainLooper())
-        lateinit var run: kotlinx.coroutines.Job
-        run = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            TemporarySpeedMode.jobRunning = true
-            try {
-                TemporarySpeedMode.runOnce(applicationContext, cancelled = { current !== run })
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                // An unavailable client must not terminate the app process.
-            } finally {
-                TemporarySpeedMode.jobRunning = false
-                TemporarySpeedMode.sync(applicationContext)
-                main.post {
-                    if (current === run) {
-                        current = null
-                        jobFinished(params, false)
-                    }
-                }
-            }
+    private val scheduleOwner = Any()
+    private val job = ScheduledJobRun(this) {
+        if (TemporarySpeedMode.retireScheduledRun(scheduleOwner)) {
+            val context = applicationContext
+            // Read durable retry deadlines after the exact Android run has retired.
+            Dispatchers.IO.dispatch(EmptyCoroutineContext) { TemporarySpeedMode.sync(context) }
         }
-        current = run
-        run.start()
-        return true
     }
 
-    override fun onStopJob(params: JobParameters): Boolean {
-        current?.cancel()
-        current = null
-        // Reschedule from the saved overrides rather than Android's retry policy.
-        TemporarySpeedMode.jobRunning = false
-        TemporarySpeedMode.sync(applicationContext)
-        return false
+    override fun onStartJob(params: JobParameters): Boolean {
+        TemporarySpeedMode.startScheduledRun(scheduleOwner)
+        return job.start(params) { active, _ ->
+            TemporarySpeedMode.runOnce(applicationContext, cancelled = { !active() })
+        }
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean = job.stop(params)
+
+    override fun onDestroy() {
+        job.close()
+        super.onDestroy()
     }
 }
