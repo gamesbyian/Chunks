@@ -16,7 +16,7 @@ INSTALLED_BUILD = SCRIPT.with_name("build_installed_debug_apks.sh")
 
 class GradleMavenCentralRetryTest(unittest.TestCase):
     def invoke(self, first_status, first_output, second_status=0, always=False, simulate_valid_pins=False,
-               installed=False):
+               installed=False, installed_args=()):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             gradle = root / "gradle"
@@ -58,7 +58,7 @@ done
             if always:
                 env["RETRY_TEST_ALWAYS"] = "1"
             result = subprocess.run(
-                ["bash", str(INSTALLED_BUILD)] if installed else ["bash", str(SCRIPT), *TASKS],
+                ["bash", str(INSTALLED_BUILD), *installed_args] if installed else ["bash", str(SCRIPT), *TASKS],
                 env=env, capture_output=True, text=True, timeout=5,
             )
             return result, calls.read_text().splitlines()
@@ -95,6 +95,14 @@ done
         # A verified shared artifact remains the first choice; never build it again.
         self.assertNotIn('run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest',
                          workflow)
+
+    def test_installed_comparison_keeps_its_dependency_report_on_the_shared_build(self):
+        report = ("--init-script", "tools/android_runtime_compatibility.init.gradle", ":app:dependencyInsight",
+                  "--configuration", "debugAndroidTestRuntimeClasspath", "--dependency", "espresso-core")
+        result, calls = self.invoke(0, "", installed=True, installed_args=report)
+        self.assertEqual(0, result.returncode)
+        self.assertEqual(["gradle " + " ".join((TASKS[0], *report, *TASKS[1:], "-Pkotlin.daemon.jvmargs=-Xmx6g",
+                                                "--max-workers=2"))], calls)
 
     def test_json_fallback_scopes_version_and_rejects_unverified_bytes(self):
         for version in ("20240303", "20240304"):
