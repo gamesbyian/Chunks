@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks.storage
 
 import java.io.EOFException
 import java.io.IOException
-import java.io.InputStream
 import java.util.EnumSet
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.sftp.FileAttributes
@@ -19,7 +18,7 @@ import net.schmizz.sshj.sftp.SFTPException
  */
 internal class SftpSeedUpload(
     private val connect: () -> SSHClient, root: String, name: String,
-    private val waitsMillis: List<Long> = listOf(1_000, 3_000, 10_000, 20_000, 30_000), private val current: () -> Boolean
+    private val waitsMillis: List<Long> = SeedUploadRetry.defaultWaitsMillis, private val current: () -> Boolean
 ) : SeedUpload {
     /** The source file is not what the torrent was made from. Trying again cannot help. */
     private class Changed(message: String) : IOException(message)
@@ -35,16 +34,15 @@ internal class SftpSeedUpload(
     private var moved = false
 
     override fun send(parts: List<SeedUpload.Part>, progress: (Long) -> Unit) {
-        var failures = 0
+        val retry = SeedUploadRetry(waitsMillis, current)
         while (true) {
             moved = false
             try { return pass(parts, progress) } catch (failure: IOException) {
-                if (moved) failures = 0
-                if (!dropped(failure) || !current()) throw failure
+                if (!dropped(failure)) throw failure
+                retry.waitAfter(failure, advanced = moved)
                 while (true) {
-                    if (failures >= waitsMillis.size) throw failure
-                    pause(waitsMillis[failures++])
                     try { reopen(); break } catch (again: IOException) { if (!current()) throw again }
+                    retry.waitAfter(failure)
                 }
             }
         }
@@ -164,14 +162,6 @@ internal class SftpSeedUpload(
         active()
         ssh = connect()
         sftp = ssh.newSFTPClient()
-    }
-
-    private fun pause(millis: Long) {
-        val until = System.nanoTime() + millis * 1_000_000
-        while (System.nanoTime() < until) {
-            active()
-            Thread.sleep(minOf(250L, millis))
-        }
     }
 
     private fun active() { if (!current()) throw IOException("Upload stopped") }

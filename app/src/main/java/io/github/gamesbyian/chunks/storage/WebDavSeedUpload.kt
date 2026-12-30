@@ -13,7 +13,7 @@ import java.util.UUID
  */
 internal class WebDavSeedUpload(
     private val server: WebDavDelivery, private val place: WebDavPlace, private val name: String,
-    private val waitsMillis: List<Long> = listOf(1_000, 3_000, 10_000, 20_000, 30_000),
+    private val waitsMillis: List<Long> = SeedUploadRetry.defaultWaitsMillis,
     /** Whether the person is still signed in. Removing this upload's own files needs that and nothing more. */
     private val signedIn: () -> Boolean = { true }, private val current: () -> Boolean
 ) : SeedUpload {
@@ -36,18 +36,17 @@ internal class WebDavSeedUpload(
     private var advanced = false
 
     override fun send(parts: List<SeedUpload.Part>, progress: (Long) -> Unit) {
-        var failures = 0
+        val retry = SeedUploadRetry(waitsMillis, current)
         var done = 0
         while (true) {
             try { return pass(parts, progress) } catch (failure: FolderDelivery.Conflict) {
                 throw Changed(failure.message ?: "The server refused the upload")
             } catch (failure: IOException) {
-                if (files.size > done || advanced) failures = 0
+                val madeProgress = files.size > done || advanced
                 done = files.size
                 advanced = false
-                if (failure is Changed || failure is WebDavDelivery.SignInRefused || !current() ||
-                    failures >= waitsMillis.size) throw failure
-                pause(waitsMillis[failures++])
+                if (failure is Changed || failure is WebDavDelivery.SignInRefused) throw failure
+                retry.waitAfter(failure, advanced = madeProgress)
             }
         }
     }
@@ -180,14 +179,6 @@ internal class WebDavSeedUpload(
             }
             files.isEmpty() && partial.isEmpty() && server.entry(place, listOf(name), signedIn) == null
         } catch (_: IOException) { false } catch (_: FolderDelivery.Conflict) { false }
-    }
-
-    private fun pause(millis: Long) {
-        val until = System.nanoTime() + millis * 1_000_000
-        while (System.nanoTime() < until) {
-            active()
-            Thread.sleep(minOf(250L, millis))
-        }
     }
 
     private fun active() { if (!current()) throw IOException("Upload stopped") }
