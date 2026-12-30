@@ -295,8 +295,7 @@ class InstalledBiglyBtQueueTest {
                 press("Find folders used by transfers")
                 press("Use /fixture/payloads")
                 AddFormActions.awaitDestination(rule, "/fixture/payloads")
-                add.chooseStartPreference(androidx.compose.ui.state.ToggleableState.On)
-                add.requireSubmitBlocked()
+                // BiglyBT can now Start after the stopped registration is verified. This journey exercises stopped Add.
                 add.chooseStopped()
                 add.submit()
                 add.awaitAddReceipt("Verified")
