@@ -101,7 +101,9 @@ internal fun LocalSpaceGuardOptions(
         // The service updates holds on its own lane; reread while this panel is shown.
         while (true) {
             val (observed, limits) = withContext(Dispatchers.IO) {
-                s.read() to runCatching { LocalStorageLimits.anySaved(context) }.getOrNull()
+                val guard = s.read()
+                val limits = try { LocalStorageLimits.anySaved(context) } catch (_: Exception) { null }
+                guard to limits
             }
             state = observed
             savedLimits = limits
