@@ -113,7 +113,9 @@ class ProtocolClientInstalledJourneyTest {
         String(Base64.decode(requireNotNull(args.getString(name)) { name }, Base64.NO_WRAP), Charsets.UTF_8)
 
     private fun stage(name: String) {
-        if (args.getString("chunks_protocol_diagnostic_stages") == "authorized") {
+        val diagnostic = args.getString("chunks_protocol_diagnostic_stages")
+        if (diagnostic == "quiet") return
+        if (diagnostic == "authorized") {
             // Keep diagnostic milestones outside the strict AndroidJUnitRunner stream.
             when (name) {
                 "smart-routing-exact-live-default-no-write",
