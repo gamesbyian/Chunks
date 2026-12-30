@@ -224,7 +224,7 @@ internal object StandingFolderDeliveries {
     @Synchronized fun prune(context: Context, rows: List<LocalTransferStatus>, hashes: Set<String>) {
         LocalFolderDeliveries.rules.values.filter { it.standing != null && it.phase == LocalFolderDeliveries.Phase.DONE && it.hash !in hashes }
             .forEach { LocalFolderDeliveries.forget(context, it.owner) }
-        if (rows.size != listed.size || rows.any { it.infoHash !in hashes || it.seedingIdentity() == null }) return
+        if (rows.size != hashes.size || rows.any { it.infoHash !in hashes || it.seedingIdentity() == null }) return
         if (rules.orEmpty().all { it.seen.isEmpty() }) return
         val present = rows.mapTo(HashSet()) { reference(it, it.seedingIdentity()!!) }
         val next = rules.orEmpty().map { it.copy(seen = it.seen.filterTo(LinkedHashSet()) { job -> job in present }) }
