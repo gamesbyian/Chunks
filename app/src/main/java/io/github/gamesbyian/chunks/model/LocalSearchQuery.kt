@@ -25,6 +25,7 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
             Term(word, exact, minOf(budget, domain.maxEdits))
         }.distinct().toList()
     } else emptyList()
+    private val distanceWidth = terms.maxOfOrNull { if (it.edits > 0) it.word.length + it.edits else 0 } ?: 0
 
     /** Returns a lower cost for stronger matches, or null if any term is missing. */
     fun cost(vararg fields: String?): Int? {
@@ -49,10 +50,13 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
             }.toList()
         }
         var cost = 3
+        var distance: EditDistance? = null
         for (term in terms) {
             var best = NO_MATCH
             for (token in tokens) {
-                best = minOf(best, termCost(term, token))
+                best = minOf(best, termCost(term, token) {
+                    distance ?: EditDistance(distanceWidth).also { distance = it }
+                })
                 if (best == 0) break
             }
             if (best == NO_MATCH) return null
@@ -87,12 +91,12 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         return cost(displayName, originalName, directory, mediaTitle()) != null
     }
 
-    private fun termCost(term: Term, token: Token): Int {
+    private inline fun termCost(term: Term, token: Token, distance: () -> EditDistance): Int {
         if (term.word == token.word) return 0
         if (token.exact || term.exact) return NO_MATCH
         if (token.word.startsWith(term.word)) return 1
         if (term.edits == 0) return NO_MATCH
-        val fuzzyCost = editDistance(term.word, token.word, term.edits)
+        val fuzzyCost = distance().compare(term.word, token.word, term.edits)
         return if (fuzzyCost <= term.edits) 2 + fuzzyCost else NO_MATCH
     }
 
@@ -102,6 +106,46 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
 
     private data class Term(val word: String, val exact: Boolean, val edits: Int)
     private data class Token(val word: String, val exact: Boolean)
+
+    /** Adjacent transposition (optimal string alignment), restricted to cells within the edit budget. */
+    private class EditDistance(width: Int) {
+        private val rows = Array(3) { IntArray(width + 1) }
+
+        fun compare(needle: String, word: String, maxEdits: Int): Int {
+            val width = minOf(word.length, needle.length + maxEdits)
+            val shortest = needle.length - maxEdits
+            if (width < shortest) return NO_MATCH
+            val prefix = width < word.length
+            // Fuzzy typing can match an incomplete word but must retain its first character.
+            if (prefix && needle.first() != word.first()) return NO_MATCH
+
+            val outside = maxEdits + 1
+            var older = rows[0]
+            var previous = rows[1]
+            var current = rows[2]
+            for (column in 0..minOf(width, outside)) previous[column] = column
+            for (row in 1..needle.length) {
+                val first = maxOf(1, row - maxEdits)
+                val last = minOf(width, row + maxEdits)
+                // Only these edges are visible from the next row. Deeper cells from an earlier comparison stay unused.
+                current[first - 1] = if (first == 1) row else outside
+                if (last < width) current[last + 1] = outside
+                for (column in first..last) {
+                    val substitution = if (needle[row - 1] == word[column - 1]) 0 else 1
+                    var best = minOf(current[column - 1] + 1, previous[column] + 1, previous[column - 1] + substitution)
+                    if (row > 1 && column > 1 && needle[row - 1] == word[column - 2] && needle[row - 2] == word[column - 1]) {
+                        best = minOf(best, older[column - 2] + 1)
+                    }
+                    current[column] = best
+                }
+                val reusable = older
+                older = previous
+                previous = current
+                current = reusable
+            }
+            return if (prefix) (shortest..width).minOf { previous[it] } else previous[width]
+        }
+    }
 
     companion object {
         private const val MAX_QUERY_LENGTH = 256
@@ -138,33 +182,5 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
             return if (suffix in knownExtensions) setOf(requireNotNull(suffix)) else emptySet()
         }
 
-        /** Adjacent transposition (optimal string alignment), with bounded comparison width. */
-        private fun editDistance(needle: String, word: String, maxEdits: Int): Int {
-            val width = minOf(word.length, needle.length + maxEdits)
-            if (width < needle.length - maxEdits) return NO_MATCH
-            val prefix = width < word.length
-            // Fuzzy typing can match an incomplete word but must retain its first character.
-            if (prefix && needle.first() != word.first()) return NO_MATCH
-            var older = IntArray(width + 1)
-            var previous = IntArray(width + 1) { it }
-            var current = IntArray(width + 1)
-            for (row in 1..needle.length) {
-                current[0] = row
-                for (col in 1..width) {
-                    val substitution = if (needle[row - 1] == word[col - 1]) 0 else 1
-                    var best = minOf(current[col - 1] + 1, previous[col] + 1, previous[col - 1] + substitution)
-                    if (row > 1 && col > 1 && needle[row - 1] == word[col - 2] && needle[row - 2] == word[col - 1]) {
-                        best = minOf(best, older[col - 2] + 1)
-                    }
-                    current[col] = best
-                }
-                val reusable = older
-                older = previous
-                previous = current
-                current = reusable
-            }
-            if (!prefix) return previous[width]
-            return (needle.length - maxEdits..width).minOf { previous[it] }
-        }
     }
 }
