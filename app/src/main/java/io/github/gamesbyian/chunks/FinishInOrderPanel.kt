@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.sortedByNaturalPath
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -334,7 +335,7 @@ private fun RegisteredFinishInOrderPanel(
                 val suggestion = remember(files) { FinishInOrderPlanner.suggest(files) }
                 val fallback = remember(files) {
                     files.filter { it.wanted && it.sizeBytes > 0 }
-                        .sortedWith { a, b -> FinishInOrderPlanner.naturalCompare(a.path, b.path) }
+                        .sortedByNaturalPath { it.path }
                         .map { it.index }
                 }
                 val initial = suggestion?.order ?: fallback

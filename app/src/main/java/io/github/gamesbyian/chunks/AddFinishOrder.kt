@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.sortedByNaturalPath
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -98,7 +99,7 @@ internal fun AddFinishOrderChoice(
         }, style = MaterialTheme.typography.bodySmall)
         if (reviewing) FinishInOrderReview(files,
             chosen?.files?.map { it.index } ?: found?.order ?: files.filter { it.wanted && it.sizeBytes > 0 }
-                .sortedWith { a, b -> FinishInOrderPlanner.naturalCompare(a.path, b.path) }.map { it.index },
+                .sortedByNaturalPath { it.path }.map { it.index },
             if (chosen == null) found?.source else null, busy = !enabled,
             onConfirm = { mode, order ->
                 reviewing = false
