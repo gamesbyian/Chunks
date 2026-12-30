@@ -61,6 +61,20 @@ class ProtocolTransferPrivacyGateTest {
         rule.onNodeWithText("Deluge client locked").assertDoesNotExist()
     }
 
+    @Test fun aMountedGateFollowsADurablePolicyChange() {
+        policy(scope, TransferLockMode.NEVER)
+        show(scope)
+        rule.onNodeWithText("PROTECTED-ROWS").assertExists()
+        rule.runOnIdle {
+            assertTrue(TransferPrivacyPolicyStore(context).setMode(scope, TransferLockMode.ONCE_PER_PROCESS, false))
+        }
+        rule.onNodeWithText("Deluge client locked").assertExists()
+        rule.onNodeWithText("PROTECTED-ROWS").assertDoesNotExist()
+
+        rule.runOnIdle { policy(scope, TransferLockMode.NEVER) }
+        rule.onNodeWithText("PROTECTED-ROWS").assertExists()
+    }
+
     @Test fun anotherClientsLockDoesNotLockThisClient() {
         policy(other, TransferLockMode.ONCE_PER_PROCESS)
         show(scope)
