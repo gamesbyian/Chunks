@@ -8,17 +8,11 @@ import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.Semaphore
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -106,6 +100,7 @@ internal object RemotePaths {
 internal interface MappedTree {
     /** The chosen folder itself, or null when it can no longer be read (access removed, share gone). */
     fun root(): Node?
+    fun forDirectoryRead(read: ProviderReadLane.Read): MappedTree = this
     fun children(folder: Node, rowLimit: Int, checkActive: () -> Unit = {}): Listing
     /**
      * For a place whose folders cannot be [listed]: what one exact [name] in [folder] is, or null when nothing is there.
@@ -168,40 +163,21 @@ internal object RemotePathMapper {
     const val MAX_HELD_PIECE = 16L * 1024 * 1024
     const val MAX_STREAM_SKIP_BYTES = 16L * 1024 * 1024
     private const val DIRECTORY_BUDGET_MILLIS = 20_000L
-    private val directoryCalls = Semaphore(2)
+    private val directoryCalls = ProviderReadLane(2)
 
     private class ReadLimit : IOException()
     private class DirectoryFailure(val reason: MappingCheck.Reason) : IOException()
 
-    /** Android can leave a directory Binder call held after the caller cancels. */
-    private suspend fun <T> readDirectory(deadline: TimeMark, read: (() -> Unit) -> T): T {
+    private suspend fun <T> readDirectory(
+        deadline: TimeMark, tree: MappedTree, read: (MappedTree, () -> Unit) -> T
+    ): T {
         val remaining = (-deadline.elapsedNow()).inWholeMilliseconds
         if (remaining <= 0) throw DirectoryFailure(MappingCheck.Reason.DIRECTORY_TIMEOUT)
         val result = withTimeoutOrNull(remaining) {
-            val operation = currentCoroutineContext()
-            suspendCancellableCoroutine<Result<T>> { continuation ->
-                if (!directoryCalls.tryAcquire()) {
-                    continuation.resume(Result.failure(DirectoryFailure(MappingCheck.Reason.DIRECTORY_BUSY)))
-                    return@suspendCancellableCoroutine
-                }
-                try {
-                    Dispatchers.IO.dispatch(EmptyCoroutineContext) {
-                        val completed = try {
-                            runCatching {
-                                operation.ensureActive()
-                                read(operation::ensureActive)
-                            }
-                        } finally {
-                            // A timeout only ends the wait. Keep this slot until the provider call exits.
-                            directoryCalls.release()
-                        }
-                        continuation.resume(completed)
-                    }
-                } catch (_: RejectedExecutionException) {
-                    directoryCalls.release()
-                    continuation.resume(Result.failure(DirectoryFailure(MappingCheck.Reason.DIRECTORY_BUSY)))
-                }
-            }
+            directoryCalls.execute { control ->
+                // Wrap nullable results so a missing folder is distinct from timeout.
+                Result.success(read(tree.forDirectoryRead(control), control.checkActive))
+            } ?: throw DirectoryFailure(MappingCheck.Reason.DIRECTORY_BUSY)
         } ?: throw DirectoryFailure(MappingCheck.Reason.DIRECTORY_TIMEOUT)
         return result.getOrThrow()
     }
@@ -213,7 +189,7 @@ internal object RemotePathMapper {
         /** Everything in [folder] with exactly [name], or with another case of it where the folder can be listed. */
         suspend fun named(folder: MappedTree.Node, name: String, leaf: Boolean, deadline: TimeMark): List<MappedTree.Node> {
             if (!tree.listed) return exact.getOrPut(folder.id + "/" + name) {
-                readDirectory(deadline) { listOfNotNull(tree.exact(folder, name, leaf)) } }
+                readDirectory(deadline, tree) { source, _ -> listOfNotNull(source.exact(folder, name, leaf)) } }
             val names = boundedChildren(folder, deadline)
             return names[name] ?: names.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value.orEmpty()
         }
@@ -221,12 +197,14 @@ internal object RemotePathMapper {
         private val exact = HashMap<String, List<MappedTree.Node>>()
 
         suspend fun boundedChildren(folder: MappedTree.Node, deadline: TimeMark): Map<String, List<MappedTree.Node>> =
-            byFolder[folder.id] ?: readDirectory(deadline) { checkActive -> children(folder, checkActive) }
+            byFolder[folder.id] ?: readDirectory(deadline, tree) { source, checkActive ->
+                children(folder, checkActive, source)
+            }
 
-        fun children(folder: MappedTree.Node, checkActive: () -> Unit): Map<String, List<MappedTree.Node>> =
+        fun children(folder: MappedTree.Node, checkActive: () -> Unit, source: MappedTree = tree): Map<String, List<MappedTree.Node>> =
             byFolder.getOrPut(folder.id) {
                 if (remaining == 0) throw ReadLimit()
-                val listing = tree.children(folder, remaining, checkActive)
+                val listing = source.children(folder, remaining, checkActive)
                 checkActive()
                 if (listing.truncated || listing.rows > remaining) throw ReadLimit()
                 remaining -= listing.rows
@@ -294,7 +272,7 @@ internal object RemotePathMapper {
         val operation = currentCoroutineContext()
         val directoryDeadline = TimeSource.Monotonic.markNow() + directoryBudgetMillis.milliseconds
         val directories = DirectoryReads(tree)
-        val start = try { readDirectory(directoryDeadline) { tree.root() }?.takeIf { it.folder } }
+        val start = try { readDirectory(directoryDeadline, tree) { source, _ -> source.root() }?.takeIf { it.folder } }
             catch (error: DirectoryFailure) { return refuse(error.reason) }
             catch (error: IOException) { return refusal(error, MappingCheck.Reason.FOLDER_UNAVAILABLE) } catch (_: SecurityException) { null }
             ?: return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE)
@@ -632,7 +610,7 @@ internal object RemotePathMapper {
         val deadline = TimeSource.Monotonic.markNow() + DIRECTORY_BUDGET_MILLIS.milliseconds
         val directories = DirectoryReads(tree)
         return try {
-            var at = readDirectory(deadline) { tree.root() } ?: return false
+            var at = readDirectory(deadline, tree) { source, _ -> source.root() } ?: return false
             for ((i, part) in parts.withIndex()) {
                 if (!at.folder || !current()) return false
                 at = directories.named(at, part, i == parts.lastIndex, deadline).singleOrNull { it.name == part } ?: return false

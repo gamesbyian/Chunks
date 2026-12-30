@@ -8,6 +8,14 @@ import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import java.io.File
 import java.util.Random
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,6 +71,33 @@ class RemotePathMappingAndroidTest {
         context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         assertEquals("a removed grant fails closed", MappingCheck.Reason.FOLDER_UNAVAILABLE,
             (RemotePathMapper.check("/downloads", saf, torrent, fx.torrent) as MappingCheck.Refused).reason)
+    }
+
+    @Test fun providerCancellationSignalsTheOpenButHoldsCapacityUntilItReturns() = runBlocking {
+        val lane = ProviderReadLane(1)
+        val entered = CountDownLatch(1)
+        val signalled = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val operation = async {
+            lane.execute { read ->
+                read.documentSignal().setOnCancelListener { signalled.countDown() }
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                "late reply"
+            }
+        }
+        try {
+            withContext(Dispatchers.IO) { assertTrue(entered.await(5, TimeUnit.SECONDS)) }
+            operation.cancelAndJoin()
+            withContext(Dispatchers.IO) { assertTrue(signalled.await(5, TimeUnit.SECONDS)) }
+            assertNull(lane.execute { "unexpected call" })
+        } finally {
+            release.countDown()
+        }
+        withTimeout(5_000) {
+            while (lane.execute { Unit } == null) delay(1)
+        }
+        assertTrue(operation.isCancelled)
     }
 
     @Test fun rulesArePerClientNeverOverlapAndADamagedRecordMapsNothing() {
