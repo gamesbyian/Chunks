@@ -5,6 +5,7 @@ import android.net.Uri
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal.Settlement
 import kotlinx.coroutines.CancellationException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -96,37 +97,27 @@ internal object LocalNestedZipPublication {
         } catch (_: Exception) {
             return BatchResult("The Downloads operation could not be recorded. No files were saved.")
         }
-        batch.use { journal ->
-            val receipts = ArrayList<OwnedMediaStoreDocumentPublication.Receipt>(selection.size)
-            for ((index, output) in selection.withIndex()) {
-                if (cancelled()) {
-                    val recorded = runCatching { journal.stopped(index) }.isSuccess
-                    val files = if (receipts.size == 1) "file" else "files"
-                    val message = if (recorded) "Stopped after ${receipts.size} verified Downloads $files."
-                        else "The save stopped. Check Downloads exports for the operation records."
-                    return BatchResult(message, receipts.toList())
-                }
-                val payload = payloads[index]
-                try {
-                    val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(output.name))
-                    val receipt = payload.inputStream().use {
-                        OwnedMediaStoreDocumentPublication.publishVerified(context, output.name, mime, it,
-                            payload.size.toLong(), digest(payload), exactOperationId = operations[index], cancelled = cancelled)
-                    }
-                    receipts += receipt
-                    journal.rowPublished(index, receipt)
-                } catch (error: Exception) {
-                    runCatching { journal.uncertain(index) }
-                    if (error is CancellationException) throw error
-                    return BatchResult("The save needs review. Verified files were kept. Check Downloads exports for the operation records.",
-                        receipts.toList())
-                }
+        val publication = batch.publishReviewed(
+            stop = cancelled,
+            onUncertain = { if (it is CancellationException) throw it }
+        ) { index ->
+            val output = selection[index]
+            val payload = payloads[index]
+            val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(output.name))
+            payload.inputStream().use {
+                OwnedMediaStoreDocumentPublication.publishVerified(context, output.name, mime, it,
+                    payload.size.toLong(), digest(payload), exactOperationId = operations[index], cancelled = cancelled)
             }
-            val finished = runCatching { journal.finished() }.isSuccess
-            val message = if (finished) "Saved and verified ${receipts.size} nested files. Original ZIP kept."
-                else "The files were verified. Check Downloads exports for the batch completion record."
-            return BatchResult(message, receipts.toList())
         }
+        val count = publication.receipts.size
+        val message = when (publication.settlement) {
+            Settlement.STOPPED -> "Stopped after $count verified Downloads ${if (count == 1) "file" else "files"}."
+            Settlement.STOP_UNCONFIRMED -> "The save stopped. Check Downloads exports for the operation records."
+            Settlement.ROW_UNCERTAIN -> "The save needs review. Verified files were kept. Check Downloads exports for the operation records."
+            Settlement.FINISHED -> "Saved and verified $count nested files. Original ZIP kept."
+            Settlement.FINISH_UNCONFIRMED -> "The files were verified. Check Downloads exports for the batch completion record."
+        }
+        return BatchResult(message, publication.receipts)
     }
 
     private fun operationId(reviewedSha256: String, selected: LocalNestedZipReview.FileChoice): String {

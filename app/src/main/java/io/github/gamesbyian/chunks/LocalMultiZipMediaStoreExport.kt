@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.model.ZipPayloadVerifier
 import io.github.gamesbyian.chunks.model.ZipPreflightStatus
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal.Settlement
 import java.io.IOException
 import java.util.zip.ZipFile
 
@@ -105,47 +106,30 @@ internal object LocalMultiZipMediaStoreExport {
             return Result(State.BLOCKED,
                 "The batch intent could not be saved durably. Nothing was published.")
         }
-        return batch.use batchUse@ { journal ->
-            val receipts = ArrayList<Published>(members.size)
-            for ((index, member) in members.withIndex()) {
-                if (cancelled()) {
-                    val durableStop = runCatching { journal.stopped(index) }.isSuccess
-                    return@batchUse Result(
-                        if (durableStop) State.PARTIAL else State.NEEDS_ATTENTION,
-                        "Stopped after " + receipts.size +
-                            " verified new file(s). Earlier files were preserved.",
-                        receipts.toList(), members.size - index)
-                }
-                try {
-                    val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(member.name))
-                    val row = LocalSingleZipMediaStoreExport.checkedStream(zip, member.entry, MAX_TOTAL_BYTES, cancelled).use { input ->
-                        OwnedMediaStoreDocumentPublication.publishVerified(context, member.name, mime, input, member.entry.size,
-                            member.sha256, cancelled = cancelled, maxBytes = MAX_TOTAL_BYTES)
-                    }
-                    // This exact provider row is independently published.
-                    // If the following fsync fails, it remains a verified
-                    // per-file receipt, but the batch record is uncertain.
-                    receipts += Published(member.path, row.publishedName, row.uri)
-                    journal.rowPublished(index, row)
-                } catch (_: Exception) {
-                    runCatching { journal.uncertain(index) }
-                    // The current row may already be pending or published.
-                    // Preserving it and its exact per-file journal is vital.
-                    return@batchUse Result(State.NEEDS_ATTENTION,
-                        "Earlier copies were preserved. The current row or batch journal may be incomplete; review exact operation records. No automatic retry or cleanup.",
-                        receipts.toList(), members.size - receipts.size)
-                }
+        val publication = batch.publishReviewed(stop = cancelled) { index ->
+            val member = members[index]
+            val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(member.name))
+            LocalSingleZipMediaStoreExport.checkedStream(zip, member.entry, MAX_TOTAL_BYTES, cancelled).use { input ->
+                OwnedMediaStoreDocumentPublication.publishVerified(context, member.name, mime, input, member.entry.size,
+                    member.sha256, cancelled = cancelled, maxBytes = MAX_TOTAL_BYTES)
             }
-            try {
-                journal.finished()
-                Result(State.EXPORTED, "Created " + receipts.size +
-                    " distinct verified Downloads files. Original ZIP preserved.",
-                    receipts.toList(), 0)
-            } catch (_: Exception) {
-                Result(State.NEEDS_ATTENTION,
-                    "Every file has an exact verified receipt, but batch completion was not saved durably. Review the batch operation record.",
-                    receipts.toList(), 0)
-            }
+        }
+        val receipts = publication.receipts.mapIndexed { index, row ->
+            Published(members[index].path, row.publishedName, row.uri)
+        }
+        val remaining = members.size - receipts.size
+        return when (publication.settlement) {
+            Settlement.STOPPED, Settlement.STOP_UNCONFIRMED -> Result(
+                if (publication.settlement == Settlement.STOPPED) State.PARTIAL else State.NEEDS_ATTENTION,
+                "Stopped after ${receipts.size} verified new file(s). Earlier files were preserved.", receipts, remaining)
+            Settlement.ROW_UNCERTAIN -> Result(State.NEEDS_ATTENTION,
+                "Earlier copies were preserved. The current row or batch journal may be incomplete; review exact operation records. No automatic retry or cleanup.",
+                receipts, remaining)
+            Settlement.FINISHED -> Result(State.EXPORTED,
+                "Created ${receipts.size} distinct verified Downloads files. Original ZIP preserved.", receipts)
+            Settlement.FINISH_UNCONFIRMED -> Result(State.NEEDS_ATTENTION,
+                "Every file has an exact verified receipt, but batch completion was not saved durably. Review the batch operation record.",
+                receipts)
         }
     }
 }

@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.media.SubtitlePairing
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal.Settlement
 import java.io.InputStream
 
 /**
@@ -215,37 +216,25 @@ internal object LocalMultiLibraryMediaStoreCopy {
         } catch (_: Exception) {
             return blocked("The complete copy intent could not be saved durably. Nothing was published.")
         }
-        return batch.use { journal ->
-            val receipts = ArrayList<Published>(members.size)
-            for ((index, member) in members.withIndex()) {
-                if (cancelled() || !sameInventory()) {
-                    val recorded = runCatching { journal.stopped(index) }.isSuccess
-                    return@use Result(if (recorded) State.PARTIAL else State.NEEDS_ATTENTION,
-                        "Stopped after " + receipts.size + " verified copies. Earlier files and originals were preserved.",
-                        receipts.toList(), members.size - index)
-                }
-                progress("Saving ${index + 1} of ${members.size}")
-                try {
-                    val row = publish(member)
-                    receipts += Published(member.original, row.publishedName, row.uri)
-                    journal.rowPublished(index, row)
-                } catch (_: Exception) {
-                    runCatching { journal.uncertain(index) }
-                    return@use Result(State.NEEDS_ATTENTION,
-                        "Earlier copies and originals were preserved. Review the uncertain row or batch record. No automatic cleanup or retry occurred.",
-                        receipts.toList(), members.size - receipts.size)
-                }
-            }
-            try {
-                journal.finished()
-                Result(State.COPIED, "Created " + receipts.size +
-                    " distinct verified Downloads copies. Original files remain available for seeding.",
-                    receipts.toList(), 0)
-            } catch (_: Exception) {
-                Result(State.NEEDS_ATTENTION,
-                    "All files have verified receipts, but batch completion could not be saved. Review the operation record.",
-                    receipts.toList(), 0)
-            }
+        val publication = batch.publishReviewed(
+            stop = { cancelled() || !sameInventory() },
+            beforeRow = { index -> progress("Saving ${index + 1} of ${members.size}") }
+        ) { index -> publish(members[index]) }
+        val receipts = publication.receipts.mapIndexed { index, row ->
+            Published(members[index].original, row.publishedName, row.uri)
+        }
+        val remaining = members.size - receipts.size
+        return when (publication.settlement) {
+            Settlement.STOPPED, Settlement.STOP_UNCONFIRMED -> Result(
+                if (publication.settlement == Settlement.STOPPED) State.PARTIAL else State.NEEDS_ATTENTION,
+                "Stopped after ${receipts.size} verified copies. Earlier files and originals were preserved.", receipts, remaining)
+            Settlement.ROW_UNCERTAIN -> Result(State.NEEDS_ATTENTION,
+                "Earlier copies and originals were preserved. Review the uncertain row or batch record. No automatic cleanup or retry occurred.",
+                receipts, remaining)
+            Settlement.FINISHED -> Result(State.COPIED,
+                "Created ${receipts.size} distinct verified Downloads copies. Original files remain available for seeding.", receipts)
+            Settlement.FINISH_UNCONFIRMED -> Result(State.NEEDS_ATTENTION,
+                "All files have verified receipts, but batch completion could not be saved. Review the operation record.", receipts)
         }
     }
 }
