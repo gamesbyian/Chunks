@@ -59,11 +59,11 @@ class LocalPrivateRecordIdentityTest {
         assertEquals(false, current.metadataPending)
         for (entries in listOf(saved.pins, saved.recent)) {
             val key = entries.single()
-            assertEquals(previous, TransferShortcuts.resolve(key, confirmed, 2L))
-            assertNull(TransferShortcuts.resolve(key, provisional, 2L))
+            assertEquals(previous, TransferShortcuts.resolve(listOf(key), confirmed, 2L)[key])
+            assertNull(TransferShortcuts.resolve(listOf(key), provisional, 2L)[key])
             val bound = snapshot(replacement.copy(identityUnresolved = false,
                 verifiedV2Identity = TorrentIdentity(locator, "d".repeat(64))))
-            assertNull(TransferShortcuts.resolve(key, bound, 2L))
+            assertNull(TransferShortcuts.resolve(listOf(key), bound, 2L)[key])
         }
     }
 

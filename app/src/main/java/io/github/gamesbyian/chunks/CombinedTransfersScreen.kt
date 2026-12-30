@@ -2729,11 +2729,10 @@ internal fun CombinedTransfersScreen(
         update(it)
     }
     if (disclosures.tool == TransferTool.SHORTCUTS) TransferShortcutsModal(
-        resolve = { key ->
-            if (key.environment !in aliasScopes ||
-                privacyVisibilityRevision != TransferPrivacyRuntime.visibilityRevision ||
-                privacyEvidence?.current(requestedPrivacyScopes, TransferPrivacyPolicyStore.revision) != true) null
-            else TransferShortcuts.resolve(key, sources, System.currentTimeMillis())
+        resolve = { keys ->
+            if (privacyVisibilityRevision != TransferPrivacyRuntime.visibilityRevision ||
+                privacyEvidence?.current(requestedPrivacyScopes, TransferPrivacyPolicyStore.revision) != true) emptyMap()
+            else TransferShortcuts.resolve(keys.filter { it.environment in aliasScopes }, sources, System.currentTimeMillis())
         },
         label = { environment -> labels[environment] ?: "Client" },
         onDismiss = { disclosures.tool = TransferTool.NONE }) { key ->

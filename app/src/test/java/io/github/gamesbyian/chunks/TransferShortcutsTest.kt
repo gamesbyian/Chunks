@@ -72,7 +72,7 @@ class TransferShortcutsTest {
         val changed = UnifiedTransferKey.verified(local.environment, id.copy(v2 = "a".repeat(63) + "b"))
         for (other in listOf(local, changed)) {
             val sources = listOf(source(row(other, "Different"), EnvironmentAvailability.LIVE))
-            assertNull(TransferShortcuts.resolve(reopened.pins.last(), sources, 101))
+            assertNull(TransferShortcuts.resolve(listOf(reopened.pins.last()), sources, 101)[reopened.pins.last()])
         }
     }
 
@@ -104,13 +104,33 @@ class TransferShortcutsTest {
         val other = row(remote, "Other client")
         val live = source(reference, EnvironmentAvailability.LIVE)
         val locked = source(other, EnvironmentAvailability.LOCKED)
-        assertEquals(reference, TransferShortcuts.resolve(local, listOf(live, locked), 110L))
-        assertNull(TransferShortcuts.resolve(remote, listOf(live, locked), 110L))
-        assertNull(TransferShortcuts.resolve(remote, listOf(live), 110L))
-        assertNull(TransferShortcuts.resolve(local, listOf(live.copy(inventoryComplete = false)), 110L))
-        assertNull(TransferShortcuts.resolve(local, listOf(live), 100L + EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS + 1))
-        assertNull(TransferShortcuts.resolve(local,
-            listOf(source(row(local, "Acquiring metadata", true), EnvironmentAvailability.LIVE)), 110L))
+        assertEquals(reference, TransferShortcuts.resolve(listOf(local), listOf(live, locked), 110L)[local])
+        assertNull(TransferShortcuts.resolve(listOf(remote), listOf(live, locked), 110L)[remote])
+        assertNull(TransferShortcuts.resolve(listOf(remote), listOf(live), 110L)[remote])
+        assertNull(TransferShortcuts.resolve(listOf(local), listOf(live.copy(inventoryComplete = false)), 110L)[local])
+        assertNull(TransferShortcuts.resolve(listOf(local), listOf(live), 100L + EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS + 1)[local])
+        assertNull(TransferShortcuts.resolve(listOf(local),
+            listOf(source(row(local, "Acquiring metadata", true), EnvironmentAvailability.LIVE)), 110L)[local])
+    }
+
+    @Test fun resolvingPinsAndRecentsWalksEachExactRosterOnce() {
+        val rows = List(120) { index ->
+            val key = UnifiedTransferKey.of(local.environment, index.toString(16).padStart(40, '0'))
+            row(key, "Transfer $index")
+        }
+        var reads = 0
+        val counted = object : AbstractList<UnifiedTransferObservation>() {
+            override val size = rows.size
+            override fun get(index: Int): UnifiedTransferObservation = rows[index].also { reads++ }
+        }
+        val roster = EnvironmentTransferSnapshot(local.environment, EnvironmentAvailability.LIVE, true, 100L, counted)
+        val keys = rows.takeLast(TransferShortcuts.MAX_PINS + TransferShortcuts.MAX_RECENT).map { it.key }
+        reads = 0
+
+        assertEquals(keys.toSet(), TransferShortcuts.resolve(keys, listOf(roster), 110L).keys)
+        assertEquals(rows.size, reads)
+        assertTrue(TransferShortcuts.resolve(keys, listOf(roster, roster), 110L).isEmpty())
+        assertEquals(rows.size, reads)
     }
 
     @Test fun canonicalDetailsPinsAndTheShortcutHidesUnavailableNamesAcrossExactProfiles() {
@@ -172,7 +192,7 @@ class TransferShortcutsTest {
         rule.setContent {
             ChunksTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    TransferShortcutControls(resolve = { key -> transfers.singleOrNull { it.key == key } },
+                    TransferShortcutControls(resolve = { keys -> transfers.filter { it.key in keys }.associateBy { it.key } },
                         label = { "Same client label" }, onOpen = { opened = it })
                 }
             }

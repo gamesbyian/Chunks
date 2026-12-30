@@ -91,7 +91,7 @@ internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: Det
 
 @Composable
 internal fun TransferShortcutControls(
-    resolve: (UnifiedTransferKey) -> UnifiedTransferObservation?,
+    resolve: (Collection<UnifiedTransferKey>) -> Map<UnifiedTransferKey, UnifiedTransferObservation>,
     label: (EnvironmentId) -> String,
     onOpen: (UnifiedTransferKey) -> Unit
 ) {
@@ -132,11 +132,13 @@ internal fun TransferShortcutControls(
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val availablePins = items.pins.mapNotNull(resolve)
-        val unavailablePins = items.pins - availablePins.mapTo(mutableSetOf(), UnifiedTransferObservation::key)
-        val availableRecent = items.recent.mapNotNull(resolve)
+        val available = resolve(items.pins + items.recent)
+        val availablePins = items.pins.mapNotNull(available::get)
+        val unavailablePins = items.pins.filterNot(available::containsKey)
+        val availableRecent = items.recent.mapNotNull(available::get)
+        val open: (UnifiedTransferKey) -> Unit = { key -> if (currentResolve(listOf(key)).containsKey(key)) onOpen(key) }
         Text("Pinned transfers", style = MaterialTheme.typography.labelLarge)
-        ShortcutRows(availablePins, label, busy) { key -> if (currentResolve(key) != null) onOpen(key) }
+        ShortcutRows(availablePins, label, busy, open)
         if (unavailablePins.isNotEmpty())
             Text("Some pinned transfers are unavailable.", style = MaterialTheme.typography.bodySmall)
         else if (availablePins.isEmpty())
@@ -148,7 +150,7 @@ internal fun TransferShortcutControls(
                 confirmLabel = "Unpin unavailable transfers", cancelLabel = "Cancel", enabled = !busy,
                 onConfirm = {
                     change("Unavailable transfers unpinned.") {
-                        it.removePinned(reviewed) { reviewed.none { key -> currentResolve(key) != null } }
+                        it.removePinned(reviewed) { currentResolve(reviewed).isEmpty() }
                     }
                 },
                 onCancel = { unavailableReview = emptyList() }
@@ -160,7 +162,7 @@ internal fun TransferShortcutControls(
         }
 
         Text("Recent transfers", style = MaterialTheme.typography.labelLarge)
-        ShortcutRows(availableRecent, label, busy) { key -> if (currentResolve(key) != null) onOpen(key) }
+        ShortcutRows(availableRecent, label, busy, open)
         if (availableRecent.isEmpty()) {
             Text(if (items.recent.isEmpty()) "No recently opened transfers." else "Recent transfers are unavailable.",
                 style = MaterialTheme.typography.bodySmall)
