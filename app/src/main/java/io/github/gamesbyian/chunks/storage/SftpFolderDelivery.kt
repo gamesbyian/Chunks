@@ -45,7 +45,6 @@ internal class SftpFolderDelivery(
         require(members.isNotEmpty() && members.map { it.key }.toSet().size == members.size)
         var state = from
         fun record(next: State) { save(next); state = next }
-        var settled = 0L
         connection { writer ->
             if (state.folder != Folder.CREATED) {
                 if (kind(writer, root) != FileMode.Type.DIRECTORY) throw Conflict("The folder $root is not on the server.")
@@ -63,29 +62,16 @@ internal class SftpFolderDelivery(
             val folders = HashSet<String>()
             connection { reader ->
                 val names = DeliveredNames(files(writer, reader), { state }, ::record)
-                // An unfinished file is kept only while its member still has to be sent.
-                val partOf = state.partOf
-                if (partOf == null || members.none { it.key == partOf && it.key !in state.verified } ||
-                    !names.mayBeTaken(partOf) && kind(writer, "$folder/$partOf") != null) discardPart()
-                if (members.none { it.key == state.asideOf }) names.restore()
-                for (member in members) {
-                    val before = settled
-                    if (member.key !in state.verified) {
-                        names.settle(member, ::discardPart) {
-                            // Another member's unfinished file must not be forgotten by this upload.
-                            if (state.partOf != member.key) discardPart()
-                            parents(writer, member, folders)
-                            if (!upload(writer, member, names, { state }, ::record) { progress(before + it) }) {
-                                discardPart()
-                                upload(writer, member, names, { state }, ::record) { progress(before + it) }
-                            }
-                            progress(before + member.size)
-                        }
+                val waiting = names.remainingPart(members)
+                if (waiting == null || !names.mayBeTaken(waiting.key) && kind(writer, "$folder/${waiting.key}") != null)
+                    discardPart()
+                names.deliverMembers(members, ::discardPart, progress) { member, report ->
+                    parents(writer, member, folders)
+                    if (!upload(writer, member, names, { state }, ::record, report)) {
+                        discardPart()
+                        upload(writer, member, names, { state }, ::record, report)
                     }
-                    settled += member.size
-                    progress(settled)
                 }
-                names.finish()
             }
         }
         active()

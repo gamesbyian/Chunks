@@ -28,6 +28,32 @@ internal class DeliveredNames(
     /** The member whose approved old file still has its name. */
     private var replacing: String? = null
 
+    /** The unfinished member still needs delivery. The provider decides whether the retained part can be used. */
+    fun remainingPart(members: List<Member>): Member? {
+        val current = state()
+        val key = current.partOf ?: return null
+        if (key in current.verified) return null
+        return members.firstOrNull { it.key == key }
+    }
+
+    /** Continue known members in order and settle their independent destination observations. */
+    fun deliverMembers(members: List<Member>, discardPart: () -> Unit, progress: (Long) -> Unit,
+                       upload: (Member, (Long) -> Unit) -> Unit) {
+        if (members.none { it.key == state().asideOf }) restore()
+        var settled = 0L
+        for (member in members) {
+            val before = settled
+            if (member.key !in state().verified) settle(member, discardPart) {
+                if (state().partOf != member.key) discardPart()
+                upload(member) { progress(before + it) }
+                progress(before + member.size)
+            }
+            settled += member.size
+            progress(settled)
+        }
+        finish()
+    }
+
     /** Delivers one member, or lists the different file that has its name. */
     fun settle(member: Member, discardPart: () -> Unit, upload: () -> Unit) {
         val key = member.key

@@ -41,7 +41,6 @@ internal class FtpsFolderDelivery(
     fun run(members: List<Member>, from: State, progress: (Long) -> Unit): State {
         require(members.isNotEmpty() && members.map { it.key }.toSet().size == members.size)
         state = from
-        var settled = 0L
         connection { server ->
             if (state.folder != Folder.CREATED) {
                 if (server.kind(root) != Kind.FOLDER) throw Conflict("The folder $root is not on the server.")
@@ -58,27 +57,16 @@ internal class FtpsFolderDelivery(
             }
             val folders = HashSet<String>()
             val names = DeliveredNames(files(server), { state }, ::record)
-            // An unfinished file is kept only while its member still has to be sent.
-            val partOf = state.partOf
-            if (partOf == null || members.none { it.key == partOf && it.key !in state.verified } ||
-                !names.mayBeTaken(partOf) && server.kind("$folder/$partOf") != null) discardPart()
-            if (members.none { it.key == state.asideOf }) names.restore()
-            for (member in members) {
-                val before = settled
-                if (member.key !in state.verified) names.settle(member, ::discardPart) {
-                    // Another member's unfinished file must not be forgotten by this upload.
-                    if (state.partOf != member.key) discardPart()
-                    parents(server, member, folders)
-                    if (!upload(server, member, names) { progress(before + it) }) {
-                        discardPart()
-                        upload(server, member, names) { progress(before + it) }
-                    }
-                    progress(before + member.size)
+            val waiting = names.remainingPart(members)
+            if (waiting == null || !names.mayBeTaken(waiting.key) && server.kind("$folder/${waiting.key}") != null)
+                discardPart()
+            names.deliverMembers(members, ::discardPart, progress) { member, report ->
+                parents(server, member, folders)
+                if (!upload(server, member, names, report)) {
+                    discardPart()
+                    upload(server, member, names, report)
                 }
-                settled += member.size
-                progress(settled)
             }
-            names.finish()
         }
         active()
         return state
