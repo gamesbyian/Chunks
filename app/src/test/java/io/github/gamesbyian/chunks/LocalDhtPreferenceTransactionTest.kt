@@ -8,15 +8,15 @@ import org.junit.Test
 class LocalDhtPreferenceTransactionTest {
     @Test fun noRunningEnginePersistsFuturePreferenceWithoutStartingNetwork() {
         val saved = mutableListOf<Boolean>()
-        assertTrue(LocalDhtPreferenceTransaction.commitIfApplied(
+        assertTrue(saveAfterLocalReadback(
             requested = true, applyToRunningEngine = null,
-            savePreference = { saved += it; true }))
+            savePreference = { saved += true; true }))
         assertEquals(listOf(true), saved)
     }
 
     @Test fun failedNativeReadbackNeverPersistsMisleadingDhtChoice() {
         var persisted = false
-        assertFalse(LocalDhtPreferenceTransaction.commitIfApplied(
+        assertFalse(saveAfterLocalReadback(
             requested = true,
             applyToRunningEngine = { false },
             savePreference = { persisted = true; true }))
@@ -25,7 +25,7 @@ class LocalDhtPreferenceTransactionTest {
 
     @Test fun nativeStopMustBeConfirmedBeforeRecordingDhtDisabled() {
         var persisted = false
-        assertFalse(LocalDhtPreferenceTransaction.commitIfApplied(
+        assertFalse(saveAfterLocalReadback(
             requested = false,
             applyToRunningEngine = { true },
             savePreference = { persisted = true; true }))
@@ -34,7 +34,7 @@ class LocalDhtPreferenceTransactionTest {
 
     @Test fun successfulNativeReadbackPrecedesPreferenceCommit() {
         val calls = mutableListOf<String>()
-        assertTrue(LocalDhtPreferenceTransaction.commitIfApplied(
+        assertTrue(saveAfterLocalReadback(
             requested = false,
             applyToRunningEngine = { calls += "native"; false },
             savePreference = { calls += "persist"; true }))
@@ -42,7 +42,7 @@ class LocalDhtPreferenceTransactionTest {
     }
 
     @Test fun failedPersistenceMustNotClaimAConfirmedChoice() {
-        assertFalse(LocalDhtPreferenceTransaction.commitIfApplied(
+        assertFalse(saveAfterLocalReadback(
             requested = true,
             applyToRunningEngine = { true },
             savePreference = { false }))
@@ -51,7 +51,7 @@ class LocalDhtPreferenceTransactionTest {
     @Test fun nativeExceptionDoesNotPersistThePreference() {
         var persisted = false
         try {
-            LocalDhtPreferenceTransaction.commitIfApplied(
+            saveAfterLocalReadback(
                 requested = true,
                 applyToRunningEngine = { throw IllegalStateException("Native read unavailable") },
                 savePreference = { persisted = true; true })
