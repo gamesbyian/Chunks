@@ -492,6 +492,7 @@ class ProtocolClientInstalledJourneyTest {
             val details = hasContentDescription("Details for $name", substring = true)
             waitFor("exact queue fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
+            DetailsActions.section(rule, DetailsSection.PRIORITY)
             activate("Review queue order")
             activate("Move to front…")
             // Require the Chunks window itself, with the same one-shot system
