@@ -127,7 +127,7 @@ class TransferToolbarRowTest {
             "Client", label, metadataPending = false,
             read = {
                 if (hold) release.await()
-                listOf(io.github.gamesbyian.chunks.rpc.ClientFile(digit.code, "$label/file.mkv", 4096, 4096,
+                listOf(io.github.gamesbyian.chunks.rpc.ClientFile(digit.code, "input/file.mkv", 4096, 4096,
                     io.github.gamesbyian.chunks.rpc.ClientFilePriority.NORMAL))
             },
             authorized = { true })
