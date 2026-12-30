@@ -43,6 +43,27 @@ class LocalDownloadPlacePolicyTest {
         assertEquals(LocalPlaceResolution.Provenance.FALLBACK, failed.provenance)
     }
 
+    @Test fun actionsProbeOnlyUntilTheSamePreferredPlaceIsVerified() {
+        val checks = mutableListOf<LocalPlaceKind>()
+        fun select(saved: LocalPlaceKind?, choices: List<LocalPlaceChoice>): LocalPlaceChoice? {
+            checks.clear()
+            return LocalDownloadPlacePolicy.verifiedPreferred(saved) { kind ->
+                checks += kind
+                choices.singleOrNull { it.place.kind == kind }
+            }.also { selected ->
+                assertEquals(LocalDownloadPlacePolicy.resolve(saved, choices).selected, selected?.place)
+            }
+        }
+
+        assertEquals(publicOk, select(null, listOf(publicOk, appOk, sdOk)))
+        assertEquals(listOf(LocalPlaceKind.PUBLIC_DOWNLOADS), checks)
+        assertEquals(sdOk, select(LocalPlaceKind.REMOVABLE_APP_STORAGE, listOf(publicOk, appOk, sdOk)))
+        assertEquals(listOf(LocalPlaceKind.REMOVABLE_APP_STORAGE), checks)
+        assertEquals(appOk, select(LocalPlaceKind.PUBLIC_DOWNLOADS, listOf(
+            choice(LocalPlaceKind.PUBLIC_DOWNLOADS, "permission required"), appOk, sdOk)))
+        assertEquals(listOf(LocalPlaceKind.PUBLIC_DOWNLOADS, LocalPlaceKind.APP_STORAGE), checks)
+    }
+
     @Test fun unavailablePublicDownloadsIsStatedWhenAppStorageIsUsed() {
         val resolved = LocalDownloadPlacePolicy.resolve(null,
             listOf(choice(LocalPlaceKind.PUBLIC_DOWNLOADS, "Android 10 needs storage permission"), appOk))

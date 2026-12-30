@@ -75,7 +75,7 @@ internal fun rememberLocalRoutingPlace(enabled: Boolean, identity: String?): Boo
     val known = remember(enabled, identity, foreground) { mutableStateOf(false) }
     LaunchedEffect(enabled, identity, foreground) {
         if (enabled) known.value = readRoutingTarget {
-            LocalAddPlacePolicy.resolve(LocalDownloadPlaces.inspectResolution(app), identity).selected != null
+            LocalDownloadPlaces.inspectSelected(app, identity) != null
         } == true
     }
     return known.value

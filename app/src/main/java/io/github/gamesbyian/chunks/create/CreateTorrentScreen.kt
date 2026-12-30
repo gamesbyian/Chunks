@@ -631,7 +631,7 @@ internal class SeedReview(val summary: String, val warning: String?, val place: 
 internal fun reviewSeedCopy(
     context: Context, result: TorrentMetainfoBuilder.Created, request: TorrentMetainfoBuilder.Request?
 ): SeedReview {
-    val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolve(context).selected
+    val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolveSelected(context)
         ?: return makeSeedCopyReview(result, request, null, 0L, dhtOff = false)
     val free = place.root.let { if (it.exists()) it else it.parentFile }?.usableSpace ?: 0L
     val preview = makeSeedCopyReview(result, request, place.title, free,
@@ -663,7 +663,7 @@ internal fun seedCopyOnLocal(
     context: Context, request: TorrentMetainfoBuilder.Request, result: TorrentMetainfoBuilder.Created,
     review: SeedReview, superSeed: Boolean, onProgress: (Long) -> Unit, isCancelled: () -> Boolean
 ): CreateSeedCopy.Outcome {
-    val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolve(context).selected
+    val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolveSelected(context)
         ?: return CreateSeedCopy.Outcome.Refused("No verified download folder is available on this device.")
     if (!review.confirms(place))
         return CreateSeedCopy.Outcome.Refused("The destination changed. Review the folder again. Nothing was copied.")
