@@ -147,4 +147,26 @@ class LocalBrowserSharingEngineTest {
         assertEquals(0, restarted.status(row.infoHash)?.trackers?.total ?: 0)
     }
 
+    @Test fun aNetworkProtectionRetiresAllSharesAndKeepsOrdinaryTrackers() {
+        val engine = engine()
+        assertTrue(engine.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = true)))
+        val (first, _) = seeding(engine, tracker = "http://127.0.0.1:9/announce")
+        val (second, _) = seeding(engine, tracker = "http://127.0.0.1:10/announce", seed = 8)
+        val signaling = "wss://tracker.example/announce"
+        for (row in listOf(first, second)) {
+            assertEquals(LocalBrowserShareOutcome.STARTED,
+                engine.startBrowserSharing(row, signaling, "127.0.0.1:9"))
+        }
+
+        assertTrue(engine.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = false)))
+        for (row in listOf(first, second)) {
+            assertNull(engine.browserSharing(row.infoHash))
+            assertEquals(1, engine.trackerEntries(row.infoHash)?.size)
+        }
+
+        assertTrue(engine.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = true)))
+        assertEquals(LocalBrowserShareOutcome.STARTED, engine.startBrowserSharing(first, signaling))
+        assertNull(requireNotNull(engine.browserSharing(first.infoHash)).stun)
+    }
+
 }

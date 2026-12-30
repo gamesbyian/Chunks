@@ -5525,6 +5525,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     private fun endBrowserShare(key: String) {
         browserShares.remove(key)
+        clearUnusedBrowserStun()
+    }
+
+    private fun clearUnusedBrowserStun() {
         if (browserShares.isEmpty() && started) runCatching { useBrowserStun(null) }
     }
 
@@ -5608,42 +5612,71 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun stopBrowserSharing(infoHash: String, readbackTimeoutMs: Long = 5_000L): LocalBrowserShareOutcome {
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
-        val handle: TorrentHandle
-        try {
+        val handle = try {
             synchronized(this) {
-                handle = handles[key]?.takeIf { started && it.isValid } ?: run {
+                removeBrowserTrackers(key) ?: run {
                     endBrowserShare(key)
                     return LocalBrowserShareOutcome.STOPPED
                 }
-                val current = handle.trackerRoster()
-                if (current.all { nativeTrackerUrlAdmitted(it.first) }) {
-                    endBrowserShare(key)
-                    return LocalBrowserShareOutcome.STOPPED
-                }
-                handle.replaceTrackers(current.filter { nativeTrackerUrlAdmitted(it.first) }
-                    .map { (url, tier) -> AnnounceEntry(url).also { it.tier(tier.toShort()) } })
             }
         } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
         while (true) {
             val clear = try {
                 synchronized(this) {
-                    handle.takeIf { handles[key] == it && it.isValid }?.trackerRoster()?.all { nativeTrackerUrlAdmitted(it.first) }
+                    if (!browserTrackersCleared(key, handle)) false else {
+                        endBrowserShare(key)
+                        true
+                    }
                 }
-            } catch (_: Exception) { null }
-            if (clear == true) {
-                endBrowserShare(key)
-                return LocalBrowserShareOutcome.STOPPED
-            }
+            } catch (_: Exception) { false }
+            if (clear) return LocalBrowserShareOutcome.STOPPED
             if (System.nanoTime() >= deadline) return LocalBrowserShareOutcome.UNCONFIRMED
             Thread.sleep(25)
         }
     }
 
-    /** Ends browser sharing everywhere before a network protection applies; true when none remains. */
+    /** Called under the engine lock. Return the exact native registration only if it needs readback. */
+    private fun removeBrowserTrackers(key: String): TorrentHandle? {
+        val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+        val ordinary = handle.withTrackers { entries ->
+            if (entries.all { nativeTrackerUrlAdmitted(it.url()) }) return null
+            entries.mapNotNull { entry ->
+                val url = entry.url().takeIf(::nativeTrackerUrlAdmitted) ?: return@mapNotNull null
+                AnnounceEntry(url).also { it.tier(entry.tier().toShort()) }
+            }
+        }
+        handle.replaceTrackers(ordinary)
+        return handle
+    }
+
+    private fun browserTrackersCleared(key: String, handle: TorrentHandle): Boolean =
+        handles[key] === handle && handle.isValid &&
+            handle.withTrackers { entries -> entries.all { nativeTrackerUrlAdmitted(it.url()) } }
+
+    /** Submit all removals before waiting. A native tracker may exist even without a confirmed share. */
     private fun endAllBrowserSharing(): Boolean {
         val keys = synchronized(handles) { handles.keys.toList() }
-        return keys.all { stopBrowserSharing(it, 2_000L) == LocalBrowserShareOutcome.STOPPED }
+        val pending = mutableMapOf<String, TorrentHandle>()
+        try {
+            for (key in keys) {
+                val handle = removeBrowserTrackers(key)
+                if (handle == null) browserShares.remove(key) else pending[key] = handle
+            }
+        } catch (_: Exception) { return false }
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (pending.isNotEmpty()) {
+            pending.entries.removeAll { (key, handle) ->
+                val cleared = try { browserTrackersCleared(key, handle) } catch (_: Exception) { false }
+                if (cleared) browserShares.remove(key)
+                cleared
+            }
+            if (pending.isEmpty()) break
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(25)
+        }
+        clearUnusedBrowserStun()
+        return true
     }
 
     /** O108: browser sharing as read back now; null when this transfer is not announced to one. */
