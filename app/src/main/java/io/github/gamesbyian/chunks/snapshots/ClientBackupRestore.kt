@@ -67,11 +67,13 @@ internal class ClientBackupPlan(
     /** Links this client cannot take stopped. */
     val unsupportedMagnets: Int = 0
 ) {
-    private val links = archive.manifest.items.filter { it.recovery == SnapshotManifestV1.Recovery.MAGNET }.associateBy { it.infoHashV1 }
-    fun isMagnet(key: String) = key in links
+    private val items = archive.manifest.items.associateBy { it.infoHashV1 }
+    fun isMagnet(key: String) = items[key]?.recovery == SnapshotManifestV1.Recovery.MAGNET
 
     /** The saved link of this exact v1 topic, or null when it names anything else. */
-    fun magnet(key: String): ClientAddSource.Magnet? = links[key]?.let { item ->
+    fun magnet(key: String): ClientAddSource.Magnet? = items[key]?.takeIf {
+        it.recovery == SnapshotManifestV1.Recovery.MAGNET
+    }?.let { item ->
         runCatching { ClientAddSource.Magnet(SnapshotAddDraft.Magnet.prepare(archive, item).link) }.getOrNull()?.takeIf { it.infoHash == key }
     }
 
@@ -86,12 +88,20 @@ internal class ClientBackupPlan(
                          port: FullBackupPort? = (operations.client as? QBittorrentClient)?.let(::QBittorrentBackupPort)): ClientBackupPlan {
             val session = operations.session(refresh = true)
             val rows = (operations.client as? Aria2Rpc.AddClient)?.listed() ?: operations.client.torrents()
-            val held = rows.flatMap { listOfNotNull(it.hash, it.reportedBep52?.identity?.v1) }.mapTo(HashSet()) { it.lowercase() }
+            val held = HashSet<String>()
+            val heldV2 = HashSet<String>()
+            for (row in rows) {
+                held += row.hash.lowercase()
+                val identity = row.reportedBep52?.identity ?: continue
+                identity.v1?.let { held += it.lowercase() }
+                identity.v2?.let { heldV2 += it }
+            }
             val full = archive.manifest.bep52.filter { it.hasDefinition }
             val offered = if (port?.accepts(session.version) == true) full else emptyList()
             // A client can also list the job by a prefix of its v2 digest or by a hybrid's v1 hash.
             val (fullThere, fullMissing) = offered.partition { row ->
-                rows.any { it.reportedBep52?.identity?.v2 == row.identity.v2 } || requireNotNull(row.identity.v2).take(40) in held ||
+                val v2 = requireNotNull(row.identity.v2)
+                v2 in heldV2 || v2.take(40) in held ||
                     row.identity.v1?.let { it in held } == true
             }
             val takesMagnets = session.capabilities.containsAll(setOf(ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED))
@@ -106,7 +116,10 @@ internal class ClientBackupPlan(
         }
     }
 
-    fun alias(hash: String): String? = if (hash in full) full[hash]?.displayAlias else archive.manifest.items.singleOrNull { it.infoHashV1 == hash }?.settings?.displayAlias
+    fun alias(hash: String): String? {
+        full[hash]?.let { return it.displayAlias }
+        return items[hash]?.settings?.displayAlias
+    }
 
     /** Null when the snapshot has no file choices for this job. */
     fun choices(source: ClientAddSource.TorrentFile): SnapshotAddChoices.Choice? {
