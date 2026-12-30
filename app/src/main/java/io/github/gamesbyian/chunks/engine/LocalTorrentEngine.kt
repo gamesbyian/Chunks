@@ -8323,18 +8323,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * dropped and mistaken for a missing torrent. Legacy cold admissions keep
      * their existing per-record refusal and independent diagnostic.
      */
+    fun completeIdentityInventory(): List<String>? = completePolicyInventory()?.map { it.infoHash }
+
+    /** The complete inventory for whole-device decisions, with optional tracker facts for display. */
     @Synchronized
-    fun completeIdentityInventory(): List<String>? {
+    internal fun completePolicyInventory(readTrackers: Boolean = false): List<LocalTransferStatus>? {
         if (!started || pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty()) return null
         val current = synchronized(handles) { handles.toList() }
-        val observed = ArrayList<String>(current.size)
-        for ((key, handle) in current) {
-            val status = try { snapshot(key, handle) } catch (_: Exception) { null }
+        return current.map { (key, handle) ->
+            try { snapshot(key, handle, readTrackers, readAvailability = false) } catch (_: Exception) { null }
                 ?: return null
-            if (status.infoHash != key) return null
-            observed += key
         }
-        return observed.takeIf { it.toSet().size == it.size }
     }
 
     internal class SearchSample(val have: List<Boolean>, val inProgress: java.util.BitSet?)

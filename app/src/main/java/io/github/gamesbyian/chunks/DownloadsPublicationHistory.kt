@@ -73,17 +73,9 @@ internal object DownloadsPublicationHistory {
         }
     }
 
-    /**
-     * Every Local transfer's save folder, or null unless the engine is running and
-     * its exact identity inventory and listing agree. Removal reviews need it.
-     */
-    fun localSavePaths(): List<String>? = try {
-        val engine = LocalEngineHolder.current()
-        val keys = engine?.completeIdentityInventory()
-        val listed = engine?.list()
-        if (keys == null || listed == null || listed.map { it.infoHash }.toSet() != keys.toSet() ||
-            listed.size != keys.size) null else listed.map { it.savePath }
-    } catch (_: Exception) { null }
+    /** Removal reviews need every Local transfer's save folder from one complete inventory. */
+    fun localSavePaths(): List<String>? =
+        LocalEngineHolder.current()?.completePolicyInventory()?.map { it.savePath }
 
     fun checkedText(row: Row, checked: OwnedMediaStorePublicationJournal.Assessment,
                     replacement: OwnedReplacement.Result? = null): String? {
