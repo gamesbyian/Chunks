@@ -41,32 +41,37 @@ internal object RemoteTrafficHistory {
         val ordered = if ((1 until samples.size).any { samples[it - 1].atMillis > samples[it].atMillis })
             samples.sortedBy { it.atMillis } else samples
         val latest = samples.lastOrNull()
-        return periodsMillis.map { summarize(ordered, latest, now, it) }
-    }
-
-    private fun summarize(samples: List<Sample>, latest: Sample?, now: Long, periodMillis: Long): Report {
-        val from = now - periodMillis
+        val windows = periodsMillis.indices.sortedByDescending { now - periodsMillis[it] }
+        val reports = arrayOfNulls<Report>(periodsMillis.size)
+        var index = ordered.lastIndex
         var down = 0L
         var up = 0L
         var covered = 0L
         var resets = 0
-        for (index in samples.lastIndex downTo 1) {
-            val a = samples[index - 1]
-            val b = samples[index]
-            if (a.atMillis < from) break
-            if (b.atMillis > now || b.atMillis == a.atMillis) continue
-            val received = if (a.downloaded == null || b.downloaded == null) null else b.downloaded - a.downloaded
-            if (a.scope != b.scope || a.run != b.run || (a.downloaded == null) != (b.downloaded == null) ||
-                received != null && received < 0 || b.uploaded < a.uploaded) {
-                resets++
-                continue
+        // Expand from the shortest window. Each measured interval belongs to every
+        // wider window, so classify it once and reuse the running totals.
+        for (window in windows) {
+            val period = periodsMillis[window]
+            val from = now - period
+            while (index > 0) {
+                val a = ordered[index - 1]
+                if (a.atMillis < from) break
+                val b = ordered[index--]
+                if (b.atMillis > now || b.atMillis == a.atMillis) continue
+                val received = if (a.downloaded == null || b.downloaded == null) null else b.downloaded - a.downloaded
+                if (a.scope != b.scope || a.run != b.run || (a.downloaded == null) != (b.downloaded == null) ||
+                    received != null && received < 0 || b.uploaded < a.uploaded) {
+                    resets++
+                    continue
+                }
+                down += received ?: 0
+                up += b.uploaded - a.uploaded
+                covered += b.atMillis - a.atMillis
             }
-            down += received ?: 0
-            up += b.uploaded - a.uploaded
-            covered += b.atMillis - a.atMillis
+            reports[window] = Report(down.takeUnless { latest != null && latest.downloaded == null },
+                up, covered, period, resets, latest?.scope)
         }
-        return Report(down.takeUnless { latest != null && latest.downloaded == null },
-            up, covered, periodMillis, resets, latest?.scope)
+        return reports.requireNoNulls().asList()
     }
 
     fun describe(label: String, r: Report): String {

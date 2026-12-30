@@ -357,9 +357,10 @@ class RemoteBackgroundMonitorTest {
         val samples = listOf(
             sample(10, 20), sample(35, 180), sample(30, 100), sample(40, 200, 1), sample(51, 999, 1)
         )
-        val (short, long) = RemoteTrafficHistory.reports(samples, now = 50, periodsMillis = listOf(20, 40))
-        assertEquals(RemoteTrafficHistory.Report(80, 80, 5, 20, 1, session), short)
-        assertEquals(RemoteTrafficHistory.Report(160, 160, 25, 40, 1, session), long)
+        val short = RemoteTrafficHistory.Report(80, 80, 5, 20, 1, session)
+        val long = RemoteTrafficHistory.Report(160, 160, 25, 40, 1, session)
+        assertEquals(listOf(long, short, long),
+            RemoteTrafficHistory.reports(samples, now = 50, periodsMillis = listOf(40, 20, 40)))
     }
 
     /** Live qBittorrent (CHUNKS_INTEROP_QBITTORRENT_*) and Deluge (CHUNKS_INTEROP_DELUGE_URL/PASS) counters through the production clients. */
