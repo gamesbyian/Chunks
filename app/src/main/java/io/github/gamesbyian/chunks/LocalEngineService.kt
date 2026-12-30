@@ -51,6 +51,11 @@ class LocalEngineService : Service() {
             context.startForegroundService(Intent(context, LocalEngineService::class.java))
         }
 
+        private fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         /** Immediately remove any old unredacted/status-action notification
          * on enabling privacy, rather than waiting for the next poll tick. */
         fun redactActiveNotification(context: Context) {
@@ -60,17 +65,13 @@ class LocalEngineService : Service() {
                 manager.activeNotifications.any { it.id == NOTIFICATION_ID }
             } catch (_: Exception) { false }
             if (!active) return
-            val open = PendingIntent.getActivity(context, 0,
-                Intent(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            try {
+                try {
                 manager.notify(NOTIFICATION_ID, Notification.Builder(context, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_sys_download)
                     .setContentTitle("Chunks on this device")
                     .setContentText("Transfer activity hidden by Chunks privacy lock.")
                     .setVisibility(Notification.VISIBILITY_SECRET)
-                    .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
+                    .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(openAppIntent(context))
                     .build())
             } catch (_: RuntimeException) {
                 // The policy remains enabled; future service ticks also redact.
@@ -136,6 +137,14 @@ class LocalEngineService : Service() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val openApp by lazy { openAppIntent(this) }
+    private val stopAll by lazy {
+        PendingIntent.getForegroundService(this, 1,
+            Intent(this, LocalEngineService::class.java).setAction(ACTION_STOP_ALL),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+    private val privacyPolicy by lazy { TransferPrivacyPolicyStore(this) }
+
     // Native status observation and user/OS stop commands MUST use independent
     // lanes. Otherwise a hung status() call strands Stop all and FGS timeout
     // handling behind the very read that is failing.
@@ -462,9 +471,6 @@ class LocalEngineService : Service() {
     /** A dismissible notice that outlives the ongoing notification removed by finish(). */
     private fun postTimeoutNotice(summary: LocalServiceTimeoutNotice.PauseSummary) {
         val policy = privacyMode()
-        val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val text = LocalServiceTimeoutNotice.text(summary, policy)
         try {
             getSystemService(NotificationManager::class.java).notify(LocalServiceTimeoutNotice.NOTIFICATION_ID,
@@ -476,7 +482,7 @@ class LocalEngineService : Service() {
                     .setVisibility(if (policy == TransferLockMode.NEVER)
                         Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_SECRET)
                     .setAutoCancel(true)
-                    .setContentIntent(open)
+                    .setContentIntent(openApp)
                     .build())
         } catch (_: RuntimeException) {
             // Transfers are already paused; a notification failure must not undo that.
@@ -486,9 +492,6 @@ class LocalEngineService : Service() {
     /** Counts and sizes only: no transfer names, whatever the privacy mode. */
     private fun postSpaceHoldNotice(result: LocalSpaceGuard.TickResult) {
         val text = LocalSpaceGuardText.notice(result.newlyHeld, result.freeBytes, result.limitHeld)
-        val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         try {
             getSystemService(NotificationManager::class.java).notify(LocalSpaceGuardText.NOTIFICATION_ID,
                 Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
@@ -498,7 +501,7 @@ class LocalEngineService : Service() {
                     .setStyle(Notification.BigTextStyle().bigText(text))
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setAutoCancel(true)
-                    .setContentIntent(open)
+                    .setContentIntent(openApp)
                     .build())
         } catch (_: RuntimeException) {
             // The hold itself is already recorded and shown in Options.
@@ -507,9 +510,6 @@ class LocalEngineService : Service() {
 
     private fun postDataLimitNotice(result: LocalDataBudget.TickResult) {
         val text = LocalDataBudgetText.notice(result.newlyHeld, result.usage?.usedBytes, result.limitBytes)
-        val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         try {
             getSystemService(NotificationManager::class.java).notify(LocalDataBudgetText.NOTIFICATION_ID,
                 Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
@@ -519,7 +519,7 @@ class LocalEngineService : Service() {
                     .setStyle(Notification.BigTextStyle().bigText(text))
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setAutoCancel(true)
-                    .setContentIntent(open)
+                    .setContentIntent(openApp)
                     .build())
         } catch (_: RuntimeException) {
             // The hold itself is already recorded and shown in Options.
@@ -528,9 +528,6 @@ class LocalEngineService : Service() {
 
     private fun postConditionsNotice(outcome: LocalConditionPauses.Receipt) {
         val mode = privacyMode()
-        val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val text = when {
             mode != TransferLockMode.NEVER -> "Unlock Chunks to see transfer activity."
             outcome.uncertain > 0 -> "A pause could not be confirmed. Check Transfers on this device."
@@ -544,7 +541,7 @@ class LocalEngineService : Service() {
                 .setVisibility(if (mode == TransferLockMode.NEVER) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_SECRET)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(open)
+                .setContentIntent(openApp)
                 .build())
     }
 
@@ -552,21 +549,18 @@ class LocalEngineService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         if (stopping || privacyMode() != TransferLockMode.NEVER || !manager.areNotificationsEnabled() ||
             !LocalNoticeChannel.open(manager, LocalNoticeChannel.PROBLEMS)) return
-        val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         manager.notify(WATCHDOG_NOTICE_ID, Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Chunks stopped retrying")
             .setContentText("Open Transfers on this device for the reason.")
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setAutoCancel(true)
-            .setContentIntent(open)
+            .setContentIntent(openApp)
             .build())
     }
 
     private fun privacyMode(): TransferLockMode = try {
-        TransferPrivacyPolicyStore(this).mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+        privacyPolicy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
     } catch (_: Exception) {
         // An unreadable persisted policy must never be a user-action bypass.
         TransferLockMode.ONCE_PER_PROCESS
@@ -574,9 +568,6 @@ class LocalEngineService : Service() {
 
     private fun notification(text: String): Notification {
         val policy = privacyMode()
-        val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Chunks on this device")
@@ -585,15 +576,12 @@ class LocalEngineService : Service() {
                 Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_SECRET)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(open)
+            .setContentIntent(openApp)
         // API 31+ only. minSdk is 29: calling it on Android 10/11 throws
         // NoSuchMethodError and takes the download service down with it.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         if (LocalServicePrivacyPolicy.allowStopAllNotificationAction(policy)) {
-            val stopAll = PendingIntent.getForegroundService(this, 1,
-                Intent(this, LocalEngineService::class.java).setAction(ACTION_STOP_ALL),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             builder.addAction(Notification.Action.Builder(null, "Stop all", stopAll).build())
         }
         return builder.build()
