@@ -283,15 +283,6 @@ internal fun toggleScope(scope: EnvironmentViewScope, id: EnvironmentId): Enviro
     }
 }
 
-/** Estimate only for a started, size-known, incomplete row with a reported rate. */
-internal fun combinedTimeLeft(row: UnifiedTransferObservation): String? {
-    if (row.started != true || row.metadataPending == true || row.localQueueWait != null) return null
-    val size = row.sizeBytes ?: return null
-    val ppm = row.progressPpm ?: return null
-    val remaining = size - (size.toDouble() * ppm / 1_000_000).toLong()
-    return Units.timeLeft(remaining, row.downloadBytesPerSecond)
-}
-
 /** The shared observed state phrase for each row and expert grouping. */
 internal fun combinedReportedRowState(row: UnifiedTransferObservation, fresh: Boolean): String =
     // Same words as the local device and rTorrent rows, from observed facts only.
@@ -312,17 +303,6 @@ internal fun combinedReportedRowState(row: UnifiedTransferObservation, fresh: Bo
 /** The badge explains its red: "Error" leads, and the reported state stays beside it. */
 internal fun combinedRowPill(row: UnifiedTransferObservation, fresh: Boolean): String =
     combinedReportedRowState(row, fresh).let { if (row.hasError) "Error · $it" else it }
-
-/** Text summary of one row; unknown facts are said as unknown, never as zero. */
-internal fun combinedRowFacts(row: UnifiedTransferObservation, fresh: Boolean = false): String = listOf(
-    combinedReportedRowState(row, fresh),
-    row.progressPpm?.let { "${it / 10_000}%" } ?: "Progress unknown",
-    row.sizeBytes?.let { Units.bytes(it) } ?: "Size unknown",
-    "↓ " + (row.downloadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: "not reported"),
-    "↑ " + (row.uploadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: "not reported")
-).plus(listOfNotNull(combinedTimeLeft(row).takeIf { fresh })).plus(row.ratioThousandths?.let {
-    listOf("Ratio " + RatioDisplay.text(it.toLong()))
-} ?: emptyList()).joinToString(" · ")
 
 /**
  * The permanently visible row states only the facts useful while scanning.

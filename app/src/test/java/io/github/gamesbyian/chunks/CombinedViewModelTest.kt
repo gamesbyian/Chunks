@@ -117,11 +117,11 @@ class CombinedViewModelTest {
     @Test fun rowFactsSayUnknownInsteadOfZero() {
         val unknown = UnifiedTransferObservation(UnifiedTransferKey.of(server, "b".repeat(40)), "x", "x",
             null, null, null, null, null, null)
-        assertEquals("State unknown · Progress unknown · Size unknown · ↓ not reported · ↑ not reported",
-            combinedRowFacts(unknown))
+        assertEquals("State unknown · Progress unknown · ↓ not reported · ↑ not reported · Ratio not reported",
+            combinedCompactRowFacts(unknown))
         val known = unknown.copy(sizeBytes = 2048, progressPpm = 500_000, started = true,
             downloadBytesPerSecond = 0, uploadBytesPerSecond = 1024)
-        assertEquals("Started · 50% · 2.0 KiB · ↓ 0 B/s · ↑ 1.0 KiB/s", combinedRowFacts(known))
+        assertEquals("Started · 50% · ↓ 0 B/s · ↑ 1.0 KiB/s · Ratio not reported", combinedCompactRowFacts(known))
     }
 
     @Test fun timeLeftOnlyForAFreshStartedIncompleteRowWithARate() {
@@ -129,14 +129,13 @@ class CombinedViewModelTest {
             null, null, null, null, null, null).copy(sizeBytes = 600L * 1024 * 1024,
             progressPpm = 500_000, started = true, downloadBytesPerSecond = 1024L * 1024,
             uploadBytesPerSecond = 0)
-        assertEquals("Downloading · 50% · 600.0 MiB · ↓ 1.0 MiB/s · ↑ 0 B/s · about 5 min left",
-            combinedRowFacts(row, fresh = true))
-        assertTrue("an old rate never reads as Downloading",
-            combinedRowFacts(row, fresh = false).startsWith("Started · "))
-        assertTrue(combinedRowFacts(row.copy(progressPpm = 1_000_000), fresh = true).startsWith("Sharing · "))
-        assertFalse("last-known facts never get an estimate",
-            combinedRowFacts(row, fresh = false).contains("left"))
-        assertFalse(combinedRowFacts(row.copy(started = false), fresh = true).contains("left"))
-        assertFalse(combinedRowFacts(row.copy(progressPpm = 1_000_000), fresh = true).contains("left"))
+        assertEquals("Downloading", combinedRowPill(row, fresh = true))
+        assertEquals("Started", combinedRowPill(row, fresh = false))
+        val complete = row.copy(progressPpm = 1_000_000)
+        assertEquals("Sharing", combinedRowPill(complete, fresh = true))
+        assertEquals("about 5 min left", combinedTimeLeft(row, fresh = true))
+        assertNull(combinedTimeLeft(row, fresh = false))
+        assertNull(combinedTimeLeft(row.copy(started = false), fresh = true))
+        assertNull(combinedTimeLeft(complete, fresh = true))
     }
 }
