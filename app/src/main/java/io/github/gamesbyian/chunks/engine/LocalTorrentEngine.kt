@@ -1210,12 +1210,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return "The saved magnet or its original folder changed. Payload Start is held."
         val paths = try {
             val info = handle.torrentFile() ?: return "Metadata file layout is unavailable"
-            val files = info.files()
-            val count = files.numFiles()
-            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count))
-                return "Torrent payload path count is unsupported"
-            (0 until count).asSequence()
-                .filterNot { files.padFileAt(it) }.map { files.filePath(it) }.toList()
+            info.files().nativePayloadPaths() ?: return "Torrent payload path count is unsupported"
         } catch (_: Exception) { return "Torrent file layout cannot be inspected" }
         if (paths.isEmpty()) return "Torrent has no inspectable payload files"
         val root = File(handle.savePath())
@@ -5197,9 +5192,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return LocalTrackerRepairOutcome.UNCERTAIN
 
         val confirmed = saveAndVerifySources(handle, owner) { record ->
-            val saved = record.trackers
-            val savedTiers = record.trackerTiers
-            saved.size == savedTiers.size && sameTrackerGroups(expected, saved.zip(savedTiers)) &&
+            val saved = record.savedTrackerRoster() ?: return@saveAndVerifySources false
+            sameTrackerGroups(expected, saved) &&
                 handle.trackerRoster() == expected &&
                 snapshot(key, handle)?.stopped == true
         }
@@ -5888,9 +5882,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return LocalTrackerEditOutcome.UNCONFIRMED
         if (config.stateDirectory == null) return LocalTrackerEditOutcome.APPLIED
         val confirmed = saveAndVerifySources(handle, owner) { record ->
-            val urls = record.trackers
-            val tiers = record.trackerTiers
-            urls.size == tiers.size && sameTrackerGroups(proposed, urls.zip(tiers)) &&
+            val saved = record.savedTrackerRoster() ?: return@saveAndVerifySources false
+            sameTrackerGroups(proposed, saved) &&
                 handle.trackerRoster() == proposed
         }
         return if (confirmed) LocalTrackerEditOutcome.APPLIED

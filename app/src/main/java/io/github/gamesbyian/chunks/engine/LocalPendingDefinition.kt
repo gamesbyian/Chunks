@@ -71,10 +71,17 @@ internal class LocalPendingDefinition private constructor(
         val files = info.files()
         val count = files.numFiles()
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) return null
-        val indices = (0 until count).filterNot { files.padFileAt(it) }
-        val wanted = indices.filter { selected.isEmpty || selected[it] }.toSet()
-        if (wanted.isEmpty() || !selected.isEmpty && selected.cardinality() != wanted.size) return null
-        val paths = indices.map { files.filePath(it) }
+        val chooseAll = selected.isEmpty
+        val checkedIndices = if (chooseAll) null else ArrayList<Int>()
+        val wanted = LinkedHashSet<Int>()
+        val paths = ArrayList<String>()
+        for (index in 0 until count) {
+            if (files.padFileAt(index)) continue
+            checkedIndices?.add(index)
+            paths.add(files.filePath(index))
+            if (chooseAll || selected[index]) wanted.add(index)
+        }
+        if (wanted.isEmpty() || !chooseAll && selected.cardinality() != wanted.size) return null
         val original = AddTorrentParams.parseMagnetUri(request.magnet)
         engine.admitNativeTrackersOnly(original)
         val params = AddTorrentParams()
@@ -86,11 +93,14 @@ internal class LocalPendingDefinition private constructor(
         engine.constrainPeerExchange(params)
         val mirrors = seeds(original) ?: return null
         if (mirrors.isNotEmpty()) params.setUrlSeeds(mirrors)
-        if (original.trackers.size != original.trackerTiers.size) return null
-        val groups = original.trackers.zip(original.trackerTiers)
-        params.trackers = original.trackers
-        params.trackerTiers = original.trackerTiers
-        if (!selected.isEmpty) params.filePriorities(Array(count) { if (it in wanted) Priority.DEFAULT else Priority.IGNORE })
+        val urls = original.trackers
+        val tiers = original.trackerTiers
+        if (urls.size != tiers.size) return null
+        val groups = urls.zip(tiers)
+        val expectedMirrors = mirrors.toSet()
+        params.trackers = urls
+        params.trackerTiers = tiers
+        if (!chooseAll) params.filePriorities(Array(count) { if (it in wanted) Priority.DEFAULT else Priority.IGNORE })
         if (identity.v2 != null && !LocalResumeIdentity.installPieceLayers(params, definition, identity)) return null
         val native = engine.persistableResume(params) ?: return null
         val resume = LocalRetainedFileMap.amend(native, orderId = request.orderId, magnetWitness = witness) ?: return null
@@ -103,13 +113,12 @@ internal class LocalPendingDefinition private constructor(
             !parsed.flags.and_(TorrentFlags.PAUSED).non_zero() ||
             !fields.matchesMagnetRequest(witness, false) ||
             fields.orderId() != request.orderId) return null
-        if (!selected.isEmpty) {
+        if (checkedIndices != null) {
             val priorities = parsed.filePriorities() ?: return null
-            if (priorities.size != count || indices.any { (priorities[it] != Priority.IGNORE) != (it in wanted) }) return null
+            if (priorities.size != count || checkedIndices.any { (priorities[it] != Priority.IGNORE) != (it in wanted) }) return null
         }
-        if (parsed.trackers.size != parsed.trackerTiers.size ||
-            !sameTrackerGroups(groups, parsed.trackers.zip(parsed.trackerTiers)) ||
-            seeds(parsed)?.toSet() != mirrors.toSet()) return null
-        return Snapshot(paths, resume, wanted, groups, mirrors.toSet())
+        val savedTrackers = parsed.savedTrackerRoster() ?: return null
+        if (!sameTrackerGroups(groups, savedTrackers) || seeds(parsed)?.toSet() != expectedMirrors) return null
+        return Snapshot(paths, resume, wanted, groups, expectedMirrors)
     }
 }
