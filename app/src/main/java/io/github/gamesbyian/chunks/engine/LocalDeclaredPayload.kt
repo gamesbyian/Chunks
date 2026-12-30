@@ -3,10 +3,21 @@ package io.github.gamesbyian.chunks.engine
 import org.libtorrent4j.FileStorage
 import org.libtorrent4j.TorrentInfo
 
+/** A decoded torrent_info owns native memory. Return only managed values copied during the observation. */
+internal inline fun <T> withDecodedNativeDefinition(bytes: ByteArray, observe: (TorrentInfo) -> T): T {
+    val info = TorrentInfo.bdecode(bytes)
+    return try {
+        observe(info)
+    } finally {
+        info.swig().delete()
+    }
+}
+
 /** Read libtorrent's declared layout for an unregistered definition. Consumers project their own fields. */
 internal fun <T> readNativePayload(bytes: ByteArray, read: (FileStorage) -> T?): T? = try {
-    val info = TorrentInfo.bdecode(bytes)
-    if (info.isValid) read(info.files()) else null
+    withDecodedNativeDefinition(bytes) { info ->
+        if (info.isValid) read(info.files()) else null
+    }
 } catch (_: Exception) { null }
 
 /** Preserve native order and indices while omitting pad files. No filesystem observation is made. */
