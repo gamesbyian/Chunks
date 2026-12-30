@@ -18,8 +18,8 @@ class DiscoveryRequestTest {
         override fun read() = DiscoveryGate.Settings(enabled = true)
         override fun write(settings: DiscoveryGate.Settings) = true
     })
-    private val jobs = mutableMapOf<String, Job>()
-    private val states = mutableMapOf<String, FeedRefreshState>()
+    private val requests = DiscoveryRequests()
+    private val states = requests.states
 
     @Test fun canceledSearchCannotClearTheReplacementBeforeItsReply() {
         runBlocking {
@@ -27,7 +27,7 @@ class DiscoveryRequestTest {
                 val oldStarted = CompletableDeferred<Unit>()
                 val allowOldCleanup = CompletableDeferred<Unit>()
                 val newReply = CompletableDeferred<FeedFetch>()
-                launchDiscoveryRequest(gate, jobs, "search:one", states, "one", null) { _, _ ->
+                val old = requests.start(this, gate, "one") { _, _ ->
                     try {
                         oldStarted.complete(Unit)
                         awaitCancellation()
@@ -35,20 +35,19 @@ class DiscoveryRequestTest {
                         withContext(NonCancellable) { allowOldCleanup.await() }
                     }
                 }
-                val old = jobs.getValue("search:one")
+                requireNotNull(old)
                 try {
                     oldStarted.await()
-                    launchDiscoveryRequest(gate, jobs, "search:one", states, "one", null) { _, _ -> newReply.await() }
-                    val replacement = jobs.getValue("search:one")
+                    val replacement = requireNotNull(requests.start(this, gate, "one") { _, _ -> newReply.await() })
                     allowOldCleanup.complete(Unit)
                     old.join()
 
-                    assertSame(replacement, jobs["search:one"])
+                    assertTrue(requests.isRunning("one"))
                     assertSame(FeedRefreshState.Refreshing, states["one"])
                     newReply.complete(FeedFetch.Refused("New search outcome"))
                     replacement.join()
                     assertEquals(FeedRefreshState.Failed("New search outcome", null), states["one"])
-                    assertTrue(jobs.isEmpty())
+                    assertTrue(!requests.isRunning("one"))
                 } finally {
                     allowOldCleanup.complete(Unit)
                 }
@@ -56,15 +55,44 @@ class DiscoveryRequestTest {
         }
     }
 
+    @Test fun clearingSearchesCannotPublishLateRepliesOrRetireAFeed() = runBlocking {
+        withTimeout(5_000) {
+            val results = DiscoveryResults
+            val started = CompletableDeferred<Unit>()
+            val read = CompletableDeferred<FeedFetch>()
+            val feed = requireNotNull(results.feeds.start(this, gate, "same") { _, _ -> awaitCancellation() })
+            val search = requireNotNull(results.searches.start(this, gate, "same") { _, _ ->
+                withContext(NonCancellable) {
+                    started.complete(Unit)
+                    read.await()
+                }
+            })
+            try {
+                started.await()
+                results.searchQuery.value = "earlier query"
+                results.clearSearch()
+                assertSame(FeedRefreshState.Refreshing, results.states["same"])
+                assertEquals(null, results.searchQuery.value)
+                read.complete(FeedFetch.Refused("Late search"))
+                search.join()
+                assertTrue(results.searchStates.isEmpty())
+                assertTrue(feed.isActive)
+            } finally {
+                read.complete(FeedFetch.Stopped)
+                results.clear()
+            }
+        }
+    }
+
     @Test fun disposedScreenCannotRegisterARequestThatWillNeverRun() {
         val disposedScope = CoroutineScope(Job().apply { cancel() })
 
-        disposedScope.launchDiscoveryRequest(gate, jobs, "one", states, "one", null) { _, _ ->
+        requests.start(disposedScope, gate, "one") { _, _ ->
             error("A disposed screen must not read a feed")
         }
 
         assertTrue(states.isEmpty())
-        assertTrue(jobs.isEmpty())
+        assertTrue(!requests.isRunning("one"))
     }
 
     @Test fun replyFromBeforeDiscoveryWasTurnedOffIsDiscardedAfterReenable() {
@@ -72,15 +100,14 @@ class DiscoveryRequestTest {
             withTimeout(5_000) {
                 val reply = CompletableDeferred<FeedFetch>()
                 val cached = FeedRefreshState.Updated("Old feed", emptyList(), 0L, false)
-                launchDiscoveryRequest(gate, jobs, "one", states, "one", cached) { _, _ -> reply.await() }
-                val request = jobs.getValue("one")
+                val request = requireNotNull(requests.start(this, gate, "one", cached) { _, _ -> reply.await() })
                 gate.setEnabled(false)
                 gate.setEnabled(true)
                 reply.complete(FeedFetch.Refused("Old request outcome"))
                 request.join()
 
                 assertTrue(states.isEmpty())
-                assertTrue(jobs.isEmpty())
+                assertTrue(!requests.isRunning("one"))
             }
         }
     }
@@ -92,17 +119,17 @@ class DiscoveryRequestTest {
                     FeedSubscription("one", "Indexer", "https://indexer.example/api", 0))
                 val original = FeedRefreshState.Updated("Original title", emptyList(), 0L, false)
                 val revoked = CompletableDeferred<Unit>()
-                launchDiscoveryRequest(gate, jobs, "one", states, "one", original, source) { _, active ->
+                val request = requests.start(this, gate, "one", original, source) { _, active ->
                     revoked.await()
                     assertTrue("The revoked key cannot follow another network hop", !active())
                     FeedFetch.Refused("Late old key refusal")
                 }
-                val request = jobs.getValue("one")
+                requireNotNull(request)
                 source.revoke()
                 revoked.complete(Unit)
                 request.join()
                 assertTrue(states.isEmpty())
-                assertTrue(jobs.isEmpty())
+                assertTrue(!requests.isRunning("one"))
             }
         }
     }
