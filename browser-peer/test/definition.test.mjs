@@ -203,18 +203,23 @@ test('offline finish combines complementary files without adding any bytes to a 
   const other = data.slice()
   other[0] ^= 1
   const tail = new Blob([other])
-  const finish = files => completeFromCopy(plan, pieces, prefix, () => true, files)
+  const finish = files => completeFromCopy(plan, pieces, null, [prefix, ...files], () => true)
   const partial = await finish([prefix])
   assert.equal(partial.missing, plan.length % plan.chunk || plan.chunk)
   assert.equal(partial.data, undefined)
+  assert.deepEqual([...partial.added.keys()], [0])
   assert.deepEqual(pieces, snapshot)
-  assert.deepEqual((await completeFromCopy(plan, partial.offline, tail, () => true)).data, data)
+  const unchanged = await completeFromCopy(plan, pieces, partial.added, [prefix], () => true)
+  assert.equal(unchanged.added.size, 0)
+  assert.equal(unchanged.missing, partial.missing)
+  assert.deepEqual((await completeFromCopy(plan, pieces, partial.added, [tail], () => true)).data, data)
+  assert.deepEqual([...partial.added.keys()], [0])
   assert.deepEqual((await finish([tail])).data, data)
   await assert.rejects(finish([prefix, prefix, prefix, tail]))
   await assert.rejects(finish([new Blob([data, data])]))
   let live = true
   const interrupted = { size: tail.size, slice(...args) { live = false; return tail.slice(...args) } }
-  await assert.rejects(completeFromCopy(plan, pieces, prefix, () => live, [interrupted]))
+  await assert.rejects(completeFromCopy(plan, pieces, partial.added, [prefix, interrupted], () => live))
   assert.deepEqual(pieces, snapshot)
 })
 
