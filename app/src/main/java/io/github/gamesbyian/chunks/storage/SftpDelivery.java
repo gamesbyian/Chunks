@@ -164,12 +164,11 @@ public final class SftpDelivery {
              SFTPClient sftp = ssh.newSFTPClient()) {
             int uid = inspect(sftp);
             String path = root + "/copy-" + id + ".bin";
-            check(current.getAsBoolean() && regular(sftp.lstat(path), uid) == expected.size());
-            try (RemoteFile file = sftp.open(path, EnumSet.of(READ))) {
-                check(regular(file.fetchAttributes(), uid) == expected.size());
+            check(current.getAsBoolean());
+            withVerifiedRead(sftp, path, uid, expected.size(), file -> {
                 same(file, expected, offset, expected.size(), current, receiver);
                 check(current.getAsBoolean() && regular(file.fetchAttributes(), uid) == expected.size());
-            }
+            });
         }
     }
 
@@ -314,7 +313,7 @@ public final class SftpDelivery {
                         writeTail(file, bytes, 0, current, receipt);
                     }
                 }
-                if (twice) check(verify(sftp, output, uid, bytes, current, n -> receipt.progress(Phase.STAGE_CHECK, n)));
+                if (twice) verify(sftp, output, uid, bytes, current, n -> receipt.progress(Phase.STAGE_CHECK, n));
                 else check(regular(sftp.lstat(output), uid) == bytes.size());
                 check(inspect(sftp) == uid && !exists(sftp, target) && current.getAsBoolean());
                 // Ordinary v3 RENAME only. The OpenSSH POSIX extension would replace bystanders.
@@ -323,8 +322,8 @@ public final class SftpDelivery {
             check(current.getAsBoolean());
             try (SSHClient reader = connect(login, current); SFTPClient remote = reader.newSFTPClient()) {
                 check(inspect(remote) == uid && (resume || !exists(remote, stage)));
-                return verify(remote, target, uid, bytes, current, n -> receipt.progress(Phase.FINAL_CHECK, n)) &&
-                        current.getAsBoolean();
+                verify(remote, target, uid, bytes, current, n -> receipt.progress(Phase.FINAL_CHECK, n));
+                return current.getAsBoolean();
             }
         }
     }
@@ -476,31 +475,41 @@ public final class SftpDelivery {
         return attrs.getSize();
     }
 
-    /** The complete file under this name, compared with the expected bytes. */
-    private static boolean verify(SFTPClient sftp, String path, int uid, Content bytes, BooleanSupplier current,
-                                  java.util.function.LongConsumer progress) throws IOException {
-        check(regular(sftp.lstat(path), uid) == bytes.size());
+    @FunctionalInterface
+    private interface VerifiedRead {
+        void read(RemoteFile file) throws IOException;
+    }
+
+    /** Confirm both the named file and the exact opened handle before consuming any bytes. */
+    private static void withVerifiedRead(SFTPClient sftp, String path, int uid, long size, VerifiedRead read)
+            throws IOException {
+        check(regular(sftp.lstat(path), uid) == size);
         try (RemoteFile file = sftp.open(path, EnumSet.of(READ))) {
-            check(regular(file.fetchAttributes(), uid) == bytes.size());
+            check(regular(file.fetchAttributes(), uid) == size);
+            read.read(file);
+        }
+    }
+
+    /** The complete file under this name, compared with the expected bytes. */
+    private static void verify(SFTPClient sftp, String path, int uid, Content bytes, BooleanSupplier current,
+                               java.util.function.LongConsumer progress) throws IOException {
+        withVerifiedRead(sftp, path, uid, bytes.size(), file -> {
             same(file, bytes, 0, bytes.size(), current, (offset, data, count) -> progress.accept(offset + count));
             check(ends(file, bytes.size()));
-        }
-        return true;
+        });
     }
 
     /** The complete file under this name, by digest. */
     private static void verify(SFTPClient sftp, String path, int uid, long size, String sha256, BooleanSupplier current,
                                java.util.function.LongConsumer progress) throws IOException {
-        check(regular(sftp.lstat(path), uid) == size);
-        try (RemoteFile file = sftp.open(path, EnumSet.of(READ))) {
-            check(regular(file.fetchAttributes(), uid) == size);
+        withVerifiedRead(sftp, path, uid, size, file -> {
             MessageDigest digest = sha256();
             blocks(file, 0, size, current, (offset, data, count) -> {
                 digest.update(data, 0, count);
                 progress.accept(offset + count);
             });
             check(ends(file, size) && hex(digest.digest()).equals(sha256));
-        }
+        });
     }
 
     private static void compare(RemoteFile file, Content bytes, long length, BooleanSupplier current) throws IOException {
