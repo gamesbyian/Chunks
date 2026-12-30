@@ -161,11 +161,13 @@ class LocalFullCapacityInstrumentedTest {
                 assertTrue(history.flatten().isEmpty())
             }
             val outcome = review.start { request ->
-                assertEquals(setOf(hybrid.infoHash), request.deletionScopes.keys)
-                val scope = request.deletionScopes.getValue(hybrid.infoHash)
-                assertEquals(hybrid.verifiedV2Identity, scope.owner)
-                assertEquals(hybrid.nativeReviewToken, scope.registration)
-                assertEquals(33_000L, scope.bytes)
+                assertEquals(choices.keys, request.deletionScopes.keys)
+                for (victim in victims) {
+                    val scope = request.deletionScopes.getValue(victim.infoHash)
+                    assertEquals(victim.verifiedV2Identity, scope.owner)
+                    assertEquals(victim.nativeReviewToken, scope.registration)
+                    assertEquals(33_000L, scope.bytes)
+                }
                 assertEquals(choices.keys, request.plan.eligible.map { it.infoHash }.toSet())
                 LocalCapacityStartReview.Approval(choices, if (deleteHybrid) setOf(hybrid.infoHash) else emptySet(), false)
             }
