@@ -14,12 +14,7 @@ internal object RTorrentPieceStates {
             val low = nibble(bitfield[index * 2 + 1]) ?: return null
             bytes[index] = ((high shl 4) or low).toByte()
         }
-        val unused = byteCount * 8 - pieceCount
-        if ((bytes.last().toInt() and ((1 shl unused) - 1)) != 0) return null
-        val result = ReportedPieceMap.group(pieceCount) { index ->
-            if ((bytes[index / 8].toInt() and (0x80 shr (index % 8))) != 0) 2 else 0
-        }
-        return result.takeIf { it.ranges.sumOf(ReportedPieceMap.Range::downloaded) == verifiedCount }
+        return ReportedPieceMap.fromCheckedBits(pieceCount, bytes) { verified, _ -> verified == verifiedCount }
     }
 
     private fun nibble(character: Char): Int? = when (character) {

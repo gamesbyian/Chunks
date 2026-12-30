@@ -23,7 +23,8 @@ READS = frozenset("""system.client_version system.listMethods directory.default 
     d.state d.directory d.down.rate d.up.rate d.ratio d.is_multi_file d.size_chunks d.size_files d.bitfield
     d.is_private d.is_active d.is_open d.is_hash_checked d.completed_chunks d.peers_connected d.down.total
     d.up.total d.complete d.timestamp.finished d.throttle_name d.tracker_size d.custom5 d.message d.hashing
-    d.hashing_failed d.is_hash_checking d.is_meta d.peers_complete d.peers_not_connected""".split())
+    d.hashing_failed d.is_hash_checking d.is_meta d.peers_complete d.peers_not_connected
+    d.left_bytes d.wanted_chunks d.chunk_size d.custom1""".split())
 
 
 def read_only(method, params):
@@ -33,8 +34,11 @@ def read_only(method, params):
         return (len(params) == 1 and isinstance(params[0], list) and len(params[0]) <= 256 and
                 all(isinstance(call, dict) and call.get("methodName") in READS for call in params[0]))
     if method == "d.multicall2":
-        return 2 < len(params) <= 32 and all(isinstance(getter, str) and getter.endswith("=") and
-                                           getter[:-1] in READS for getter in params[2:])
+        return 2 < len(params) <= 32 and all(
+            isinstance(getter, str) and
+            (getter == "d.custom=addtime" or getter.endswith("=") and getter[:-1] in READS)
+            for getter in params[2:]
+        )
     return False
 
 

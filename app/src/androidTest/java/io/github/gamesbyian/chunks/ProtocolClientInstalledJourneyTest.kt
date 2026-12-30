@@ -691,7 +691,7 @@ class ProtocolClientInstalledJourneyTest {
         assertEquals(listOf(before.hash), runBlocking { direct.torrents().map { it.hash } })
 
         fun activate(label: String) {
-            val target = hasText(label)
+            val target = hasText(label) or hasContentDescription(label)
             waitFor(label) { runCatching { scrollToNode(target) }.isSuccess }
             LazyComposeActions.activateOnce(rule, target)
         }
