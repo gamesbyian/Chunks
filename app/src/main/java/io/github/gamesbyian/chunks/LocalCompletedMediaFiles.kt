@@ -11,7 +11,6 @@ import io.github.gamesbyian.chunks.media.MediaFileHint
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import java.util.Locale
 
 /**
