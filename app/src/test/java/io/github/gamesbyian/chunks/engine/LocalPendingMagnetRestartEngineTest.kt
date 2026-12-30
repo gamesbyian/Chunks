@@ -165,8 +165,8 @@ class LocalPendingMagnetRestartEngineTest {
         // Recreate the crash boundary after a successful write, before retirement.
         LocalResumeStore.open(state, LocalResumeDirectoryInventory.prepare(state)).use { store ->
             val snapshot = requireNotNull(store.current(hash))
-            assertFalse(LocalRetainedFileMap.matchesMagnetRequest(snapshot, digest, false))
-            store.save(hash, requireNotNull(LocalRetainedFileMap.withMagnetRequest(snapshot, digest)))
+            assertFalse(LocalRetainedFileMap.Fields(snapshot).matchesMagnetRequest(digest, false))
+            store.save(hash, requireNotNull(LocalRetainedFileMap.amend(snapshot, magnetWitness = digest)))
         }
         val changed = magnet.dropLast(1) + "2"
         assertTrue(pending.record(hash, changed, place))
@@ -186,12 +186,12 @@ class LocalPendingMagnetRestartEngineTest {
 
     @Test fun heldSelectionUsesCanonicalMergedRangesAndReadsOldBooleanHolds() {
         val empty = "de".toByteArray()
-        val legacy = requireNotNull(LocalRetainedFileMap.withSelectionReview(empty))
-        assertTrue(LocalRetainedFileMap.needsSelectionReview(legacy))
-        assertNull(LocalRetainedFileMap.heldSelection(legacy))
+        val legacy = requireNotNull(LocalRetainedFileMap.amend(empty, selectionNeedsReview = true))
+        assertTrue(LocalRetainedFileMap.Fields(legacy).needsSelectionReview)
+        assertNull(LocalRetainedFileMap.Fields(legacy).heldSelection())
         val bits = requireNotNull(LocalMagnetSelection.parse("magnet:?so=0-100000,100001-200000,999999"))
-        val saved = requireNotNull(LocalRetainedFileMap.withSelectionReview(empty, bits))
-        assertEquals(bits, LocalRetainedFileMap.heldSelection(saved))
+        val saved = requireNotNull(LocalRetainedFileMap.amend(empty, selectionNeedsReview = true, requestedSelection = bits))
+        assertEquals(bits, LocalRetainedFileMap.Fields(saved).heldSelection())
         assertNull(LocalMagnetSelection.parse("magnet:?so=0-200000"))
         assertNull(LocalMagnetSelection.restoredRanges("0-2, 1-4"))
     }

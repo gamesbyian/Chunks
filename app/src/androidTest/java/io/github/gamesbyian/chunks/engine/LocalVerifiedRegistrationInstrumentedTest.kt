@@ -525,14 +525,14 @@ class LocalVerifiedRegistrationInstrumentedTest {
                         cursor.getBlob(0)
                     }
                 }
-                assertTrue("commit must pin the original request", LocalRetainedFileMap.matchesMagnetRequest(bytes, digest, false))
+                assertTrue("commit must pin the original request", LocalRetainedFileMap.Fields(bytes).matchesMagnetRequest(digest, false))
                 assertTrue(engine.saveResumeDataFor(key))
                 bytes
             }
             // An ordinary later checkpoint has retired the witness. Replaying an older
             // magnet must leave a visible conflict, even for the same pair and folder.
             fixture.store().use { store ->
-                assertFalse(LocalRetainedFileMap.matchesMagnetRequest(requireNotNull(store.current(key)), digest, false))
+                assertFalse(LocalRetainedFileMap.Fields(requireNotNull(store.current(key))).matchesMagnetRequest(digest, false))
             }
             original.writeBytes(request)
             LocalTorrentEngine(config).use { stale ->

@@ -711,10 +711,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private class StartNotice(val message: String, val selection: Boolean, val requested: java.util.BitSet? = null)
     private val deferredStartNotices = ConcurrentHashMap<String, StartNotice>()
 
-    private fun withSelectionReview(key: String, snapshot: ByteArray): ByteArray? {
-        val notice = deferredStartNotices[key]?.takeIf { it.selection } ?: return snapshot
-        return LocalRetainedFileMap.withSelectionReview(snapshot, notice.requested)
-    }
     private val magnetCollisionProblems = ConcurrentHashMap<String, String>()
     // A checked .torrent Add is stopped; another writer may plant a foreign
     // payload file before the FIRST Start. Keep that admission pending until
@@ -987,15 +983,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                                 pendingSaves.pendingFor(key, handle) !== request ||
                                 promotingMaps[key] !== request.promotion) return@writeIfCurrent
                             val record = request.promotion ?: effectiveMaps[key]
-                            val mapped = if (record == null) native else
-                                LocalRetainedFileMap.embed(native, record) ?: return@writeIfCurrent
-                            val order = magnetOrderIds[key]
-                            val ordered = if (order == null) mapped else
-                                LocalRetainedFileMap.withOrderId(mapped, order) ?: return@writeIfCurrent
-                            val reviewed = withSelectionReview(key, ordered) ?: return@writeIfCurrent
+                            val selection = deferredStartNotices[key]?.takeIf { it.selection }
                             val digest = pendingRequestWitnesses[key]
-                            val bytes = if (digest == null) reviewed else
-                                LocalRetainedFileMap.withMagnetRequest(reviewed, digest) ?: return@writeIfCurrent
+                            val bytes = LocalRetainedFileMap.amend(
+                                native, record, magnetOrderIds[key], digest,
+                                selectionNeedsReview = selection != null, requestedSelection = selection?.requested
+                            ) ?: return@writeIfCurrent
                             if (!currentMagnetRequest(key, handle, alert.params())) return@writeIfCurrent
                             writeResume(key, bytes)
                             persisted = true
@@ -2596,7 +2589,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             pendingMagnets.present(key) || magnetSelectOnly.containsKey(key)) return null
         val saved = try { resumeEvents?.current(key) } catch (_: Exception) { null } ?: return null
         val orderId = magnetOrderIds[key]
-        return OrderCheckpoint(orderId, orderId != null && LocalRetainedFileMap.orderId(saved) == orderId)
+        return OrderCheckpoint(orderId, orderId != null && LocalRetainedFileMap.Fields(saved).orderId() == orderId)
     }
 
     /**
@@ -4260,7 +4253,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val params = AddTorrentParams(raw)
                 require(params.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) == proof.identity)
                 require(File(params.savePath).absolutePath == root.absolutePath)
-                val stored = retainedLayout(base, params).getOrThrow()
+                val stored = retainedLayout(LocalRetainedFileMap.Fields(base), params).getOrThrow()
                 require(stored?.map == prior?.map)
                 raw.set_renamed_files(int_string_map().apply { (merged - returned).forEach { (i, p) -> put(i, p) } })
                 // The old layout's verified pieces are not evidence for the new one.
@@ -4271,8 +4264,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val native = requireNotNull(persistableResume(params))
                 // Pending until identity and a complete stopped check confirm it; the snapshot it
                 // replaces travels with it for an explicit recovery.
-                requireNotNull(LocalRetainedFileMap.embed(requireNotNull(withSelectionReview(key, native)),
-                    LocalRetainedFileMap.Record(merged, verified = false, identities = identities, prior = base, returned = returned)))
+                val selection = deferredStartNotices[key]?.takeIf { it.selection }
+                requireNotNull(LocalRetainedFileMap.amend(native,
+                    LocalRetainedFileMap.Record(merged, verified = false, identities = identities, prior = base, returned = returned),
+                    selectionNeedsReview = selection != null, requestedSelection = selection?.requested))
             } catch (_: Exception) {
                 return LocalFileRelink.Refused("The saved transfer state cannot carry the reviewed files; nothing changed")
             }
@@ -4385,7 +4380,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 require(raw != null && error.value() == 0)
                 val params = AddTorrentParams(raw)
                 params.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) == proof.identity &&
-                    File(params.savePath).absolutePath == root.absolutePath && retainedLayout(prior, params).isSuccess
+                    File(params.savePath).absolutePath == root.absolutePath && retainedLayout(LocalRetainedFileMap.Fields(prior), params).isSuccess
             } catch (_: Exception) { false }
             if (!matches) return LocalFileRelink.Refused("The previous layout does not match this transfer and Place")
             val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) {
@@ -6009,7 +6004,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (LocalResumeIdentity.read(info) != reviewed.identity ||
                 LocalResumeIdentity.read(params.infoHashes) != reviewed.identity ||
                 File(params.savePath) != File(row.savePath)) return null
-            val layout = retainedLayout(bytes, params).getOrThrow()
+            val layout = retainedLayout(LocalRetainedFileMap.Fields(bytes), params).getOrThrow()
             val retained = if (reviewed.identity.v2 == null) null else {
                 val original = (store as? LocalResumeDatabase)?.retainedMetainfo(key)
                 if (original == null) false else {
@@ -9194,7 +9189,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     val checkpoint = requireNotNull(resumeEvents?.current(key))
                     // Older snapshots can only reconcile a bare v1 request. Extra fields
                     // (especially a file subset) need proof of the exact original intent.
-                    LocalRetainedFileMap.matchesMagnetRequest(checkpoint, digest,
+                    LocalRetainedFileMap.Fields(checkpoint).matchesMagnetRequest(digest,
                         bareLegacy = entry.orderId == null && entry.magnet == "magnet:?xt=urn:btih:$key") &&
                         pendingMagnets.clearMatching(key, LocalResumeIdentity.read(info), File(existing.savePath()), digest)
                 } catch (_: Exception) { false }
@@ -9282,7 +9277,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // torrent-folder component of a mapped path. Admit a native map only when
         // Chunks' retained exact record covers it; that record, not the native
         // export, becomes the effective layout. Anything else stays refused.
-        val retained = try { retainedLayout(bytes, params) } catch (failure: Exception) { Result.failure(failure) }
+        val fields = LocalRetainedFileMap.Fields(bytes)
+        val retained = try { retainedLayout(fields, params) } catch (failure: Exception) { Result.failure(failure) }
         if (retained.isFailure) return "${store.savedSourceName(key)} (native file layout is unsupported)"
         val record = retained.getOrNull()
         var unresolvedRename: String? = null
@@ -9320,10 +9316,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { null }
         if (restored == null) return store.savedSourceName(key)
         nativeReviewTokens[key] = mintReviewToken()
-        LocalRetainedFileMap.orderId(bytes)?.let { magnetOrderIds[key] = it }
+        fields.orderId()?.let { magnetOrderIds[key] = it }
         if (record != null) effectiveMaps[key] = record else effectiveMaps.remove(key)
-        if (LocalRetainedFileMap.needsSelectionReview(bytes)) {
-            val requested = LocalRetainedFileMap.heldSelection(bytes)
+        if (fields.needsSelectionReview) {
+            val requested = fields.heldSelection()
             val detail = requested?.let { bits ->
                 runCatching {
                     val info = requireNotNull(params.torrentInfo)
@@ -9420,11 +9416,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * The native map may be absent (a snapshot written before native admission), the
      * exact record, or the pinned dependency's lossy export of that record.
      */
-    private fun retainedLayout(bytes: ByteArray, params: AddTorrentParams): Result<LocalRetainedFileMap.Record?> {
+    private fun retainedLayout(fields: LocalRetainedFileMap.Fields, params: AddTorrentParams): Result<LocalRetainedFileMap.Record?> {
         val native = params.swig().get_renamed_files().entries.associate { (k, v) -> k as Int to v as String }
-        val record = LocalRetainedFileMap.read(bytes)
+        val record = fields.readMap()
         if (record == null) {
-            return if (native.isEmpty() && !LocalRetainedFileMap.present(bytes)) Result.success(null)
+            return if (native.isEmpty() && !fields.hasRetainedMap) Result.success(null)
                 else Result.failure(IllegalStateException("Unreviewed native file layout"))
         }
         if (!params.swig().getPart_file_dir().isEmpty())

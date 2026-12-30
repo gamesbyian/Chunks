@@ -92,17 +92,17 @@ internal class LocalPendingDefinition private constructor(
         params.trackerTiers = original.trackerTiers
         if (!selected.isEmpty) params.filePriorities(Array(count) { if (it in wanted) Priority.DEFAULT else Priority.IGNORE })
         if (identity.v2 != null && !LocalResumeIdentity.installPieceLayers(params, definition, identity)) return null
-        var resume = engine.persistableResume(params) ?: return null
-        request.orderId?.let { resume = LocalRetainedFileMap.withOrderId(resume, it) ?: return null }
-        resume = LocalRetainedFileMap.withMagnetRequest(resume, witness) ?: return null
+        val native = engine.persistableResume(params) ?: return null
+        val resume = LocalRetainedFileMap.amend(native, orderId = request.orderId, magnetWitness = witness) ?: return null
+        val fields = LocalRetainedFileMap.Fields(resume)
         val error = error_code()
         val raw = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(resume), error) ?: return null
         val parsed = AddTorrentParams(raw)
         if (error.value() != 0 || parsed.savePath != place || LocalResumeIdentity.read(parsed.infoHashes) != identity ||
             LocalResumeIdentity.read(parsed.torrentInfo ?: return null) != identity ||
             !parsed.flags.and_(TorrentFlags.PAUSED).non_zero() ||
-            !LocalRetainedFileMap.matchesMagnetRequest(resume, witness, false) ||
-            LocalRetainedFileMap.orderId(resume) != request.orderId) return null
+            !fields.matchesMagnetRequest(witness, false) ||
+            fields.orderId() != request.orderId) return null
         if (!selected.isEmpty) {
             val priorities = parsed.filePriorities() ?: return null
             if (priorities.size != count || indices.any { (priorities[it] != Priority.IGNORE) != (it in wanted) }) return null
