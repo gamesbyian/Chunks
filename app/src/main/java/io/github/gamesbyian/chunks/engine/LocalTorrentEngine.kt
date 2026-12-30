@@ -1795,26 +1795,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         else -> settings_pack.proxy_type_t.socks5
     }
 
-    /** Every proxy setting reads back, DHT and uTP are off and no incoming peer is accepted. */
+    /** The proxy and its constrained peer transports must agree in the same fresh native settings snapshot. */
     private fun proxyReadsBack(proxy: LocalPeerProxy): Boolean {
+        val expectedType = proxyType(proxy).swigValue()
+        val expectedTransports = config.transports.constrained(proxy = true)
         val deadline = System.nanoTime() + 3_000_000_000L
         while (true) {
             val s = session.settings()
             val type = s.getInteger(settings_pack.int_types.proxy_type.swigValue())
-            val ok = type == proxyType(proxy).swigValue() &&
+            val ok = type == expectedType &&
                 s.getString(settings_pack.string_types.proxy_hostname.swigValue()) == proxy.host &&
                 s.getInteger(settings_pack.int_types.proxy_port.swigValue()) == proxy.port &&
                 s.getString(settings_pack.string_types.proxy_username.swigValue()) == (proxy.username ?: "") &&
                 s.getBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue()) == proxy.carries.peers &&
                 s.getBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue()) == proxy.carries.trackers &&
-                !s.getBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue()) &&
-                !s.getBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_lsd.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) &&
                 !s.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue()) &&
-                // With direct peers libtorrent keeps its listen socket; [constrained] transports still accept nobody.
-                !session.isDhtRunning && if (proxy.carries.peers) listenPort() == 0 && sslListenPort() == 0
-                    else !s.getBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue())
+                LocalPeerTransports.read(s) == expectedTransports &&
+                !session.isDhtRunning &&
+                // With direct peers libtorrent keeps its listen socket but cannot accept incoming peers.
+                (!proxy.carries.peers || listenPort() == 0 && sslListenPort() == 0)
             if (ok) return true
             if (System.nanoTime() >= deadline) return false
             Thread.sleep(25)
@@ -1836,14 +1837,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         peerReview.invalidate()
         session.applySettings(proxyPack(SettingsPack(), proxy))
         if (proxy == null) {
-            val type = session.settings().getInteger(settings_pack.int_types.proxy_type.swigValue())
-            val cleared = type == settings_pack.proxy_type_t.none.swigValue()
-            if (cleared) appliedPeerProxy = null
-            return cleared && transportStatus()?.verified == true
+            val settings = session.settings()
+            val type = settings.getInteger(settings_pack.int_types.proxy_type.swigValue())
+            if (type != settings_pack.proxy_type_t.none.swigValue()) return false
+            appliedPeerProxy = null
+            return LocalPeerTransports.read(settings) == config.transports
         }
         // Counted as set from now: a failed readback keeps DHT refused until the proxy is cleared.
         appliedPeerProxy = proxy
-        return proxyReadsBack(proxy) && transportStatus()?.verified == true
+        return proxyReadsBack(proxy)
     }
 
     /** O074: the VPN-required route the session is bound to now, as read back; null when none is required. */
