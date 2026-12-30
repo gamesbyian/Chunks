@@ -12,6 +12,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
@@ -25,6 +26,9 @@ import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.torrent_flags_t
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
 
 /**
  * Dependency assurance #2662 / libtorrent#8012: libtorrent keeps every verified 16 KiB block hash of
@@ -32,6 +36,9 @@ import org.libtorrent4j.swig.torrent_flags_t
  * 8 GiB exceeds the 16 MiB resume snapshot limit and silently stopped being saved. The limit is
  * lowered here so small real payloads cross it; the native behaviour is the same at any size.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [ResumeHostOsShadow::class])
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
 class LocalLargeV2ResumeTest {
     @get:Rule val temp = TemporaryFolder()
     private val engines = NativeEngineFixtures()
