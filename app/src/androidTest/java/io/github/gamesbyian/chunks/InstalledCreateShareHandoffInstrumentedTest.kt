@@ -181,17 +181,22 @@ class InstalledCreateShareHandoffInstrumentedTest {
                         copiedHash?.matches(Regex("[a-f0-9]{40}")) == true
                     }
                 }
+                // Copy may show Android's clipboard overlay after the clipboard already changed.
+                picker.requireForeground("before-aligned-export-review", ::focused)
                 activate("Share or save .torrent file")
                 // The tracker and web seed are disclosed before anything is exported.
                 waitText("Review .torrent disclosure")
                 assertEquals(before, exportFolder.list()?.toSet().orEmpty())
-                compose.onNodeWithText("Share or save reviewed file").performClick()
-                compose.waitUntil(15_000) {
-                    val new = exportFolder.listFiles().orEmpty().filter {
-                        it.name !in before && it.name.startsWith("chunks-created-") && it.extension == "torrent"
+                ForegroundFocusWitness.atBoundary(ForegroundFocusWitness.Stage.CREATE_EXPORT_READBACK,
+                    UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()), context.packageName, ::focused) {
+                    activate("Share or save reviewed file")
+                    compose.waitUntil(15_000) {
+                        val new = exportFolder.listFiles().orEmpty().filter {
+                            it.name !in before && it.name.startsWith("chunks-created-") && it.extension == "torrent"
+                        }
+                        exported = new.singleOrNull()?.takeIf { it.length() > 0 }
+                        exported != null
                     }
-                    exported = new.singleOrNull()?.takeIf { it.length() > 0 }
-                    exported != null
                 }
                 val bytes = requireNotNull(exported).readBytes()
                 val info = TorrentInfo.bdecode(bytes)
