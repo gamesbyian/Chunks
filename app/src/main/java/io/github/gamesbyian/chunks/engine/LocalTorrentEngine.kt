@@ -9473,18 +9473,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         refuseUnknown: Boolean = false
     ): Boolean = try {
         val info = handle.torrentFile()
+        val savedPieceCount = pieces.size()
         if (info == null || !info.isValid) refuseUnknown
-        else if (refuseUnknown && pieces.size() != info.numPieces()) true
+        else if (refuseUnknown && savedPieceCount != info.numPieces()) true
         else if (pieces.isNoneSet()) false
         else {
             val files = info.files()
             val count = files.numFiles()
-            val layout = LocalRestoredPayloadShortfall.Layout(files.pieceLength(), files.numPieces(),
-                LongArray(count) { roster?.files?.get(it)?.declared?.offset ?: files.fileOffset(it) },
-                LongArray(count) { roster?.files?.get(it)?.declared?.size ?: files.fileSize(it) },
-                BooleanArray(count) { roster?.files?.get(it)?.declared?.padding ?: files.padFileAt(it) })
+            check(roster == null || roster.files.size >= count)
             val root = File(handle.savePath())
-            LocalRestoredPayloadShortfall.firstShortFile(layout, { it < pieces.size() && pieces.getBit(it) }) { index ->
+            LocalRestoredPayloadShortfall.firstShortFile(
+                pieceLength = files.pieceLength().toLong(),
+                claimedPieceCount = minOf(savedPieceCount, files.numPieces()),
+                fileCount = count,
+                isPad = { roster?.files?.get(it)?.declared?.padding ?: files.padFileAt(it) },
+                sizeAt = { roster?.files?.get(it)?.declared?.size ?: files.fileSize(it) },
+                offsetAt = { roster?.files?.get(it)?.declared?.offset ?: files.fileOffset(it) },
+                havePiece = { pieces.getBit(it) }
+            ) { index ->
                 try {
                     val relative = if (roster != null) requireNotNull(roster.files[index].backingPath)
                         else if (key != null) backingPath(key, files, index) else files.filePath(index)
