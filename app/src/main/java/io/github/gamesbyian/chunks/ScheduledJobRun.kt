@@ -14,7 +14,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /** Owns the current Android run and serializes publication and finish on the main thread. */
-internal class ScheduledJobRun(private val service: JobService) {
+internal class ScheduledJobRun(
+    private val service: JobService,
+    private val onRetired: () -> Unit = {}
+) {
     private class Run(val params: JobParameters) {
         lateinit var job: Job
     }
@@ -41,6 +44,7 @@ internal class ScheduledJobRun(private val service: JobService) {
                     if (active()) {
                         current = null
                         service.jobFinished(params, false)
+                        onRetired()
                     }
                 }
             }
@@ -57,12 +61,15 @@ internal class ScheduledJobRun(private val service: JobService) {
         if (run != null && run.params.jobId == params.jobId) {
             current = null
             run.job.cancel()
+            onRetired()
         }
         return false
     }
 
     fun close() {
+        val running = current != null
         current = null
         scope.cancel()
+        if (running) onRetired()
     }
 }

@@ -151,6 +151,24 @@ class TemporarySpeedModeTest {
         assertTrue(store.results().single().text.startsWith("This client changed"))
     }
 
+    @Test fun anOlderServiceCompletionCannotRetireTheNewSchedulerOwner() {
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        val old = Any()
+        val current = Any()
+        store.put(override())
+        TemporarySpeedMode.startScheduledRun(old)
+        TemporarySpeedMode.startScheduledRun(current)
+        try {
+            assertFalse(TemporarySpeedMode.retireScheduledRun(old))
+            assertTrue(TemporarySpeedMode.sync(context))
+            assertNull(scheduler.getPendingJob(TemporarySpeedMode.JOB_ID))
+        } finally {
+            assertTrue(TemporarySpeedMode.retireScheduledRun(current))
+        }
+        assertTrue(TemporarySpeedMode.sync(context))
+        assertNotNull(scheduler.getPendingJob(TemporarySpeedMode.JOB_ID))
+    }
+
     /** qBittorrent from CHUNKS_INTEROP_QBITTORRENT_URL/USER/PASS: switches alternative limits on, then back in the background pass. */
     @Test fun liveQBittorrentTimedSwitchReturnsToNormalLimits() = runBlocking {
         val url = System.getenv("CHUNKS_INTEROP_QBITTORRENT_URL").orEmpty()
