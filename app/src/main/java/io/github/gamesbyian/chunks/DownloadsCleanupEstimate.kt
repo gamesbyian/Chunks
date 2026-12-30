@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.CleanupPhysicalObject
 import io.github.gamesbyian.chunks.model.CleanupDisposition
 import io.github.gamesbyian.chunks.model.StorageCleanupPreview
+import io.github.gamesbyian.chunks.model.checkedByteTotal
 import io.github.gamesbyian.chunks.storage.OwnedDownloadsReplace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,31 +23,30 @@ internal object DownloadsCleanup {
     data class Report(val summary: String, val choices: List<Candidate>)
 
     fun plan(total: Int, copies: List<Candidate>): Report {
-        if (copies.distinctBy { it.operation }.size != copies.size ||
-            copies.distinctBy { it.file.volumeId to it.file.physicalId }.size != copies.size)
-            return Report("Duplicate receipts detected. No total available.", emptyList())
-        val safe = copies.filter {
-            StorageCleanupPreview.inspect(it.file).disposition == CleanupDisposition.SAFE_CANDIDATE
-        }.sortedByDescending { it.file.allocatedBytes }
-        return Report(describe(total, safe.map { it.name to it.file }), safe)
-    }
-
-    fun describe(total: Int, copies: List<Pair<String, CleanupPhysicalObject>>): String {
-        val distinct = copies.map { it.second.volumeId to it.second.physicalId }.toSet()
-        if (distinct.size != copies.size) return "Multiple receipts refer to the same file. No total available."
-        if (copies.isEmpty()) return "No independent copies confirmed in these receipts."
-        val estimate = StorageCleanupPreview.inspectBatch(copies.map { it.second })
-        return buildList {
-            add("Independent copies checked · ${copies.size} of $total")
-            add(estimate.potentialReleasedBytes?.let { "Estimated allocated space · $it bytes" }
-                ?: "Total allocation unavailable")
-            for ((index, item) in estimate.items.withIndex()) {
-                val amount = item.potentialReleasedBytes?.let { "$it bytes" } ?: "allocation unknown"
-                add("${copies[index].first} · $amount")
+        val operations = HashSet<String>()
+        val physicalFiles = HashSet<Pair<String, String>>()
+        val choices = mutableListOf<Candidate>()
+        for (copy in copies) {
+            val file = copy.file
+            if (!operations.add(copy.operation) || !physicalFiles.add(file.volumeId to file.physicalId))
+                return Report("Duplicate receipts detected. No total available.", emptyList())
+            if (StorageCleanupPreview.inspect(file).disposition == CleanupDisposition.SAFE_CANDIDATE)
+                choices.add(copy)
+        }
+        if (choices.isEmpty()) return Report("No independent copies confirmed in these receipts.", emptyList())
+        choices.sortByDescending { it.file.allocatedBytes }
+        val totalBytes = choices.checkedByteTotal { it.file.allocatedBytes }
+        val summary = buildList {
+            add("Independent copies checked · ${choices.size} of $total")
+            add(totalBytes?.let { "Estimated allocated space · $it bytes" } ?: "Total allocation unavailable")
+            for (choice in choices) {
+                val amount = choice.file.allocatedBytes?.let { "$it bytes" } ?: "allocation unknown"
+                add("${choice.name} · $amount")
             }
-            if (total > copies.size) add("${total - copies.size} receipts excluded by size or verification checks.")
+            if (total > choices.size) add("${total - choices.size} receipts excluded by size or verification checks.")
             add("Space freed can differ. Check each export again to review removal.")
         }.joinToString("\n")
+        return Report(summary, choices)
     }
 
     fun read(context: Context, inventory: DownloadsPublicationHistory.Inventory, current: () -> Boolean): Report? {
