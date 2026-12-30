@@ -35,12 +35,18 @@ class RemoteBackgroundMonitorTest {
         val listed = linkedMapOf<String, ClientTorrent>()
         var down = false
         var reads = 0
+        var beforeList: () -> Unit = {}
         var totals: io.github.gamesbyian.chunks.rpc.ClientTrafficTotals? = null
         override suspend fun trafficTotals() = totals
         var jobs: io.github.gamesbyian.chunks.rpc.ClientJobTraffic? = null
         override suspend fun jobTraffic() = jobs
         override suspend fun session() = error("read-only")
-        override suspend fun torrents(): List<ClientTorrent> { reads++; if (down) throw IOException("down"); return listed.values.toList() }
+        override suspend fun torrents(): List<ClientTorrent> {
+            reads++
+            beforeList()
+            if (down) throw IOException("down")
+            return listed.values.toList()
+        }
         override suspend fun torrent(hash: String) = error("read-only")
         override suspend fun files(hash: String) = error("read-only")
         override suspend fun add(request: io.github.gamesbyian.chunks.rpc.ClientAddRequest) = error("read-only")
@@ -157,6 +163,53 @@ class RemoteBackgroundMonitorTest {
         assertTrue(store.setAlerts(profile.id, RemoteBackgroundMonitor.Alerts()))
         run(client)
         assertEquals("what finished meanwhile is not notified later", 1, notices.size)
+    }
+
+    @Test fun anAlertChangedDuringAListUsesTheCurrentChoiceAndKeepsTheObservation() {
+        val client = Client()
+        val store = RemoteBackgroundMonitor.Store(context)
+        val defaults = RemoteBackgroundMonitor.Alerts()
+        assertTrue(store.set(profile.id, CompletionHandoff.clientBinding(profile)))
+        run(client)
+        client.put(1)
+        run(client)
+        unread = true
+        client.put(2)
+        client.put(3, done = 5, state = ClientRunState.ERROR)
+        client.beforeList = { assertTrue(store.setAlerts(profile.id, defaults.copy(finished = false))) }
+
+        run(client)
+
+        assertEquals(RemoteBackgroundMonitor.Found(profile.id, "Seedbox", 0, 1), notices.last())
+        assertEquals(listOf(h(1), h(2)), entry().complete)
+        assertFalse(entry().alerts.finished)
+        client.beforeList = {}
+        assertTrue(store.setAlerts(profile.id, defaults))
+        run(client)
+        assertEquals(2, notices.size)
+        client.put(4)
+        run(client)
+        assertEquals(RemoteBackgroundMonitor.Found(profile.id, "Seedbox", 1, 1), notices.last())
+    }
+
+    @Test fun anUnreachableAlertTurnedOffDuringAListDoesNotPost() {
+        val client = Client().apply { down = true }
+        val store = RemoteBackgroundMonitor.Store(context)
+        val told = mutableListOf<String?>()
+        fun check() = runBlocking {
+            RemoteBackgroundMonitor.runOnce(context, profiles = { saved }, clientFor = { client }, locked = { false },
+                shown = { false }, notify = {}, connection = { _, label -> told += label })
+        }
+        assertTrue(store.set(profile.id, CompletionHandoff.clientBinding(profile)))
+        assertTrue(store.setAlerts(profile.id, RemoteBackgroundMonitor.Alerts(unreachable = true)))
+        check()
+        client.beforeList = { assertTrue(store.setAlerts(profile.id, RemoteBackgroundMonitor.Alerts())) }
+
+        check()
+
+        assertEquals(RemoteBackgroundMonitor.UNREACHABLE_AFTER, entry().failures)
+        assertFalse(entry().unreachableNotified)
+        assertTrue(told.isEmpty())
     }
 
     @Test fun aLostConnectionNotifiesOnceAfterTwoMissedChecksAndClearsWhenItAnswers() {
