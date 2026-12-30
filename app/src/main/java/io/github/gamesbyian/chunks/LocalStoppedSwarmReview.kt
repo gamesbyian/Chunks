@@ -68,22 +68,37 @@ internal object LocalStoppedSwarmReview {
     ) {
         private val checked = pieces.clone() as java.util.BitSet
 
-        // The exact same native snapshot must have supplied all these proofs.
-        // Never combine results of separate searches even for identical bitmaps.
+        // A group must share one reviewed destination snapshot even when its piece values happen to match another read.
+        private fun sameDestination(other: StopEvidence) =
+            member == other.member && offset == other.offset && before === other.before &&
+                destination == other.destination && registration == other.registration
+
         fun covers(plan: StoppedPieceComparison, proofs: List<StopEvidence>): Boolean {
-            if (proofs.any { it.member != member || it.offset != offset || it.before !== before || it.destination != destination || it.registration != registration }) return false
+            if (!proofs.all(::sameDestination)) return false
             val coverage = plan.coverage(before, proofs.map { it.checked }, null) ?: return false
             return coverage.matched == coverage.missing && coverage.missing > 0
         }
 
-        fun current(engine: LocalTorrentEngine, row: LocalTransferStatus, job: Job): Boolean {
-            if (row.nativeReviewToken != registration || source.job != job ||
-                UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != destination ||
-                !source.unchanged(try { sample(engine, job) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null })) return false
-            val all = engine.swarmSearchPieces(destination.identity, registration, row.savePath) ?: return false
-            if (offset !in 0..(all.size - before.size) || member == null && all.size != before.size) return false
-            val after = all.subList(offset, offset + before.size)
-            return remainingMatches(before, after, listOf(job to checked), keepEmpty = false)?.size == 1
+        private fun donorCurrent(engine: LocalTorrentEngine, job: Job): Boolean =
+            source.job == job &&
+                source.unchanged(try { sample(engine, job) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null })
+
+        companion object {
+            /** Confirm each donor independently, then take one fresh destination piece observation for the Stop. */
+            fun current(engine: LocalTorrentEngine, row: LocalTransferStatus,
+                        jobs: List<Job>, proofs: List<StopEvidence>): Boolean {
+                val first = proofs.firstOrNull() ?: return false
+                if (proofs.size != jobs.size || row.nativeReviewToken != first.registration ||
+                    UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, row) != first.destination ||
+                    !proofs.all(first::sameDestination)) return false
+                if (!proofs.indices.all { proofs[it].donorCurrent(engine, jobs[it]) }) return false
+                val all = engine.swarmSearchPieces(first.destination.identity, first.registration, row.savePath) ?: return false
+                val count = first.before.size
+                if (first.offset !in 0..(all.size - count) || first.member == null && all.size != count) return false
+                val after = all.subList(first.offset, first.offset + count)
+                val matches = jobs.mapIndexed { index, job -> job to proofs[index].checked }
+                return remainingMatches(first.before, after, matches, keepEmpty = false)?.size == proofs.size
+            }
         }
     }
 
@@ -400,6 +415,12 @@ internal object LocalStoppedSwarmReview {
         }
         return result
     }
+
+    /** Recheck each source roster once even when several selected members belong to that source. */
+    fun choicesStillCurrent(engine: LocalTorrentEngine, selected: List<Job>): Boolean =
+        selected.groupBy { it.copy(member = null) }.all { (source, wanted) ->
+            choices(engine, source).containsAll(wanted)
+        }
 
     /** Only list bounded members of a public source. No path is accepted from text input. */
     fun choices(engine: LocalTorrentEngine, source: Job): List<Job> {

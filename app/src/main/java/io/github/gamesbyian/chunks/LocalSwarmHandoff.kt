@@ -34,7 +34,7 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
     if (!LocalStoppedSwarmReview.distinctFiles(sources) || selected.any { it.bytes <= 0 } ||
         sources.sumOf { it.readSize } > 2L * StoppedPieceComparison.SEARCH_LIMIT ||
         sources.size > 1 && selected.any { it.additional <= 0 }) return refused
-    fun stillEligible() = sources.all { it in LocalStoppedSwarmReview.choices(this, it.copy(member = null)) }
+    fun stillEligible() = LocalStoppedSwarmReview.choicesStillCurrent(this, sources)
     val matchedBytes = if (selected.size == 1) selected.single().bytes.toLong() else selected.sumOf { it.additional.toLong() }
     val uncertain = LocalSwarmHandoff.UNCERTAIN
     val member = proofs.first().member
@@ -76,7 +76,7 @@ internal fun LocalTorrentEngine.stopForSwarmReview(
                 LocalFileDiskCheck.Status.PARTIAL)) return refused
     }
     val paused = pauseIfMatching(roster.status) {
-        eligible(it) && current() && proofs.indices.all { index -> proofs[index].current(this, it, sources[index]) } && current()
+        eligible(it) && current() && LocalStoppedSwarmReview.StopEvidence.current(this, it, sources, proofs) && current()
     }
     if (paused.outcome == LocalCommandOutcome.REFUSED) return refused
     val row = paused.status
