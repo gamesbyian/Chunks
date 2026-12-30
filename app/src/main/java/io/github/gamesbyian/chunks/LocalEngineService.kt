@@ -312,7 +312,9 @@ class LocalEngineService : Service() {
             // Smart Seeding: snapshots for transfers added after it was first
             // enabled; verified caps and pauses only, never removal.
             try { LocalEngineHolder.current()?.let { TransferActionLog.by(TransferActionOrigin.SEEDING) {
-                io.github.gamesbyian.chunks.seeding.LocalSeeding.tick(this, it) } } }
+                // The native service poll is a synchronous executor. The shared policy port also serves
+                // coroutine-owned remote clients, so bridge only at this local executor boundary.
+                kotlinx.coroutines.runBlocking { io.github.gamesbyian.chunks.seeding.LocalSeeding.tick(this@LocalEngineService, it) } } } }
             catch (_: Exception) {}
             // Low-storage hold (opt-in): one journaled Pause per incomplete download, never a resume.
             try {

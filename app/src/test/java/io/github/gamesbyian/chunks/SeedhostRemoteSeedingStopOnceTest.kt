@@ -37,12 +37,12 @@ class SeedhostRemoteSeedingStopOnceTest {
     /** The real port, narrowed to one exact hash. */
     private class OneTransfer(private val real: RTorrentSeedingPort, private val hash: String) :
         SeedingController.EnginePort by real {
-        override fun transfers() = real.transfers().filter { it.infoHash == hash }
-        override fun observe(infoHash: String): SeedingObservation? {
+        override suspend fun transfers() = real.transfers().filter { it.infoHash == hash }
+        override suspend fun observe(infoHash: String): SeedingObservation? {
             check(infoHash == hash) { "Only the chosen transfer may be observed" }
             return real.observe(infoHash)
         }
-        override fun pause(infoHash: String): Boolean {
+        override suspend fun pause(infoHash: String): Boolean {
             check(infoHash == hash) { "Only the chosen transfer may be stopped" }
             return real.pause(infoHash)
         }
