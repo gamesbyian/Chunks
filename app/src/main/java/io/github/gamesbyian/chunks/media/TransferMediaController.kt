@@ -112,8 +112,12 @@ class TransferMediaController(
     private val assignmentRevisionFlow = MutableStateFlow(0L)
     /** Increments after every stored assignment change; hosts use it to refresh derived views (search). */
     val assignmentRevision: StateFlow<Long> get() = assignmentRevisionFlow
+    private val assignmentStorageMessageFlow = MutableStateFlow<String?>(null)
+    val assignmentStorageMessage: StateFlow<String?> get() = assignmentStorageMessageFlow
+
     private val store by lazy {
         val inner = storeFactory()
+        if (!inner.available) assignmentStorageMessageFlow.value = ASSIGNMENTS_UNAVAILABLE
         object : TransferMediaAssignmentStore by inner {
             override fun get(key: MediaTransferKey) = synchronized(assignmentLock) { inner.get(key) }
             override fun all() = synchronized(assignmentLock) { inner.all() }
@@ -130,6 +134,19 @@ class TransferMediaController(
                 inner.clear(); assignmentRevisionFlow.update { it + 1 }
             }
         }
+    }
+
+    private fun persistAssignment(
+        state: MutableStateFlow<TransferMediaUiState>?,
+        write: () -> Unit
+    ): Boolean = try {
+        write()
+        assignmentStorageMessageFlow.value = null
+        true
+    } catch (failure: MediaAssignmentStorageException) {
+        assignmentStorageMessageFlow.value = failure.message
+        state?.update { it.copy(busy = false, message = failure.message) }
+        false
     }
 
     /** Exact-transfer confirmed (automatic or user-chosen), non-adult identities for naming consumers. Off the main thread. */
@@ -274,10 +291,10 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) {
             refreshPresentationOnly()
             applyFileEvidence(key, flow)
-            val enabled = !automationStore.isExcluded(key)
+            val enabled = store.available && !automationStore.isExcluded(key)
             val a = store.get(key) ?: if (enabled && localRulesAllowed()) applyRuleIfAny(key, flow.value.recognition) else null
             flow.update { it.copy(assignment = store.get(key), automaticLookupEnabled = enabled,
-                automaticMessage = artworkGapReason(a ?: it.assignment) ?:
+                automaticMessage = ASSIGNMENTS_UNAVAILABLE.takeUnless { store.available } ?: artworkGapReason(a ?: it.assignment) ?:
                     if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled, it.recognition.kind)) }
             if (a?.artMatch != null || a?.userArtwork != null) loadArtwork(key)
             if (automaticDue(key, a, flow.value.recognition)) maybeAutomatic(key)
@@ -348,6 +365,7 @@ class TransferMediaController(
         fun key(id: String) = MediaTransferKey.of(requireNotNull(restore(id)))
         val source = key(origin)
         val target = key(destination)
+        if (!store.available) return CarriedArt.UNCONFIRMED
         val existing = store.get(source) ?: return CarriedArt.NONE
         val imported = existing.userArtwork?.takeIf { it.provider == LOCAL_PROVIDER &&
             existing.state == MediaAssignmentState.CHOSEN_BY_USER }
@@ -371,7 +389,7 @@ class TransferMediaController(
             val safe = TransferMediaAssignment(target, existing.state, userArtwork = imported,
                 categoryOverride = category, squareCrop = existing.squareCrop, updatedAtMs = clock(),
                 match = chosen, lastMessage = chosen?.let { "Chosen identification carried with the job" })
-            store.put(safe)
+            if (!persistAssignment(targetFlow) { store.put(safe) }) return CarriedArt.UNCONFIRMED
             if (store.get(target) != safe || !current()) return CarriedArt.UNCONFIRMED
             safe
         }
@@ -436,10 +454,10 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) {
             val f = flow(key) ?: return@launch
             applyFileEvidence(key, f)
-            val enabled = !automationStore.isExcluded(key)
+            val enabled = store.available && !automationStore.isExcluded(key)
             val a = store.get(key) ?: if (enabled && localRulesAllowed()) applyRuleIfAny(key, f.value.recognition) else null
             f.update { it.copy(assignment = store.get(key), automaticLookupEnabled = enabled,
-                automaticMessage = artworkGapReason(a ?: it.assignment) ?:
+                automaticMessage = ASSIGNMENTS_UNAVAILABLE.takeUnless { store.available } ?: artworkGapReason(a ?: it.assignment) ?:
                     if ((a ?: it.assignment)?.displayMatch != null) null else automaticPauseReason(enabled, it.recognition.kind)) }
             if (a?.artMatch != null || a?.userArtwork != null) loadArtwork(key)
             if (automaticDue(key, a, f.value.recognition)) maybeAutomatic(key)
@@ -465,6 +483,7 @@ class TransferMediaController(
 
     private fun automaticDue(key: MediaTransferKey, assignment: TransferMediaAssignment?,
                              recognition: MediaRecognition? = null): Boolean {
+        if (!store.available) return false
         if (assignment == null) return true
         val now = clock()
         val stale = now >= assignment.updatedAtMs &&
@@ -783,9 +802,10 @@ class TransferMediaController(
     /** Compare and commit under the same lock as every deliberate edit and exclusion change. */
     private fun replaceIfUnchanged(key: MediaTransferKey, expected: TransferMediaAssignment?,
                                    next: TransferMediaAssignment, allowed: () -> Boolean): Boolean =
-        synchronized(assignmentLock) {
-            if (!allowed() || store.get(key) != expected) false
-            else { store.put(next); true }
+        flow(key).let { state ->
+            synchronized(assignmentLock) {
+                allowed() && store.get(key) == expected && persistAssignment(state) { store.put(next) }
+            }
         }
 
     /** Fresh unlocked inventory only; cancellation ends authorization, including between HTTP requests. */
@@ -794,6 +814,7 @@ class TransferMediaController(
         kotlinx.coroutines.withContext(backgroundDispatcher) {
             for ((key, name) in entries.distinctBy { it.first }) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!store.available) return@withContext
                 if (!isAuthorized(key)) continue
                 // Offscreen jobs need the same local evidence as rendered rows/Details:
                 // a folder-named multi-file torrent is classified by its file composition.
@@ -823,6 +844,10 @@ class TransferMediaController(
 
     private suspend fun runLookup(key: MediaTransferKey, origin: MediaLookupOrigin) {
         val f = flow(key) ?: return
+        if (!store.available) {
+            f.update { it.copy(busy = false, message = ASSIGNMENTS_UNAVAILABLE) }
+            return
+        }
         val recognition = f.value.recognition
         val existing = store.get(key)
         // A user choice always wins over automatic results; never overwrite it from a lookup.
@@ -910,9 +935,7 @@ class TransferMediaController(
         val f = flow(key) ?: return
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)
-            beginUndo(key, prev)
             val sameMatch = prev?.match?.ref == candidate.ref
-            prev?.takeIf { !sameMatch }?.let { releaseChosenArt(it); releaseDetailImages(it) }
             val a = TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER, candidate,
                 suggestions = (listOfNotNull(prev?.match) + (prev?.suggestions ?: emptyList())).filter { it.ref != candidate.ref },
                 userArtwork = prev?.userArtwork, userPosterUrl = prev?.userPosterUrl?.takeIf { sameMatch },
@@ -920,7 +943,9 @@ class TransferMediaController(
                 posterFocus = prev?.posterFocus?.takeIf { sameMatch },
                 bannerFocus = prev?.bannerFocus?.takeIf { sameMatch },
                 lastStatus = prev?.lastStatus, lastMessage = "Chosen by you", attempts = prev?.attempts ?: emptyList(), updatedAtMs = clock())
-            store.put(a)
+            if (!persistAssignment(f) { store.put(a) }) return@launch
+            beginUndo(key, prev)
+            prev?.takeIf { !sameMatch }?.let { releaseChosenArt(it); releaseDetailImages(it) }
             commitUndo(key, a)
             f.update { it.copy(assignment = a, searchResults = null, artwork = null, artworkSource = null, poster = null, banner = null, message = null) }
             completeChoice(key, a)
@@ -1080,6 +1105,7 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) {
             if (!current()) return@launch
             // Only a match the user actually chose spreads; an automatic match under a user image does not.
+            val sourceFlow = flow(source)
             val sourceAssignment = store.get(source)?.takeIf { it == choice && it.state == MediaAssignmentState.CHOSEN_BY_USER &&
                 it.stateBeforeImage != MediaAssignmentState.AUTOMATIC } ?: return@launch
             val chosen = sourceAssignment.match ?: return@launch
@@ -1125,7 +1151,7 @@ class TransferMediaController(
                             store.get(a.key) != prior[a.key]
                     }) return@launch
                 if (!current()) return@launch
-                store.putAll(batch.map { it.second })
+                if (!persistAssignment(sourceFlow) { store.putAll(batch.map { it.second }) }) return@launch
                 for ((_, a) in batch) {
                     beginUndo(a.key, prior[a.key])
                     commitUndo(a.key, a)
@@ -1168,6 +1194,7 @@ class TransferMediaController(
         val selected = reviewed.open.filter { it.key in targets }.associateBy { it.key }
         if (selected.isEmpty() || !current()) return
         scope.launch(lookupDispatcher) {
+            val sourceFlow = flow(source)
             val fresh = groupPreview(source, group).open.associateBy { it.key }
             val batch = synchronized(assignmentLock) {
                 if (!current() || store.get(source) != choice) return@launch
@@ -1178,7 +1205,7 @@ class TransferMediaController(
                     prev to withUserImage(row.key, prev, image, "Image from a related transfer")
                 }
                 if (changed.isEmpty()) return@launch
-                store.putAll(changed.map { it.second })
+                if (!persistAssignment(sourceFlow) { store.putAll(changed.map { it.second }) }) return@launch
                 for ((prev, next) in changed) { beginUndo(next.key, prev); commitUndo(next.key, next) }
                 changed.map { it.second }.also { synchronized(undoLock) { appliedBatches.remove(source); appliedBatches[source] = it } }
             }
@@ -1308,20 +1335,19 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) { useCategoryArtNow(key, kind) }
     }
 
-    private fun useCategoryArtNow(key: MediaTransferKey, kind: MediaKind?) {
-        val f = flow(key) ?: return
-        run {
-            val prev = store.get(key)
-            beginUndo(key, prev)
-            prev?.userArtwork?.let { releaseIfUnreferenced(it, except = key) }
-            prev?.let { releaseChosenArt(it); releaseDetailImages(it) }
-            val a = TransferMediaAssignment(key, MediaAssignmentState.CATEGORY_ART_BY_USER, prev?.match,
-                prev?.suggestions ?: emptyList(), categoryOverride = kind ?: f.value.recognition.kind,
-                stateBeforeImage = prev?.takeIf { it.match != null }?.let { it.stateBeforeImage ?: it.state }, updatedAtMs = clock())
-            store.put(a)
-            commitUndo(key, a)
-            f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null, searchResults = null) }
-        }
+    private fun useCategoryArtNow(key: MediaTransferKey, kind: MediaKind?): Boolean {
+        val f = flow(key) ?: return false
+        val prev = store.get(key)
+        val a = TransferMediaAssignment(key, MediaAssignmentState.CATEGORY_ART_BY_USER, prev?.match,
+            prev?.suggestions ?: emptyList(), categoryOverride = kind ?: f.value.recognition.kind,
+            stateBeforeImage = prev?.takeIf { it.match != null }?.let { it.stateBeforeImage ?: it.state }, updatedAtMs = clock())
+        if (!persistAssignment(f) { store.put(a) }) return false
+        beginUndo(key, prev)
+        prev?.userArtwork?.let { releaseIfUnreferenced(it, except = key) }
+        prev?.let { releaseChosenArt(it); releaseDetailImages(it) }
+        commitUndo(key, a)
+        f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null, searchResults = null) }
+        return true
     }
 
     /** Reset to automatic: forget this transfer's choice; cached provider data may be reused. */
@@ -1329,10 +1355,10 @@ class TransferMediaController(
         val f = flow(key) ?: return
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)
+            if (!persistAssignment(f) { store.remove(key) }) return@launch
             beginUndo(key, prev)
             prev?.userArtwork?.let { releaseIfUnreferenced(it, except = key) }
             prev?.let { releaseChosenArt(it); releaseDetailImages(it) }
-            store.remove(key)
             commitUndo(key, null)
             f.update { it.copy(assignment = null, artwork = null, artworkSource = null, poster = null, banner = null, searchResults = null, message = null) }
         }
@@ -1346,9 +1372,13 @@ class TransferMediaController(
         val f = flow(key) ?: return
         f.update { it.copy(busy = true, message = null) }
         scope.launch(lookupDispatcher) {
+            if (!store.available) {
+                f.update { it.copy(busy = false, message = ASSIGNMENTS_UNAVAILABLE) }
+                return@launch
+            }
             val (candidate, error) = runCatching { artwork.importLocal(bytes) }.getOrElse { null to "Image could not be used" }
             if (candidate == null) { f.update { it.copy(busy = false, message = error) }; return@launch }
-            applyImported(key, candidate)
+            if (!applyImported(key, candidate)) releaseIfUnreferenced(candidate, except = null)
         }
     }
 
@@ -1368,18 +1398,18 @@ class TransferMediaController(
             match = prev?.match?.takeIf { keptMatch }, lastMessage = message, updatedAtMs = clock())
     }
 
-    private fun applyImported(key: MediaTransferKey, candidate: ArtworkCandidate, keepSuggestion: Boolean = false) {
-        val f = flow(key) ?: return
-        run {
-            val prev = store.get(key)
-            beginUndo(key, prev)
-            prev?.userArtwork?.takeIf { it != candidate }?.let { releaseIfUnreferenced(it, except = key) }
-            val a = withUserImage(key, prev, candidate, "Your image", keepSuggestion)
-            store.put(a)
-            commitUndo(key, a)
-            f.update { it.copy(assignment = a, busy = false, artwork = null, artworkSource = null, poster = null, banner = null) }
-            loadArtwork(key)
-        }
+    private fun applyImported(key: MediaTransferKey, candidate: ArtworkCandidate, keepSuggestion: Boolean = false): Boolean {
+        val f = flow(key) ?: return false
+        val prev = store.get(key)
+        val a = withUserImage(key, prev, candidate, "Your image", keepSuggestion)
+        if (!persistAssignment(f) { store.put(a) }) return false
+        beginUndo(key, prev)
+        prev?.userArtwork?.takeIf { it != candidate }?.let { releaseIfUnreferenced(it, except = key) }
+        if (candidate.provider != LOCAL_PROVIDER) artwork.pin(candidate, ArtworkRole.SQUARE)
+        commitUndo(key, a)
+        f.update { it.copy(assignment = a, busy = false, artwork = null, artworkSource = null, poster = null, banner = null) }
+        loadArtwork(key)
+        return true
     }
 
     /**
@@ -1418,14 +1448,15 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) {
             val prev = store.get(key) ?: return@launch
             val image = prev.userArtwork ?: return@launch
-            beginUndo(key, prev)
-            releaseIfUnreferenced(image, except = key)
             val restored = prev.stateBeforeImage ?: if (prev.match == null) MediaAssignmentState.NOT_LOOKED_UP else prev.state
             val a = prev.copy(userArtwork = null, stateBeforeImage = null, state = restored,
                 match = prev.match.takeIf { restored == MediaAssignmentState.AUTOMATIC || restored == MediaAssignmentState.CHOSEN_BY_USER ||
                     restored == MediaAssignmentState.SUGGESTED },
                 updatedAtMs = clock())
-            if (a.match == null && a.categoryOverride == null) store.remove(key) else store.put(a)
+            val saved = a.takeIf { it.match != null || it.categoryOverride != null }
+            if (!persistAssignment(f) { if (saved == null) store.remove(key) else store.put(saved) }) return@launch
+            beginUndo(key, prev)
+            releaseIfUnreferenced(image, except = key)
             commitUndo(key, a.takeIf { it.match != null || it.categoryOverride != null })
             f.update { it.copy(assignment = a.takeIf { it.match != null || it.categoryOverride != null }, artwork = null, artworkSource = null, poster = null, banner = null) }
             if (a.artMatch != null) loadArtwork(key)
@@ -1468,6 +1499,7 @@ class TransferMediaController(
 
     /** Never delete an imported image another transfer still uses. */
     private fun releaseIfUnreferenced(image: ArtworkCandidate, except: MediaTransferKey?) {
+        if (!store.available) return
         if (store.all().none { it.key != except && it.userArtwork == image } && ruleStore.groupImages().none { it.image == image }) {
             if (image.provider != LOCAL_PROVIDER) artwork.unpin(image, ArtworkRole.SQUARE)
             // An imported image an Undo could restore is kept until that Undo is no longer possible.
@@ -1505,7 +1537,7 @@ class TransferMediaController(
 
     private fun purgeDeferredImports() {
         val candidates = synchronized(undoLock) { deferredImports.toList() }
-        if (candidates.isEmpty()) return
+        if (candidates.isEmpty() || !store.available) return
         val used = store.all().mapNotNullTo(HashSet()) { it.userArtwork } + ruleStore.groupImages().map { it.image }
         for (image in candidates) if (image !in used && !undoReferences(image)) {
             synchronized(undoLock) { deferredImports.remove(image) }
@@ -1534,9 +1566,11 @@ class TransferMediaController(
                 if (store.get(key) != reviewed.after || !current()) return@launch
                 synchronized(undoLock) {
                     if (undoEntries[key] !== reviewed) return@launch
-                    undoEntries.remove(key)
                 }
-                if (reviewed.before != null) store.put(reviewed.before) else store.remove(key)
+                if (!persistAssignment(f) {
+                    if (reviewed.before != null) store.put(reviewed.before) else store.remove(key)
+                }) return@launch
+                synchronized(undoLock) { if (undoEntries[key] === reviewed) undoEntries.remove(key) }
                 reviewed
             }
             val before = entry.before
@@ -1696,27 +1730,30 @@ class TransferMediaController(
         val s = picker.state.value
         if (!s.usable || picker.closed) return false
         picker.mutable.update { it.copy(applying = true, message = null) }
+        var storageFailure: String? = null
         val applied = kotlinx.coroutines.withContext(lookupDispatcher) {
+            if (!store.available) {
+                storageFailure = ASSIGNMENTS_UNAVAILABLE
+                return@withContext false
+            }
             val prev = store.get(picker.key)
             // The images were offered for this record. A different identification needs a fresh look.
             if (picker.closed || !authorization(picker.key)() || prev?.artMatch?.ref != picker.work?.ref) return@withContext false
-            when (val choice = s.choice) {
+            val saved = when (val choice = s.choice) {
                 is ArtworkPickerChoice.Image -> {
                     val image = s.images.firstOrNull { it.id == choice.id } ?: return@withContext false
                     if (image.wide) applyBanner(picker.key, image.candidate)
-                    else {
-                        if (image.candidate.provider != LOCAL_PROVIDER) artwork.pin(image.candidate, ArtworkRole.SQUARE)
-                        applyImported(picker.key, image.candidate, keepSuggestion = true)
-                        true
-                    }
+                    else applyImported(picker.key, image.candidate, keepSuggestion = true)
                 }
-                is ArtworkPickerChoice.BuiltIn -> { useCategoryArtNow(picker.key, choice.kind); true }
-                ArtworkPickerChoice.Automatic -> { useAutomaticArtNow(picker.key); true }
+                is ArtworkPickerChoice.BuiltIn -> useCategoryArtNow(picker.key, choice.kind)
+                ArtworkPickerChoice.Automatic -> useAutomaticArtNow(picker.key)
                 null -> false
             }
+            if (!saved) storageFailure = assignmentStorageMessageFlow.value
+            saved
         }
         picker.mutable.update { it.copy(applying = false, message = if (applied) null
-            else "This transfer's identification changed. Close this and open Artwork again. Nothing was changed.") }
+            else storageFailure ?: "This transfer's identification changed. Close this and open Artwork again. Nothing was changed.") }
         return applied
     }
 
@@ -1724,13 +1761,13 @@ class TransferMediaController(
         val f = flow(key) ?: return false
         val prev = store.get(key) ?: return false
         val match = prev.artMatch ?: return false
-        beginUndo(key, prev)
-        artwork.pin(candidate, ArtworkRole.BANNER)
-        if (prev.userBannerUrl != candidate.url) releaseBanner(prev)
         // Kept with the match as a gallery image, so automatic selection never prefers it.
         val art = if (match.artwork.any { it.url == candidate.url }) match.artwork else match.artwork + candidate.copy(gallery = true)
         val a = prev.copy(match = match.copy(artwork = art), userBannerUrl = candidate.url, bannerFocus = null, updatedAtMs = clock())
-        store.put(a)
+        if (!persistAssignment(f) { store.put(a) }) return false
+        beginUndo(key, prev)
+        artwork.pin(candidate, ArtworkRole.BANNER)
+        if (prev.userBannerUrl != candidate.url) releaseBanner(prev)
         commitUndo(key, a)
         f.update { it.copy(assignment = a, banner = null) }
         requestBanner(key)
@@ -1738,12 +1775,9 @@ class TransferMediaController(
     }
 
     /** Drops the person's own images and built-in art choice. The identification itself stays. */
-    private fun useAutomaticArtNow(key: MediaTransferKey) {
-        val f = flow(key) ?: return
-        val prev = store.get(key) ?: return
-        beginUndo(key, prev)
-        prev.userArtwork?.let { releaseIfUnreferenced(it, except = key) }
-        releaseDetailImages(prev)
+    private fun useAutomaticArtNow(key: MediaTransferKey): Boolean {
+        val f = flow(key) ?: return false
+        val prev = store.get(key) ?: return true
         val state = when {
             // Art saved before the earlier state was kept has only its match; that is no proof of who chose it.
             prev.state == MediaAssignmentState.CATEGORY_ART_BY_USER -> prev.match?.let {
@@ -1754,10 +1788,14 @@ class TransferMediaController(
         }
         val a = state?.let { prev.copy(state = it, userArtwork = null, categoryOverride = null, stateBeforeImage = null, userPosterUrl = null, userBannerUrl = null,
             posterFocus = null, bannerFocus = null, squareCrop = null, updatedAtMs = clock()) }
-        if (a == null) store.remove(key) else store.put(a)
+        if (!persistAssignment(f) { if (a == null) store.remove(key) else store.put(a) }) return false
+        beginUndo(key, prev)
+        prev.userArtwork?.let { releaseIfUnreferenced(it, except = key) }
+        releaseDetailImages(prev)
         commitUndo(key, a)
         f.update { it.copy(assignment = a, artwork = null, artworkSource = null, poster = null, banner = null) }
         if (a?.artMatch != null) loadArtwork(key) else refreshAutomatic(key)
+        return true
     }
 
     /** A suggestion's own cover, small, so that similar titles can be told apart. Null when it has none to show. */
@@ -1846,11 +1884,11 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)?.takeIf { it.displayMatch?.ref == match.ref } ?: return@launch
             if (prev.userPosterUrl == candidate.url) return@launch
+            val a = prev.copy(userPosterUrl = candidate.url, posterFocus = null, updatedAtMs = clock())
+            if (!persistAssignment(f) { store.put(a) }) return@launch
             beginUndo(key, prev)
             artwork.pin(candidate, ArtworkRole.POSTER)
             releasePoster(prev)
-            val a = prev.copy(userPosterUrl = candidate.url, posterFocus = null, updatedAtMs = clock())
-            store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, poster = null) }
             requestPoster(key)
@@ -1896,11 +1934,11 @@ class TransferMediaController(
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)?.takeIf { it.displayMatch?.ref == match.ref } ?: return@launch
             if (prev.userBannerUrl == candidate.url) return@launch
+            val a = prev.copy(userBannerUrl = candidate.url, bannerFocus = null, updatedAtMs = clock())
+            if (!persistAssignment(f) { store.put(a) }) return@launch
             beginUndo(key, prev)
             artwork.pin(candidate, ArtworkRole.BANNER)
             releaseBanner(prev)
-            val a = prev.copy(userBannerUrl = candidate.url, bannerFocus = null, updatedAtMs = clock())
-            store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, banner = null) }
             requestBanner(key)
@@ -1912,10 +1950,10 @@ class TransferMediaController(
         val f = flow(key) ?: return
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)?.takeIf { it.userBannerUrl != null } ?: return@launch
+            val a = prev.copy(userBannerUrl = null, bannerFocus = null, updatedAtMs = clock())
+            if (!persistAssignment(f) { store.put(a) }) return@launch
             beginUndo(key, prev)
             releaseBanner(prev)
-            val a = prev.copy(userBannerUrl = null, bannerFocus = null, updatedAtMs = clock())
-            store.put(a)
             commitUndo(key, a)
             f.update { it.copy(assignment = a, banner = null) }
         }
@@ -1933,9 +1971,9 @@ class TransferMediaController(
         if (next == expected || expected.displayMatch == null || expected.displayMatch?.kind == MediaKind.ADULT) return
         scope.launch(lookupDispatcher) {
             if (store.get(expected.key) != expected || f.value.assignment != expected) return@launch
-            beginUndo(expected.key, expected)
             val saved = next.copy(updatedAtMs = clock())
-            store.put(saved)
+            if (!persistAssignment(f) { store.put(saved) }) return@launch
+            beginUndo(expected.key, expected)
             commitUndo(expected.key, saved)
             f.update { if (it.assignment == expected) it.copy(assignment = saved) else it }
         }
@@ -1947,9 +1985,9 @@ class TransferMediaController(
         if (crop != null && !TileFocus.valid(crop)) return
         scope.launch(lookupDispatcher) {
             val prev = store.get(key)?.takeIf { it.squareCrop != crop } ?: return@launch
-            beginUndo(key, prev)
             val a = prev.copy(squareCrop = crop, updatedAtMs = clock())
-            store.put(a)
+            if (!persistAssignment(f) { store.put(a) }) return@launch
+            beginUndo(key, prev)
             commitUndo(key, a)
             f.update { it.copy(assignment = a) }
         }
@@ -2077,8 +2115,9 @@ class TransferMediaController(
         mediaDataGeneration.incrementAndGet()
         fileEvidenceCache.clear()
         return scope.launch(lookupDispatcher) {
+            if (!persistAssignment(null) { store.clear() }) return@launch
             synchronized(undoLock) { undoEntries.clear(); deferredImports.clear(); appliedBatches.clear() }
-            store.clear(); ruleStore.clear(); clearQueryCache(); artwork.clearSafely(clearArtwork)
+            ruleStore.clear(); clearQueryCache(); artwork.clearSafely(clearArtwork)
             synchronized(this@TransferMediaController) { states.values.toList() }.forEach { f ->
                 f.update { it.copy(assignment = null, artwork = null, artworkSource = null, poster = null, banner = null,
                     searchResults = null, message = null, automaticMessage = null) }

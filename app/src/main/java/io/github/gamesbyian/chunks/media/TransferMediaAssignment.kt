@@ -2,7 +2,15 @@ package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import java.io.DataInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Stable presentation key: exact environment + verified infohash. The same hash in two
@@ -94,6 +102,8 @@ data class TransferMediaAssignment(
 }
 
 interface TransferMediaAssignmentStore {
+    /** False when the authoritative file cannot safely be read or replaced. */
+    val available: Boolean get() = true
     fun get(key: MediaTransferKey): TransferMediaAssignment?
     fun put(a: TransferMediaAssignment)
     fun putAll(list: Collection<TransferMediaAssignment>) = list.forEach(::put)
@@ -102,38 +112,113 @@ interface TransferMediaAssignmentStore {
     fun all(): List<TransferMediaAssignment>
 }
 
-/** One app-private JSON file, atomically rewritten; bounded to [maxEntries] most recent. */
+internal class MediaAssignmentStorageException(message: String, cause: Exception? = null) : IOException(message, cause)
+
+internal const val ASSIGNMENTS_UNAVAILABLE = "Saved artwork choices are unavailable. The app needs to reopen them before making changes."
+
+/** One app-private JSON file, committed before publishing changes to readers. Use off the main thread. */
 class FileTransferMediaAssignmentStore(private val file: File, private val maxEntries: Int = 5_000) : TransferMediaAssignmentStore {
-    private val map = LinkedHashMap<MediaTransferKey, TransferMediaAssignment>()
+    private var map = LinkedHashMap<MediaTransferKey, TransferMediaAssignment>()
+    override var available: Boolean = true
+        @Synchronized get
+        private set
 
     init {
-        runCatching {
-            if (file.isFile && file.length() < 16_000_000) Json.parse(file.readText())["items"]?.array?.forEach { j ->
-                decode(j)?.let { map[it.key] = it }
+        try {
+            map = load()
+        } catch (_: Exception) {
+            available = false
+        }
+    }
+
+    private fun load(): LinkedHashMap<MediaTransferKey, TransferMediaAssignment> {
+        val attrs = try {
+            Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
+            return LinkedHashMap()
+        }
+        require(attrs.isRegularFile && attrs.size() in 1L until MAX_BYTES.toLong())
+        val bytes = ByteArray(attrs.size().toInt())
+        DataInputStream(FileInputStream(file)).use {
+            it.readFully(bytes)
+            require(it.read() == -1)
+        }
+        val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        val json = Json.parseUnique(text, MAX_BYTES, MAX_BYTES / 2)
+        require(json["v"]?.int == 1)
+        val items = requireNotNull(json["items"] as? Json.Arr)
+        return LinkedHashMap<MediaTransferKey, TransferMediaAssignment>().apply {
+            for (item in items.items) {
+                val assignment = requireNotNull(decode(item))
+                val encoded = encode(assignment)
+                // Older records omit newer fields and may explicitly encode null. A present
+                // choice must survive decoding before any subsequent mutation may rewrite it.
+                for (field in CHOICE_FIELDS) {
+                    val saved = item[field]
+                    if (saved != null && saved != Json.Null) require(saved == encoded[field])
+                }
+                val match = item["m"]
+                require(match == null || match == Json.Null || assignment.match != null)
+                for (url in listOfNotNull(assignment.userPosterUrl, assignment.userBannerUrl)) {
+                    if (match?.get("art")?.array.orEmpty().any { it["u"]?.string == url })
+                        require(assignment.match?.artwork.orEmpty().any { it.url == url })
+                }
+                require(put(assignment.key, assignment) == null)
             }
         }
     }
 
     @Synchronized override fun get(key: MediaTransferKey) = map[key]
-    @Synchronized override fun put(a: TransferMediaAssignment) {
-        map.remove(a.key); map[a.key] = a
-        while (map.size > maxEntries) map.remove(map.keys.first())
-        save()
-    }
-    /** One atomic file rewrite for a batch (e.g. apply-to-related), not one per transfer. */
+    override fun put(a: TransferMediaAssignment) = putAll(listOf(a))
+
     @Synchronized override fun putAll(list: Collection<TransferMediaAssignment>) {
         if (list.isEmpty()) return
-        list.forEach { map.remove(it.key); map[it.key] = it }
-        while (map.size > maxEntries) map.remove(map.keys.first())
-        save()
+        val next = LinkedHashMap(map)
+        for (assignment in list) {
+            next.remove(assignment.key)
+            next[assignment.key] = assignment
+        }
+        while (next.size > maxEntries) next.remove(next.keys.first())
+        save(next)
     }
-    @Synchronized override fun remove(key: MediaTransferKey) { if (map.remove(key) != null) save() }
-    @Synchronized override fun clear() { map.clear(); save() }
+
+    @Synchronized override fun remove(key: MediaTransferKey) {
+        requireAvailable()
+        if (key in map) save(LinkedHashMap(map).apply { remove(key) })
+    }
+
+    @Synchronized override fun clear() {
+        requireAvailable()
+        if (map.isNotEmpty()) save(LinkedHashMap())
+    }
+
     @Synchronized override fun all() = map.values.toList()
 
-    private fun save() = MediaFiles.atomicWrite(file, Json.obj("v" to Json.num(1), "items" to Json.arr(map.values.map(::encode))).encode())
+    private fun requireAvailable() {
+        if (!available) throw MediaAssignmentStorageException(ASSIGNMENTS_UNAVAILABLE)
+    }
+
+    private fun save(next: LinkedHashMap<MediaTransferKey, TransferMediaAssignment>) {
+        requireAvailable()
+        val bytes = Json.obj("v" to Json.num(1), "items" to Json.arr(next.values.map(::encode)))
+            .encode().toByteArray(Charsets.UTF_8)
+        if (bytes.size >= MAX_BYTES) throw MediaAssignmentStorageException("Artwork choices are full. Remove a saved choice before trying again.")
+        try {
+            MediaFiles.atomicWrite(file, bytes)
+        } catch (failure: MediaFiles.UnconfirmedReplacement) {
+            // The replacement may already be visible. Reopen before attempting another write.
+            available = false
+            throw MediaAssignmentStorageException(ASSIGNMENTS_UNAVAILABLE, failure)
+        } catch (failure: IOException) {
+            throw MediaAssignmentStorageException("Artwork choices could not be changed. Try again.", failure)
+        }
+        map = next
+    }
 
     companion object {
+        private const val MAX_BYTES = 16_000_000
+        private val CHOICE_FIELDS = listOf("cat", "sbi", "ua", "up", "ub", "sc", "pf", "bf")
+
         fun encode(a: TransferMediaAssignment): Json = Json.obj(
             "k" to Json.Str(a.key.value), "s" to Json.Str(a.state.name),
             "m" to a.match?.let(MediaCodec::candidate),
