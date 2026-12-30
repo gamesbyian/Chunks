@@ -172,10 +172,10 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
                         AnnotationAction("Copy annotation JSON", !busy) { clipboard.copy(export.first) }
                         AnnotationAction("Choose app to share annotations", !busy) {
                             perform("The annotations or permission changed. Review them again.") {
-                                shareReviewedPrivateDocument(context, "transfer-annotations.json", {
-                                    store.reviewedAnnotations(scope, hash, shown)?.takeIf { it == export }
-                                        ?.first?.toByteArray(Charsets.UTF_8)
-                                }) { uri ->
+                                fun sameReview() = store.annotationReviewStillCurrent(scope, hash, shown, export.second)
+                                shareReviewedPrivateDocument(context, "transfer-annotations.json",
+                                    { export.first.takeIf { sameReview() }?.toByteArray(Charsets.UTF_8) },
+                                    reviewStillCurrent = ::sameReview) { uri ->
                                     if (!current() || TransferNotesStore.exportRevision.value != export.second)
                                         throw IOException("Annotation review expired")
                                     OwnedDiagnosticShare.openChooser(context, uri, "application/json", "transfer annotations")

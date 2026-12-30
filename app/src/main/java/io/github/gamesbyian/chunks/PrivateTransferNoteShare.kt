@@ -39,8 +39,17 @@ internal suspend fun shareReviewedTransferNote(
         OwnedDiagnosticExportProvider.prepare(ctx, name, bytes)
     },
     handoff: (Uri) -> Unit
-): Boolean = shareReviewedPrivateDocument(context, "transfer-note.txt",
-    { store.reviewedShareBytes(scope, hash, saved) }, prepare, handoff = handoff)
+): Boolean {
+    var revision: Long? = null
+    return shareReviewedPrivateDocument(context, "transfer-note.txt",
+        { store.reviewedShareBytes(scope, hash, saved) },
+        reviewStillCurrent = {
+            val exact = store.reviewedNoteExportRevision(scope, hash, saved)
+            revision = exact
+            exact != null
+        },
+        prepare = prepare, mayHandoff = { revision == TransferNotesStore.exportRevision.value }, handoff = handoff)
+}
 
 /** The caller displays only a confirmed saved note under the exact unlocked owner. */
 @Composable
@@ -110,7 +119,7 @@ internal fun PrivateTransferNoteShare(scope: String, hash: String, saved: String
                     notice = null
                     coroutine.launch {
                         try {
-                            val proof = withContext(Dispatchers.IO) { store.reviewedClipboardRevision(scope, hash, saved) }
+                            val proof = withContext(Dispatchers.IO) { store.reviewedNoteExportRevision(scope, hash, saved) }
                             val latest = latestCopyOwner
                             if (proof != null && latest?.generation == copyOwner.generation && latest.current()) {
                                 clipboardReview = proof

@@ -76,7 +76,10 @@ internal class PublicShareCollectionStore internal constructor(
             else Edit.Changed(before.filterNot { it.shareId == id })
         }
 
-    /** Reopen exact saved revision before and after export staging; never export a subset on mismatch. */
+    /** Reopen the exact saved revision without regenerating an already staged collection. */
+    fun reviewStillCurrent(expected: Snapshot): Boolean = synchronized(authority.lock) { fresh(expected) != null }
+
+    /** Reopen the exact saved revision before creating export bytes. */
     fun reviewedBytes(expected: Snapshot, selected: Set<String>,
                       format: PublicShareExportFormat = PublicShareExportFormat.JSON): ByteArray? =
         synchronized(authority.lock) {

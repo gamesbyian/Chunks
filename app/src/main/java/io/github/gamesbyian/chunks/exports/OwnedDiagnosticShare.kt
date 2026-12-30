@@ -19,7 +19,7 @@ internal object OwnedDiagnosticShare {
     ) {
         // Stay on the reviewing Compose scope across the private document I/O.
         check(Looper.myLooper() == Looper.getMainLooper() && current())
-        check(shareReviewedPrivateDocument(context, name, { bytes }) { uri ->
+        check(shareReviewedPrivateDocument(context, name, { bytes }, reviewStillCurrent = { true }) { uri ->
             check(Looper.myLooper() == Looper.getMainLooper() && current())
             openChooser(context, uri, mime, label)
         })
@@ -37,8 +37,9 @@ internal object OwnedDiagnosticShare {
     }
 }
 
+/** Stage approved bytes once, then recheck their source separately from the chooser permission. */
 internal suspend fun shareReviewedPrivateDocument(
-    context: Context, filename: String, reviewedBytes: () -> ByteArray?,
+    context: Context, filename: String, reviewedBytes: () -> ByteArray?, reviewStillCurrent: () -> Boolean,
     prepare: (Context, String, ByteArray) -> OwnedDiagnosticExportProvider.PreparedExport =
         { ctx, name, bytes -> OwnedDiagnosticExportProvider.prepare(ctx, name, bytes) },
     mayHandoff: () -> Boolean = { true },
@@ -49,7 +50,7 @@ internal suspend fun shareReviewedPrivateDocument(
         val stillReviewed = withContext(Dispatchers.IO) {
             val bytes = reviewedBytes() ?: return@withContext false
             prepared = prepare(context, filename, bytes)
-            reviewedBytes()?.contentEquals(bytes) == true
+            reviewStillCurrent()
         }
         if (!stillReviewed) return false
         currentCoroutineContext().ensureActive()

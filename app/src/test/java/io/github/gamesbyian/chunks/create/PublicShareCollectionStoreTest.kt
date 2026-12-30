@@ -183,6 +183,21 @@ class PublicShareCollectionStoreTest {
         assertEquals(1, disk.commits)
     }
 
+    @Test fun postStagingReviewReopensTheExactRecordWithoutAnEditThroughTheStore() {
+        val disk = Storage()
+        val store = store(disk)
+        val a = entry(3)
+        assertEquals(PublicShareCollectionStore.Result.VERIFIED,
+            store.addNew(requireNotNull(store.observe()), a) { true })
+        val review = requireNotNull(store.observe())
+        assertNotNull(store.reviewedBytes(review, setOf(a.shareId)))
+        assertTrue(store.reviewStillCurrent(review))
+        disk.cache = null
+        assertTrue(store.current(review))
+        assertFalse(store.reviewStillCurrent(review))
+        assertFalse(store.current(review))
+    }
+
     @Test fun invalidStoredRecordsAreNeverInterpretedAsEmptyOrPartiallyExportable() {
         val disk = Storage()
         val store = store(disk)
