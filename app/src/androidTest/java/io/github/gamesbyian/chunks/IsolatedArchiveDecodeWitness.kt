@@ -33,7 +33,7 @@ private fun originalArchivePlaintext(): ByteArray {
 
 /** Joins the app's real verified input and independently read-back output with the test-only decoder. */
 internal fun verifyIsolatedArchiveDecode(
-    context: Context, privateCache: File, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>
+    context: Context, privateCache: File, volumes: List<ArchiveReadOnlyVolume>
 ) {
     val expected = originalArchivePlaintext()
     var decoderResult: Result<String>? = null
@@ -120,7 +120,7 @@ internal fun verifyOwnedArchivePublication(
 }
 
 private fun decodeInIsolatedTestProcess(
-    context: Context, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>,
+    context: Context, volumes: List<ArchiveReadOnlyVolume>,
     output: ParcelFileDescriptor, budget: Int
 ): String {
     require(volumes.size == 2)

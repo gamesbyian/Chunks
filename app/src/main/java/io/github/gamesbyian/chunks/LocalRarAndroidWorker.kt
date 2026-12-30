@@ -101,13 +101,13 @@ internal class LocalRarAndroidWorker(
     }
 
     override fun decodeAndRetire(
-        legacyNumbering: Boolean, input: List<LocalArchiveDiskStage.ReadOnlyVolume>,
+        legacyNumbering: Boolean, input: List<ArchiveReadOnlyVolume>,
         output: ParcelFileDescriptor, outputBudget: Long
     ): String? = decodeAttempt(legacyNumbering, input, output, outputBudget)?.manifest
 
     /** A null reply means there was no trustworthy observation. A retired worker can explicitly refuse. */
     fun decodeAttempt(
-        legacyNumbering: Boolean, input: List<LocalArchiveDiskStage.ReadOnlyVolume>,
+        legacyNumbering: Boolean, input: List<ArchiveReadOnlyVolume>,
         output: ParcelFileDescriptor, outputBudget: Long, onDispatch: (Long) -> Unit = {}
     ): Reply? {
         if (Looper.myLooper() == Looper.getMainLooper() || cancelled() || Thread.currentThread().isInterrupted ||
@@ -121,7 +121,7 @@ internal class LocalRarAndroidWorker(
     }
 
     private fun send(
-        endpoint: IBinder, legacy: Boolean, volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>,
+        endpoint: IBinder, legacy: Boolean, volumes: List<ArchiveReadOnlyVolume>,
         output: ParcelFileDescriptor, budget: Long
     ): Reply {
         val input = Parcel.obtain()

@@ -20,7 +20,7 @@ import java.security.MessageDigest
 internal object LocalRarDownloadsExtraction {
     fun interface Worker {
         fun decodeAndRetire(
-            legacyNumbering: Boolean, input: List<LocalArchiveDiskStage.ReadOnlyVolume>,
+            legacyNumbering: Boolean, input: List<ArchiveReadOnlyVolume>,
             output: ParcelFileDescriptor, outputBudget: Long
         ): String?
     }

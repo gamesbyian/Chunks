@@ -263,7 +263,7 @@ jobs:
           test "$CHUNKS_SOURCE_SHA" = "$GITHUB_SHA"
           variant="$CHUNKS_ARCHIVE_APK_VARIANT"
           task_variant="${variant^}"
-          bash tools/retry_gradle_maven_central_429.sh --no-daemon ":app:assemble$task_variant" ":app:assemble${task_variant}AndroidTest" \
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2 ":app:assemble$task_variant" ":app:assemble${task_variant}AndroidTest" \
             -Pchunks.testBuildType="$variant" -PchunksArchiveTestJni="$overlay" -PchunksArchiveWorkerOverlay="$worker"
           python3 tools/verify_native_dependency_notices.py --require-rar-worker \
             "app/build/outputs/apk/$variant/app-$variant.apk" | tee -a unrar-android-receipt.txt
