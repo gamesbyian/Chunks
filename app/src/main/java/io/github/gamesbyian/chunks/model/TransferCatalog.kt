@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.organize.Classifier
+import io.github.gamesbyian.chunks.organize.Suggestion
 
 enum class TransferFilter(val label: String) {
     ALL("All"), ACTIVE("Start set"), TRANSFERRING("Traffic now"),
@@ -77,10 +78,23 @@ object TransferCatalog {
         items.groupingBy { it.directory.ifBlank { "(remote location not reported)" } }
             .eachCount().toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
 
-    fun discoveredCollections(items: List<RemoteTransfer>): List<Pair<String, Int>> =
-        items.map { Classifier.suggest(it.name).collection }
-            .filterNotNull().groupingBy { it }.eachCount().toList()
-            .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+    internal data class OrganizationIdeas(
+        val collections: List<Pair<String, Int>>,
+        val examples: List<Pair<RemoteTransfer, Suggestion>>,
+    )
+
+    /** Count every discovered collection while retaining only the examples the screen can show. */
+    internal fun organizationIdeas(items: List<RemoteTransfer>): OrganizationIdeas {
+        val counts = mutableMapOf<String, Int>()
+        val examples = ArrayList<Pair<RemoteTransfer, Suggestion>>(minOf(items.size, 60))
+        for (transfer in items) {
+            val idea = Classifier.suggest(transfer.name)
+            idea.collection?.let { counts[it] = counts.getOrDefault(it, 0) + 1 }
+            if (examples.size < 60 && idea.category != "Unsorted") examples.add(transfer to idea)
+        }
+        val collections = counts.toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+        return OrganizationIdeas(collections, examples)
+    }
 }
 
 object Units {
@@ -136,38 +150,4 @@ object Units {
     fun finishedIn(addedAtMillis: Long?, finishedAtMillis: Long?, progressPpm: Int?): String? =
         if (progressPpm != 1_000_000 || addedAtMillis == null || finishedAtMillis == null || addedAtMillis <= 0 || finishedAtMillis < addedAtMillis) null
         else elapsed((finishedAtMillis - addedAtMillis) / 1_000)
-}
-
-data class AddDraft(val magnet: String, val destination: String) {
-    val looksLikeMagnet: Boolean get() {
-        val url = magnet.trim()
-        if (url.length > 8192 || !url.startsWith("magnet:?", ignoreCase = true)) return false
-        val xt = url.substringAfter("?").split("&").firstOrNull {
-            it.startsWith("xt=", ignoreCase = true)
-        }?.substringAfter("=") ?: return false
-        val decoded = try {
-            java.net.URLDecoder.decode(xt, "UTF-8")
-        } catch (_: IllegalArgumentException) {
-            return false
-        }
-        return when {
-            decoded.startsWith("urn:btih:", ignoreCase = true) -> {
-                val hash = decoded.substringAfterLast(":")
-                Regex("[a-fA-F0-9]{40}").matches(hash) ||
-                    Regex("[A-Za-z2-7]{32}").matches(hash)
-            }
-            decoded.startsWith("urn:btmh:", ignoreCase = true) -> {
-                Regex("(?i)1220[a-f0-9]{64}").matches(decoded.substringAfterLast(":"))
-            }
-            else -> false
-        }
-    }
-
-    val hasDestination: Boolean get() {
-        val name = destination.trim()
-        return name.startsWith("/") && name.length <= 4096 &&
-            name.none { it.code < 32 } && name.split("/").none { it == ".." }
-    }
-
-    val canPreview: Boolean get() = looksLikeMagnet && hasDestination
 }

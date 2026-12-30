@@ -42,19 +42,31 @@ class TransferCatalogTest {
 
     @Test fun groupingsAreSemanticAndPhysicalSeparately() {
         assertEquals(3, TransferCatalog.places(examples).size)
-        assertEquals(2, TransferCatalog.discoveredCollections(examples).size)
-        assertTrue(TransferCatalog.discoveredCollections(examples).any { it.first == "Star Trek" })
+        val ideas = TransferCatalog.organizationIdeas(examples)
+        assertEquals(listOf("Spider-Man" to 1, "Star Trek" to 1), ideas.collections)
+        assertEquals(listOf("A", "B"), ideas.examples.map { it.first.hash })
     }
 
-    @Test fun unitsAndDraftDoNotClaimServerValidation() {
+    @Test fun organizationCountsEveryCollectionAfterTheExampleLimitInOnePass() {
+        val fixture = List(100) { n ->
+            examples.first().copy(hash = "$n", name = if (n < 80) "Star.Trek.$n.mkv" else "Spider-Man.$n.cbz")
+        }
+        var rowsRead = 0
+        val counted = object : AbstractList<RemoteTransfer>() {
+            override val size get() = fixture.size
+            override fun get(index: Int): RemoteTransfer {
+                rowsRead++
+                return fixture[index]
+            }
+        }
+        val ideas = TransferCatalog.organizationIdeas(counted)
+        assertEquals(listOf("Star Trek" to 80, "Spider-Man" to 20), ideas.collections)
+        assertEquals(fixture.take(60), ideas.examples.map { it.first })
+        assertEquals(100, rowsRead)
+    }
+
+    @Test fun byteUnitsKeepTheExistingBinaryScale() {
         assertEquals("1.0 KiB", Units.bytes(1024))
-        assertFalse(AddDraft("magnet:?xt=urn:btih:abcdef", "").canPreview)
-        assertTrue(AddDraft("magnet:?xt=urn:btih:" + "a".repeat(40), "/downloads/TV").canPreview)
-        assertFalse(AddDraft("https://example.org/file", "/downloads").canPreview)
-        assertFalse(AddDraft("magnet:?xt=urn:btih:abcdef", "/downloads").canPreview)
-        assertTrue(AddDraft("magnet:?xt=urn:btmh:1220" + "b".repeat(64), "/books").canPreview)
-        assertTrue(AddDraft("magnet:?xt=urn%3Abtih%3A" + "C".repeat(32), "/downloads").canPreview)
-        assertFalse(AddDraft("magnet:?xt=urn:btih:" + "a".repeat(40), "/downloads/../etc").canPreview)
     }
 
     @Test fun everyServerOrderReversesWithUnknownsLastAndFixedTies() {
