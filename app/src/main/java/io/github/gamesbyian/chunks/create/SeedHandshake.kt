@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
-import io.github.gamesbyian.chunks.rpc.withDirectPeerSocket
+import io.github.gamesbyian.chunks.rpc.withDirectSocket
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.EOFException
@@ -20,13 +20,13 @@ internal object SeedHandshake {
         val hash = infoHash.hexToByteArray()
         var matched = false
         val answer = try {
-            withDirectPeerSocket(address, port, timeoutMillis) { channel ->
+            withDirectSocket(address, port, timeoutMillis) { channel ->
                 val id = "-CK0001-".toByteArray(Charsets.US_ASCII) + ByteArray(12).also(java.security.SecureRandom()::nextBytes)
                 Channels.newOutputStream(channel).write(PROTOCOL + ByteArray(8) + hash + id)
                 val input = DataInputStream(BufferedInputStream(Channels.newInputStream(channel)))
                 val reply = ByteArray(68).also(input::readFully)
                 if (!reply.copyOf(20).contentEquals(PROTOCOL) || !reply.copyOfRange(28, 48).contentEquals(hash))
-                    return@withDirectPeerSocket Answer.OTHER
+                    return@withDirectSocket Answer.OTHER
                 matched = true
                 pieceList(input, pieces)
             }

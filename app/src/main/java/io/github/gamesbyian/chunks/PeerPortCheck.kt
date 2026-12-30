@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.LocalReachability
 import io.github.gamesbyian.chunks.model.ServerToLocalCopy
 import io.github.gamesbyian.chunks.rpc.RemotePeerSource
-import io.github.gamesbyian.chunks.rpc.withDirectPeerSocket
+import io.github.gamesbyian.chunks.rpc.withDirectSocket
 import java.io.IOException
 import java.net.ConnectException
 import java.net.InetAddress
@@ -41,7 +41,7 @@ internal object PeerPortCheck {
     enum class Result { OPEN, REFUSED, SILENT, UNKNOWN }
 
     private suspend fun fromHere(address: InetAddress, port: Int, timeoutMillis: Int = 10_000): Result = try {
-        withDirectPeerSocket(address, port, timeoutMillis) { Result.OPEN } ?: Result.SILENT
+        withDirectSocket(address, port, timeoutMillis) { Result.OPEN } ?: Result.SILENT
     } catch (_: java.net.SocketTimeoutException) { Result.SILENT
     } catch (failure: ConnectException) { if (refused(failure.message)) Result.REFUSED else Result.UNKNOWN
     } catch (_: IOException) { Result.UNKNOWN }

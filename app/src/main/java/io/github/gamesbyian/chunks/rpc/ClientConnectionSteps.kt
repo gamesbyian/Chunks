@@ -4,9 +4,10 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.Inet6Address
 import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URI
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 
 /**
  * O082/F08.12: the way to one client's address, one step at a time: its name, its port, its certificate and what its
@@ -33,12 +34,14 @@ internal object ClientConnectionSteps {
         return URI((if (secure) "https" else "http") + "://${host.lowercase()}:$port${uri.rawPath.orEmpty().ifEmpty { "/" }}")
     }
 
-    /** Blocking. [report] gets each step as it ends; [live] is asked before every contact. */
-    fun run(target: URI, name: String, lookup: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
-            live: () -> Boolean = { true }, report: (Result) -> Unit) {
+    /** Reports each step to the caller after its bounded, read-only network work. */
+    suspend fun run(target: URI, name: String,
+                    lookup: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
+                    report: (Result) -> Unit) {
         val secure = target.scheme == "https"
         val account = if (secure) ClientAccount.of(target.toString(), name) else null
-        val route = when (val saved = account?.let { ClientTrusts.routes.lookup(it.origin) }) {
+        val saved = runInterruptible(Dispatchers.IO) { account?.let { ClientTrusts.routes.lookup(it.origin) } }
+        val route = when (saved) {
             null, ClientRouteLookup.None -> null
             is ClientRouteLookup.Saved -> saved.route
             ClientRouteLookup.Unreadable -> {
@@ -51,18 +54,16 @@ internal object ClientConnectionSteps {
         val host = route?.host ?: target.host
         val port = route?.port ?: target.port
         var addresses = emptyList<InetAddress>()
-        fun step(step: Step, work: () -> Pair<Boolean, String>): Boolean {
-            if (!live()) return false
+        suspend fun step(step: Step, work: suspend () -> Pair<Boolean, String>): Boolean {
             val began = System.nanoTime()
             val (passed, detail) = try { work() } catch (failure: IOException) { false to explain(step, failure, route) }
                 catch (_: SecurityException) { false to "This device did not allow the connection." }
-            if (!live()) return false
             report(Result(step, if (passed) Outcome.PASSED else Outcome.FAILED, detail, (System.nanoTime() - began) / 1_000_000))
             if (!passed) skip(step, report)
             return passed
         }
         if (!step(Step.NAME) {
-                addresses = lookup(host).distinct()
+                addresses = runInterruptible(Dispatchers.IO) { lookup(host).distinct() }
                 if (addresses.isEmpty()) false to "No address was found for the $whom."
                 else true to if (host.startsWith("[") || host.all { it.isDigit() || it == '.' }) "The $whom is given as a number, so no lookup is needed."
                     else "The $whom has ${families(addresses)}."
@@ -71,9 +72,9 @@ internal object ClientConnectionSteps {
                 val tried = addresses.take(MAX_ADDRESSES)
                 var failure: IOException? = null
                 val answered = tried.filter { address ->
-                    live() && try {
-                        Socket().use { it.connect(InetSocketAddress(address, port), TIMEOUT_MS) }
-                        true
+                    try {
+                        withDirectSocket(address, port, TIMEOUT_MS) { true }
+                            ?: throw SocketTimeoutException("Connection probe timed out")
                     } catch (refused: IOException) { failure = refused; false }
                 }
                 if (answered.isEmpty()) throw failure ?: IOException("No address")
@@ -83,7 +84,7 @@ internal object ClientConnectionSteps {
             }) return
         if (account == null) report(Result(Step.SECURE, Outcome.NOT_NEEDED, "This is a plain connection inside this device."))
         else if (!step(Step.SECURE) {
-                val seen = ClientTrusts.greet(account)
+                val seen = runInterruptible(Dispatchers.IO) { ClientTrusts.greet(account) }
                 true to "The certificate is accepted. It is for ${seen.subject} and valid until " +
                     java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(seen.until)) + "."
             }) return
@@ -101,16 +102,9 @@ internal object ClientConnectionSteps {
     }
 
     /** One request without a login. A redirect is reported, never followed. */
-    private fun status(target: URI, name: String): Int {
-        val connection = ClientTrusts.open(target.toURL(), name)
-        return try {
-            connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = 2 * TIMEOUT_MS
-            connection.instanceFollowRedirects = false
-            connection.useCaches = false
-            connection.responseCode
-        } finally { connection.disconnect() }
-    }
+    private suspend fun status(target: URI, name: String): Int =
+        ClientRpcHttp.exchange(target, name, "GET", null, null, emptyMap(),
+            timeoutMs = TIMEOUT_MS.toLong(), readTimeoutMs = 2L * TIMEOUT_MS) { it.code }
 
     private fun answered(status: Int): Pair<Boolean, String> = when (status) {
         -1 -> false to "Something answered, but it is not a web server. Check the port."
