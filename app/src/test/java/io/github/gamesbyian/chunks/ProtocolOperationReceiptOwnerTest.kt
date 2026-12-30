@@ -276,6 +276,37 @@ class ProtocolOperationReceiptOwnerTest {
         assertNull(owner.begin(full.copy(hash = key.hash), "new", ProtocolOperationKind.START))
     }
 
+    @Test fun reviewedPureV2QueueDeletionKeepsTheWholeReceiptWithoutWideningGenericAdmission() {
+        val journal = MemoryJournal()
+        val owner = ProtocolOperationReceiptOwner().apply { attach(journal) }
+        val identity = io.github.gamesbyian.chunks.model.TorrentIdentity(null, key.hash + "ac".repeat(12))
+        val full = key.copy(profileId = "local", hash = identity.storedIdentity())
+        val scope = io.github.gamesbyian.chunks.engine.LocalQueueDeletion.Scope(
+            listOf(io.github.gamesbyian.chunks.engine.LocalQueueDeletion.Entry("/fixture", 1, Any())), 1, identity, "token")
+        assertThrows(IllegalArgumentException::class.java) {
+            owner.begin(full, "token", ProtocolOperationKind.FULL_REMOVE_DATA)
+        }
+        assertNull(owner.beginReviewedLocalQueueDelete(full.copy(hash = key.hash), "token", scope))
+        assertNull(owner.beginReviewedLocalQueueDelete(full, "other", scope))
+        assertNull(owner.beginReviewedLocalQueueDelete(full, "token", scope.copy(files = emptyList())))
+        assertNull(owner.beginReviewedLocalQueueDelete(full, "token", scope.copy(owner = identity.copy(v2 = "ef".repeat(32)))))
+        val ticket = requireNotNull(owner.beginReviewedLocalQueueDelete(full, "token", scope))
+        journal.failSaves = true
+        assertFalse(owner.possibleWrite(ticket))
+        assertTrue(journal.stored.isEmpty())
+        journal.failSaves = false
+        assertTrue(owner.possibleWrite(ticket))
+        owner.cancel(ticket)
+        val cold = ProtocolOperationReceiptOwner().apply { attach(journal) }
+        val retained = cold.checkable("local").single()
+        assertEquals(full, retained.ticket.key)
+        assertEquals(ProtocolOperationKind.FULL_REMOVE_DATA, retained.ticket.kind)
+        assertTrue(retained.ticket.kind.checkedInLocalDetails)
+        assertNull(cold.begin(full.copy(hash = key.hash), "other", ProtocolOperationKind.REMOVE_DATA))
+        assertTrue(cold.reconcile(retained.ticket, false))
+        assertTrue(requireNotNull(cold.receipt(full)).description().contains("still not independently verified"))
+    }
+
     @Test fun failedCheckKeepsEveryUnresolvedPhaseAndItsExactTicketUntilDurableRelease() {
         for (pending in listOf(null, false, true)) {
             val journal = MemoryJournal()

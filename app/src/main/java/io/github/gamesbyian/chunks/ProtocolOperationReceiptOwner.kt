@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import io.github.gamesbyian.chunks.engine.LocalQueueDeletion
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TorrentIdentity
@@ -89,7 +90,8 @@ internal val ProtocolOperationKind.localQueueReadback: Boolean
 
 /** A listed device job's own Details can check these against its exact registration. */
 internal val ProtocolOperationKind.checkedInLocalDetails: Boolean
-    get() = localQueueReadback || this == ProtocolOperationKind.FULL_REMOVE_JOB
+    get() = localQueueReadback || this == ProtocolOperationKind.FULL_REMOVE_JOB ||
+        this == ProtocolOperationKind.FULL_REMOVE_DATA
 
 /**
  * Process-owned receipts for typed remote commands and leases for per-transfer policies.
@@ -167,11 +169,12 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     private fun valid(key: Key, kind: ProtocolOperationKind) = when {
         kind.reportedQBittorrent ->
             remoteId.matches(key.profileId) && key.fullIdentity() != null
-        kind == ProtocolOperationKind.FULL_REMOVE_DATA -> remoteId.matches(key.profileId) && key.fullIdentity() != null
+        kind == ProtocolOperationKind.FULL_REMOVE_DATA -> key.fullIdentity()?.let {
+            remoteId.matches(key.profileId) || key.profileId == EnvironmentSnapshots.LOCAL.value && it.v1 == null
+        } == true
         kind.fullJob -> key.fullIdentity() != null
         v1Hash.matches(key.hash) -> true
-        // Only the Local hybrid queue workflow can journal a full-key delete.
-        // A pure v2 deletion requires a separate stopped backing review.
+        // The existing Local hybrid receipt retains its format. Pure v2 uses the guarded full-identity receipt.
         kind == ProtocolOperationKind.REMOVE_DATA ->
             key.profileId == EnvironmentSnapshots.LOCAL.value && key.fullIdentity()?.v1 != null
         else -> key.profileId == EnvironmentSnapshots.LOCAL.value && key.fullIdentity() != null && kind.localQueueReadback
@@ -254,7 +257,17 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
 
     @Synchronized fun begin(key: Key, generation: String, kind: ProtocolOperationKind): Ticket? {
         require(generation.isNotBlank() && key.profileId.isNotBlank() && valid(key, kind))
+        require(key.profileId != EnvironmentSnapshots.LOCAL.value || kind != ProtocolOperationKind.FULL_REMOVE_DATA)
         return acquire(key, generation, kind, Phase.PREFLIGHT)
+    }
+
+    /** Only a reviewed Local pure-v2 queue scope can open this full-identity receipt. */
+    @Synchronized fun beginReviewedLocalQueueDelete(key: Key, generation: String, scope: LocalQueueDeletion.Scope): Ticket? {
+        val identity = key.fullIdentity() ?: return null
+        if (key.profileId != EnvironmentSnapshots.LOCAL.value || identity.v1 != null ||
+            scope.owner != identity || scope.registration != generation || generation.isBlank() || scope.files.isEmpty())
+            return null
+        return acquire(key, generation, ProtocolOperationKind.FULL_REMOVE_DATA, Phase.PREFLIGHT)
     }
 
     /** Policies keep uncertainty in their own durable journals. This lease only prevents overlapping commands. */
