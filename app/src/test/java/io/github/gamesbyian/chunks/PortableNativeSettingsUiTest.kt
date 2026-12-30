@@ -5,10 +5,8 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.core.app.ActivityOptionsCompat
-import androidx.test.core.app.ApplicationProvider
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.onAllNodesWithText
-import org.robolectric.Shadows.shadowOf
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,7 +29,9 @@ import io.github.gamesbyian.chunks.rpc.QBittorrentClient.WantedPriority
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -39,14 +39,21 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PortableNativeSettingsUiTest {
     @get:Rule val rule = createComposeRule()
+    @get:Rule val temp = TemporaryFolder()
+
+    private fun chosenReport(report: String): android.net.Uri {
+        val file = temp.newFile("settings.txt").apply { writeText(report) }
+        val provider = Robolectric.setupContentProvider(FixtureFileProvider::class.java, "native-report.test")
+        provider.beforeWrite = { error("Comparing a report must never write to the provider") }
+        return android.net.Uri.parse("content://native-report.test${file.path}")
+    }
+
     @Test fun biglyPickerRequiresSeparateConnectAndDiscardsResultsAfterSwitch() {
         val owner = mutableStateOf("first")
         val network = PortableNativeSettings.Client.BIGLYBT
         val report = PortableNativeSettings.export(network, mapOf("active-queue-size" to 70L))
         val reviews = mutableListOf<BiglyAccount.Panel>()
-        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
-        val uri = android.net.Uri.parse("content://fixture/settings.txt")
-        shadowOf(resolver).registerInputStream(uri, report.byteInputStream())
+        val uri = chosenReport(report)
         var request = -1
         val registry = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
@@ -113,9 +120,7 @@ class PortableNativeSettingsUiTest {
         val network = PortableNativeSettings.Client.TRANSMISSION_NETWORK
         val report = PortableNativeSettings.export(network, mapOf("peers_global" to 70L))
         val reviews = mutableListOf<NativeSettingsDraft>()
-        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
-        val uri = android.net.Uri.parse("content://fixture/settings.txt")
-        shadowOf(resolver).registerInputStream(uri, report.byteInputStream())
+        val uri = chosenReport(report)
         var request = -1
         val registry = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
@@ -164,9 +169,7 @@ class PortableNativeSettingsUiTest {
         val network = PortableNativeSettings.Client.TRANSMISSION_NETWORK
         val report = NativeSettingsGroup.encode("Transmission", mapOf(network to mapOf("peers_global" to 70L)))
         val reviews = mutableListOf<NativeSettingsDraft>()
-        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
-        val uri = android.net.Uri.parse("content://fixture/settings.txt")
-        shadowOf(resolver).registerInputStream(uri, report.byteInputStream())
+        val uri = chosenReport(report)
         var request = -1
         val registry = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
