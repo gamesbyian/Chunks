@@ -499,11 +499,25 @@ internal fun shortClientName(label: String): String = label.substringAfterLast("
 
 /** The folder above this transfer that most of the client's transfers are in, or this transfer's own. */
 internal suspend fun downloadsRoot(client: TorrentClient, hash: String, transfer: suspend (String) -> ClientTorrent?): String? {
-    fun above(row: ClientTorrent) = row.downloadDirectory?.trimEnd('/')?.removeSuffix("/" + row.name)?.ifEmpty { null }
     val here = transfer(hash) ?: return null
+    val directory = here.downloadDirectory ?: return null
     val all = try { client.torrents() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { emptyList() }
-    return all.mapNotNull(::above).filter { root -> here.downloadDirectory?.let { RemotePaths.below(root, it) } != null }
-        .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: above(here)
+    return mostUsedDownloadsRoot(all, rootAllowed = { RemotePaths.contains(it, directory) }) ?: here.parentDownloadsRoot()
+}
+
+private fun ClientTorrent.parentDownloadsRoot(): String? =
+    downloadDirectory?.trimEnd('/')?.removeSuffix("/" + name)?.ifEmpty { null }
+
+private inline fun mostUsedDownloadsRoot(
+    rows: List<ClientTorrent>, rowAllowed: (ClientTorrent) -> Boolean = { true }, rootAllowed: (String) -> Boolean = { true }
+): String? {
+    val counts = LinkedHashMap<String, Int>()
+    for (row in rows) {
+        if (!rowAllowed(row)) continue
+        val root = row.parentDownloadsRoot() ?: continue
+        if (rootAllowed(root)) counts[root] = (counts[root] ?: 0) + 1
+    }
+    return counts.maxByOrNull { it.value }?.key
 }
 
 /** A saved client as file access uses it. It only reads. */
@@ -527,17 +541,25 @@ internal class FileAccessClient(
         }
     }
 
-    private suspend fun finished() = client.torrents().filter { io.github.gamesbyian.chunks.media.CompletionHandoff.complete(it, client.kind) }
+    private fun finished(row: ClientTorrent) = io.github.gamesbyian.chunks.media.CompletionHandoff.complete(row, client.kind)
 
     /** The folder that most finished transfers are in. */
     suspend fun usualFolder(): String? = withContext(Dispatchers.IO) {
         // A list may give a transfer's own folder. The folder above it is the one to share.
-        finished().mapNotNull { row -> row.downloadDirectory?.trimEnd('/')?.removeSuffix("/" + row.name)?.ifEmpty { null } }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+        mostUsedDownloadsRoot(client.torrents(), rowAllowed = ::finished)
     }
 
     /** A few small finished transfers in [root]. */
     suspend fun proofs(root: String): FileProofs = withContext(Dispatchers.IO) {
-        val here = finished().filter { row -> row.downloadDirectory?.let { RemotePaths.below(root, it) } != null }.sortedBy { it.totalBytes }.take(TRIES)
+        val here = ArrayList<ClientTorrent>(TRIES)
+        for (row in client.torrents()) {
+            if (!finished(row) || row.downloadDirectory?.let { RemotePaths.contains(root, it) } != true) continue
+            val firstLarger = here.indexOfFirst { compareValues(it.totalBytes, row.totalBytes) > 0 }
+            val index = if (firstLarger < 0) here.size else firstLarger
+            if (index == TRIES) continue
+            if (here.size == TRIES) here.removeAt(here.lastIndex)
+            here.add(index, row)
+        }
         if (here.isEmpty()) return@withContext FileProofs.None("Nothing on $label has finished in $root yet. Files are checked against a finished transfer first.")
         // Only the exact read says for certain which folder a transfer's files are in.
         val usable = here.mapNotNull { listed -> client.torrent(listed.hash) }.mapNotNull { row -> metainfo(row.hash)?.let { torrent ->

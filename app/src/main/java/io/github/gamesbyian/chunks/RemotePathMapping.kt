@@ -50,7 +50,7 @@ internal fun compatibleFileAccessRoutes(saved: RemotePathRule, root: String, rou
 
 /** Opening a file prefers ranged HTTPS. Recovery selects a separately admitted listing route. */
 internal fun List<RemotePathRule>.readRoutes(directory: String): List<RemotePathRule> =
-    filter { RemotePaths.below(it.remoteRoot, directory) != null }.sortedBy { fileAccessRouteOrder(it.treeUri) }
+    filter { RemotePaths.contains(it.remoteRoot, directory) }.sortedBy { fileAccessRouteOrder(it.treeUri) }
 
 /** Path rules for remote folder names. Exact and case-sensitive, like the Linux filesystems remote clients run on. */
 internal object RemotePaths {
@@ -64,36 +64,62 @@ internal object RemotePaths {
      */
     fun normalRoot(value: String): String? {
         val trimmed = if (value.length > 1 && value.endsWith('/')) value.dropLast(1) else value
-        val segments = segments(trimmed) ?: return null
-        return if (segments.isEmpty()) null else trimmed
+        return trimmed.takeIf { contains(it, it) }
     }
 
     /** The safe segments of an absolute path, or null. No normalization: the client's own bytes are kept. */
     fun segments(path: String): List<String>? {
-        if (!path.startsWith('/') || path.length > 4096) return null
         if (path == "/") return emptyList()
-        val parts = path.substring(1).split('/')
-        if (parts.size > MAX_SEGMENTS) return null
-        return parts.takeIf { it.all(::safeSegment) }
+        val parts = ArrayList<String>()
+        if (!visitSegments(path) { start, end -> parts.add(path.substring(start, end)) }) return null
+        return parts
     }
 
-    fun safeSegment(part: String): Boolean =
-        part.isNotEmpty() && part != "." && part != ".." && part.length <= 255 &&
-            part.none { it == '\\' || it.code < 32 || it.code == 127 }
+    fun safeSegment(part: String): Boolean = safeSegment(part, 0, part.length)
 
-    /**
-     * The segments of [path] below [root], when [path] is the root or lies under it
-     * on a segment boundary ("/data" never covers "/database"). Null otherwise.
-     */
+    private fun safeSegment(text: String, from: Int, end: Int): Boolean {
+        val size = end - from
+        if (size !in 1..255 || (size == 1 && text[from] == '.') ||
+            (size == 2 && text[from] == '.' && text[from + 1] == '.')) return false
+        for (index in from until end) {
+            val char = text[index]
+            if (char == '\\' || char.code < 32 || char.code == 127) return false
+        }
+        return true
+    }
+
+    private inline fun visitSegments(path: String, visit: (Int, Int) -> Unit): Boolean {
+        if (path.length !in 1..4096 || path[0] != '/') return false
+        if (path.length == 1) return true
+        var start = 1
+        var count = 0
+        while (true) {
+            val slash = path.indexOf('/', start)
+            val end = if (slash < 0) path.length else slash
+            if (++count > MAX_SEGMENTS || !safeSegment(path, start, end)) return false
+            visit(start, end)
+            if (end == path.length) return true
+            start = end + 1
+        }
+    }
+
+    /** An exact root or a descendant on a segment boundary, with every segment validated. */
+    fun contains(root: String, path: String): Boolean =
+        root.length > 1 && path.startsWith(root) &&
+            (path.length == root.length || path[root.length] == '/') &&
+            visitSegments(path) { _, _ -> }
+
+    fun containsDescendant(root: String, path: String): Boolean =
+        path.length > root.length && contains(root, path)
+
+    /** The segments of [path] below [root], when [path] is inside the root or equals it. */
     fun below(root: String, path: String): List<String>? {
-        val rootParts = segments(root)?.takeIf { it.isNotEmpty() } ?: return null
-        val parts = segments(path) ?: return null
-        if (parts.size < rootParts.size || parts.subList(0, rootParts.size) != rootParts) return null
-        return parts.drop(rootParts.size)
+        if (!contains(root, path)) return null
+        return if (path.length == root.length) emptyList() else path.substring(root.length + 1).split('/')
     }
 
     /** True when either root contains the other, so the two rules could disagree about one path. */
-    fun overlaps(a: String, b: String): Boolean = below(a, b) != null || below(b, a) != null
+    fun overlaps(a: String, b: String): Boolean = contains(a, b) || contains(b, a)
 }
 
 /** A folder this device can read; the Android adapter is [SafMappedTree]. */

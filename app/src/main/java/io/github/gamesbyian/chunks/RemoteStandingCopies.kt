@@ -248,7 +248,7 @@ internal object RemoteStandingCopies {
     private fun open(app: Context, rule: Rule, owner: String, row: ClientTorrent): Boolean {
         val copy = RemoteFolderCopies.copies[owner]
         // Not settled: many clients finish in a folder for incomplete files and move the transfer afterwards.
-        if (row.downloadDirectory?.let { RemotePaths.below(rule.remoteRoot, it) } == null) return false
+        if (row.downloadDirectory?.let { RemotePaths.contains(rule.remoteRoot, it) } != true) return false
         val done = copy != null && (copy.standing != rule.id ||
             copy.phase == LocalFolderDeliveries.Phase.DONE || copy.phase == LocalFolderDeliveries.Phase.REVIEW)
         if (done) settle(app, rule.id, listOf(owner))
@@ -279,7 +279,7 @@ internal object RemoteStandingCopies {
             }
             synchronized(this) { tries[rule.id + owner] = Try(count, progress, now + (60_000L shl count)) }
             val exact = client.torrent(row.hash)?.takeIf { CompletionHandoff.complete(it, client.kind) } ?: continue
-            if (exact.downloadDirectory?.let { RemotePaths.below(rule.remoteRoot, it) } == null) continue
+            if (exact.downloadDirectory?.let { RemotePaths.contains(rule.remoteRoot, it) } != true) continue
             val tree = trees(app, mapping.treeUri)
             val names = try { client.finishedFiles(row.hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
             val check = RemotePathMapper.check(mapping.remoteRoot, tree, exact, metainfo(row.hash), files = names,

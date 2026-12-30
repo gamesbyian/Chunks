@@ -156,7 +156,7 @@ internal class SftpReadTree(
     override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing = call { sftp ->
         require(rowLimit > 0)
         checkActive()
-        if (strict && (RemotePaths.below(place.root, folder.id) == null || sftp.canonicalize(folder.id) != folder.id))
+        if (strict && (!RemotePaths.contains(place.root, folder.id) || sftp.canonicalize(folder.id) != folder.id))
             throw IOException("SFTP directory is outside the reviewed root")
         var seen = 0
         val rows = if (strict) sftp.ls(folder.id, net.schmizz.sshj.sftp.RemoteResourceFilter {
@@ -192,7 +192,7 @@ internal class SftpReadTree(
     /** Reserve a private recovery folder once. A failed or lost reply is never retried. */
     fun createRecoveryDirectory(path: String, allowed: () -> Boolean) = writeOnce { sftp ->
         val parent = path.substringBeforeLast('/')
-        if (!allowed() || !current() || RemotePaths.below(place.root, path).isNullOrEmpty() ||
+        if (!allowed() || !current() || !RemotePaths.containsDescendant(place.root, path) ||
             sftp.canonicalize(parent) != parent || sftp.lstat(parent).type != FileMode.Type.DIRECTORY)
             throw IOException("The recovery folder changed")
         if (!allowed() || !current()) throw IOException("Recovery authorization ended")
@@ -205,9 +205,9 @@ internal class SftpReadTree(
                            allowed: () -> Boolean) = writeOnce { sftp ->
         val parent = target.substringBeforeLast('/')
         if ((sftp.sftpEngine as? RecoveryEngine)?.canCopy != true ||
-            RemotePaths.below(place.root, source.id).isNullOrEmpty() ||
-            RemotePaths.below(place.root, recoveryRoot).isNullOrEmpty() ||
-            RemotePaths.below(recoveryRoot, target).isNullOrEmpty() ||
+            !RemotePaths.containsDescendant(place.root, source.id) ||
+            !RemotePaths.containsDescendant(place.root, recoveryRoot) ||
+            !RemotePaths.containsDescendant(recoveryRoot, target) ||
             sftp.canonicalize(source.id) != source.id || sftp.canonicalize(parent) != parent ||
             sftp.lstat(source.id).type != FileMode.Type.REGULAR || !allowed() || !current())
             throw IOException("The source or recovery folder changed")
@@ -223,7 +223,7 @@ internal class SftpReadTree(
     override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream {
         val live = begin()
         val handle = try {
-            if (strict && (RemotePaths.below(place.root, file.id).isNullOrEmpty() ||
+            if (strict && (!RemotePaths.containsDescendant(place.root, file.id) ||
                     live.sftp.canonicalize(file.id) != file.id || live.sftp.lstat(file.id).type != FileMode.Type.REGULAR))
                 throw IOException("SFTP file is outside the reviewed root")
             live.sftp.open(file.id, EnumSet.of(OpenMode.READ))

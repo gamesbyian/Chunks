@@ -131,7 +131,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                             val sameProviderAccount = provider != null &&
                                 provider.server.substringBefore(':').equals(place?.host, true) && provider.user == place?.user
                             place != null && (place.host.equals(host, true) && place.user == login.username || sameProviderAccount) &&
-                                place.root == entry.remoteRoot && RemotePaths.below(place.root, transfer.directory) != null
+                                place.root == entry.remoteRoot && RemotePaths.contains(place.root, transfer.directory)
                         } ?: return@withContext unavailable("Set up a verified SFTP download folder in File access to search for moved files.")
                         if (!authorized()) return@withContext unavailable("The recovery authorization ended.")
                         KeptServerSignIns.resume(app, rule.treeUri)

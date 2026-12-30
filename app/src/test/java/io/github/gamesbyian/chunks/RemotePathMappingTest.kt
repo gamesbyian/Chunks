@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -133,6 +134,14 @@ class RemotePathMappingTest {
         assertEquals(emptyList<String>(), RemotePaths.below("/data", "/data"))
         assertNull("a prefix of a name is not a parent", RemotePaths.below("/data", "/database/x"))
         assertNull("an escape below the root is refused", RemotePaths.below("/data", "/data/../etc"))
+        assertTrue(RemotePaths.contains("/data", "/data"))
+        assertFalse(RemotePaths.containsDescendant("/data", "/data"))
+        assertTrue(RemotePaths.containsDescendant("/data", "/data/folder"))
+        for (path in listOf("/data//bad", "/data/./bad", "/data/..", "/data/", "/data/a\\b",
+            "/data/" + "x".repeat(256), "/data/" + List(RemotePaths.MAX_SEGMENTS) { "x" }.joinToString("/"))) {
+            assertFalse(path, RemotePaths.contains("/data", path))
+            assertNull(path, RemotePaths.below("/data", path))
+        }
         assertTrue(RemotePaths.overlaps("/data", "/data/tv"))
         assertTrue(!RemotePaths.overlaps("/data", "/database"))
     }
