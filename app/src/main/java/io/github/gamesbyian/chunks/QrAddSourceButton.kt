@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,11 +43,14 @@ internal fun QrAddSourceButton(
     val stillEnabled by rememberUpdatedState(enabled)
     var open by remember { mutableStateOf(false) }
     var request by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var imageRead by remember { mutableStateOf<Job?>(null) }
     var reading by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<QrAddSource?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
 
     fun dismiss() {
+        imageRead?.cancel()
+        imageRead = null
         open = false
         request = null
         reading = false
@@ -61,16 +65,17 @@ internal fun QrAddSourceButton(
         message = if (publicQr != null) "Review changed. Choose the image again." else "The Add draft changed. Choose the QR code again to use it here."
     }
 
-    fun readImage(read: () -> QrAddSource) {
+    fun readImage(read: suspend () -> QrAddSource) {
         val ticket = request ?: return
         if (!open || !reading) return
         if (!stillEnabled || !ticket()) return sourceChanged()
         message = "Reading image…"
-        scope.launch {
+        imageRead?.cancel()
+        imageRead = scope.launch {
             if (request !== ticket) return@launch
             if (!stillEnabled || !ticket()) return@launch sourceChanged()
             val decoded = try {
-                withContext(Dispatchers.IO) { read() }
+                read()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: RuntimeException) {
@@ -93,7 +98,7 @@ internal fun QrAddSourceButton(
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
         if (bitmap == null) { request = null; reading = false }
-        else readImage { QrAddDecoder.read(bitmap, localDraft) }
+        else readImage { withContext(Dispatchers.Default) { QrAddDecoder.read(bitmap, localDraft) } }
     }
     fun requestImage(launch: () -> Unit, unavailable: String) {
         val captured = captureSource()

@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.gamesbyian.chunks.ExternalAddSource
+import io.github.gamesbyian.chunks.ProviderDocumentRead
 import io.github.gamesbyian.chunks.PublicQr
 import io.github.gamesbyian.chunks.QrAddSourceButton
 import io.github.gamesbyian.chunks.create.PublicShareManifest
@@ -41,23 +42,22 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Read a single picker grant. Never follow a URL or retain the source for cleanup. */
-internal fun readPublicCollection(input: InputStream, current: () -> Boolean): PublicShareManifest.CollectionPreview? =
-    input.use { stream ->
-        val bytes = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (current()) {
-            val count = stream.read(buffer)
-            if (count == -1) {
-                if (!current()) return null
-                val text = bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
-                return PublicShareManifest.previews(text)?.takeIf { current() }
-            }
-            if (count <= 0 || count > PublicShareManifest.MAX_INPUT - bytes.size()) return null
-            bytes.write(buffer, 0, count)
+/** Inspect a borrowed stream. Never follow a URL or retain the source for cleanup. */
+internal fun readPublicCollection(input: InputStream, current: () -> Boolean): PublicShareManifest.CollectionPreview? {
+    val bytes = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (current()) {
+        val count = input.read(buffer, 0, minOf(buffer.size, PublicShareManifest.MAX_INPUT - bytes.size() + 1))
+        if (count == -1) {
+            if (!current()) return null
+            val text = bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+            return PublicShareManifest.previews(text)?.takeIf { current() }
         }
-        null
+        if (count <= 0 || count > PublicShareManifest.MAX_INPUT - bytes.size()) return null
+        bytes.write(buffer, 0, count)
     }
+    return null
+}
 
 @Composable
 internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSource) -> Unit,
@@ -208,13 +208,17 @@ internal fun PublicManifestReview(gate: DiscoveryGate, onReview: (ExternalAddSou
             error = null
             scope.launch {
                 try {
-                    val parsed = withContext(Dispatchers.IO) {
+                    if (!permitted()) return@launch
+                    val parsed = if (file != null && !remote) {
+                        ProviderDocumentRead.read<PublicShareManifest.CollectionPreview?>(resolver, file, { null }, { null }) { stream, read ->
+                            readPublicCollection(stream) { read.active && permitted() }
+                        }
+                    } else withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
                         fun authorized() = job.isActive && permitted()
                         if (!authorized()) return@withContext null
                         if (remote) HostedAtom().receive(input, ::authorized)
-                        else if (file == null) PublicShareManifest.previews(input)
-                        else resolver.openInputStream(file)?.let { readPublicCollection(it, ::authorized) }
+                        else PublicShareManifest.previews(input)
                     }
                     if (permitted()) {
                         rows = parsed

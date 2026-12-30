@@ -13,6 +13,8 @@ import com.google.zxing.multi.qrcode.QRCodeMultiReader
 import io.github.gamesbyian.chunks.rpc.readAtMost
 import java.io.IOException
 import java.nio.ByteBuffer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal sealed interface QrAddSource {
     data class Link(val value: String) : QrAddSource {
@@ -33,14 +35,16 @@ internal object QrAddDecoder {
     private const val MAX_IMAGE_PIXELS = 64L * 1024 * 1024
     private const val MAX_DECODED_EDGE = 1600
 
-    fun read(resolver: ContentResolver, uri: Uri, localDraft: Boolean = false): QrAddSource {
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) {
-            return QrAddSource.UnreadableImage
-        }
+    suspend fun read(resolver: ContentResolver, uri: Uri, localDraft: Boolean = false): QrAddSource {
+        val image = ProviderDocumentRead.read<ByteArray?>(resolver, uri, { null }, { null }) { input, read ->
+            input.readAtMost(MAX_IMAGE_BYTES + 1, read.checkActive)
+        } ?: return QrAddSource.UnreadableImage
+        if (image.isEmpty() || image.size > MAX_IMAGE_BYTES) return QrAddSource.UnreadableImage
+        return withContext(Dispatchers.Default) { decodeImage(image, localDraft) }
+    }
+
+    private fun decodeImage(image: ByteArray, localDraft: Boolean): QrAddSource {
         return try {
-            val image = resolver.openInputStream(uri)?.use { it.readAtMost(MAX_IMAGE_BYTES + 1) }
-                ?: return QrAddSource.UnreadableImage
-            if (image.isEmpty() || image.size > MAX_IMAGE_BYTES) return QrAddSource.UnreadableImage
             val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(image))) { decoder, info, _ ->
                 val width = info.size.width
                 val height = info.size.height

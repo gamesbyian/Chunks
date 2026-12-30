@@ -41,6 +41,7 @@ on:
           - artwork-cohort
           - artwork-assignment-storage
           - discovery-open
+          - qr-image-review
           - scheduled-read-cohort
           - discovery-comparison-viewport
           - discovery-viewport-predecessors
