@@ -896,7 +896,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
             assertFalse(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
             store.removeIntent(fixture.key)
             assertFalse(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
-            assertTrue(store.restorable().isEmpty())
+            assertTrue(store.restorableKeys().isEmpty())
             store.removeCommit(fixture.key)
             assertTrue(store.registerVerifiedV2(fixture.key, snapshot, fixture.metainfo, fixture.place))
         }
@@ -920,7 +920,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
         fixture.database().use { db -> db.execSQL("DROP TRIGGER refuse_definition") }
         fixture.store().use { stale ->
             assertTrue(stale.canRegister(fixture.key))
-            assertTrue(stale.restorable().isEmpty())
+            assertTrue(stale.restorableKeys().isEmpty())
             assertNull(stale.boundIdentity(fixture.key))
             assertNull(stale.retainedMetainfo(fixture.key))
             fixture.store().use { current ->

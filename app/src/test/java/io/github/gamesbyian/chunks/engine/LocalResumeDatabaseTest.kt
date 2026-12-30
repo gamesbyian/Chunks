@@ -55,7 +55,7 @@ class LocalResumeDatabaseTest {
         }
         open(root).use { reopened ->
             assertTrue(reopened.canRegister(retired))
-            assertEquals(listOf(retained), reopened.restorable().map { it.first })
+            assertEquals(listOf(retained), reopened.restorableKeys())
         }
     }
 
@@ -77,12 +77,12 @@ class LocalResumeDatabaseTest {
             }
             open(root).use { restored ->
                 assertArrayEquals(payload, restored.current(hash))
-                assertArrayEquals(payload, restored.restorable().single().second)
+                assertEquals(listOf(hash), restored.restorableKeys())
                 restored.removeIntent(hash)
             }
             open(root).use { interruptedRemove ->
                 assertFalse(interruptedRemove.canRegister(hash))
-                assertTrue(interruptedRemove.restorable().isEmpty())
+                assertTrue(interruptedRemove.restorableKeys().isEmpty())
                 refused { interruptedRemove.save(hash, payload) }
                 interruptedRemove.removeCommit(hash)
             }
@@ -127,7 +127,7 @@ class LocalResumeDatabaseTest {
             assertEquals("Only an authentic durable intent may be cold-reconciled",
                 listOf(pending), migrated.pendingRemovals())
             assertEquals(1, migrated.problems().size)
-            assertEquals(hash, migrated.restorable().single().first)
+            assertEquals(hash, migrated.restorableKeys().single())
             migrated.save(removed, "new explicit Add".toByteArray())
         }
         for ((name, bytes) in originals) assertArrayEquals(name, bytes, File(root, name).readBytes())

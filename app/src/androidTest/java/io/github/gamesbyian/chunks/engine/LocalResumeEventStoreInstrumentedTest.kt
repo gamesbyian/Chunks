@@ -72,7 +72,7 @@ class LocalResumeEventStoreInstrumentedTest {
         } catch (_: IOException) { }
         assertTrue(OsConstants.S_ISFIFO(Os.lstat(fifo.toString()).st_mode))
         val restarted = open(dir)
-        assertTrue(restarted.restorable().isEmpty())
+        assertTrue(restarted.restorableKeys().isEmpty())
         assertFalse(restarted.canRegister(hash))
         assertTrue(restarted.problems().isNotEmpty())
     }
@@ -83,7 +83,7 @@ class LocalResumeEventStoreInstrumentedTest {
         store.save(hash, "resume snapshot before user Remove".toByteArray())
         store.removeIntent(hash)
         val recovered = open(dir)
-        assertTrue(recovered.restorable().isEmpty())
+        assertTrue(recovered.restorableKeys().isEmpty())
         assertFalse(recovered.canRegister(hash))
         assertTrue(recovered.problems().isEmpty())
         // Once a durable completion is appended, a future app session may
@@ -100,7 +100,7 @@ class LocalResumeEventStoreInstrumentedTest {
         Files.write(dir.resolve("$hash.resume-event.000000000002"),
             "interrupted future write".toByteArray())
         val recovered = open(dir)
-        assertTrue(recovered.restorable().isEmpty())
+        assertTrue(recovered.restorableKeys().isEmpty())
         assertFalse(recovered.canRegister(hash))
         assertEquals(1, recovered.problems().size)
     }
@@ -194,13 +194,13 @@ class LocalResumeEventStoreInstrumentedTest {
         fresh().use { store ->
             assertProductionExtraSync(store)
             assertFalse("Committed REMOVE_INTENT forbids stale re-Add", store.canRegister(hash))
-            assertTrue("Old saved state must not resurrect", store.restorable().isEmpty())
+            assertTrue("Old saved state must not resurrect", store.restorableKeys().isEmpty())
             store.removeCommit(hash)
         }
         fresh().use { store ->
             assertProductionExtraSync(store)
             assertTrue("Committed Remove permits explicit fresh Add", store.canRegister(hash))
-            assertTrue("Old legacy data must remain retired", store.restorable().isEmpty())
+            assertTrue("Old legacy data must remain retired", store.restorableKeys().isEmpty())
             store.save(hash, readded)
         }
         fresh().use { store ->
@@ -235,7 +235,7 @@ class LocalResumeEventStoreInstrumentedTest {
             }
             LocalResumeStore.open(dir, LocalResumeDirectoryInventory.prepare(dir)).use { store ->
                 assertFalse(store.canRegister(hash))
-                assertTrue(store.restorable().isEmpty())
+                assertTrue(store.restorableKeys().isEmpty())
                 store.removeCommit(hash)
             }
             val database = File(File(dir, LocalResumeDatabase.DIRECTORY), LocalResumeDatabase.DATABASE)
@@ -253,7 +253,7 @@ class LocalResumeEventStoreInstrumentedTest {
         Files.write(dir.resolve("$hash.resume-event.000000000002"), "torn newer save".toByteArray())
         val originals = dir.toFile().listFiles()!!.associate { it.name to it.readBytes() }
         LocalResumeStore.open(dir.toFile(), LocalResumeDirectoryInventory.prepare(dir.toFile())).use { store ->
-            assertTrue(store.restorable().isEmpty())
+            assertTrue(store.restorableKeys().isEmpty())
             assertFalse(store.canRegister(hash))
             assertEquals(1, store.problems().size)
         }
@@ -462,7 +462,7 @@ class LocalResumeEventStoreInstrumentedTest {
             assertProductionExtraSync(recovered)
             assertArrayEquals("Retired job was resurrected or new Add overwritten",
                 replacement, recovered.current(hash))
-            assertEquals(listOf(hash), recovered.restorable().map { it.first })
+            assertEquals(listOf(hash), recovered.restorableKeys())
             assertTrue(recovered.problems().isEmpty())
         }
     }
