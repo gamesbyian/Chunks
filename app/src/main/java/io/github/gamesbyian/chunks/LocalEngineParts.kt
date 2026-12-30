@@ -96,7 +96,6 @@ import io.github.gamesbyian.chunks.model.LocalInventoryFreshness
 import io.github.gamesbyian.chunks.model.LocalProgressHistory
 import io.github.gamesbyian.chunks.model.payloadWait
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
-import io.github.gamesbyian.chunks.model.ManualCollectionPager
 import io.github.gamesbyian.chunks.model.LocalQueueCatalog
 import io.github.gamesbyian.chunks.model.LocalQueueFilter
 import io.github.gamesbyian.chunks.model.LocalQueueOrder
@@ -671,16 +670,16 @@ internal fun LocalFileSelection(
         Text("Loading files…", style = MaterialTheme.typography.bodySmall)
         return
     }
-    val pageSize = 40
     var fileSearch by rememberSaveable(transferKey) { mutableStateOf("") }
     var requestedPage by remember(transferKey, files.size) { mutableStateOf(0) }
     // Keep the native file index on every matching row; never renumber a priority target.
     val paths = remember(files) { files.map { it.path } }
     val searchResult = rememberMatchingFileIndices(paths, fileSearch)
     val matchedIndices = searchResult.orEmpty()
-    val pageCount = ((matchedIndices.size + pageSize - 1) / pageSize).coerceAtLeast(1)
-    val page = requestedPage.coerceIn(0, pageCount - 1)
-    val pageFiles = matchedIndices.drop(page * pageSize).take(pageSize).map { files[it] }
+    val pageWindow = FilePages.selectLoaded(matchedIndices.size, requestedPage)
+    val pageCount = pageWindow.count
+    val page = pageWindow.number
+    val pageFiles = matchedIndices.subList(pageWindow.firstIndex, pageWindow.endExclusive).map { files[it] }
     // Native download progress can change every second. Do not dismiss a
     // user's confirmation merely because doneBytes advances. Only a change
     // to file identity, total size or wanted selection invalidates review.

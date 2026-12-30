@@ -119,6 +119,37 @@ class TransferToolbarRowTest {
         rule.onNodeWithText("Itinerary.txt").assertDoesNotExist()
     }
 
+    @Test fun fileResultsPublishEachFinishedReadWhileTheNextOwnerIsStillReading() {
+        val environment = io.github.gamesbyian.chunks.model.EnvironmentId("fixture")
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        fun target(digit: Char, label: String, hold: Boolean) = SelectedFileSearch.Target(
+            io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(environment, digit.toString().repeat(40)),
+            "Client", label, metadataPending = false,
+            read = {
+                if (hold) release.await()
+                listOf(io.github.gamesbyian.chunks.rpc.ClientFile(digit.code, "input/file.mkv", 4096, 4096,
+                    io.github.gamesbyian.chunks.rpc.ClientFilePriority.NORMAL))
+            },
+            authorized = { true })
+        val inventory = TransferFileInventory()
+        val targets = listOf(target('a', "First transfer", false), target('b', "Second transfer", true))
+        rule.setContent {
+            ChunksTheme {
+                UnifiedFileResults("file.mkv", targets, "fixture", inventory, false, viewCurrent = { true },
+                    onOpen = {}) { match, _ -> Text("Index ${match.index}") }
+            }
+        }
+        fun visible(label: String) = rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        rule.waitUntil(10_000) { visible("First transfer") }
+        rule.onNodeWithText("Second transfer").assertDoesNotExist()
+
+        release.complete(Unit)
+        rule.waitUntil(10_000) { visible("Second transfer") }
+        rule.onNodeWithText("First transfer").assertExists()
+        rule.onNodeWithText("Index 97").assertExists()
+        rule.onNodeWithText("Index 98").assertExists()
+    }
+
     private fun badges(theme: AppTheme) {
         rule.setContent {
             ChunksTheme(theme) {
