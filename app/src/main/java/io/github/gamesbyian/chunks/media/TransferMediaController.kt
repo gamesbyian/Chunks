@@ -4,14 +4,21 @@ import android.graphics.Bitmap
 import io.github.gamesbyian.chunks.media.artwork.ArtworkLoadResult
 import io.github.gamesbyian.chunks.media.artwork.ArtworkRepository
 import io.github.gamesbyian.chunks.model.MediaLookupOrigin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 /** Everything a transfer row/detail needs to present media identity. Immutable snapshot. */
 data class TransferMediaUiState(
@@ -149,7 +156,6 @@ class TransferMediaController(
         false
     }
 
-    /** Exact-transfer confirmed (automatic or user-chosen), non-adult identities for naming consumers. Off the main thread. */
     /** One transfer's confirmed (non-adult) identity, or null. Call off the main thread. */
     fun confirmedMatch(key: MediaTransferKey): MediaCandidate? =
         store.get(key)?.displayMatch?.takeIf { it.kind != MediaKind.ADULT }
@@ -165,6 +171,28 @@ class TransferMediaController(
             .takeUnless { it.isSensitive }
     }
 
+    /** Screen projections are shared while observed and released with the last reader. */
+    internal val confirmedAssignmentView by lazy { observeProjection(assignmentRevision, read = ::confirmedAssignments) }
+    internal val chosenKindView by lazy { observeProjection(assignmentRevision, read = ::chosenKinds) }
+    internal val searchTitleView by lazy { observeProjection(assignmentRevision, read = ::searchableTitles) }
+    internal val fileKindView by lazy { observeProjection(fileEvidenceRevision, Dispatchers.Default, ::fileInformedKinds) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> observeProjection(
+        revisions: StateFlow<Long>,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        read: () -> Map<MediaTransferKey, T>
+    ): StateFlow<Map<MediaTransferKey, T>> = revisions.mapLatest {
+        try {
+            withContext(dispatcher) { read() }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }.stateIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), emptyMap())
+
+    /** Exact-transfer confirmed, non-adult identities for naming consumers. Call off the main thread. */
     fun confirmedAssignments(): Map<MediaTransferKey, TransferMediaAssignment> = store.all()
         .filter { a -> a.displayMatch?.let { it.kind != MediaKind.ADULT } == true }.associateBy { it.key }
 
