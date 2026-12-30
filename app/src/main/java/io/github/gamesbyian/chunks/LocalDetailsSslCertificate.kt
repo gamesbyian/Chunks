@@ -38,35 +38,40 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun LocalDetailsSslCertificate(
-    infoHash: String,
+    expected: UnifiedTransferObservation,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
-    change: (block: suspend (LocalDetailsPort) -> String?) -> Unit,
-    expected: UnifiedTransferObservation? = null
+    change: (block: suspend (LocalDetailsPort) -> String?) -> Unit
 ) {
     val app = LocalContext.current.applicationContext
+    val infoHash = expected.key.identity.legacyLocator()
     var view by remember(infoHash) { mutableStateOf<Pair<LocalSslStatus, Boolean>?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
     LaunchedEffect(infoHash, revision, refresh, locked) {
         view = withContext(Dispatchers.IO) {
             try {
-                engine()?.sslStatus(infoHash)?.let { it to LocalSslCredentialStore.open(app).has(infoHash.lowercase()) }
+                engine()?.let { port ->
+                    port.readVerifiedSources(expected) { hash ->
+                        port.sslStatus(hash)?.let { it to LocalSslCredentialStore.open(app).has(hash) }
+                    }
+                }
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }
     }
     val shown = view ?: return
-    SslCertificatePanel(infoHash, locked, shown.first, shown.second, change, expected) { refresh++ }
+    SslCertificatePanel(expected, locked, shown.first, shown.second, change) { refresh++ }
 }
 
 @Composable
 private fun SslCertificatePanel(
-    infoHash: String, locked: Boolean, status: LocalSslStatus, stored: Boolean,
-    change: (block: suspend (LocalDetailsPort) -> String?) -> Unit, expected: UnifiedTransferObservation?,
+    expected: UnifiedTransferObservation, locked: Boolean, status: LocalSslStatus, stored: Boolean,
+    change: (block: suspend (LocalDetailsPort) -> String?) -> Unit,
     refresh: () -> Unit
 ) {
     val app = LocalContext.current.applicationContext
+    val infoHash = expected.key.identity.legacyLocator()
     var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
     var file by remember(infoHash) { mutableStateOf<Uri?>(null) }
     var password by remember(infoHash) { mutableStateOf("") }
@@ -80,7 +85,8 @@ private fun SslCertificatePanel(
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(SSL_EXPLANATION, style = MaterialTheme.typography.bodySmall)
-        Text(sslRootLine(status.rootPem), style = MaterialTheme.typography.bodySmall)
+        val rootLine = remember(status.rootPem) { sslRootLine(status.rootPem) }
+        Text(rootLine, style = MaterialTheme.typography.bodySmall)
         Text(sslStateLine(status, stored), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { pick.launch(arrayOf("application/x-pkcs12", "application/octet-stream", "*/*")) },
             enabled = !locked, modifier = touch) {
@@ -93,15 +99,17 @@ private fun SslCertificatePanel(
                 val secret = password.toCharArray()
                 password = ""
                 file = null
-                change { port -> try { installFrom(app, port, infoHash, chosen, secret, expected) } finally { secret.fill(' ') } }
+                change { port -> try { installFrom(app, port, expected, status.rootPem, chosen, secret) } finally { secret.fill(' ') } }
             }, enabled = !locked, modifier = touch.testTag(ChunksSemantics.DETAILS_LOCAL_SSL_CERTIFICATE_INSTALL)) {
                 Text("Check and use this certificate")
             }
         }
         ResponsiveActionGroup(maxColumns = 2) { place ->
             if (stored) OutlinedButton(onClick = {
-                change { _ ->
-                    if (LocalSslCredentialStore.open(app).delete(infoHash.lowercase()))
+                change { port ->
+                    val live = port.readVerifiedSources(expected, port::sslStatus)
+                    if (live?.rootPem != status.rootPem) return@change sslFeedback(LocalSslOutcome.CHANGED)
+                    if (LocalSslCredentialStore.open(app).delete(infoHash))
                         "Removed from this device. This transfer keeps its certificate until it is removed or Chunks restarts."
                     else "Not removed. The stored certificate could not be deleted."
                 }
@@ -111,10 +119,16 @@ private fun SslCertificatePanel(
     }
 }
 
-private suspend fun installFrom(app: android.content.Context, port: LocalDetailsPort, infoHash: String, uri: Uri,
-                        password: CharArray, expected: UnifiedTransferObservation?): String {
-    val status = port.sslStatus(infoHash) ?: return "Not changed. This is no longer an SSL torrent in the local engine."
-    val name = port.status(infoHash)?.name ?: return "Not changed. This transfer is no longer in the local engine."
+private suspend fun installFrom(
+    app: android.content.Context,
+    port: LocalDetailsPort,
+    expected: UnifiedTransferObservation,
+    root: String,
+    uri: Uri,
+    password: CharArray
+): String {
+    val row = port.sourceOwner(expected) ?: return sslFeedback(LocalSslOutcome.CHANGED)
+    if (port.sslStatus(row.infoHash)?.rootPem != root) return sslFeedback(LocalSslOutcome.CHANGED)
     val limit = LocalSslCredentialImport.MAX_BYTES
     val bytes = CertificateFile.readDocument(app.contentResolver, uri, limit)
         ?: return "Not changed. The file could not be read or is larger than 64 KB."
@@ -123,26 +137,27 @@ private suspend fun installFrom(app: android.content.Context, port: LocalDetails
         return "Not changed. The file could not be read or is larger than 64 KB."
     }
     val accepted = try {
-        when (val result = LocalSslCredentialImport.read(bytes, password, status.rootPem, name)) {
+        when (val result = LocalSslCredentialImport.read(bytes, password, root, row.name)) {
             is LocalSslCredentialImport.Result.Refused -> return "Not changed. ${result.reason}"
             is LocalSslCredentialImport.Result.Accepted -> result
         }
     } finally { bytes.fill(0) }
     val credential = accepted.credential
-    val key = infoHash.lowercase()
+    val key = row.infoHash
     val store = LocalSslCredentialStore.open(app)
     try {
+        if (port.sourceOwner(expected) == null) return sslFeedback(LocalSslOutcome.CHANGED)
         // Staged beside any earlier certificate, which stays stored unless this one is given to the engine.
-        if (!store.stage(key, status.rootPem, credential)) {
+        if (!store.stage(key, root, credential)) {
             store.discard(key)
             return "Not changed. The certificate could not be stored securely on this device."
         }
-        val outcome = port.installSslCertificate(infoHash, expected?.localRegistration, status.rootPem, credential)
+        val outcome = port.installSslCertificate(row, root, credential)
         if (outcome != LocalSslOutcome.INSTALLED) {
             store.discard(key)
             return sslFeedback(outcome)
         }
-        if (!store.commit(key, status.rootPem, credential)) {
+        if (!store.commit(key, root, credential)) {
             store.discard(key)
             return "Certificate given to this transfer for now, but it could not be stored. Choose it again after Chunks restarts."
         }
@@ -158,7 +173,7 @@ internal const val SSL_EXPLANATION =
 
 internal fun sslRootLine(rootPem: String): String = try {
     val root = LocalSslCredentialImport.certificate(rootPem)
-    "Root certificate: ${root.subjectX500Principal.name}, SHA-256 ${LocalSslCredentialImport.fingerprint(rootPem).take(16)}…"
+    "Root certificate: ${root.subjectX500Principal.name}, SHA-256 ${LocalSslCredentialImport.fingerprint(root).take(16)}…"
 } catch (_: Exception) { "The torrent's root certificate could not be read." }
 
 internal fun sslStateLine(status: LocalSslStatus, stored: Boolean): String = when {

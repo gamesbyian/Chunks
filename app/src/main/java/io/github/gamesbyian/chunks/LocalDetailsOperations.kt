@@ -139,7 +139,7 @@ internal interface LocalDetailsPort {
     /** O217: native share flag and recorded original file choices; null when unknown. */
     fun shareMode(infoHash: String): io.github.gamesbyian.chunks.engine.LocalShareModeStatus? = null
     fun sslStatus(infoHash: String): io.github.gamesbyian.chunks.engine.LocalSslStatus? = null
-    fun installSslCertificate(infoHash: String, registration: String?, root: String,
+    fun installSslCertificate(reviewed: LocalTransferStatus, root: String,
                               credential: io.github.gamesbyian.chunks.engine.LocalSslCredential):
         io.github.gamesbyian.chunks.engine.LocalSslOutcome = io.github.gamesbyian.chunks.engine.LocalSslOutcome.NOT_FOUND
     fun enterShareMode(reviewed: LocalTransferStatus): io.github.gamesbyian.chunks.engine.LocalShareModeOutcome =
@@ -316,12 +316,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun browserSharing(infoHash: String) = engine.browserSharing(infoHash)
     override fun shareMode(infoHash: String) = engine.shareMode(infoHash)
     override fun sslStatus(infoHash: String) = engine.sslStatus(infoHash)
-    override fun installSslCertificate(infoHash: String, registration: String?, root: String,
+    override fun installSslCertificate(reviewed: LocalTransferStatus, root: String,
                                        credential: io.github.gamesbyian.chunks.engine.LocalSslCredential) =
-        reviewedRow(infoHash, registration)?.let { engine.installSslCertificate(it, root, credential) }
-            ?: io.github.gamesbyian.chunks.engine.LocalSslOutcome.CHANGED
-    private fun reviewedRow(infoHash: String, registration: String?) =
-        engine.status(infoHash)?.takeIf { registration == null || it.nativeReviewToken == registration }
+        engine.installSslCertificate(reviewed, root, credential)
     override fun enterShareMode(reviewed: LocalTransferStatus) = engine.enterShareMode(reviewed)
     override fun exitShareMode(reviewed: LocalTransferStatus) = engine.exitShareMode(reviewed)
     override fun clearShareMode(reviewed: LocalTransferStatus) = engine.clearUnrecordedShareMode(reviewed)
@@ -576,7 +573,8 @@ internal fun LocalDetailsOperations(
                             LocalDetailsWebSeeds(reviewedRegistration, locked, engine, ::change)
                         }
                         LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
-                        LocalDetailsSslCertificate(infoHash, locked, engine, ::changeSuspending, reviewedRegistration)
+                        if (reviewedRegistration != null)
+                            LocalDetailsSslCertificate(reviewedRegistration, locked, engine, ::changeSuspending)
                     }
                 }
                 InSection(DetailsSection.DIAGNOSTICS) {
@@ -649,7 +647,7 @@ private fun LocalV2DetailsOperations(
         VerifiedDiscoveryControl(registration, locked, engine, change)
         LocalDetailsTrackers(registration, locked, engine, change, copyOwner)
         LocalDetailsWebSeeds(registration, locked, engine, change)
-        LocalDetailsSslCertificate(locator, locked, engine, changeSuspending, registration)
+        LocalDetailsSslCertificate(registration, locked, engine, changeSuspending)
     }
     InSection(DetailsSection.STORAGE) {
         if (!locked) LocalV2FileDelivery(registration)

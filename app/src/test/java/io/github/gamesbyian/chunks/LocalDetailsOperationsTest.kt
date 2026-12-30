@@ -140,6 +140,8 @@ class LocalDetailsOperationsTest {
             io.github.gamesbyian.chunks.engine.LocalWebSeedView(listOf("https" to "cdn.example.org", "http" to "mirror.example.net"), 1, 1_048_576, 2048,
                 tokens = listOf("w0", "w1"), connectionLimit = 2, editWitness = "roster")
         override fun webSeedView(infoHash: String) = webSeeds
+        var sslRead: (() -> io.github.gamesbyian.chunks.engine.LocalSslStatus?)? = null
+        override fun sslStatus(infoHash: String) = sslRead?.invoke()
         var counterReads = 0
         var counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters? =
             io.github.gamesbyian.chunks.engine.LocalTransferCounters(3_145_728, 2_097_152, 2048, 0, 32_768, 0, 2_097_152, 1024)
@@ -275,6 +277,26 @@ class LocalDetailsOperationsTest {
         waitText("current identity could not be read")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA).assertDoesNotExist()
         assertTrue(port.calls.isEmpty())
+    }
+
+    @Test fun sslCertificatePanelRefusesAReadingFromAReplacedRegistration() {
+        val reviewed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, status)
+        val port = FakePort(status)
+        val read = java.util.concurrent.atomic.AtomicBoolean(false)
+        port.sslRead = {
+            port.current = status.copy(nativeReviewToken = "replacement")
+            read.set(true)
+            io.github.gamesbyian.chunks.engine.LocalSslStatus(
+                io.github.gamesbyian.chunks.engine.SslTorrentFixture.ROOT, true, false, false, 0)
+        }
+        rule.setContent {
+            ChunksTheme {
+                LocalDetailsSslCertificate(reviewed, locked = false, engine = { port },
+                    change = { error("No certificate action was reviewed") })
+            }
+        }
+        rule.waitUntil(5_000) { read.get() }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SSL_CERTIFICATE).assertDoesNotExist()
     }
 
     @Test fun sameV1WithDifferentHybridDigestCannotOpenTheRemovalConfirmation() {
