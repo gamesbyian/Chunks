@@ -161,7 +161,9 @@ internal class RemoteCapacityDialog(
                 evidence = lines.toList()
             }
         }
+        stage("before-target-owner-check")
         RemoteWriteOwnerFence.check()
+        stage("after-target-owner-check")
         if (consent.lease !== lease || done != holds) {
             stage(if (consent.lease !== lease) "target-review-lease-changed" else "target-stops-incomplete")
             return refuse("Refresh before starting")

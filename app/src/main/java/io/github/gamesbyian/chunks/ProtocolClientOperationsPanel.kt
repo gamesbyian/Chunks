@@ -327,11 +327,20 @@ internal fun ProtocolClientOperationsPanel(
         val policyEpoch = TransferPrivacyPolicyStore.revision
         val lifecycleEpoch = TransferPrivacyRuntime.lifecycleRevision
         val credentialEpoch = RemoteCredentialLock.capture()
+        val diagnosed = java.util.concurrent.atomic.AtomicBoolean()
         val ownerCurrent = {
-            (moveOnly || currentOwner === operations) && isOwnerCurrent() &&
-                RemoteCredentialLock.current(credentialEpoch) &&
-                policyEpoch == TransferPrivacyPolicyStore.revision &&
-                lifecycleEpoch == TransferPrivacyRuntime.lifecycleRevision
+            val retired = when {
+                !moveOnly && currentOwner !== operations -> "inventory"
+                !isOwnerCurrent() -> "connection"
+                !RemoteCredentialLock.current(credentialEpoch) -> "credential"
+                policyEpoch != TransferPrivacyPolicyStore.revision -> "policy"
+                lifecycleEpoch != TransferPrivacyRuntime.lifecycleRevision -> "lifecycle"
+                else -> null
+            }
+            if (retired != null && kind == ProtocolOperationKind.START && operations.client is QBittorrentClient &&
+                diagnosed.compareAndSet(false, true))
+                android.util.Log.i("ChunksQueueWitness", "CHUNKS_SAFE_DIAG qbit-step stage=outer-owner-$retired")
+            retired == null
         }
         busy = true
         showResult("$action…", running = true)
