@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.model.MediaEnrichmentCachePolicy
 import io.github.gamesbyian.chunks.model.MediaLookupOrigin
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheDecision
+import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheReceipt
 import io.github.gamesbyian.chunks.model.MediaMetadataReceiptState
 
@@ -197,10 +198,7 @@ class MediaEnrichmentService(
             val key = MediaQueryKeys.of(id, query, alternate = exactAlternative)
             val cached = cache.get(key)
             val now = clock()
-            val decision = MediaEnrichmentCachePolicy.build(listOfNotNull(cached?.receipt)).decide(key,
-                approvedProviders = setOf(id), consentGranted = true, memberVisible = true,
-                networkAllowed = network.online, currentSchemaVersion = SCHEMA_VERSION, nowMs = now,
-                staleDisplayAllowed = true)
+            val decision = cacheDecision(key, cached, network, now)
             val candidates: List<MediaCandidate> = when (decision) {
                 MediaMetadataCacheDecision.FRESH_VERIFIED -> { attempts.add(ProviderAttempt(id, "Found (cached)", true)); cached!!.candidates }
                 MediaMetadataCacheDecision.STALE_DISPLAY_ONLY -> { attempts.add(ProviderAttempt(id, "Found (cached, offline)", true)); cached!!.candidates }
@@ -223,7 +221,7 @@ class MediaEnrichmentService(
                     if (outcome !is FetchResult.Candidates) continue
                     outcome.list
                 }
-                else -> { attempts.add(ProviderAttempt(id, "Skipped")); continue }
+                MediaMetadataCacheDecision.SCHEMA_QUARANTINE -> { attempts.add(ProviderAttempt(id, "Skipped")); continue }
             }
             if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
             observe(candidates)
@@ -294,6 +292,12 @@ class MediaEnrichmentService(
         }
     }
 
+    private fun cacheDecision(
+        key: MediaMetadataCacheKey, cached: CachedLookup?, network: MediaNetworkState, now: Long
+    ): MediaMetadataCacheDecision = MediaEnrichmentCachePolicy.decide(key, cached?.receipt,
+        networkAllowed = network.online, currentSchemaVersion = SCHEMA_VERSION, nowMs = now,
+        staleDisplayAllowed = true)
+
     private sealed class FetchResult {
         data class Candidates(val list: List<MediaCandidate>) : FetchResult()
         data class Cooldown(val until: Long) : FetchResult()
@@ -304,7 +308,7 @@ class MediaEnrichmentService(
     }
 
     private fun fetch(provider: MediaMetadataProvider, query: MediaLookupQuery,
-                      key: io.github.gamesbyian.chunks.model.MediaMetadataCacheKey, attempts: MutableList<ProviderAttempt>, requestHttp: MediaHttp, requestAllowed: () -> Boolean): FetchResult {
+                      key: MediaMetadataCacheKey, attempts: MutableList<ProviderAttempt>, requestHttp: MediaHttp, requestAllowed: () -> Boolean): FetchResult {
         val id = provider.info.id
         if (id in unauthorized) { attempts.add(ProviderAttempt(id, "Paused: check provider key")); return FetchResult.KeyRefused }
         val until = cooldownUntil[id]
@@ -431,12 +435,17 @@ class MediaEnrichmentService(
         val records: List<MediaCandidate> = if (work?.ref?.provider == providerId) listOf(work) else {
             if (!provider.supports(query)) return ProviderArtwork(none)
             val key = MediaQueryKeys.of(providerId, query)
-            val cached = cache.get(key)?.takeIf { clock() < it.receipt.expiresAtMs || !network.online }
-            val found = when (cached?.receipt?.state) {
-                MediaMetadataReceiptState.VERIFIED -> cached.candidates
-                MediaMetadataReceiptState.NOT_FOUND -> return ProviderArtwork(none)
-                else -> {
-                    if (!network.online) return ProviderArtwork(none, "is offline")
+            val cached = cache.get(key)
+            val found = when (cacheDecision(key, cached, network, clock())) {
+                MediaMetadataCacheDecision.FRESH_VERIFIED, MediaMetadataCacheDecision.STALE_DISPLAY_ONLY ->
+                    requireNotNull(cached).candidates
+                MediaMetadataCacheDecision.NEGATIVE_CACHE -> return ProviderArtwork(none)
+                MediaMetadataCacheDecision.OFFLINE_MISS ->
+                    return if (cached?.receipt?.state == MediaMetadataReceiptState.NOT_FOUND) ProviderArtwork(none)
+                    else ProviderArtwork(none, "is offline")
+                MediaMetadataCacheDecision.WAIT_FOR_RETRY -> return ProviderArtwork(none, "is busy")
+                MediaMetadataCacheDecision.SCHEMA_QUARANTINE -> return ProviderArtwork(none, "didn't answer")
+                MediaMetadataCacheDecision.FETCH_ELIGIBLE -> {
                     if (!available(provider)) return ProviderArtwork(none, "is busy")
                     when (val answer = fetch(provider, query, key, mutableListOf(), http, requestAllowed)) {
                         is FetchResult.Candidates -> answer.list

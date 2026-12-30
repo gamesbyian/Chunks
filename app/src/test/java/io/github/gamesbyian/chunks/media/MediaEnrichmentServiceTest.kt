@@ -6,6 +6,8 @@ import io.github.gamesbyian.chunks.media.providers.TmdbProvider
 import io.github.gamesbyian.chunks.media.providers.TvMazeProvider
 import io.github.gamesbyian.chunks.model.MediaLookupOrigin
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.model.MediaMetadataCacheReceipt
+import io.github.gamesbyian.chunks.model.MediaMetadataReceiptState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -47,6 +49,22 @@ class MediaEnrichmentServiceTest {
             as MediaMatchDecision.Confident
         assertEquals(exact, result.best.candidate)
         assertEquals(listOf(true, false), result.ranked.map { it.eligible })
+    }
+
+    @Test fun artworkPickerHonorsAStoredProviderRetryDeadlineAfterRecreation() {
+        val query = (MediaQuerySanitizer.manual(MediaKind.TV_SERIES, "Babylon 5") as MediaQueryDecision.Allowed).query
+        val key = MediaQueryKeys.of("tvmaze", query)
+        val cache = InMemoryMediaQueryCache()
+        val retry = clock.now + 60_000
+        cache.put(CachedLookup(MediaMetadataCacheReceipt(key, 1, MediaEnrichmentService.SCHEMA_VERSION,
+            clock.now, retry, MediaMetadataReceiptState.RATE_LIMITED, retry), emptyList()))
+        val http = FakeMediaHttp()
+        val result = service(http, TvMazeProvider(), cache = cache)
+            .artworkFrom("tvmaze", null, query, consent, online)
+
+        assertEquals("is busy", result.problem)
+        assertTrue(result.images.isEmpty())
+        assertTrue(http.requests.isEmpty())
     }
 
     @Test fun explicitlyDisabledOnlineLookupNeverSendsRequests() {

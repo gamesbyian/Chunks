@@ -35,7 +35,6 @@ data class MediaMetadataCacheReceipt(
 }
 
 enum class MediaMetadataCacheDecision {
-    FORBIDDEN, /** Consent, source approval or visibility absent; no external lookup or cache disclosure. */
     FRESH_VERIFIED, /** May supply locally validated provider facts to derived media index. */
     STALE_DISPLAY_ONLY, /** Existing locally cached facts may be labelled stale, never newly verified. */
     NEGATIVE_CACHE, /** 404/unknown ID within receipt TTL, no repeated outbound probe. */
@@ -45,29 +44,11 @@ enum class MediaMetadataCacheDecision {
     OFFLINE_MISS
 }
 
-/** No clock/network/framework dependency, and no stored provider body. */
-class MediaEnrichmentCachePolicy private constructor(
-    private val latest: Map<MediaMetadataCacheKey, MediaMetadataCacheReceipt>,
-    private val ambiguous: Set<MediaMetadataCacheKey>
-) {
-    companion object {
-        fun build(receipts: Collection<MediaMetadataCacheReceipt>): MediaEnrichmentCachePolicy {
-            val latest = mutableMapOf<MediaMetadataCacheKey, MediaMetadataCacheReceipt>()
-            val ambiguous = mutableSetOf<MediaMetadataCacheKey>()
-            for ((key, versions) in receipts.groupBy { it.key }) {
-                val maxRevision = versions.maxOf { it.revision }
-                val options = versions.filter { it.revision == maxRevision }.distinct()
-                if (options.size != 1) ambiguous.add(key) else latest[key] = options.single()
-            }
-            return MediaEnrichmentCachePolicy(latest, ambiguous)
-        }
-    }
-
+/** Checks one exact query receipt after the caller has admitted provider access. */
+internal object MediaEnrichmentCachePolicy {
     fun decide(
         key: MediaMetadataCacheKey,
-        approvedProviders: Set<String>,
-        consentGranted: Boolean,
-        memberVisible: Boolean,
+        receipt: MediaMetadataCacheReceipt?,
         networkAllowed: Boolean,
         currentSchemaVersion: Int,
         nowMs: Long,
@@ -75,10 +56,9 @@ class MediaEnrichmentCachePolicy private constructor(
         staleDisplayAllowed: Boolean = false
     ): MediaMetadataCacheDecision {
         require(currentSchemaVersion > 0 && nowMs >= 0)
-        if (!consentGranted || !memberVisible || key.provider !in approvedProviders) return MediaMetadataCacheDecision.FORBIDDEN
-        if (key in ambiguous) return MediaMetadataCacheDecision.SCHEMA_QUARANTINE
-        val receipt = latest[key] ?: return if (networkAllowed) MediaMetadataCacheDecision.FETCH_ELIGIBLE
+        if (receipt == null) return if (networkAllowed) MediaMetadataCacheDecision.FETCH_ELIGIBLE
             else MediaMetadataCacheDecision.OFFLINE_MISS
+        if (receipt.key != key) return MediaMetadataCacheDecision.SCHEMA_QUARANTINE
         if (receipt.normalizedSchemaVersion != currentSchemaVersion || nowMs < receipt.observedAtMs) {
             // An observation timestamp in the future cannot prove any cached field is currently valid.
             return MediaMetadataCacheDecision.SCHEMA_QUARANTINE
