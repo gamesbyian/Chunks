@@ -8,7 +8,6 @@ import androidx.activity.viewModels
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
@@ -324,29 +322,6 @@ internal enum class Section(val label: String) {
 internal fun remoteShownCount(shown: Int, loaded: Int): String =
     if (shown == loaded) "$shown shown" else "$shown of $loaded shown"
 
-/**
- * Search the existing Options destinations without new authority. Aliases are keyed by the
- * [Section] itself, never by its label text, so a relabelled destination (Server → Connections,
- * On this device → Transfers on this device) cannot silently lose its aliases.
- */
-internal fun optionsDestinationMatches(section: Section, rawQuery: String): Boolean {
-    val needle = rawQuery.trim().lowercase(java.util.Locale.ROOT)
-    if (needle.isEmpty()) return true
-    val aliases = when (section) {
-        Section.TRANSFERS -> "torrent downloads active list search"
-        Section.LOCAL -> "local local device downloads storage files"
-        Section.PLACES -> "folder destination location save path"
-        Section.ORGANIZE -> "collections categories organize grouping"
-        Section.SERVER -> "connection connections endpoint profile account login settings remote client clients server"
-        Section.ARCHIVES -> "zip archives compressed inspect"
-        Section.CREATE -> "create torrent publish share new"
-        Section.MEDIA -> "artwork art poster cover image media metadata identify match provider tmdb lookup"
-        else -> ""
-    }
-    val haystack = (section.label + " " + aliases).lowercase(java.util.Locale.ROOT)
-    return needle.split(Regex("\\s+")).all { it in haystack }
-}
-
 // Only privacy-gated, non-mutating navigation is kept through Activity/process
 // recreation. No authenticated server, command, selected hash or Add draft is saved.
 private val SectionRestoreSaver = Saver<androidx.compose.runtime.MutableState<Section>, String>(
@@ -491,7 +466,6 @@ internal fun ChunksApp(
     ScreenBack(section, screensBehind, localFromCombined, ::leaveTool, ::leaveLocal)
     var query by remember { mutableStateOf("") }
     // Secondary destinations appear only when requested on the ordinary list.
-    var optionsOpen by rememberSaveable { mutableStateOf(false) }
     // Navigation-only list state that survives moving between routes
     // (local ↔ All environments ↔ server ↔ settings) and rotation. It holds
     // no selection, confirmation or command state.
@@ -537,7 +511,6 @@ internal fun ChunksApp(
         RemoteListContinuity()
     }
     // A view-only filter; no hidden configuration or account scope is indexed.
-    var optionsSearch by rememberSaveable { mutableStateOf("") }
     var filter by remember { mutableStateOf(TransferFilter.ALL) }
     var order by remember { mutableStateOf(TransferOrder.NAME) }
     var expandedHash by remember { mutableStateOf<String?>(null) }
@@ -2642,101 +2615,6 @@ internal fun ChunksApp(
                     refresh()
                 }
             }
-            // Reuse the already-authorized destinations. No search-created
-            // settings screen, saved login or implicit server Add target.
-            val optionsDestinations = Section.entries.filter {
-                it != Section.NAMES && it != Section.SNAPSHOT &&
-                    it != Section.SEEDING && it != Section.SNAPSHOT_INSPECT &&
-                    it != Section.COMBINED &&
-                    // Discover is reached from Options → Downloads & storage and Options search,
-                    // not as another top-level destination chip.
-                    it != Section.DISCOVER
-            }
-            val visibleDestinations = if (section == Section.TRANSFERS && optionsOpen)
-                optionsDestinations.filter { optionsDestinationMatches(it, optionsSearch) }
-            else optionsDestinations
-            // Options (and every non-Transfers screen's destination list) is
-            // height-bounded and scrolls vertically, so wrapped destinations and
-            // expanded privacy controls can never push the screen and its footer
-            // out of reach at 320dp and 200% type.
-            // On other routes (Add, Places…) the destinations are a compact,
-            // two-row-high strip so the screen itself (and its keyboard) keeps
-            // its space; the open Transfers Options panel may use more.
-            // A legacy remote options disclosure is kept only if explicitly
-            // open. Other screens use the root footer and central Options.
-            if (section == Section.TRANSFERS && optionsOpen) Column(
-                Modifier.fillMaxWidth()
-                    .heightIn(max = if (section == Section.TRANSFERS)
-                        (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.45f).dp
-                        else 112.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (section == Section.TRANSFERS) {
-                    ClearableTransferSearchField(
-                        value = optionsSearch, onValueChange = { optionsSearch = it },
-                        label = "Find a screen or tool"
-                    )
-                    val shortcuts = OptionsShortcut.search(optionsSearch)
-                    if (visibleDestinations.isEmpty() && shortcuts.isEmpty()) {
-                        Text("No matching Options screen. Clear search to see all destinations.",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    // Settings that live inside existing screens. Each result only
-                    // opens that screen; nothing is changed by searching or tapping.
-                    shortcuts.forEach { shortcut ->
-                        OutlinedButton(
-                            onClick = {
-                                optionsSearch = ""
-                                when (shortcut) {
-                                    OptionsShortcut.SEEDING_RULES -> openTool(Section.SEEDING, Section.TRANSFERS)
-                                    OptionsShortcut.MEDIA -> openTool(Section.MEDIA, Section.TRANSFERS)
-                                    OptionsShortcut.LOCAL_SETTINGS -> { localFromCombined = false; section = Section.LOCAL }
-                                    OptionsShortcut.ENVIRONMENT_COLOURS -> { combinedFromLocal = false; section = Section.COMBINED }
-                                    OptionsShortcut.NAMES -> section = Section.NAMES
-                                    OptionsShortcut.BACKUP -> section = Section.SNAPSHOT
-                                    OptionsShortcut.INSPECT_BACKUP -> section = Section.SNAPSHOT_INSPECT
-                                    // Already in this panel: clearing the search shows the
-                                    // whole panel, which ends with Privacy & authentication.
-                                    OptionsShortcut.PRIVACY -> Unit
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(shortcut.title, fontWeight = FontWeight.Bold)
-                                Text(shortcut.where, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-                // Wrap rather than scroll sideways: every destination stays reachable
-                // by vertical layout, keyboard and TalkBack at 320dp and 200% type.
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    for (tab in visibleDestinations) {
-                        FilterChip(
-                            selected = section == tab,
-                            onClick = {
-                                optionsSearch = ""
-                                if (tab == Section.LOCAL) localFromCombined = false
-                                if (tab == Section.MEDIA) openTool(Section.MEDIA, Section.TRANSFERS) else
-                                section = tab
-                            },
-                            label = { Text(tab.label) },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
-                    }
-                }
-                // Privacy & authentication belongs with Transfers Options, not pinned
-                // above every screen; Lock now stays on top while a policy is active.
-                if (section == Section.TRANSFERS)
-                    io.github.gamesbyian.chunks.privacy.LocalPrivacyControls.current?.invoke()
-            }
             if (error != null) {
                 RefreshProblemNotice(error.orEmpty(), refreshing = loading, onRefresh = refresh,
                     // Signing in again is the real repair for a refused login.
@@ -2787,10 +2665,6 @@ internal fun ChunksApp(
                         section = Section.COMBINED
                     },
                     onRefresh = refresh, onAdd = { selectAuthenticatedAddTarget() },
-                    onConnections = { section = Section.SERVER },
-                    showNavigationFooter = false,
-                    optionsOpen = optionsOpen,
-                    onOptions = { optionsOpen = !optionsOpen; if (!optionsOpen) optionsSearch = "" },
                     onReviewNames = { section = Section.NAMES },
                     onExportSnapshot = { section = Section.SNAPSHOT },
                     onInspectSnapshot = { section = Section.SNAPSHOT_INSPECT },

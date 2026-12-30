@@ -1042,9 +1042,6 @@ internal fun TransfersScreen(
     onFilter: (TransferFilter) -> Unit, onClearView: () -> Unit, order: TransferOrder,
     direction: UnifiedSortDirection,
     onSort: (TransferOrder, UnifiedSortDirection) -> Unit, onRefresh: () -> Unit, onAdd: () -> Unit,
-    onConnections: () -> Unit,
-    showNavigationFooter: Boolean = true,
-    optionsOpen: Boolean, onOptions: () -> Unit,
     onReviewNames: () -> Unit, onExportSnapshot: () -> Unit,
     onInspectSnapshot: () -> Unit,
     onPrepareLocal: (RemoteTransfer) -> Unit,
@@ -1144,16 +1141,13 @@ internal fun TransfersScreen(
                     loading = loading, stale = stale,
                     onAdd = onAdd, onRefresh = onRefresh
                 )
-                // Advanced controls are reachable from the persistent footer's
-                // Options destination, instead of occupying a permanent row
-                // above the actual transfer inventory. Keep Exit visible while
-                // selection is active, even if the server becomes stale.
+                // Keep Exit available while selecting, including after a stale refresh.
                 OutlinedButton(onClick = { advancedToolsOpen = !advancedToolsOpen },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (advancedToolsOpen) "Hide batch & tools" else "Batch & tools")
                 }
                 RemoteAdvancedListActions(
-                    optionsOpen = optionsOpen || advancedToolsOpen,
+                    optionsOpen = advancedToolsOpen,
                     selecting = selecting,
                     toolsOpen = toolsOpen,
                     enabled = if (selecting) !batchBusy
@@ -1164,17 +1158,12 @@ internal fun TransfersScreen(
                         batchHashes = emptySet()
                         batchConfirm = false
                         batchMessage = null
-                        // Reveal the actual rows to select immediately rather than
-                        // leaving the large Options navigation above the batch.
-                        // The persistent footer still reopens Options at any time.
-                        if (enteringSelection) {
-                            advancedToolsOpen = false
-                            if (optionsOpen) onOptions()
-                        }
+                        // Make room for the rows while selecting.
+                        if (enteringSelection) advancedToolsOpen = false
                     },
                     onToggleTools = { toolsOpen = !toolsOpen }
                 )
-                if ((optionsOpen || advancedToolsOpen) && toolsOpen) {
+                if (advancedToolsOpen && toolsOpen) {
                     ResponsiveActionGroup(maxColumns = 2) { place ->
                         OutlinedButton(onClick = onReviewNames,
                             modifier = place) {
@@ -1201,7 +1190,7 @@ internal fun TransfersScreen(
                 }
             }
         }
-        if ((optionsOpen || advancedToolsOpen) && toolsOpen) item {
+        if (advancedToolsOpen && toolsOpen) item {
             val down = remember(list) { RemoteRateEvidence.download(list) }
             val up = remember(list) { RemoteRateEvidence.upload(list) }
             Column(Modifier.exactValues {
@@ -1215,7 +1204,7 @@ internal fun TransfersScreen(
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
         }
-        if ((optionsOpen || advancedToolsOpen) && toolsOpen) item {
+        if (advancedToolsOpen && toolsOpen) item {
             val transferring = list.count {
                 (it.downBytesPerSecond ?: 0L) > 0L ||
                     (it.upBytesPerSecond ?: 0L) > 0L
@@ -1553,17 +1542,6 @@ internal fun TransfersScreen(
             }
         )
         }
-        // Naturally sized below the scroll viewport; cannot steal a tap
-        // from a transfer card, irrespective of density or text scaling.
-        if (showNavigationFooter) AuthenticatedTransfersFooter(
-            optionsOpen = optionsOpen,
-            onTransfers = { topControlScope.launch { listState.scrollToItem(0) } },
-            onAdd = onAdd,
-            onOptions = onOptions,
-            onConnections = onConnections,
-            // Speak the exact Add target; the visible "+ Add" stays compact.
-            addDescription = "Add torrent on " + serverEnvironmentLabel(aliasScope)
-        )
     }
 }
 

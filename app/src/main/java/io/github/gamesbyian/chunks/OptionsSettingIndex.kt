@@ -2,36 +2,6 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.model.LocalSearchQuery
 
-/**
- * Words people search for in Options, mapped to the existing screen that
- * already holds that setting or tool. This is an index, not a second settings
- * system: a result only opens an existing, already-authorized route, and never
- * changes a value, a server, a login or an Add target.
- */
-internal enum class OptionsShortcut(val title: String, val where: String, private val words: String) {
-    SEEDING_RULES("Seeding rules", "Ratio and seeding-time rules · opens Seeding rules",
-        "seeding seed ratio share sharing time rule rules stop upload goal"),
-    LOCAL_SETTINGS("Device settings", "Speed limits and DHT are in Options; per-transfer download location is in Add · opens Options on this device",
-        "speed limit limits bandwidth throttle rate dht peer peers discovery download location place local device storage"),
-    ENVIRONMENT_COLOURS("Client colours", "Show or hide them, and the Local colour, in Appearance; each remote client has its own in Connections",
-        "colour colours color colors palette client clients environment environments identity combined all"),
-    MEDIA("Artwork & media info", "Online lookup consent, providers, artwork downloads and cache · opens Artwork & info",
-        "artwork art poster cover image picture media metadata info identify identification match provider providers tmdb key tvmaze musicbrainz lookup online cache consent rule rules future category categories automatic wikidata"),
-    NAMES("Names", "Display names (aliases) for transfers · opens Names",
-        "name names rename alias aliases title titles display label"),
-    BACKUP("Inventory backup", "Export a list of this remote client's transfers · opens Inventory backup",
-        "backup export snapshot inventory save list"),
-    INSPECT_BACKUP("Inspect backup", "Review a saved inventory backup · opens Inspect backup",
-        "inspect import restore open backup snapshot review"),
-    PRIVACY("Privacy & authentication", "Lock and hide transfer names · shown at the end of this Options panel",
-        "privacy private lock unlock pin password biometric fingerprint hide screenshot recents authentication secure");
-
-    companion object {
-        fun search(rawQuery: String): List<OptionsShortcut> =
-            rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where })
-    }
-}
-
 internal fun optionsWordsMatch(title: String, words: String, rawQuery: String): Boolean {
     val query = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.OPTIONS)
     return !query.isBlank && query.cost(title, words) != null
