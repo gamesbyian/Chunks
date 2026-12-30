@@ -13,85 +13,66 @@ import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.recorded
 
-/** Fixed, credential-free descriptions; no arbitrary labels, paths or client responses are retained. */
-internal enum class ProtocolOperationKind(val label: String) {
-    ARIA_PAYLOAD_START("Start payload"), ARIA_PAYLOAD_STOP("Stop payload"),
-    ARIA_MAGNET_LIMIT("Magnet transfer limit"),
-    ARIA_METADATA_STOP("Pause metadata"), ARIA_METADATA("Fetch metadata"), ARIA_SELECTION("Magnet file selection"),
-    QBITTORRENT_CAP("Upload limit"), QBITTORRENT_DOWNLOAD_CAP("Download limit"),
-    QBITTORRENT_RECOVERY("Check existing data"), QBITTORRENT_METADATA_STOP("Stop metadata lookup"),
-    QBITTORRENT_RENAME("Rename files"), QBITTORRENT_MOVE("Move files"), QBITTORRENT_PIECE_ORDER("Piece order"), QBITTORRENT_PRIORITY("File priority"), QBITTORRENT_START("Start"), QBITTORRENT_STOP("Stop"),
-    QBITTORRENT_QUEUE_ORDER("Change queue order"), START("Start"), STOP("Stop"), RECHECK("Recheck"), FILE_PRIORITIES("File priorities"),
-    SET_LOCATION("Change folder"), MOVE_FILES("Move files"), RENAME_FILES("Rename files"), REMOVE("Remove"),
-    REMOVE_DATA("Remove and delete files"), COPY_TARGET("Copy job"), RETIRE_SOURCE("Finish move"),
-    FINISH_IN_ORDER("Finish in Order"), SMART_SEEDING("Smart Seeding"), STALL_RECOVERY("Stall watch"), QUEUE_ORDER("Change queue order"),
-    RETURN_TO_QUEUE("Return to queue"), TRANSFER_LIMIT("Transfer limit"),
-    TRANSFER_SEQUENTIAL("Sequential download"), BIGLY_SEQUENTIAL("Sequential download"),
-    FIRST_LAST_PRIORITY("First and last piece priority"),
-    FULL_COPY_TARGET("Copy job"), FULL_RETIRE_SOURCE("Finish move"), FULL_REMOVE_JOB("Remove job"),
-    FULL_REMOVE_DATA("Remove and delete files")
+/** Durable command names, their fixed history descriptions and owned readback scope. */
+internal enum class ProtocolOperationKind(
+    val label: String,
+    val action: TransferActionKind,
+    private val identity: Identity = Identity.STANDARD,
+    /** One client queue requires unresolved moves to block later queue moves. */
+    val queueOrder: Boolean = false,
+    private val local: LocalCheck = LocalCheck.NONE
+) {
+    ARIA_PAYLOAD_START("Start payload", TransferActionKind.START, identity = Identity.ARIA_MAGNET),
+    ARIA_PAYLOAD_STOP("Stop payload", TransferActionKind.STOP, identity = Identity.ARIA_MAGNET),
+    ARIA_MAGNET_LIMIT("Magnet transfer limit", TransferActionKind.LIMIT, identity = Identity.ARIA_MAGNET),
+    ARIA_METADATA_STOP("Pause metadata", TransferActionKind.STOP, identity = Identity.ARIA_MAGNET),
+    ARIA_METADATA("Fetch metadata", TransferActionKind.METADATA, identity = Identity.ARIA_MAGNET),
+    ARIA_SELECTION("Magnet file selection", TransferActionKind.FILE_PRIORITY, identity = Identity.ARIA_MAGNET),
+    QBITTORRENT_CAP("Upload limit", TransferActionKind.LIMIT, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_DOWNLOAD_CAP("Download limit", TransferActionKind.LIMIT, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_RECOVERY("Check existing data", TransferActionKind.RECHECK, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_METADATA_STOP("Stop metadata lookup", TransferActionKind.STOP, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_RENAME("Rename files", TransferActionKind.RENAME_FILE, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_MOVE("Move files", TransferActionKind.MOVE_FILES, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_PIECE_ORDER("Piece order", TransferActionKind.OPTION, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_PRIORITY("File priority", TransferActionKind.FILE_PRIORITY, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_START("Start", TransferActionKind.START, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_STOP("Stop", TransferActionKind.STOP, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_QUEUE_ORDER("Change queue order", TransferActionKind.QUEUE, identity = Identity.REPORTED_QBITTORRENT, queueOrder = true),
+    START("Start", TransferActionKind.START, local = LocalCheck.QUEUE),
+    STOP("Stop", TransferActionKind.STOP, local = LocalCheck.QUEUE),
+    RECHECK("Recheck", TransferActionKind.RECHECK),
+    FILE_PRIORITIES("File priorities", TransferActionKind.FILE_PRIORITY, local = LocalCheck.QUEUE),
+    SET_LOCATION("Change folder", TransferActionKind.LOCATION),
+    MOVE_FILES("Move files", TransferActionKind.MOVE_FILES),
+    RENAME_FILES("Rename files", TransferActionKind.RENAME_FILE),
+    REMOVE("Remove", TransferActionKind.REMOVE, local = LocalCheck.QUEUE),
+    REMOVE_DATA("Remove and delete files", TransferActionKind.REMOVE_DATA, local = LocalCheck.QUEUE),
+    COPY_TARGET("Copy job", TransferActionKind.COPY_JOB),
+    RETIRE_SOURCE("Finish move", TransferActionKind.RETIRE_SOURCE),
+    FINISH_IN_ORDER("Finish in Order", TransferActionKind.FINISH_IN_ORDER),
+    SMART_SEEDING("Smart Seeding", TransferActionKind.SMART_SEEDING),
+    STALL_RECOVERY("Stall watch", TransferActionKind.OPTION),
+    QUEUE_ORDER("Change queue order", TransferActionKind.QUEUE, queueOrder = true, local = LocalCheck.QUEUE),
+    RETURN_TO_QUEUE("Return to queue", TransferActionKind.QUEUE, local = LocalCheck.QUEUE),
+    TRANSFER_LIMIT("Transfer limit", TransferActionKind.LIMIT),
+    TRANSFER_SEQUENTIAL("Sequential download", TransferActionKind.OPTION),
+    BIGLY_SEQUENTIAL("Sequential download", TransferActionKind.OPTION),
+    FIRST_LAST_PRIORITY("First and last piece priority", TransferActionKind.FILE_PRIORITY),
+    FULL_COPY_TARGET("Copy job", TransferActionKind.COPY_JOB, identity = Identity.FULL_JOB),
+    FULL_RETIRE_SOURCE("Finish move", TransferActionKind.RETIRE_SOURCE, identity = Identity.FULL_JOB),
+    FULL_REMOVE_JOB("Remove job", TransferActionKind.REMOVE, identity = Identity.FULL_JOB, local = LocalCheck.DETAILS),
+    FULL_REMOVE_DATA("Remove and delete files", TransferActionKind.REMOVE_DATA, identity = Identity.FULL_JOB, local = LocalCheck.DETAILS);
+
+    private enum class Identity { STANDARD, ARIA_MAGNET, REPORTED_QBITTORRENT, FULL_JOB }
+    private enum class LocalCheck { NONE, QUEUE, DETAILS }
+
+    val ariaMagnet get() = identity == Identity.ARIA_MAGNET
+    val reportedQBittorrent get() = identity == Identity.REPORTED_QBITTORRENT
+    val fullJob get() = identity == Identity.FULL_JOB
+    val localQueueReadback get() = local == LocalCheck.QUEUE
+    val checkedInLocalDetails get() = local != LocalCheck.NONE
 }
-
-internal val ProtocolOperationKind.action: TransferActionKind
-    get() = when (this) {
-        ProtocolOperationKind.ARIA_PAYLOAD_START, ProtocolOperationKind.QBITTORRENT_START,
-        ProtocolOperationKind.START -> TransferActionKind.START
-        ProtocolOperationKind.ARIA_PAYLOAD_STOP, ProtocolOperationKind.ARIA_METADATA_STOP,
-        ProtocolOperationKind.QBITTORRENT_METADATA_STOP, ProtocolOperationKind.QBITTORRENT_STOP,
-        ProtocolOperationKind.STOP -> TransferActionKind.STOP
-        ProtocolOperationKind.ARIA_METADATA -> TransferActionKind.METADATA
-        ProtocolOperationKind.ARIA_MAGNET_LIMIT, ProtocolOperationKind.QBITTORRENT_CAP,
-        ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP, ProtocolOperationKind.TRANSFER_LIMIT -> TransferActionKind.LIMIT
-        ProtocolOperationKind.QBITTORRENT_RECOVERY, ProtocolOperationKind.RECHECK -> TransferActionKind.RECHECK
-        ProtocolOperationKind.ARIA_SELECTION, ProtocolOperationKind.QBITTORRENT_PRIORITY,
-        ProtocolOperationKind.FILE_PRIORITIES, ProtocolOperationKind.FIRST_LAST_PRIORITY -> TransferActionKind.FILE_PRIORITY
-        ProtocolOperationKind.SET_LOCATION -> TransferActionKind.LOCATION
-        ProtocolOperationKind.MOVE_FILES, ProtocolOperationKind.QBITTORRENT_MOVE -> TransferActionKind.MOVE_FILES
-        ProtocolOperationKind.RENAME_FILES, ProtocolOperationKind.QBITTORRENT_RENAME -> TransferActionKind.RENAME_FILE
-        ProtocolOperationKind.REMOVE, ProtocolOperationKind.FULL_REMOVE_JOB -> TransferActionKind.REMOVE
-        ProtocolOperationKind.REMOVE_DATA, ProtocolOperationKind.FULL_REMOVE_DATA -> TransferActionKind.REMOVE_DATA
-        ProtocolOperationKind.COPY_TARGET, ProtocolOperationKind.FULL_COPY_TARGET -> TransferActionKind.COPY_JOB
-        ProtocolOperationKind.RETIRE_SOURCE, ProtocolOperationKind.FULL_RETIRE_SOURCE -> TransferActionKind.RETIRE_SOURCE
-        ProtocolOperationKind.QUEUE_ORDER, ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER, ProtocolOperationKind.RETURN_TO_QUEUE -> TransferActionKind.QUEUE
-        ProtocolOperationKind.TRANSFER_SEQUENTIAL, ProtocolOperationKind.BIGLY_SEQUENTIAL,
-        ProtocolOperationKind.QBITTORRENT_PIECE_ORDER -> TransferActionKind.OPTION
-        ProtocolOperationKind.FINISH_IN_ORDER -> TransferActionKind.FINISH_IN_ORDER
-        ProtocolOperationKind.SMART_SEEDING -> TransferActionKind.SMART_SEEDING
-        ProtocolOperationKind.STALL_RECOVERY -> TransferActionKind.OPTION
-    }
-
-internal val ProtocolOperationKind.ariaMagnet: Boolean
-    get() = this == ProtocolOperationKind.ARIA_METADATA_STOP ||
-        this == ProtocolOperationKind.ARIA_MAGNET_LIMIT || this == ProtocolOperationKind.ARIA_METADATA || this == ProtocolOperationKind.ARIA_SELECTION ||
-        this == ProtocolOperationKind.ARIA_PAYLOAD_START || this == ProtocolOperationKind.ARIA_PAYLOAD_STOP
-
-internal val ProtocolOperationKind.reportedQBittorrent: Boolean
-    get() = this == ProtocolOperationKind.QBITTORRENT_RECOVERY ||
-        this == ProtocolOperationKind.QBITTORRENT_METADATA_STOP || this == ProtocolOperationKind.QBITTORRENT_DOWNLOAD_CAP ||
-        this == ProtocolOperationKind.QBITTORRENT_CAP || this == ProtocolOperationKind.QBITTORRENT_PRIORITY ||
-        this == ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER || this == ProtocolOperationKind.QBITTORRENT_RENAME ||
-        this == ProtocolOperationKind.QBITTORRENT_MOVE || this == ProtocolOperationKind.QBITTORRENT_PIECE_ORDER ||
-        this == ProtocolOperationKind.QBITTORRENT_START || this == ProtocolOperationKind.QBITTORRENT_STOP
-
-/** One client has one queue, so one unconfirmed move holds back every other one there. */
-private val ProtocolOperationKind.queueOrder: Boolean
-    get() = this == ProtocolOperationKind.QUEUE_ORDER || this == ProtocolOperationKind.QBITTORRENT_QUEUE_ORDER
-
-/** Job Copy/Move of a v2 or hybrid job, journaled under its complete identity on either side. */
-internal val ProtocolOperationKind.fullJob: Boolean
-    get() = this == ProtocolOperationKind.FULL_COPY_TARGET || this == ProtocolOperationKind.FULL_RETIRE_SOURCE ||
-        this == ProtocolOperationKind.FULL_REMOVE_JOB || this == ProtocolOperationKind.FULL_REMOVE_DATA
-
-internal val ProtocolOperationKind.localQueueReadback: Boolean
-    get() = this == ProtocolOperationKind.START || this == ProtocolOperationKind.STOP ||
-        this == ProtocolOperationKind.RETURN_TO_QUEUE || this == ProtocolOperationKind.REMOVE ||
-        this == ProtocolOperationKind.QUEUE_ORDER || this == ProtocolOperationKind.REMOVE_DATA ||
-        this == ProtocolOperationKind.FILE_PRIORITIES
-
-/** A listed device job's own Details can check these against its exact registration. */
-internal val ProtocolOperationKind.checkedInLocalDetails: Boolean
-    get() = localQueueReadback || this == ProtocolOperationKind.FULL_REMOVE_JOB ||
-        this == ProtocolOperationKind.FULL_REMOVE_DATA
 
 /**
  * Process-owned receipts for typed remote commands and leases for per-transfer policies.
