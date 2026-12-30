@@ -147,7 +147,7 @@ class RemoteSessionRecreationTest {
         // A state change made outside a frame needs one frame to recompose here.
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
-        rule.waitUntil(15_000) { owner.postAdd.remote == null }
+        rule.waitUntil(15_000) { owner.postAdd.remoteFor(remote, scope) == null }
         rule.waitUntil(15_000) { owner.handoff.staged == null }
         assertEquals(null, owner.postAdd.latestFor(remote, scope))
     }
