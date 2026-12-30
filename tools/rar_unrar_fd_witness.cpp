@@ -1,5 +1,4 @@
-// Disposable host and isolated Android experiment: exact descriptor roster at File::Open
-// boundary. No production integration, output paths, or Android authority.
+// Exact descriptor roster for the app's isolated worker and disposable RAR probes.
 #define main chunks_original_path_witness_main
 #include "rar_unrar_witness.cpp"
 #undef main
@@ -19,6 +18,7 @@ struct Input { std::string name; int fd; struct stat identity; unsigned opens; }
 std::vector<Input> roster;
 unsigned rejected = 0;
 #ifdef CHUNKS_UNRAR_JNI
+#ifndef CHUNKS_APP_RAR_WORKER
 int ready_pipe = -1, release_pipe = -1;
 bool spin_cpu = false, grow_memory = false, limit_address_space = false, limit_kernel_cpu = false;
 
@@ -89,9 +89,10 @@ void spin_until_kernel_cpu_limit(int signal_fd) {
     }
 }
 
-// Disposable control. The ceiling bounds virtual address space, including
-// existing mappings. Keep a small allowance for the positive allocation.
-bool arm_address_space_limit(rlim_t allowance = 16u * 1024u * 1024u) {
+#endif
+
+// The absolute address-space ceiling includes each process's existing mappings.
+bool arm_address_space_limit(rlim_t allowance) {
     const long page = sysconf(_SC_PAGESIZE);
     const int fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
@@ -114,6 +115,7 @@ bool arm_address_space_limit(rlim_t allowance = 16u * 1024u * 1024u) {
         observed.rlim_cur == ceiling && observed.rlim_max == ceiling;
 }
 
+#ifndef CHUNKS_APP_RAR_WORKER
 bool can_reserve_address_space(size_t size) {
     // PROT_NONE exercises virtual address space without forcing physical OOM.
     void *mapping = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -122,13 +124,14 @@ bool can_reserve_address_space(size_t size) {
 
 bool address_space_refuses_oversized_mapping() {
     constexpr size_t small = 1u * 1024u * 1024u, large = 64u * 1024u * 1024u;
-    if (!can_reserve_address_space(large) || !arm_address_space_limit() ||
+    if (!can_reserve_address_space(large) || !arm_address_space_limit(16u * 1024u * 1024u) ||
         !can_reserve_address_space(small)) return false;
     void *over = mmap(nullptr, large, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (over == MAP_FAILED) return errno == ENOMEM;
     munmap(over, large);
     return false;
 }
+#endif
 #endif
 
 bool same(const struct stat &a, const struct stat &b) {
@@ -174,7 +177,7 @@ int chunks_probe_open(const char *name, int flags) {
         if (in.fd < 0) return refuse(ENOENT);
         if (fstat(in.fd, &current) != 0 || !same(in.identity, current))
             return refuse(EACCES);
-#ifdef CHUNKS_UNRAR_JNI
+#if defined(CHUNKS_UNRAR_JNI) && !defined(CHUNKS_APP_RAR_WORKER)
         // Synthetic-only rendezvous at the first admitted native open.
         // Parent holds the writer without releasing it during this test.
         if (ready_pipe >= 0) {
@@ -390,6 +393,7 @@ int main(int argc, char **argv) {
 }
 
 #else
+#ifndef CHUNKS_APP_RAR_WORKER
 namespace {
 struct StageWriter {
     int fd;
@@ -500,7 +504,6 @@ int decodeIsolatedRoster(JNIEnv *env, jint kind, jint budget, jintArray fds,
 }
 }
 
-#ifndef CHUNKS_APP_RAR_WORKER
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeRoster(
     JNIEnv *env, jclass, jint kind, jint budget, jintArray fds, jint ready, jint release, jint mode) {
@@ -528,10 +531,14 @@ Java_io_github_gamesbyian_chunks_unrarprobe_IsolatedInputService_decodeStage(
 
 #endif
 
-// Separate generic Binder request. No test fixture kind or expected decoded size.
+#ifdef CHUNKS_APP_RAR_WORKER
+static bool armWorkerLimits(jlong budget, const std::vector<jint> &inputs);
+#endif
+
+// Generic Binder request with the same descriptor array for limits and decoding.
 static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jlong budget, jintArray fds, jint outputFd,
                                  jbyteArray password = nullptr) {
-    if (!fds || budget <= 0) return nullptr;
+    if (!fds || budget <= 0 || static_cast<uint64_t>(budget) > reviewedMaxOutput) return nullptr;
     const auto count = env->GetArrayLength(fds);
     if (count < 1 || static_cast<size_t>(count) > reviewedMaxVolumes) return nullptr;
     try {
@@ -549,6 +556,9 @@ static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jlong budget, jint
         std::vector<jint> raw(static_cast<size_t>(count));
         env->GetIntArrayRegion(fds, 0, count, raw.data());
         if (env->ExceptionCheck()) return nullptr;
+#ifdef CHUNKS_APP_RAR_WORKER
+        if (!armWorkerLimits(budget, raw)) return nullptr;
+#endif
         std::vector<int> inputs(raw.begin(), raw.end());
         std::string manifest;
         if (decodeGeneric(legacy == JNI_TRUE, static_cast<size_t>(budget), inputs,
@@ -559,17 +569,11 @@ static jstring decodeGenericJni(JNIEnv *env, jboolean legacy, jlong budget, jint
 
 #ifdef CHUNKS_APP_RAR_WORKER
 // CPU allowance scales with the exact descriptors and output budget handed to this one attempt.
-static bool armWorkerLimits(JNIEnv *env, jlong budget, jintArray fds) {
+static bool armWorkerLimits(jlong budget, const std::vector<jint> &inputs) {
     struct rlimit cpu{}, observed{};
     timespec used{};
-    if (!fds || budget <= 0 || static_cast<uint64_t>(budget) > reviewedMaxOutput) return false;
-    const auto count = env->GetArrayLength(fds);
-    if (count < 1 || static_cast<size_t>(count) > reviewedMaxVolumes) return false;
-    std::vector<jint> raw(static_cast<size_t>(count));
-    env->GetIntArrayRegion(fds, 0, count, raw.data());
-    if (env->ExceptionCheck()) return false;
     uint64_t input = 0;
-    for (const jint fd : raw) {
+    for (const jint fd : inputs) {
         struct stat st{};
         if (fd < 3 || fstat(fd, &st) != 0 || st.st_size <= 0 ||
             static_cast<uint64_t>(st.st_size) > reviewedMaxOutput - input) return false;
@@ -590,7 +594,6 @@ static bool armWorkerLimits(JNIEnv *env, jlong budget, jintArray fds) {
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_gamesbyian_chunks_LocalRarWorkerService_decodeStage(
     JNIEnv *env, jobject, jboolean legacy, jlong budget, jintArray fds, jint outputFd, jbyteArray password) {
-    if (!armWorkerLimits(env, budget, fds)) return nullptr;
     return decodeGenericJni(env, legacy, budget, fds, outputFd, password);
 }
 #else
