@@ -79,6 +79,9 @@ internal object LocalStoppedSwarmReview {
             return coverage.matched == coverage.missing && coverage.missing > 0
         }
 
+        fun current(engine: LocalTorrentEngine, row: LocalTransferStatus, job: Job): Boolean =
+            current(engine, row, listOf(job), listOf(this))
+
         private fun donorCurrent(engine: LocalTorrentEngine, job: Job): Boolean =
             source.job == job &&
                 source.unchanged(try { sample(engine, job) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null })
