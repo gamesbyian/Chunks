@@ -303,4 +303,24 @@ class TorrentMetainfoBuilderTest {
             assertEquals(22L, result.totalBytes)
         }
     }
+
+    @Test fun largeSelectionKeepsEarlierReviewsAndTheProviderOrder() {
+        val catalog = List(TorrentMetainfoBuilder.MAX_FILES) { index ->
+            Entry(listOf("$index.bin"), index.toLong() + 1) { error("Selection must not open a document") }
+        }
+        val full = CreateTorrentSource("Archive", catalog)
+        val last = catalog.lastIndex
+        val single = full.only(last)
+        val two = single.withFile(5, true)
+        assertEquals(catalog.size, full.selectedCount)
+        assertEquals(catalog.sumOf { it.sizeBytes }, full.totalBytes)
+        assertEquals(1, single.selectedCount)
+        assertEquals(catalog.last().sizeBytes, single.totalBytes)
+        assertEquals(2, two.selectedCount)
+        assertEquals(catalog[5].sizeBytes + catalog.last().sizeBytes, two.totalBytes)
+        assertEquals(listOf(catalog[5]), two.includedEntries(1))
+        assertEquals(listOf(catalog[5], catalog.last()), two.entries)
+        assertFalse(single.included(5))
+        assertTrue(full.included(5))
+    }
 }
