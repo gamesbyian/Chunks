@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.seeding.SeedingController
 
 /** Local policy ownership follows the same single digest / encoded pair convention as Details. */
 internal fun LocalTransferStatus.seedingIdentity(): String? {
@@ -9,6 +10,9 @@ internal fun LocalTransferStatus.seedingIdentity(): String? {
     if (full.legacyLocator() != infoHash) return null
     return if (full.v1 == null) full.v2 else full.encode()
 }
+
+internal fun LocalTransferStatus.seedingFacts(owner: String) =
+    SeedingController.Facts(owner, addedAtEpochMillis ?: 0L, trackerUrls = null, isPrivate = null)
 
 /** An occupied legacy slot can veto automation, never supply an assignment for another owner. */
 internal fun legacySeedingLocator(owner: String): String? =

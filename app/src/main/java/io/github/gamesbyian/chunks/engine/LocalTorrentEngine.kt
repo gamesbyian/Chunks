@@ -7043,41 +7043,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return uploadLimit(infoHash) == wanted
     }
 
-    /**
-     * Smart Seeding facts for every transfer: when it was added, its tracker URLs
-     * (null until metadata is known) and the private flag. Tracker URLs stay in
-     * memory for matching only; callers must never store or log them.
-     */
-    internal fun seedingFacts(
-        onVerified: (String, LocalTransferStatus) -> Unit = { _, _ -> }
-    ): List<io.github.gamesbyian.chunks.seeding.SeedingController.Facts> = try {
-        // This is a synchronizedMap: its ITERATOR requires the map's own
-        // monitor, not the enclosing engine's monitor. Copy immutable pairs
-        // before native reads so asynchronous Add/Remove cannot invalidate
-        // a live Map.Entry or silently discard all healthy seeding facts.
-        val snapshot = synchronized(handles) {
-            handles.entries.map { entry -> entry.key to entry.value }
-        }
-        synchronized(this) {
-            // Keep JNI access under the same engine lock as before. The map
-            // monitor has already been released, avoiding nested lock order.
-            seedingFactsBestEffort(snapshot) { (key, handle) ->
-                if (!handle.isValid) null else {
-                    val status = handle.status(TorrentHandle.QUERY_NAME)
-                    val row = projectTransferStatus(key, handle, status, readTrackers = false, readAvailability = false)
-                    val owner = row.seedingIdentity()?.takeIf { handles[key] === handle && registrationCurrent(row) }
-                    if (owner != null) onVerified(owner, row)
-                    // Include pending rows in the dry run without looking up a legacy assignment.
-                    val info = if (owner == null) null else handle.torrentFile()?.takeIf { it.isValid && status.hasMetadata() }
-                    io.github.gamesbyian.chunks.seeding.SeedingController.Facts(
-                        owner ?: "pending:" + row.nativeReviewToken, status.addedTime(),
-                        info?.let { handle.trackerRoster().map { it.first }.filter(::nativeTrackerUrlAdmitted) }, info?.isPrivate)
-                }
+    /** Look up private flag and trackers only for one reviewed seed-policy candidate. */
+    @Synchronized
+    internal fun seedingDetails(reviewed: LocalTransferStatus): io.github.gamesbyian.chunks.seeding.SeedingController.Facts? {
+        val owner = reviewed.seedingIdentity() ?: return null
+        return try {
+            val handle = handles[reviewed.infoHash] ?: return null
+            if (!registrationCurrent(reviewed)) return null
+            val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+            val isPrivate = info.isPrivate
+            val trackers = handle.withTrackers { list ->
+                list.mapNotNull { it.url().takeIf(::nativeTrackerUrlAdmitted) }
             }
-        }
-    } catch (_: Exception) {
-        // A failed snapshot cannot substantiate any transfer observation.
-        emptyList()
+            if (handles[reviewed.infoHash] !== handle || !registrationCurrent(reviewed)) return null
+            reviewed.seedingFacts(owner).copy(trackerUrls = trackers, isPrivate = isPrivate)
+        } catch (_: Exception) { null }
     }
 
     /** Keep the reviewed handle pinned across the cap write and independent observation. */

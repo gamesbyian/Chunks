@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.seedingFacts
+import io.github.gamesbyian.chunks.engine.seedingFactsBestEffort
+import io.github.gamesbyian.chunks.engine.seedingIdentity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.seeding.hostOnlyTrackers
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
@@ -150,8 +153,12 @@ internal class LiveSeedingDryRunSource(
                     val engine = LocalEngineHolder.current() ?: return@withContext SeedingDryRunRead.Unavailable(
                         "Transfers on $LOCAL_ENVIRONMENT_LABEL aren't loaded right now, so there is nothing to check. " +
                             "Nothing was changed.")
-                    val all = engine.seedingFacts()
-                    val transfers = all.take(MAX_TRANSFERS)
+                    val all = engine.baseInventory()
+                    val transfers = seedingFactsBestEffort(all.take(MAX_TRANSFERS)) { row ->
+                        val owner = row.seedingIdentity()
+                        if (owner == null) row.seedingFacts("pending:" + row.nativeReviewToken)
+                        else engine.seedingDetails(row)
+                    }
                     SeedingDryRunRead.Ready(SeedingDryRunSnapshot(transfers, all.size,
                         applyStore = PreferencesAssignmentStore(context),
                         assignment = frozen(context, null, transfers.map { it.infoHash })))
