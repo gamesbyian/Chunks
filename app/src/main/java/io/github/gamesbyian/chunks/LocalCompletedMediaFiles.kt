@@ -11,8 +11,6 @@ import io.github.gamesbyian.chunks.media.MediaFileHint
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.util.Locale
 
 /**
@@ -31,15 +29,10 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
     private fun row(hint: MediaFileHint): LocalTransferFile? =
         byPath[hint.path]?.takeIf { hint.sizeBytes == null || hint.sizeBytes == it.sizeBytes }
 
-    private fun root(): File? = try {
-        val selected = File(savePath).toPath()
-        if (!File(savePath).isAbsolute || Files.isSymbolicLink(selected) ||
-            !Files.isDirectory(selected, LinkOption.NOFOLLOW_LINKS)) null
-        else selected.toRealPath().toFile()
-    } catch (_: Exception) { null }
+    private fun root(): File? = LocalFileDiskCheck.canonicalRoot(File(savePath))?.toFile()
 
     private fun present(root: File, file: LocalTransferFile): Boolean =
-        LocalFileDiskCheck.classify(file, LocalFileDiskCheck.observe(root, file.path)) ==
+        LocalFileDiskCheck.classify(file, LocalFileDiskCheck.observe(root.toPath(), file.path)) ==
             LocalFileDiskCheck.Status.PRESENT
 
     /** Non-authorizing diagnostic only. No reader may use the result as an

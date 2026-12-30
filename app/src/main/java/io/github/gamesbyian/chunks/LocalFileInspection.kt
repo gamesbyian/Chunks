@@ -181,8 +181,7 @@ internal object LocalFileInspection {
         }
     }
 
-    private fun present(root: File, file: LocalTransferFile) = LocalFileDiskCheck.check(root, listOf(file))
-        .results.singleOrNull()?.status == LocalFileDiskCheck.Status.PRESENT
+    private fun present(root: File, file: LocalTransferFile) = LocalFileDiskCheck.check(root, file).status == LocalFileDiskCheck.Status.PRESENT
 
     private fun readFile(root: File, file: LocalTransferFile, captureLimit: Int,
         cancelled: () -> Boolean, includeLegacy: Boolean, onProgress: (Long) -> Unit) =

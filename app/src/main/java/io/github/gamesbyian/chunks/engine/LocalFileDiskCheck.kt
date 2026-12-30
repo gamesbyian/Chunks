@@ -55,9 +55,17 @@ object LocalFileDiskCheck {
 
         fun summary(): String {
             if (results.isEmpty()) return "No files to check."
-            val parts = Status.entries.mapNotNull { s -> count(s).takeIf { it > 0 }?.let { "$it ${s.label}" } }
-            val lead = if (problems.isEmpty()) "No problems found on disk." else
-                "${problems.size} of ${results.size} files need attention."
+            val counts = IntArray(Status.entries.size)
+            var problems = 0
+            for (result in results) {
+                counts[result.status.ordinal]++
+                if (result.status.problem) problems++
+            }
+            val parts = Status.entries.mapNotNull { status ->
+                counts[status.ordinal].takeIf { it > 0 }?.let { "$it ${status.label}" }
+            }
+            val lead = if (problems == 0) "No problems found on disk." else
+                "$problems of ${results.size} files need attention."
             return lead + " " + parts.joinToString("; ") + ". This checks presence and size only, not contents."
         }
     }
@@ -92,28 +100,35 @@ object LocalFileDiskCheck {
     fun check(saveDirectory: File, files: List<LocalTransferFile>): Report =
         inspect(saveDirectory, files, null)
 
+    internal fun check(saveDirectory: File, file: LocalTransferFile): FileResult {
+        val root = canonicalRoot(saveDirectory) ?: return FileResult(file, Status.FOLDER_UNAVAILABLE, null)
+        return result(file, observe(root, file.path))
+    }
+
     internal fun inspect(saveDirectory: File, files: List<LocalTransferFile>,
                          regular: ((Path, Long) -> Unit)?): Report {
-        val root = try {
-            val selected = saveDirectory.toPath().toAbsolutePath()
-            if (!saveDirectory.isAbsolute || Files.isSymbolicLink(selected) ||
-                !Files.isDirectory(selected, LinkOption.NOFOLLOW_LINKS)) null
-            else selected.toRealPath().takeIf {
-                Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS)
-            }
-        } catch (_: Exception) { null }
-        if (root == null)
-            return Report(files.map { FileResult(it, Status.FOLDER_UNAVAILABLE, null) })
+        val root = canonicalRoot(saveDirectory)
+            ?: return Report(files.map { FileResult(it, Status.FOLDER_UNAVAILABLE, null) })
         return Report(files.map { file ->
-            val observed = observe(root.toFile(), file.path)
+            val observed = observe(root, file.path)
             if (regular != null && observed?.isFile == true) regular(root.resolve(file.path), observed.length)
-            FileResult(file, classify(file, observed),
-                observed?.takeIf { it.exists && it.isFile && !it.error }?.length)
+            result(file, observed)
         })
     }
 
+    internal fun canonicalRoot(saveDirectory: File): Path? = try {
+        val selected = saveDirectory.toPath().toAbsolutePath()
+        if (!saveDirectory.isAbsolute || Files.isSymbolicLink(selected) ||
+            !Files.isDirectory(selected, LinkOption.NOFOLLOW_LINKS)) null
+        else selected.toRealPath().takeIf { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
+    } catch (_: Exception) { null }
+
+    private fun result(file: LocalTransferFile, observed: Observation?) =
+        FileResult(file, classify(file, observed),
+            observed?.takeIf { it.exists && it.isFile && !it.error }?.length)
+
     internal fun observe(
-        root: File,
+        root: Path,
         relativePath: String,
         readAttrs: (Path) -> BasicFileAttributes = {
             Files.readAttributes(it, BasicFileAttributes::class.java,
@@ -126,11 +141,10 @@ object LocalFileDiskCheck {
             return null
         val segments = relativePath.split('/')
         if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
-        val base = root.toPath()
-        var path: Path = base
+        var path = root
         for ((index, segment) in segments.withIndex()) {
             path = path.resolve(segment)
-            if (!path.startsWith(base)) return null
+            if (!path.startsWith(root)) return null
             val attrs = try {
                 readAttrs(path)
             } catch (_: NoSuchFileException) {

@@ -116,7 +116,7 @@ internal object LocalPayloadAccess {
     }
 
     private fun onDisk(root: File, file: LocalTransferFile) =
-        LocalFileDiskCheck.check(root, listOf(file)).results.singleOrNull()?.status ==
+        LocalFileDiskCheck.check(root, file).status ==
             LocalFileDiskCheck.Status.PRESENT
 
     /** Off main. No URI is issued by an abandoned/cancelled preparation. */

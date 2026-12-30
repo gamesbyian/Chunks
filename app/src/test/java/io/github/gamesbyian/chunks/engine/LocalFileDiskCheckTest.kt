@@ -127,7 +127,7 @@ class LocalFileDiskCheckTest {
     @Test fun accessDeniedDuringActualAttributeReadIsUnreadableNotMissing() {
         val root = Files.createTempDirectory("chunks-diskcheck-access-loss").toFile()
         try {
-            val observed = LocalFileDiskCheck.observe(root, "unknown.bin") {
+            val observed = LocalFileDiskCheck.observe(root.toPath(), "unknown.bin") {
                 throw java.nio.file.AccessDeniedException(it.toString())
             }
             assertNotNull(observed)

@@ -543,7 +543,7 @@ internal object LocalStoppedSwarmReview {
         if (!file.wanted || file.priority <= 0 ||
             file.sizeBytes != expected.readSize || file.sizeBytes != plan.size.toLong()) return null
         val root = File(expected.place)
-        val disk = LocalFileDiskCheck.check(root, listOf(file)).results.singleOrNull() ?: return null
+        val disk = LocalFileDiskCheck.check(root, file)
         val absent = destination && disk.status == LocalFileDiskCheck.Status.NOT_STARTED
         val backing = File(root, file.path)
         val physical = if (absent) {
