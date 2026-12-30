@@ -864,9 +864,10 @@ internal object FeedAutoIntake {
     fun runner(context: Context): Runner {
         val gate = DiscoveryRuntime.gate(context)
         val sources = DiscoveryRuntime.sources(context)
+        val filters = DiscoveryRuntime.filters(context)
         val fetcher = DiscoveryFeedFetcher.intake(gate)
         val signIns = io.github.gamesbyian.chunks.DownloadSignInSource.shared(context)
-        return Runner(Store(context), gate, { sources.list() }, { DiscoverySavedFilterStore(context).list() },
+        return Runner(Store(context), gate, sources::list, filters::confirmed,
             { sub, ticket, active -> fetcher.refresh(sub.url, ticket, sub, active) },
             device = { DeviceTransferConditions.read(context) },
             sourceGuard = { sub ->

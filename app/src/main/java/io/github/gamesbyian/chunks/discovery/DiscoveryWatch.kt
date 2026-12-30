@@ -505,11 +505,11 @@ internal object DiscoveryWatch {
     fun runOnce(context: Context, cancelled: () -> Boolean = { false }, now: Long = System.currentTimeMillis(),
         fetcher: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher.watch(it) },
         subscriptions: (() -> List<FeedSubscription>)? = null,
-        savedFilters: () -> List<String> = { DiscoverySavedFilterStore(context).list() },
+        savedFilters: () -> List<String> = { DiscoveryRuntime.filters(context).confirmed() },
         notifier: (Int) -> Unit = { notify(context, it) },
         publishRows: (() -> Unit) -> Unit = { it() },
         sourceStore: FeedSubscriptionStore = DiscoveryRuntime.sources(context),
-        savedSearches: () -> List<String> = { DiscoverySavedFilterStore.searches(context).confirmed() }): Int {
+        savedSearches: () -> List<String> = { DiscoveryRuntime.searches(context).confirmed() }): Int {
         val gate = DiscoveryRuntime.gate(context)
         val store = DiscoveryWatchStore(context)
         val (watchTicket, settings) = store.beginWatch()

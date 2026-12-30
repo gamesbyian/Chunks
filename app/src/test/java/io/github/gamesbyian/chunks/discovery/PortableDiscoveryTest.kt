@@ -71,6 +71,27 @@ class PortableDiscoveryTest {
         assertEquals(PortableDiscovery.Added(0, 0, 0, false), PortableDiscovery.add(context, contents, feeds(), filters(), searches()))
     }
 
+    @Test fun temporaryEntriesStayOutOfPortableExportsAndBackgroundRules() {
+        val feeds = feeds()
+        val filters = filters()
+        val searches = searches()
+        feeds.add("Durable", "https://durable.example/rss")
+
+        keys.available = false
+        assertTrue(feeds.add("Temporary", "https://volatile.example/rss") is FeedSubscriptionStore.Saved.MemoryOnly)
+        assertEquals(DiscoverySavedFilterStore.Saved.MemoryOnly, filters.add("temporary filter"))
+        assertEquals(DiscoverySavedFilterStore.Saved.MemoryOnly, searches.add("temporary search"))
+        keys.available = true
+
+        assertEquals(listOf("https://volatile.example/rss"), feeds.list().map { it.url })
+        assertEquals(listOf("temporary filter"), filters.list())
+        assertEquals(listOf("temporary search"), searches.list())
+        val export = PortableDiscovery.read(context, feeds, filters, searches)
+        assertEquals(listOf("https://durable.example/rss"), export.contents.feeds.map { it.url })
+        assertTrue(export.contents.filters.isEmpty())
+        assertTrue(export.contents.searches.isEmpty())
+    }
+
     @Test fun aFileThatCarriesAPrivateAddressIsRefused() {
         fun file(address: String) = JSONObject().put("format", PortableSettingsFile.FORMAT).put("version", 1).put("parts", JSONObject()
             .put("discovery", JSONObject("""{"feeds":[{"name":"A","address":"$address"}]}"""))).toString()

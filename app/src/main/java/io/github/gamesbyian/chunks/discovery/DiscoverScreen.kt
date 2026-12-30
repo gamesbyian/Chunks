@@ -87,8 +87,8 @@ internal fun DiscoverScreen(
     onReviewAdd: (ExternalAddSource) -> Unit,
     fetcherFactory: (DiscoveryGate) -> DiscoveryFeedFetcher = { DiscoveryFeedFetcher(it) },
     storeFactory: (android.content.Context) -> FeedSubscriptionStore = DiscoveryRuntime::sources,
-    filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore(it) },
-    searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = { DiscoverySavedFilterStore.searches(it) },
+    filterStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = DiscoveryRuntime::filters,
+    searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = DiscoveryRuntime::searches,
     syncWatch: (android.content.Context) -> Unit = { DiscoveryWatch.sync(it) },
     clock: () -> Long = System::currentTimeMillis,
     prowlarrFactory: (DiscoveryGate) -> ProwlarrClient = { ProwlarrClient(it) }
