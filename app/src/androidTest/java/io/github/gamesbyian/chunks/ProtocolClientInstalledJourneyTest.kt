@@ -445,6 +445,17 @@ class ProtocolClientInstalledJourneyTest {
     }
 
     @Test fun installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster() {
+        var phase = "fixture-preferences"
+        try {
+            verifyReviewedQueue { phase = it; mappingStage(it) }
+        } catch (failure: io.github.gamesbyian.chunks.rpc.TransportFailure) {
+            android.util.Log.i("ChunksQueueWitness",
+                "CHUNKS_SAFE_DIAG qbit-transport phase=$phase stage=${failure.stage.name}")
+            throw failure
+        }
+    }
+
+    private fun verifyReviewedQueue(mark: (String) -> Unit) {
         assumeTrue("Disposable runner daemon only", args.getString("chunks_protocol_queue") == "authorized")
         val kind = RemoteBackendKind.valueOf(decoded("chunks_protocol_kind_b64"))
         val address = decoded("chunks_protocol_url_b64")
@@ -459,13 +470,16 @@ class ProtocolClientInstalledJourneyTest {
                     QueueTarget.Switch(true))
             }
         }
+        mark("fixture-inventory")
         assertEquals("The fixture daemon starts with an empty queue", 0, runBlocking { queue.queueRoster().size })
+        mark("fixture-registering")
         val fixtures = (1..3).map { fixture("reviewed-queue-$it") }
         runBlocking {
             fixtures.forEach { source ->
                 queue.add(ClientAddRequest(ClientAddSource.TorrentFile(source.torrent), "/downloads", startNow = false))
             }
         }
+        mark("fixture-roster")
         val before = runBlocking {
             withTimeout(12_000L) {
                 var observed = queue.queueRoster()
@@ -488,7 +502,9 @@ class ProtocolClientInstalledJourneyTest {
         }
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            connect(kind, address, user, pass, ::mappingStage)
+            mark("ui-connect")
+            connect(kind, address, user, pass, mark)
+            mark("ui-review")
             val details = hasContentDescription("Details for $name", substring = true)
             waitFor("exact queue fixture in canonical Transfers") { runCatching { scrollToNode(details) }.isSuccess }
             rule.onAllNodes(details).onFirst().performClick()
@@ -507,7 +523,7 @@ class ProtocolClientInstalledJourneyTest {
                 clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected
             }
             assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
-            mappingStage("reviewed-queue-clipboard-verified")
+            mark("reviewed-queue-clipboard-verified")
             assertEquals("Preview must not change the full daemon roster", before, runBlocking { queue.queueRoster() })
             activate("Confirm queue move")
             val atFront = requireNotNull(before.move(exact, QueueOrderMove.FRONT))
@@ -515,7 +531,7 @@ class ProtocolClientInstalledJourneyTest {
                 visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == atFront
             }
             assertTrue(atFront.allStopped)
-            mappingStage("reviewed-queue-front-verified")
+            mark("reviewed-queue-front-verified")
             activate("Review queue order")
             activate("Move to back…")
             assertEquals("The reverse preview must also be read-only", atFront, runBlocking { queue.queueRoster() })
@@ -524,10 +540,11 @@ class ProtocolClientInstalledJourneyTest {
                 visible("Change queue order: confirmed") && runBlocking { queue.queueRoster() } == before
             }
             assertTrue(before.allStopped)
-            mappingStage("reviewed-queue-back-verified")
+            mark("reviewed-queue-back-verified")
 
             // Only this isolated daemon is writable. Leave position three stopped and
             // fill its two download slots through a different authenticated connection.
+            mark("fixture-filling-slots")
             val active = fixtures.take(2).map { it.infoHashV1 }.toSet()
             runBlocking {
                 queue.setNativeQueue(requireNotNull(queue.nativeQueue()), QueueField.DOWNLOADS, QueueTarget.Slots(2))
@@ -539,6 +556,7 @@ class ProtocolClientInstalledJourneyTest {
                 states == fixtures.associate { it.infoHashV1 to
                     if (it.infoHashV1 in downloading) ClientRunState.DOWNLOADING else ClientRunState.STOPPED }
             }
+            mark("fixture-active-read")
             waitFor("two independent active registrations") { matches(active) }
             val start = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Start")
             LazyComposeActions.activateOnce(rule, start)
@@ -550,6 +568,7 @@ class ProtocolClientInstalledJourneyTest {
             LazyComposeActions.activateOnce(rule, start)
             activate("Queue next")
             activate("Confirm Queue next")
+            mark("ui-waiting-queued")
             waitFor("waiting without preemption") {
                 visible("Queued next on qBittorrent") && runBlocking {
                     queue.torrents().associate { it.hash to it.runState } ==
@@ -560,6 +579,7 @@ class ProtocolClientInstalledJourneyTest {
             // A daemon-side Stop can precede the ticket readback and subsequent
             // inventory reload. Observe all three before looking for Start.
             waitFor("queued Stop confirmed") { visible("Stop: confirmed") }
+            mark("ui-queued-stop-read")
             waitFor("waiting cancelled without preemption") { matches(active) }
             waitFor("Details ready to start again") {
                 rule.onAllNodes(start and isEnabled()).fetchSemanticsNodes().size == 1
@@ -569,9 +589,10 @@ class ProtocolClientInstalledJourneyTest {
             activate("Review Make room and start")
             assertTrue("No Stops before the final confirmation", matches(active))
             activate("Apply stops and start")
+            mark("ui-admission-read")
             try {
                 waitFor("daemon confirms two stopped bystanders and an active target") { matches(setOf(exact)) }
-                mappingStage("reviewed-queue-admission-daemon-verified")
+                mark("reviewed-queue-admission-daemon-verified")
                 waitFor("app confirms admission after both stops") {
                     visible("Download admitted on qBittorrent after 2 confirmed stops")
                 }
@@ -597,7 +618,7 @@ class ProtocolClientInstalledJourneyTest {
                 throw failure
             }
             assertTrue("The daemon admission still holds after the app reports confirmation", matches(setOf(exact)))
-            mappingStage("reviewed-queue-admission-verified")
+            mark("reviewed-queue-admission-verified")
 
             // Restore the same pressure, then pick different actions on the two active jobs.
             val stop = hasTestTag(ChunksSemantics.PROTOCOL_START_STOP) and hasText("Stop")
@@ -630,10 +651,11 @@ class ProtocolClientInstalledJourneyTest {
                         fixtures[1].infoHashV1 to ClientRunState.STOPPED, exact to ClientRunState.DOWNLOADING)
                 }
             }
-            mappingStage("reviewed-queue-mixed-verified")
+            mark("reviewed-queue-mixed-verified")
         }
+        mark("fixture-seed-review")
         verifySeedAdmission(queue, exact, fixtures[1].infoHashV1)
-        mappingStage("reviewed-queue-seeds-verified")
+        mark("reviewed-queue-seeds-verified")
     }
 
     private fun verifySeedAdmission(queue: QBittorrentClient, download: String, held: String) = runBlocking {
