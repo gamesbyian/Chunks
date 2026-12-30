@@ -138,6 +138,9 @@ class LocalStorageCapInstrumentedTest {
                 .assertExists()
             assertEquals(gib, LocalCapPreferenceStore(context).get(root))
             rule.onNodeWithText("Clear advisory limit").performScrollTo().performClick()
+            rule.waitUntil(10_000) {
+                store.get(root) == null && hasOneText("Advisory limit cleared.", substring = true)
+            }
             assertNull(LocalCapPreferenceStore(context).get(root))
             rule.onNodeWithText("Advisory limit cleared.", substring = true).assertExists()
             assertEquals(2 * gib, store.get(other))
