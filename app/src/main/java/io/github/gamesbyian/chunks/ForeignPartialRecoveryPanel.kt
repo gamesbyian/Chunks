@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.isBidiFormattingOrLineSeparator
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -243,7 +244,7 @@ private fun ForeignPartialCopyReview(offer: ForeignPartialAddPlan.Offer, generat
 }
 
 private fun reportablePartialPath(path: String): Boolean = path.length <= 512 && path.none {
-    it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069' ||
+    it.isISOControl() || it.isBidiFormattingOrLineSeparator() ||
         it == '\u061c' || it == '\u200e' || it == '\u200f'
 }
 

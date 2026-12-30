@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.isBidiFormattingOrLineSeparator
 import org.json.JSONArray
 
 /** Equality covers all observed jobs, including those outside the visible preview. */
@@ -82,7 +83,7 @@ internal data class QBittorrentQueueActivity private constructor(private val row
                 val forced = requireNotNull(job.opt("force_start") as? Boolean)
                 val name = (job.opt("name") as? String)?.takeIf { text ->
                     text.length in 1..2048 && text.none { it.isISOControl() ||
-                        it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069' }
+                        it.isBidiFormattingOrLineSeparator() }
                 } ?: "Job name unavailable"
                 Row(locator, requireNotNull(job.exactFileInteger("added_on")?.takeIf { it > 0 }),
                     state, forced || state.startsWith("forced"), requireNotNull(job.exactFileInteger("priority")), name)

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.isBidiFormattingControl
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
@@ -259,7 +260,7 @@ internal class LocalWatchedFolder(
 
     private fun readableName(name: String): Boolean =
         name.length in 1..MAX_NAME &&
-            name.none { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
+            name.none { it.isISOControl() || it.isBidiFormattingControl() }
 
     private fun digestKeys(entries: Collection<Entry>): Set<String> {
         val digest = MessageDigest.getInstance("SHA-256")

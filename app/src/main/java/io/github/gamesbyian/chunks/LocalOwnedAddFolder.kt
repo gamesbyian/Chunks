@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.isBidiFormattingControl
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -20,7 +21,7 @@ internal object LocalOwnedAddFolder {
             name.startsWith(".") || name.endsWith(".") ||
             name.any {
                 it == '/' || it == '\\' || it.code < 32 || it.code == 127 ||
-                    it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069'
+                    it.isBidiFormattingControl()
             }) return null
         return name
     }

@@ -36,8 +36,7 @@ internal object TransferHealthReport {
                 '\r' -> append("\\r")
                 '\t' -> append("\\t")
                 else -> if (ch.code < 32 || ch.code in 0x7F..0x9F ||
-                    ch.code in 0x202A..0x202E || ch.code in 0x2066..0x2069 ||
-                    ch.code == 0x2028 || ch.code == 0x2029)
+                    ch.isBidiFormattingOrLineSeparator())
                     append("\\u").append(ch.code.toString(16).padStart(4, '0'))
                 else append(ch)
             }

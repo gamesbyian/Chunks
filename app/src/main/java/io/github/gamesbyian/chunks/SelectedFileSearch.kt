@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.isBidiFormattingControl
 import io.github.gamesbyian.chunks.model.LocalSearchQuery
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.ClientFile
@@ -304,7 +305,7 @@ internal object SelectedFileSearch {
             // Duplicate indices or malformed rows are ambiguous; refuse this source.
             if (file.index < 0 || file.sizeBytes < 0 || file.path.isBlank() ||
                 file.path.length > MAX_PATH_LENGTH ||
-                file.path.any { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' } ||
+                file.path.any { it.isISOControl() || it.isBidiFormattingControl() } ||
                 file.completedBytes?.let { n -> n !in 0L..file.sizeBytes } == true ||
                 !indices.add(file.index)
             ) return Inspected(Coverage.INVALID, 0, 0, emptyList())

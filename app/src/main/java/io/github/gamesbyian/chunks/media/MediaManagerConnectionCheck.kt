@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.discovery.ProwlarrClient
 import io.github.gamesbyian.chunks.discovery.ServiceHttp
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactFileInteger
+import io.github.gamesbyian.chunks.model.isBidiFormattingOrLineSeparator
 import java.io.IOException
 import java.net.URI
 import java.util.Locale
@@ -114,7 +115,7 @@ internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, p
             val id = row.exactFileInteger("id")?.takeIf { it > 0 } ?: return null
             val path = (row.opt("path") as? String)?.takeIf { raw ->
                 raw.length in 1..4096 && (raw.startsWith('/') || WINDOWS_PATH.containsMatchIn(raw)) &&
-                    raw.none { it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069' }
+                    raw.none { it.isISOControl() || it.isBidiFormattingOrLineSeparator() }
             } ?: return null
             if (!ids.add(id) || !paths.add(path)) return null
             val accessible = if (row.isNull("accessible")) null else row.opt("accessible") as? Boolean ?: return null
