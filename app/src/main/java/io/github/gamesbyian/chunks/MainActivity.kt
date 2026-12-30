@@ -2356,12 +2356,7 @@ internal fun ChunksApp(
             ConnectionScreen(
                 addLogin = connectionUi.addLogin,
                 setupImport = setupImport,
-                onRestoredConnections = {
-                    val (rtorrent, others) = withContext(Dispatchers.IO) { profileRoster.list() to protocolProfileRoster.list() }
-                    savedProfiles = rtorrent
-                    savedProtocolProfiles = others
-                    savedLoginPresent = vault.hasSavedLogin() || rtorrent.isNotEmpty() || others.isNotEmpty()
-                },
+                onRestoredConnections = savedConnections::reload,
                 openClientSettings = catalogUi.clientSettingsRequested,
                 onClientSettingsOpened = { catalogUi.clientSettingsRequested = null },
                 onLeaveClientSettings = { if (screensBehind.isNotEmpty()) leaveTool() },
@@ -2607,82 +2602,23 @@ internal fun ChunksApp(
                     combinedFromConnections = true
                     section = Section.COMBINED
                 },
-                onRenameReadOnlyProfile = { profile, newLabel ->
-                    val saved = withContext(Dispatchers.IO) {
-                        runCatching { protocolProfileRoster.rename(profile.id, newLabel) }.getOrDefault(false)
-                    }
-                    if (saved) {
-                        savedProtocolProfiles = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
-                    }
-                    saved
-                },
+                onRenameReadOnlyProfile = { profile, newLabel -> savedConnections.renameProtocol(profile.id, newLabel) },
                 onForgetReadOnlyProfile = { profile ->
-                    RemoteCredentialLock.invalidate()
-                    // Hide immediately. A late background inventory may not
-                    // resurrect a just-forgotten account during its IO write.
-                    savedProtocolProfiles = savedProtocolProfiles.filterNot { it.id == profile.id }
+                    savedConnections.forgetProtocol(scope, profile)
                     if (transientReadOnlyProfile?.id == profile.id) transientReadOnlyProfile = null
                     if (verifiedReadOnlyProfileId == profile.id) verifiedReadOnlyProfileId = null
-                    credentialChanges.submit(scope) { revision ->
-                        val deleted = withContext(Dispatchers.IO) {
-                            runCatching { protocolProfileRoster.forget(profile.id) }.getOrDefault(false).also { forgotten ->
-                                if (forgotten) RemoteProfileForget.keepNothing(context,
-                                    CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id),
-                                    io.github.gamesbyian.chunks.model.EnvironmentId(profile.id))
-                            }
-                        }
-                        val remaining = withContext(Dispatchers.IO) { protocolProfileRoster.list() }
-                        if (credentialChanges.isLatest(revision)) {
-                            savedProtocolProfiles = remaining
-                            savedLoginPresent = vault.hasSavedLogin() || savedProfiles.isNotEmpty() ||
-                                remaining.isNotEmpty()
-                            credentialNotice = if (deleted) "Saved connection forgotten on this device."
-                                else "Could not confirm credential removal. Review saved connections."
-                        }
-                    }
                 },
                 onSelectProfile = { profile ->
                     selectSavedRTorrentForm(profile)
                     credentialNotice = "Selected saved profile. Connect to authenticate."
                 },
-                onRenameProfile = { profile, displayLabel ->
-                    val saved = withContext(Dispatchers.IO) {
-                        try { profileRoster.rename(profile.id, displayLabel) }
-                        catch (_: Exception) { false }
-                    }
-                    if (saved) savedProfiles = withContext(Dispatchers.IO) { profileRoster.list() }
-                    saved
-                },
+                onRenameProfile = { profile, label -> savedConnections.renameRTorrent(profile.id, label) },
                 onForgetProfile = { profile ->
                     if (!loading) {
                         connectionUi.addLogin.abandon()
-                        if (remembered == profile.credentials) remembered = null
-                        // Revoke pending Connect saves at the moment Forget
-                        // is requested, not after its IO coroutine starts.
-                        RemoteCredentialLock.invalidate()
-                        credentialChanges.submit(scope) { revision ->
-                            val removed = withContext(Dispatchers.IO) {
-                                try {
-                                    RemoteProfileForget.forget(profileRoster, vault, profile).also { forgotten ->
-                                        if (forgotten) {
-                                            val account = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)
-                                            RemoteProfileForget.keepNothing(context, account,
-                                                io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(account))
-                                        }
-                                    }
-                                } catch (_: Exception) { false }
-                            }
-                            if (credentialChanges.isLatest(revision)) {
-                                val refreshed = withContext(Dispatchers.IO) { profileRoster.list() }
-                                // A newer tap may occur while this IO read is suspended.
-                                if (!credentialChanges.isLatest(revision)) return@submit
-                                savedProfiles = refreshed
-                                savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
-                                if (removed && endpoint == profile.credentials.endpoint &&
-                                    username == profile.credentials.username) secret.clear()
-                                credentialNotice = if (removed) "Saved profile forgotten on this device."
-                                    else "Could not confirm full credential removal. Review saved profiles."
-                            }
+                        savedConnections.forgetRTorrent(scope, profile) {
+                            if (endpoint == profile.credentials.endpoint && username == profile.credentials.username)
+                                secret.clear()
                         }
                     }
                 },

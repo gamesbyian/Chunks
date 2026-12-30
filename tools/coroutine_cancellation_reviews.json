@@ -234,14 +234,6 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "broad-catch",
-  "fingerprint": "57bf2d35868619134040ec86",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RememberedRemoteProfileRoster.rename is a synchronized plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "broad-catch",
   "fingerprint": "7565651528bc818008b8c8a3",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
@@ -254,14 +246,6 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "RemoteCredentialLock.saveVerifiedPairIfCurrent and RemoteRememberChoice.declineIfCurrent are plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "broad-catch",
-  "fingerprint": "2aff5142021780197ecdf0ad",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RemoteProfileForget.forget and keepNothing, aliasScopeOf and serverIdOfAliasScope are plain funs."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
@@ -278,22 +262,6 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "SmartRoutingPolicyStore.read() is a plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "runCatching",
-  "fingerprint": "7a1bb65e176bdb410fa0db54",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RememberedRemoteProtocolProfiles.rename is a synchronized plain fun."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "runCatching",
-  "fingerprint": "b3a7161e1f3d6bdef5a302ec",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RememberedRemoteProtocolProfiles.forget is a synchronized plain fun."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolAddScreen.kt",
