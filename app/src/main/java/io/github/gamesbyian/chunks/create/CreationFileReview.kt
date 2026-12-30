@@ -33,9 +33,9 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton({ open = !open }, button, enabled = enabled) {
         Text((if (open) "Hide file choices" else "Review files to include") +
-            " · ${source.entries.size} of ${catalog.size}")
+            " · ${source.selectedCount} of ${catalog.size}")
     }
-    if (source.entries.size != catalog.size) Text("Excluded files stay on your device and are left out of this torrent. Picking the folder again starts with every file.")
+    if (source.selectedCount != catalog.size) Text("Excluded files stay on your device and are left out of this torrent. Picking the folder again starts with every file.")
     if (!open) return
     Text("Only checked paths will be hashed and shared. Keep at least one file. Changing the selection resets web seeds, alignment, DHT nodes and public torrent links.")
     OutlinedTextField(query, { query = it.take(256); page = 0 }, label = { Text("Filter paths without changing selection") },
@@ -55,14 +55,14 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
         val index = indices[position]
         val entry = catalog[index]
         val included = source.included(index)
-        val editable = enabled && (!included || source.entries.size > 1)
+        val editable = enabled && (!included || source.selectedCount > 1)
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
             included, enabled = editable, role = Role.Checkbox, onValueChange = { change(source.withFile(index, it)) }
         ), verticalAlignment = Alignment.CenterVertically) {
             Checkbox("CreationFileReview.1", included, null, enabled = editable)
             Text("${index + 1}. ${entry.path.joinToString("/")} · ${Units.bytes(entry.sizeBytes)}")
         }
-        if (source.entries.size > 1 || !included) TextButton({ change(source.only(index)) }, button, enabled = enabled) {
+        if (source.selectedCount > 1 || !included) TextButton({ change(source.only(index)) }, button, enabled = enabled) {
             Text("Include only file ${index + 1}")
         }
     }
@@ -113,7 +113,7 @@ internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current
                         OutlinedButton({ clipboard.copy(source.name) }, place) { Text("Copy torrent name") }
                         OutlinedButton({ clipboard.copy(source.totalBytes.toString()) }, place) { Text("Copy total bytes") }
                     }
-                    for (i in shown * 12 until minOf(source.entries.size, (shown + 1) * 12)) {
+                    for (i in shown * 12 until minOf(source.selectedCount, (shown + 1) * 12)) {
                         val entry = source.entries[i]
                         val path = entry.path.joinToString("/")
                         val size = Units.bytes(entry.sizeBytes)
@@ -127,7 +127,7 @@ internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current
                         }
                     }
                     if (shown > 0) OutlinedButton({ page = shown - 1 }, button) { Text("Previous included paths") }
-                    if ((shown + 1) * 12 < source.entries.size)
+                    if ((shown + 1) * 12 < source.selectedCount)
                         OutlinedButton({ page = shown + 1 }, button) { Text("Next included paths") }
                 }
             }

@@ -344,8 +344,9 @@ internal fun CreateTorrentScreen(
                     "Files are aligned to piece boundaries, and the torrent has two info hashes."
                 CreationFormat.V2 -> "Only v2 clients can join this swarm. Seeding a copy verifies the full SHA-256 info hash."
             }, style = MaterialTheme.typography.bodySmall)
-            val compactLength = if (format == CreationFormat.V1 && !private && peerRoot == null && similar.isBlank() && collectionNames.isBlank())
-                BrowserSeederExport.compactPieceLength(picked.name, picked.entries) else null
+            val compactLength = if (picked.selectedCount == 1 && format == CreationFormat.V1 &&
+                !private && peerRoot == null && similar.isBlank() && collectionNames.isBlank())
+                remember(picked) { BrowserSeederExport.compactPieceLength(picked.name, picked.entries) } else null
             var compact by remember(picked, compactLength) { mutableStateOf(false) }
             if (compactLength != null) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -361,7 +362,7 @@ internal fun CreateTorrentScreen(
                 Text("Uses larger pieces (${Units.bytes(compactLength.toLong())}) and changes the torrent hash. " +
                     "Choose before sharing. No connection starts.", style = MaterialTheme.typography.bodySmall)
             }
-            if (picked.entries.size > 1 && format == CreationFormat.V1) {
+            if (picked.selectedCount > 1 && format == CreationFormat.V1) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(value = alignFiles, enabled = !busy, role = Role.Checkbox, onValueChange = {
                         alignFiles = it
@@ -601,17 +602,18 @@ private class CreatedTorrentReview(
 
 @Composable
 private fun CreateReview(source: CreateTorrentSource, clipboard: InformationClipboard) {
+    val preview = remember(source) { source.includedEntries(5) }
     SelectableInformation(clipboard) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(source.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("${source.entries.size} file${if (source.entries.size == 1) "" else "s"} · " +
+            Text("${source.selectedCount} file${if (source.selectedCount == 1) "" else "s"} · " +
                 "${Units.bytes(source.totalBytes)} (${source.totalBytes} bytes)")
-            source.entries.take(5).forEach {
+            preview.forEach {
                 Text(it.path.joinToString("/") + " · " + Units.bytes(it.sizeBytes),
                     modifier = Modifier.exactValues { bytes("Size", it.sizeBytes) },
                     style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             }
-            if (source.entries.size > 5) Text("and ${source.entries.size - 5} more", style = MaterialTheme.typography.bodySmall,
+            if (source.selectedCount > 5) Text("and ${source.selectedCount - 5} more", style = MaterialTheme.typography.bodySmall,
                 color = ChunksColors.TextSecondary)
         }
     }

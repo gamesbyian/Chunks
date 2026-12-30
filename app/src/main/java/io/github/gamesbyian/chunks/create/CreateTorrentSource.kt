@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import io.github.gamesbyian.chunks.ProviderReadLane
 import java.io.IOException
+import java.util.BitSet
 
 /**
  * The files a user picked for Create & Share, read through Android's document
@@ -14,27 +15,50 @@ import java.io.IOException
  * read-only; bytes are read later, once, by [TorrentMetainfoBuilder].
  */
 internal class CreateTorrentSource private constructor(
-    val name: String, val catalog: List<TorrentMetainfoBuilder.Entry>, private val omitted: Set<Int>
+    val name: String, val catalog: List<TorrentMetainfoBuilder.Entry>, private val omitted: BitSet,
+    selectedBytes: Long?
 ) {
-    constructor(name: String, entries: List<TorrentMetainfoBuilder.Entry>) : this(name, entries.toList(), emptySet())
+    constructor(name: String, entries: List<TorrentMetainfoBuilder.Entry>) : this(name, entries.toList(), BitSet(), null)
 
     // Positions in the provider listing, never a name search or a second folder scan.
-    val entries = if (omitted.isEmpty()) catalog else catalog.filterIndexed { index, _ -> index !in omitted }
-    fun included(index: Int) = index in catalog.indices && index !in omitted
+    val selectedCount = catalog.size - omitted.cardinality()
+    val totalBytes = selectedBytes ?: catalog.sumOf { it.sizeBytes }
+    val entries by lazy { if (omitted.isEmpty) catalog else includedEntries(selectedCount) }
+
+    fun included(index: Int) = index in catalog.indices && !omitted[index]
+
+    fun includedEntries(limit: Int): List<TorrentMetainfoBuilder.Entry> {
+        val count = minOf(selectedCount, limit)
+        return buildList(count) {
+            var index = omitted.nextClearBit(0)
+            repeat(count) {
+                add(catalog[index])
+                index = omitted.nextClearBit(index + 1)
+            }
+        }
+    }
 
     fun withFile(index: Int, include: Boolean): CreateTorrentSource {
         require(index in catalog.indices)
         if (included(index) == include) return this
-        require(include || entries.size > 1)
-        return CreateTorrentSource(name, catalog, if (include) omitted - index else omitted + index)
+        require(include || selectedCount > 1)
+        val next = BitSet().apply {
+            or(omitted)
+            set(index, !include)
+        }
+        val size = catalog[index].sizeBytes
+        return CreateTorrentSource(name, catalog, next, if (include) totalBytes + size else totalBytes - size)
     }
 
     fun only(index: Int): CreateTorrentSource {
         require(index in catalog.indices)
-        return CreateTorrentSource(name, catalog, catalog.indices.filterTo(mutableSetOf()) { it != index })
+        if (selectedCount == 1 && included(index)) return this
+        val next = BitSet(catalog.size).apply {
+            set(0, catalog.size)
+            clear(index)
+        }
+        return CreateTorrentSource(name, catalog, next, catalog[index].sizeBytes)
     }
-
-    val totalBytes: Long = entries.sumOf { it.sizeBytes }
 
     companion object {
         private val listings = ProviderReadLane(2)
