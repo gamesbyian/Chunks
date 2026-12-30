@@ -145,8 +145,9 @@ internal fun rememberCombinedTransferSearch(
     val labelled = remember(sources, label) {
         if (label == null) null else sources.flatMap { it.transfers }.filter { label in it.clientLabels.orEmpty() }.mapTo(mutableSetOf()) { it.key }
     }
+    val belongsToCollection = remember(collection) { CollectionMembershipFilter.selection(collection) }
     val include: ((UnifiedTransferKey) -> Boolean)? = if (collection == null && type == null && labelled == null) null else { key ->
-        CollectionMembershipFilter.matches(collection, names[key].orEmpty()) && (type == null || typed[key] == type) &&
+        belongsToCollection(names[key].orEmpty()) && (type == null || typed[key] == type) &&
             (labelled == null || key in labelled)
     }
     if (query.search.isBlank() || sources.sumOf { it.transfers.size } <= IMMEDIATE_TRANSFER_COUNT) {

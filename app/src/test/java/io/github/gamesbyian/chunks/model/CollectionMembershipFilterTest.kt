@@ -7,26 +7,27 @@ import org.junit.Test
 
 class CollectionMembershipFilterTest {
     @Test fun noSelectedCollectionShowsAllTransfersEvenWithoutMemberships() {
-        assertTrue(CollectionMembershipFilter.matches(null, emptyList()))
-        assertTrue(CollectionMembershipFilter.matches(null, listOf("Star Trek")))
+        assertTrue(CollectionMembershipFilter.selection(null)(emptyList()))
+        assertTrue(CollectionMembershipFilter.selection(null)(listOf("Star Trek")))
     }
 
     @Test fun selectedCollectionMatchesOnlyExactMembershipNamesIgnoringCase() {
-        assertTrue(CollectionMembershipFilter.matches("star trek", listOf("Star Trek", "Science Fiction")))
-        assertFalse(CollectionMembershipFilter.matches("Star Trek", emptyList()))
-        assertFalse(CollectionMembershipFilter.matches("Star Trek", listOf("Star Trekkin", "Star")))
-        assertFalse(CollectionMembershipFilter.matches("Star Trek", listOf("Doctor Who")))
+        assertTrue(CollectionMembershipFilter.selection("star trek")(listOf("Star Trek", "Science Fiction")))
+        assertFalse(CollectionMembershipFilter.selection("Star Trek")(emptyList()))
+        assertFalse(CollectionMembershipFilter.selection("Star Trek")(listOf("Star Trekkin", "Star")))
+        assertFalse(CollectionMembershipFilter.selection("Star Trek")(listOf("Doctor Who")))
     }
 
     @Test fun aSlashNestsACollectionUnderItsParent() {
-        assertTrue(CollectionMembershipFilter.matches("Movies", listOf("Movies / Sci-fi")))
-        assertTrue(CollectionMembershipFilter.matches("movies / sci-fi", listOf("Movies / Sci-fi  /  1970s")))
-        assertFalse(CollectionMembershipFilter.matches("Movies / Sci-fi", listOf("Movies")))
-        assertFalse(CollectionMembershipFilter.matches("Movie", listOf("Movies / Sci-fi")))
-        assertEquals(listOf("Movies", "Movies / Sci-fi"), CollectionMembershipFilter.parents("Movies /  Sci-fi / 1970s"))
+        assertTrue(CollectionMembershipFilter.selection("Movies")(listOf("Movies / Sci-fi")))
+        assertTrue(CollectionMembershipFilter.selection("movies / sci-fi")(listOf("Movies / Sci-fi  /  1970s")))
+        assertFalse(CollectionMembershipFilter.selection("Movies / Sci-fi")(listOf("Movies")))
+        assertFalse(CollectionMembershipFilter.selection("Movie")(listOf("Movies / Sci-fi")))
+        assertEquals(listOf("Movies" to 1, "Movies / Sci-fi" to 1, "Movies / Sci-fi / 1970s" to 1),
+            CollectionMembershipFilter.choices(listOf(listOf("Movies /  Sci-fi / 1970s"))))
         // An unspaced slash belongs to the name.
-        assertEquals(emptyList<String>(), CollectionMembershipFilter.parents("AC/DC"))
-        assertFalse(CollectionMembershipFilter.matches("AC", listOf("AC/DC")))
+        assertEquals(listOf("AC/DC" to 1), CollectionMembershipFilter.choices(listOf(listOf("AC/DC"))))
+        assertFalse(CollectionMembershipFilter.selection("AC")(listOf("AC/DC")))
     }
 
     @Test fun choicesCountEachTransferOncePerCollectionIncludingParents() {

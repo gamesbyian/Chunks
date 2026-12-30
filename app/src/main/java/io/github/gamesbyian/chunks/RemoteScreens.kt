@@ -1887,10 +1887,12 @@ internal fun OrganizeScreen(
     val manualMatches = if (membershipsByHash == null || aliases == null) null else {
         rememberTransferInventorySearch(manualQuery, list.size,
             list, scope, aliases, selectedCollection, membershipsByHash) { checkActive ->
+            val belongsToCollection = CollectionMembershipFilter.selection(selectedCollection)
             TransferCatalog.visible(list, manualQuery, TransferFilter.ALL, TransferOrder.NAME, checkActive = checkActive) {
                 aliases[it.hash] ?: it.name
             }.filter { transfer ->
-                CollectionMembershipFilter.matches(selectedCollection, membershipsByHash[transfer.hash].orEmpty())
+                checkActive()
+                belongsToCollection(membershipsByHash[transfer.hash].orEmpty())
             }
         }
     }
