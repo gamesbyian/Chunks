@@ -52,6 +52,7 @@
       "tools/parse_instrumentation_stream.py",
       "tests/test_instrumentation_stream.py",
       "tools/verify_native_add_shards.py",
+      "tools/png_header.py",
       "tools/select_native_add_attempts.py",
       "tests/test_native_add_attempts.py"
     ],
