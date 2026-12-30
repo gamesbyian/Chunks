@@ -1,11 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** A read-only view of the actual directories returned by this exact ruTorrent tenant. */
 internal data class RemoteDirectoryPage(val path: String, val folders: List<String>)
@@ -105,65 +102,47 @@ internal object RuTorrentDirectoryListing {
         return readEndpoint(older, credentials, path, legacy = true)
     }
 
+    private sealed interface Reply {
+        data class Listing(val value: RemoteDirectoryLookup) : Reply
+        data class Challenge(val values: List<String>) : Reply
+    }
+
     private suspend fun readEndpoint(
         endpoint: URI, credentials: RemoteCredentials, path: String, legacy: Boolean
-    ): RemoteDirectoryLookup = withContext(Dispatchers.IO) {
-        // The legacy _getdir/info.php route requires mode=dirlist and optional
-        // basedir; modern _getdir/listdir.php accepts a 'dir' parameter.
+    ): RemoteDirectoryLookup {
+        val encoded = URLEncoder.encode(path, Charsets.UTF_8.name())
         val query = if (legacy) {
-            "mode=dirlist" + (if (path.isEmpty()) "" else
-                "&basedir=" + URLEncoder.encode(path, Charsets.UTF_8.name()))
-        } else {
-            "dir=" + URLEncoder.encode(path, Charsets.UTF_8.name())
-        }
-        val url = URI.create(endpoint.toString() + "?" + query)
-        val target = url.rawPath + "?" + url.rawQuery
-        var authorization: String? = null
-        try {
-            repeat(2) { attempt ->
-                val connection = ClientTrusts.open(url.toURL(), credentials.username)
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 7_000
-                connection.readTimeout = 7_000
-                connection.instanceFollowRedirects = false
-                connection.setRequestProperty("Accept", "application/json")
-                if (authorization != null)
-                    connection.setRequestProperty("Authorization", authorization)
-                try {
-                    val status = connection.responseCode
-                    if (status == 401 && attempt == 0 && credentials.username.isNotBlank()) {
-                        val challenges = connection.headerFields.entries.filter {
-                            it.key?.equals("WWW-Authenticate", ignoreCase = true) == true
-                        }.flatMap { it.value }
-                        authorization = try {
-                            HttpRpcAuthorization.fromChallenge(
-                                challenges, credentials, "GET", target)
-                        } catch (cancel: CancellationException) { throw cancel }
-                          catch (_: Exception) {
-                              return@withContext RemoteDirectoryLookup.Unavailable(
-                                  RemoteDirectoryLookup.Reason.AUTHENTICATION)
-                          }
-                    } else {
-                        return@withContext when (status) {
-                            200 -> {
-                                val bytes = connection.inputStream.use { it.readAtMost(150_001) }
-                                if (bytes.size > 150_000) RemoteDirectoryLookup.Unavailable(
-                                    RemoteDirectoryLookup.Reason.INVALID_RESPONSE)
-                                else parse(bytes.toString(Charsets.UTF_8), path, legacy)
-                            }
-                            401, 403, 407 -> RemoteDirectoryLookup.Unavailable(
-                                RemoteDirectoryLookup.Reason.AUTHENTICATION)
-                            404, 405 -> RemoteDirectoryLookup.Unavailable(
-                                RemoteDirectoryLookup.Reason.UNSUPPORTED)
-                            else -> RemoteDirectoryLookup.Unavailable(
-                                RemoteDirectoryLookup.Reason.CONNECTION)
-                        }
+            "mode=dirlist" + (if (path.isEmpty()) "" else "&basedir=$encoded")
+        } else "dir=$encoded"
+        val uri = URI.create("$endpoint?$query")
+        suspend fun request(authorization: String?): Reply =
+            ClientRpcHttp.exchange(uri, credentials.username, "GET", null, null,
+                mapOf("Accept" to "application/json", "Authorization" to authorization), timeoutMs = 7_000) { response ->
+                when (response.code) {
+                    200 -> {
+                        val bytes = response.body.byteStream().readAtMost(150_001)
+                        Reply.Listing(if (bytes.size > 150_000) RemoteDirectoryLookup.Unavailable(
+                            RemoteDirectoryLookup.Reason.INVALID_RESPONSE) else parse(bytes.toString(Charsets.UTF_8), path, legacy))
                     }
-                } finally {
-                    connection.disconnect()
+                    401 -> Reply.Challenge(response.headers("WWW-Authenticate"))
+                    403, 407 -> Reply.Listing(RemoteDirectoryLookup.Unavailable(RemoteDirectoryLookup.Reason.AUTHENTICATION))
+                    404, 405 -> Reply.Listing(RemoteDirectoryLookup.Unavailable(RemoteDirectoryLookup.Reason.UNSUPPORTED))
+                    else -> Reply.Listing(RemoteDirectoryLookup.Unavailable(RemoteDirectoryLookup.Reason.CONNECTION))
                 }
             }
-            RemoteDirectoryLookup.Unavailable(RemoteDirectoryLookup.Reason.AUTHENTICATION)
+        return try {
+            when (val first = request(null)) {
+                is Reply.Listing -> first.value
+                is Reply.Challenge -> {
+                    val refused = RemoteDirectoryLookup.Unavailable(RemoteDirectoryLookup.Reason.AUTHENTICATION)
+                    if (credentials.username.isBlank()) return refused
+                    val authorization = try {
+                        HttpRpcAuthorization.fromChallenge(first.values, credentials, "GET", uri.rawPath + "?" + uri.rawQuery)
+                    } catch (cancel: CancellationException) { throw cancel }
+                      catch (_: Exception) { return refused }
+                    (request(authorization) as? Reply.Listing)?.value ?: refused
+                }
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
