@@ -320,14 +320,6 @@
   "reason": "onVerifiedAlias is declared (String, String) -> Boolean, not suspend, so no cancellation point is inside runCatching."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/TransferMediaController.kt",
-  "kind": "runCatching",
-  "fingerprint": "f18f234de7986643e0c60bb6",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "MediaEnrichmentService.lookup is a plain (blocking) fun; settings and network are non-suspend () -> ... lambdas. The job.isActive check is cooperative and inside requestAllowed, not a thrown cancellation."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/model/BatchRemoteCopy.kt",
   "kind": "broad-catch",
   "fingerprint": "62f83f29cd9fccafe339a42c",

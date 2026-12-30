@@ -333,9 +333,28 @@ class TransferMediaController(
 
     private fun flow(key: MediaTransferKey) = synchronized(this) { states[key] }
 
-    private fun authorization(key: MediaTransferKey): () -> Boolean {
-        return { observationAuthorization[key]?.any { it() } == true }
+    private fun isObserved(key: MediaTransferKey): Boolean =
+        observationAuthorization[key]?.any { it() } == true
+
+    private fun authorization(key: MediaTransferKey): () -> Boolean = { isObserved(key) }
+
+    private inner class ProviderRevision {
+        val configuration = providerConfigurationRevision.get()
+        private val data = mediaDataGeneration.get()
+
+        fun dataCurrent() = mediaDataGeneration.get() == data
+        fun current() = dataCurrent() && providerConfigurationRevision.get() == configuration
     }
+
+    private suspend fun providerRequest(
+        revision: ProviderRevision = ProviderRevision(), allowed: () -> Boolean
+    ): () -> Boolean {
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        return { job?.isActive != false && revision.current() && allowed() }
+    }
+
+    private suspend fun metadataRequest(key: MediaTransferKey): () -> Boolean =
+        providerRequest { isObserved(key) && settings().onlineLookupConsent }
 
     fun stopObserving(key: MediaTransferKey, isAuthorized: () -> Boolean) {
         observationAuthorization[key]?.remove(isAuthorized)
@@ -588,9 +607,12 @@ class TransferMediaController(
         }
     }
 
-    private fun automaticAllowed(key: MediaTransferKey, authorized: () -> Boolean): Boolean =
-        authorized() && settings().let { it.onlineLookupConsent && it.automaticLookup && it.showArtwork && it.downloadArtwork } &&
-            !automationStore.isExcluded(key)
+    private fun automaticAllowed(key: MediaTransferKey, kind: MediaKind, authorized: () -> Boolean): Boolean {
+        if (!authorized()) return false
+        val policy = settings()
+        return policy.onlineLookupConsent && policy.automaticLookup && policy.showArtwork && policy.downloadArtwork &&
+            policy.automaticFor(kind) && !automationStore.isExcluded(key)
+    }
 
     /** Local saved rules need global automation/collection enabled, but never provider consent. */
     private fun localRulesAllowed(): Boolean =
@@ -615,12 +637,11 @@ class TransferMediaController(
     }
 
     private suspend fun enrichAutomatic(key: MediaTransferKey, recognition: MediaRecognition, authorized: () -> Boolean) {
-        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-        val providerRevision = providerConfigurationRevision.get()
-        val dataGeneration = mediaDataGeneration.get()
-        val permitted = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
-            mediaDataGeneration.get() == dataGeneration && automaticAllowed(key, authorized) &&
-            settings().automaticFor(recognition.kind) }
+        val revision = ProviderRevision()
+        val providerRevision = revision.configuration
+        val permitted = providerRequest(revision) {
+            automaticAllowed(key, recognition.kind, authorized)
+        }
         if (!permitted()) return
         if (!synchronized(this) { pendingAutomatic.add(key) }) return
         // Listed only when a lookup is due, so an ordinary list check reports nothing.
@@ -722,7 +743,7 @@ class TransferMediaController(
                     if (verifiedArt != null) {
                         // A retained StateFlow is not a live row/Details lease.
                         // Use the inventory witness below after that row leaves.
-                        if (flow(key) != null && authorization(key)()) loadArtwork(key)
+                        if (flow(key) != null && isObserved(key)) loadArtwork(key)
                         else if (permitted() && preferences.showArtwork && preferences.downloadArtwork) {
                             val net = network()
                             if (net.online && (!net.metered || preferences.artworkOnMeteredNetwork)) {
@@ -785,7 +806,7 @@ class TransferMediaController(
                 val match = assignment.artMatch ?: return
                 // A retained StateFlow is not a live row/Details lease. After
                 // that observer leaves, use the inventory's own witness below.
-                if (flow(key) != null && authorization(key)()) loadArtwork(key)
+                if (flow(key) != null && isObserved(key)) loadArtwork(key)
                 else if (permitted() && preferences.showArtwork && preferences.downloadArtwork && recognition.kind != MediaKind.ADULT) {
                     val net = network()
                     if (net.online && (!net.metered || preferences.artworkOnMeteredNetwork)) {
@@ -885,16 +906,16 @@ class TransferMediaController(
                 message = if (origin == MediaLookupOrigin.USER_REQUEST) "Your choice is kept. Use Reset to automatic to look up again, or search below." else it.message) }
             return
         }
-        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-        val providerRevision = providerConfigurationRevision.get()
-        val dataGeneration = mediaDataGeneration.get()
-        val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
-            mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
+        val allowed = metadataRequest(key)
         val piece = activityLog.begin(key, MediaActivityStep.IDENTIFYING)
         val result = try {
-            runCatching { service.lookup(recognition, settings(), network(), origin, requestAllowed = allowed) }.getOrElse {
+            val lookedUp = try {
+                service.lookup(recognition, settings(), network(), origin, requestAllowed = allowed)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
                 MediaLookupResult(MediaLookupStatus.ERROR_RETRYABLE, message = "Lookup failed; try again")
-            }.also { piece.outcome = activityOutcome(it) }
+            }
+            lookedUp.also { piece.outcome = activityOutcome(it) }
         } finally { piece.end() }
         val persist = when (result.status) {
             MediaLookupStatus.MATCHED, MediaLookupStatus.NEEDS_REVIEW, MediaLookupStatus.NOT_FOUND -> true
@@ -943,13 +964,10 @@ class TransferMediaController(
                 is MediaQueryDecision.Refused -> { f.update { it.copy(busy = false, message = d.reason, searchResults = emptyList()) }; return@launch }
                 is MediaQueryDecision.Allowed -> d.query
             }
-            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-            val providerRevision = providerConfigurationRevision.get()
-            val dataGeneration = mediaDataGeneration.get()
-            val permitted = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
-                mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
-            val r = runCatching { service.lookup(q, settings(), network(), MediaLookupOrigin.USER_REQUEST, requestAllowed = permitted) }
-                .getOrElse { MediaLookupResult(MediaLookupStatus.ERROR_RETRYABLE, message = "Search failed; try again") }
+            val permitted = metadataRequest(key)
+            val r = try { service.lookup(q, settings(), network(), MediaLookupOrigin.USER_REQUEST, requestAllowed = permitted) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { MediaLookupResult(MediaLookupStatus.ERROR_RETRYABLE, message = "Search failed; try again") }
             if (!permitted()) {
                 f.update { it.copy(busy = false, searchResults = null) }
                 return@launch
@@ -987,16 +1005,15 @@ class TransferMediaController(
      * transfer's season/episode, cast and writing credits) from its own provider. Only typed numbers
      * and the provider's id leave the device. Lands only if nothing changed meanwhile.
      */
-    private fun completeChoice(key: MediaTransferKey, chosen: TransferMediaAssignment) {
+    private suspend fun completeChoice(key: MediaTransferKey, chosen: TransferMediaAssignment) {
         val c = chosen.match ?: return
         if (c.creatorRefs.isNotEmpty() || c.season != null || c.episodeTitle != null || c.kind == MediaKind.ADULT) return
         val rec = flow(key)?.value?.recognition
         val q = MediaLookupQuery.create(c.kind, c.title, c.year, rec?.season, rec?.episode, null, null, manual = true)
-        val providerRevision = providerConfigurationRevision.get()
-        val dataGeneration = mediaDataGeneration.get()
-        val allowed = { providerConfigurationRevision.get() == providerRevision && mediaDataGeneration.get() == dataGeneration &&
-            authorization(key)() && settings().onlineLookupConsent }
-        val refined = runCatching { service.complete(c, q, settings(), network(), allowed) }.getOrDefault(c)
+        val allowed = metadataRequest(key)
+        val refined = try { service.complete(c, q, settings(), network(), allowed) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { c }
         if (refined == c) return
         val next = chosen.copy(match = refined)
         if (!replaceIfUnchanged(key, chosen, next, allowed)) return
@@ -1015,11 +1032,7 @@ class TransferMediaController(
         val c = before.displayMatch?.takeIf { it.kind != MediaKind.ADULT } ?: return@withContext null
         val rec = flow(key)?.value?.recognition
         val q = MediaLookupQuery.create(c.kind, c.title, c.year, c.season ?: rec?.season, c.episode ?: rec?.episode, null, null, manual = true)
-        val providerRevision = providerConfigurationRevision.get()
-        val dataGeneration = mediaDataGeneration.get()
-        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-        val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
-            mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
+        val allowed = metadataRequest(key)
         val result = try { service.refreshDetails(c, q, settings(), network(), allowed) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         if (result == null || !result.answered) return@withContext null
@@ -1062,11 +1075,7 @@ class TransferMediaController(
         val before = store.get(key) ?: return@withContext null
         val match = before.displayMatch ?: return@withContext null
         if (!canFindMoreImages(key)) return@withContext null
-        val providerRevision = providerConfigurationRevision.get()
-        val dataGeneration = mediaDataGeneration.get()
-        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-        val allowed = { job?.isActive != false && providerConfigurationRevision.get() == providerRevision &&
-            mediaDataGeneration.get() == dataGeneration && authorization(key)() && settings().onlineLookupConsent }
+        val allowed = metadataRequest(key)
         val known = match.artwork.map { it.url }.toSet()
         val result = service.moreArtwork(match, settings(), network(), allowed)
         if (!result.answered) return@withContext null
@@ -1105,7 +1114,7 @@ class TransferMediaController(
      * locked or hidden profile's names are never previewed or changed from here.
      */
     private fun sameAccount(a: MediaTransferKey, b: MediaTransferKey) =
-        a.value.substringBefore('|', "").let { it.isNotEmpty() && it == b.value.substringBefore('|', "") } || authorization(a)()
+        a.value.substringBefore('|', "").let { it.isNotEmpty() && it == b.value.substringBefore('|', "") } || isObserved(a)
 
     private fun sameNamed(key: MediaTransferKey): List<TransferMediaUiState> {
         val source = states[key]?.value ?: return emptyList()
@@ -1662,10 +1671,7 @@ class TransferMediaController(
     private suspend fun fillPicker(picker: ArtworkPicker) = kotlinx.coroutines.coroutineScope {
         val shown = flow(picker.key)?.value ?: return@coroutineScope
         val s = settings()
-        val generation = mediaDataGeneration.get()
-        val configuration = providerConfigurationRevision.get()
-        val current = { isActive && !picker.closed && mediaDataGeneration.get() == generation &&
-            providerConfigurationRevision.get() == configuration && authorization(picker.key)() }
+        val current = providerRequest { !picker.closed && isObserved(picker.key) }
         val imagesAllowed = { current() && artworkNetworkAllowed(picker.key, explicitRequest = true) }
         val names = service.providerInfos().associate { it.id to it.displayName }
         val work = picker.work
@@ -1771,7 +1777,7 @@ class TransferMediaController(
             }
             val prev = store.get(picker.key)
             // The images were offered for this record. A different identification needs a fresh look.
-            if (picker.closed || !authorization(picker.key)() || prev?.artMatch?.ref != picker.work?.ref) return@withContext false
+            if (picker.closed || !isObserved(picker.key) || prev?.artMatch?.ref != picker.work?.ref) return@withContext false
             val saved = when (val choice = s.choice) {
                 is ArtworkPickerChoice.Image -> {
                     val image = s.images.firstOrNull { it.id == choice.id } ?: return@withContext false
@@ -1851,18 +1857,14 @@ class TransferMediaController(
      * Never for adult content, and never changes the assignment by itself.
      */
     suspend fun alternatives(key: MediaTransferKey, limit: Int = 8): List<ArtworkAlternative> {
-        val dataGeneration = mediaDataGeneration.get()
-        val providerRevision = providerConfigurationRevision.get()
+        val revision = ProviderRevision()
         return kotlinx.coroutines.withContext(artworkDispatcher) {
-            if (mediaDataGeneration.get() != dataGeneration) return@withContext emptyList()
+            if (!revision.dataCurrent()) return@withContext emptyList()
             val cur = flow(key)?.value ?: return@withContext emptyList()
             val match = cur.match ?: return@withContext emptyList()
             val s = settings()
             if (!s.showArtwork || cur.displayKind == MediaKind.ADULT) return@withContext emptyList()
-            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-            val permitted = { job?.isActive != false && mediaDataGeneration.get() == dataGeneration &&
-                providerConfigurationRevision.get() == providerRevision &&
-                artworkNetworkAllowed(key, explicitRequest = true) }
+            val permitted = providerRequest(revision) { artworkNetworkAllowed(key, explicitRequest = true) }
             io.github.gamesbyian.chunks.media.artwork.ArtworkSelector.order(
                 match.artwork.filter { it.season == null || it.season == match.season },
                 match.kind.preferredArtworkRole).take(limit.coerceIn(1, 24))
@@ -1885,18 +1887,14 @@ class TransferMediaController(
      * for choosing the detail header image. Same consent, network and adult rules as [alternatives].
      */
     suspend fun posterAlternatives(key: MediaTransferKey, limit: Int = 8): List<ArtworkAlternative> {
-        val dataGeneration = mediaDataGeneration.get()
-        val providerRevision = providerConfigurationRevision.get()
+        val revision = ProviderRevision()
         return kotlinx.coroutines.withContext(artworkDispatcher) {
-            if (mediaDataGeneration.get() != dataGeneration) return@withContext emptyList()
+            if (!revision.dataCurrent()) return@withContext emptyList()
             val cur = flow(key)?.value ?: return@withContext emptyList()
             val match = cur.match ?: return@withContext emptyList()
             val s = settings()
             if (!s.showArtwork || cur.displayKind == MediaKind.ADULT || cur.userArtwork != null) return@withContext emptyList()
-            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-            val permitted = { job?.isActive != false && mediaDataGeneration.get() == dataGeneration &&
-                providerConfigurationRevision.get() == providerRevision &&
-                artworkNetworkAllowed(key, explicitRequest = true) }
+            val permitted = providerRequest(revision) { artworkNetworkAllowed(key, explicitRequest = true) }
             posterCandidates(match).distinctBy { it.url }.take(limit.coerceIn(1, 24))
                 .mapNotNull { c -> (artwork.loadOne(c, ArtworkRole.POSTER, true, permitted) as? ArtworkLoadResult.Loaded)?.let { ArtworkAlternative(c, it.bitmap) } }
         }
@@ -1939,17 +1937,13 @@ class TransferMediaController(
      * list tile and detail poster, so it remains available beside the user's own square image.
      */
     suspend fun bannerAlternatives(key: MediaTransferKey, limit: Int = 8): List<ArtworkAlternative> {
-        val dataGeneration = mediaDataGeneration.get()
-        val providerRevision = providerConfigurationRevision.get()
+        val revision = ProviderRevision()
         return kotlinx.coroutines.withContext(artworkDispatcher) {
-            if (mediaDataGeneration.get() != dataGeneration) return@withContext emptyList()
+            if (!revision.dataCurrent()) return@withContext emptyList()
             val cur = flow(key)?.value ?: return@withContext emptyList()
             val match = cur.match ?: return@withContext emptyList()
             if (!settings().showArtwork || cur.displayKind == MediaKind.ADULT) return@withContext emptyList()
-            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-            val permitted = { job?.isActive != false && mediaDataGeneration.get() == dataGeneration &&
-                providerConfigurationRevision.get() == providerRevision &&
-                artworkNetworkAllowed(key, explicitRequest = true) }
+            val permitted = providerRequest(revision) { artworkNetworkAllowed(key, explicitRequest = true) }
             bannerCandidates(match).take(limit.coerceIn(1, 24))
                 .mapNotNull { c -> (artwork.loadOne(c, ArtworkRole.BANNER, true, permitted) as? ArtworkLoadResult.Loaded)?.let { ArtworkAlternative(c, it.bitmap) } }
         }
@@ -2040,14 +2034,12 @@ class TransferMediaController(
         val banners = bannerCandidates(match)
         val wanted = if (url != null) banners.filter { it.url == url } else banners.sortedBy { it.gallery }.take(3)
         if (wanted.isEmpty()) return
-        val dataGeneration = mediaDataGeneration.get()
-        val providerRevision = providerConfigurationRevision.get()
+        val revision = ProviderRevision()
         scope.launch(artworkDispatcher) {
             if (!settings().showArtwork) return@launch
-            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-            val permitted = { job?.isActive != false && mediaDataGeneration.get() == dataGeneration &&
-                providerConfigurationRevision.get() == providerRevision &&
-                artworkNetworkAllowed(key, explicitRequest = url != null || cur.assignment?.state == MediaAssignmentState.CHOSEN_BY_USER) }
+            val permitted = providerRequest(revision) {
+                artworkNetworkAllowed(key, explicitRequest = url != null || cur.assignment?.state == MediaAssignmentState.CHOSEN_BY_USER)
+            }
             val r = wanted.firstNotNullOfOrNull { artwork.loadOne(it, ArtworkRole.BANNER, true, permitted) as? ArtworkLoadResult.Loaded }
             if (r != null) f.update { now ->
                 if (now.artMatch?.ref == match.ref && now.assignment?.userBannerUrl == url) now.copy(banner = r.bitmap) else now }
@@ -2133,7 +2125,7 @@ class TransferMediaController(
                 val enabled = !automationStore.isExcluded(key)
                 f.update { cur -> cur.copy(automaticMessage =
                     artworkGapReason(cur.assignment) ?: if (cur.match != null) null else automaticPauseReason(enabled, cur.recognition.kind)) }
-                if (authorization(key)() && s.onlineLookupConsent && s.automaticLookup &&
+                if (isObserved(key) && s.onlineLookupConsent && s.automaticLookup &&
                     s.showArtwork && s.downloadArtwork && automaticDue(key, f.value.assignment, f.value.recognition)) maybeAutomatic(key)
                 if (!s.showArtwork) f.update { it.copy(artwork = null, artworkSource = null, poster = null, banner = null) }
                 else if (f.value.artwork == null && f.value.assignment != null) loadArtwork(key)
@@ -2168,16 +2160,14 @@ class TransferMediaController(
         val match = cur.artMatch ?: return
         if (cur.poster != null || cur.userArtwork != null || cur.displayKind == MediaKind.ADULT) return
         if (match.artwork.none { it.role == ArtworkRole.POSTER }) return
-        val dataGeneration = mediaDataGeneration.get()
-        val providerRevision = providerConfigurationRevision.get()
+        val revision = ProviderRevision()
         // Settings/network reads may touch disk: never on the caller's (main) thread.
         scope.launch(artworkDispatcher) {
             val s = settings()
             if (!s.showArtwork) return@launch
-            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-            val permitted = { job?.isActive != false && mediaDataGeneration.get() == dataGeneration &&
-                providerConfigurationRevision.get() == providerRevision &&
-                artworkNetworkAllowed(key, explicitRequest = cur.assignment?.state == MediaAssignmentState.CHOSEN_BY_USER) }
+            val permitted = providerRequest(revision) {
+                artworkNetworkAllowed(key, explicitRequest = cur.assignment?.state == MediaAssignmentState.CHOSEN_BY_USER)
+            }
             val posters = posterCandidates(match)
             // The user's chosen poster first (pinned, so offline-capable); otherwise deterministic order.
             val chosen = cur.assignment?.userPosterUrl?.let { u -> posters.firstOrNull { it.url == u } }
@@ -2189,8 +2179,8 @@ class TransferMediaController(
     }
 
     private fun artworkNetworkAllowed(key: MediaTransferKey, explicitRequest: Boolean = false,
-                                      authorized: () -> Boolean = authorization(key)): Boolean {
-        if (!authorized() || (!explicitRequest && automationStore.isExcluded(key))) return false
+                                      authorized: (() -> Boolean)? = null): Boolean {
+        if (!(authorized?.invoke() ?: isObserved(key)) || (!explicitRequest && automationStore.isExcluded(key))) return false
         val s = settings()
         val net = network()
         return s.onlineLookupConsent && s.showArtwork && s.downloadArtwork && net.online &&
@@ -2209,16 +2199,12 @@ class TransferMediaController(
         val match = a.artMatch
         val candidates = listOfNotNull(a.userArtwork) + (match?.artwork ?: emptyList())
         if (!s.showArtwork || candidates.isEmpty() || f.value.recognition.kind == MediaKind.ADULT) return
-        val dataGeneration = mediaDataGeneration.get()
-        val providerRevision = providerConfigurationRevision.get()
+        val revision = ProviderRevision()
         scope.launch(artworkDispatcher) {
-            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
             // Add's exclusion blocks automation, never a deliberately chosen manual image.
             // Consent, host allowlists, network gates and a live observer remain mandatory.
             val manualChoice = explicitRequest || a.state == MediaAssignmentState.CHOSEN_BY_USER
-            val permitted = { job?.isActive != false && mediaDataGeneration.get() == dataGeneration &&
-                providerConfigurationRevision.get() == providerRevision &&
-                artworkNetworkAllowed(key, explicitRequest = manualChoice) }
+            val permitted = providerRequest(revision) { artworkNetworkAllowed(key, explicitRequest = manualChoice) }
             val fetch = ReportedFetch(key, permitted)
             try {
             val providerOrder = service.providerInfos().map { it.id }
