@@ -86,6 +86,10 @@ INSTALLED_GROUPS = {
         PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#revokedAndroidKeystoreSignInCannotBeUsedFromAnOlderRestoredRoster",
         CASES["installed"]["discovery-comparison-viewport"],
     ),
+    "scheduled-read-cohort": (
+        CASES["installed"]["watched-picker-revocation"],
+        PKG + "discovery.InstalledDiscoveryWatchInstrumentedTest#optedInAndroidCheckPostsOnlyCountsAndLeavesTransfersUntouched",
+    ),
     "owned-platform-fixture-cohort": tuple(CASES["installed"][alias] for alias in
                                            ("watched-picker-add-review", "watched-picker-revocation", "clipboard-uri-fixture")),
     "native-peer-ownership": (
