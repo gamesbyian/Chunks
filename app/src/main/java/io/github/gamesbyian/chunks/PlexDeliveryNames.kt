@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
+import io.github.gamesbyian.chunks.media.SubtitlePairing
 import io.github.gamesbyian.chunks.storage.SafFolderDelivery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,6 +24,7 @@ internal object PlexDeliveryNames {
     /** New paths for the files of [roster] that change. [roster] is the whole transfer, so a later file cannot change an earlier name. */
     fun changes(roster: List<String>, folder: String): Map<String, String> {
         val season = seasonFolders(roster)
+        val subtitles = SubtitlePairing(roster) { it }
         fun placed(path: String) = path.substringBeforeLast('/', "").let { dir ->
             season[dir]?.let { it + path.substring(dir.length) } ?: path
         }
@@ -35,7 +37,7 @@ internal object PlexDeliveryNames {
             if (leaf == null) { if (extension(path) !in PlexNameAnalyzer.subtitleExtensions) named[path] = at; continue }
             val dir = at.dropLast(LocalFileRenamePlan.leaf(at).length)
             named[path] = dir + leaf
-            LocalFileRenamePlan.subtitles(path, roster) { it }.forEach { (subtitle, tag) ->
+            subtitles.forVideo(path).forEach { (subtitle, tag) ->
                 named[subtitle] = dir + leaf.substringBeforeLast('.') + tag + "." + subtitle.substringAfterLast('.') }
         }
         val all = roster.associateWith { named[it] ?: placed(it) }

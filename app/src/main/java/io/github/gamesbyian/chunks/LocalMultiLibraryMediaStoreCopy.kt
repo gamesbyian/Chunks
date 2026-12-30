@@ -5,6 +5,7 @@ import android.net.Uri
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalExclusiveRename
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.media.SubtitlePairing
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
 import java.io.InputStream
@@ -49,21 +50,6 @@ internal object LocalMultiLibraryMediaStoreCopy {
         return names.isNotEmpty() && source.files.all { it.outputPath !in names || inPlace(source, it) }
     }
 
-    private val language = Regex("[.][a-z]{2,3}([.](forced|sdh))?")
-    /** The one video whose name [path] carries, as its stem and the language tag after it. */
-    internal fun pairing(path: String, videos: List<String>): Pair<String, String>? {
-        val stem = path.substringBeforeLast('.')
-        if (path in videos) return stem to ""
-        return videos.mapNotNull { video ->
-            val base = video.substringBeforeLast('.')
-            if (!stem.startsWith(base, ignoreCase = true)) return@mapNotNull null
-            val tag = stem.drop(base.length)
-            if (tag.isEmpty() || language.matches(tag.lowercase())) base to tag else null
-        }.singleOrNull()?.takeIf { (base, tag) ->
-            stem == base + tag && (tag.isEmpty() || language.matches(tag))
-        }
-    }
-
     /** One unambiguous video per original stem. Match sidecars only in its own folder. */
     fun plexNames(parent: String, paths: List<String>, roster: List<String> = paths): Map<String, String>? {
         if (paths.any { '/' in it }) return null // Folder context can contradict a leaf episode number.
@@ -82,7 +68,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
         return paths.associateWith { path ->
             val extension = path.substringAfterLast('.')
             if (extension !in setOf("mp4", "mkv", "srt", "vtt")) return null
-            val (base, tag) = pairing(path, candidates) ?: return null
+            val (base, tag) = SubtitlePairing.match(path, candidates) ?: return null
             val stem = proposed[base] ?: return null
             "$stem$tag.$extension".also {
                 if (!outputs.add(it.lowercase()) || OwnedMediaStoreDocumentPublication.flatMemberMime(it) == null) return null
@@ -171,7 +157,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
                     publishBatch(context, members.map { member ->
                         if (targets == null) member.copy(name = reviewed.names.getValue(member.original))
                         else member.copy(name = targets.getValue(member.original),
-                            subtitleTag = requireNotNull(pairing(member.original, videos)).second)
+                            subtitleTag = requireNotNull(SubtitlePairing.match(member.original, videos)).second)
                     }, progress, cancelled, ::sameInventory, if (targets == null) null else java.util.UUID.randomUUID())
                 }
                 outcome.also { result = it }
