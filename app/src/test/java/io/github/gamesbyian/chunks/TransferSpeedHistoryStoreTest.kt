@@ -42,7 +42,7 @@ class TransferSpeedHistoryStoreTest {
         val second = SpeedSample(now, Long.MAX_VALUE, 0L)
         val saved = requireNotNull(restarted.observe(owner, hash, second, secondInterval) { true })
         assertEquals(listOf(first, second.copy(startsAfterGap = true)), saved.samples)
-        val summary = TransferSpeedHistory.summarize(saved.samples)
+        val summary = TransferSpeedHistory.project(saved.samples).summary
         assertNull(summary.typicalIntervalMillis)
         assertEquals(1, summary.gaps)
         assertEquals(Long.MAX_VALUE, summary.downloadAverage)
