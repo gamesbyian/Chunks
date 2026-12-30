@@ -2,15 +2,11 @@ package io.github.gamesbyian.chunks
 
 import android.content.ClipboardManager
 import android.content.Intent
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -84,13 +80,9 @@ class InstalledTransferDisplayPortabilityTest {
                 action("Copy from here")
                 assertTrue(visible(expectedExport))
                 val device = UiDevice.getInstance(instrumentation)
-                var recovered = false
-                rule.waitUntil(15_000) {
-                    var focused = false
-                    scenario.onActivity { focused = it.hasWindowFocus() }
-                    if (!focused && !recovered) recovered = dismissExactUnrelatedSystemAnr(device)
-                    focused
-                }
+                lateinit var activity: MainActivity
+                scenario.onActivity { activity = it }
+                rule.awaitClipboardDialogFocus(activity, device)
                 action("Copy display preferences")
                 rule.waitUntil(10_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expectedExport }
                 action("Paste to here")

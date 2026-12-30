@@ -34,7 +34,7 @@ internal fun dismissExactUnrelatedSystemAnr(device: UiDevice): Boolean {
 
 
 /** A Compose dialog is a different Android window owned by the same Activity. */
-internal fun AndroidComposeTestRule<*, *>.awaitClipboardDialogFocus(activity: Activity, device: UiDevice) {
+internal fun ComposeTestRule.awaitClipboardDialogFocus(activity: Activity, device: UiDevice) {
     onNode(isDialog()).assertExists()
     var dismissedKnownSystemAnr = false
     var nextProbe = 0L
@@ -42,7 +42,7 @@ internal fun AndroidComposeTestRule<*, *>.awaitClipboardDialogFocus(activity: Ac
         val focused = runOnUiThread {
             val activityRoot = activity.window.decorView
             WindowInspector.getGlobalWindowViews().any { root ->
-                root !== activityRoot && root.hasWindowFocus()
+                root !== activityRoot && root.isAttachedToWindow && root.hasWindowFocus()
             }
         }
         val now = SystemClock.elapsedRealtime()
