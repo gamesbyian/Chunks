@@ -46,7 +46,7 @@ internal fun ReportedTransferDetails(
         RemotePeerChecks(hash, profile.label, current, view, copyOwner)
         RemoteDetailsPeers(hash, profile.label, current, view) { TimedSwitchTarget.saved(it, profile.id) }
         RemoteTrackerStatusCheck(hash, profile.label, current, view, copyOwner)
-        RemoteDetailsSources(hash, profile.label, profile.id, current, view)
+        RemoteDetailsSources(hash, profile.label, profile.id, current, view, ownerCurrent)
     }
     if (current && writable) {
         val inDetails = startsOpen()

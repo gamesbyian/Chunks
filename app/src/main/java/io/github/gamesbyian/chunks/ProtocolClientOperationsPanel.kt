@@ -1011,7 +1011,7 @@ private fun TransferChecks(client: TorrentClient, hash: String, clientLabel: Str
         if (client.reportsTrackerStatus)
             RemoteTrackerStatusCheck(hash, clientLabel, current = current, client = client, copyOwner = copyOwner)
     }
-    RemoteDetailsSources(hash, clientLabel, sourceClientId, current = current, client = client)
+    RemoteDetailsSources(hash, clientLabel, sourceClientId, current, client, isOwnerCurrent)
     InSection(DetailsSection.DIAGNOSTICS) {
         RemoteStallControl(hash, clientLabel, sourceClientId, observedStarted == true, enabled, client, isOwnerCurrent, unfinished)
     }

@@ -205,7 +205,7 @@ class RemoteSourcesTest {
 
     @Test fun detailsShowOnlyHostsAndConfirmARemoval() {
         val client = Client(one, two)
-        rule.setContent { ChunksTheme { Column { RemoteDetailsSources(hash, "Studio", null, true, client) } } }
+        rule.setContent { ChunksTheme { Column { RemoteDetailsSources(hash, "Studio", null, true, client) { true } } } }
         val tag = "${ChunksSemantics.PROTOCOL_SOURCES}.tracker"
         fun waitText(text: String) = rule.waitUntil(5_000) {
             rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
