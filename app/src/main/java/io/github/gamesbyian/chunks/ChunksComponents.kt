@@ -116,10 +116,19 @@ internal fun StatusPill(label: String, tone: ChunksTone, modifier: Modifier = Mo
 private val StatusBadgeShape = MouldedShape("badge.status", ChunksMoulds.Badge)
 internal val RatioBadgeShape = MouldedShape("badge.ratio", ChunksMoulds.Badge)
 
-/** A ratio's label and value on its band's quiet colour. [shown] is the two-decimal value inside [label]. */
+/** A ratio's label and value on the colour band of the rounded display value. */
 @Composable
-internal fun RatioBadge(shown: String, modifier: Modifier = Modifier, label: String = "Ratio $shown", fresh: Boolean = true) =
-    Text(label, modifier.background(RatioDisplay.ground(shown, fresh), RatioBadgeShape).padding(horizontal = 7.dp, vertical = 1.dp),
+internal fun RatioBadge(thousandths: Long, modifier: Modifier = Modifier, prefix: String = "Ratio ", fresh: Boolean = true) =
+    RatioBadgeText(prefix + RatioDisplay.text(thousandths), RatioDisplay.reached(thousandths), modifier, fresh)
+
+/** This ratio is computed from the Local capacity sample's byte counts. */
+@Composable
+internal fun RatioBadge(ratio: Double) =
+    RatioBadgeText("Ratio " + RatioDisplay.text(ratio), RatioDisplay.reached(ratio), Modifier, fresh = true)
+
+@Composable
+private fun RatioBadgeText(label: String, reached: Boolean, modifier: Modifier, fresh: Boolean) =
+    Text(label, modifier.background(RatioDisplay.ground(reached, fresh), RatioBadgeShape).padding(horizontal = 7.dp, vertical = 1.dp),
         color = ChunksColors.Text, style = MaterialTheme.typography.bodySmall)
 
 /** One wrapping pass over item sizes: which line each item is on, line heights and total size. */
@@ -208,7 +217,7 @@ internal fun TransferMetrics(
         rate(up)?.let { TransferMetric(R.drawable.chunks_glyph_rate_up, "Upload", it,
             if (fresh && up != null) ColourRole.RATE_UP.color else quiet, fresh && up != null && up > 0) }
         // A last-known ratio is still the client's own figure, but it is not live. An unknown one has no badge at all.
-        if (ratioThousandths != null) RatioBadge(RatioDisplay.text(ratioThousandths), fresh = fresh)
+        if (ratioThousandths != null) RatioBadge(ratioThousandths, fresh = fresh)
         else if (showUnreported) Text("Ratio not reported", style = MaterialTheme.typography.bodySmall, color = quiet)
         peers?.let { TransferMetric(R.drawable.chunks_glyph_peers, "Connected peers", it.toString(), quiet) }
     }

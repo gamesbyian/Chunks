@@ -439,7 +439,7 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
         Text(detailFact("Peers: ", (transfer.peers?.toString() ?: "not reported")),
             style = MaterialTheme.typography.bodyMedium)
         val exactRatio = Modifier.exactValues { ratio("Share ratio", transfer.ratioThousandths?.toLong()) }
-        transfer.ratioThousandths?.let { RatioDisplay.text(it.toLong()) }?.let { RatioBadge(it, exactRatio, "Share ratio: $it") }
+        transfer.ratioThousandths?.let { RatioBadge(it, exactRatio, "Share ratio: ") }
             ?: Text(detailFact("Share ratio: ", "not reported"), exactRatio, style = MaterialTheme.typography.bodyMedium)
     }
 }

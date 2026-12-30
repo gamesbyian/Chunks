@@ -52,7 +52,7 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
     PartDisclosure("Transfer statistics", expanded, "Transfer statistics…", "Hide transfer statistics", ChunksSemantics.DETAILS_LOCAL_COUNTERS) { expanded = !expanded }
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val lines = localCounterLines(view)
+        val lines = remember(view) { localCounterLines(view) }
         SelectableDetailText(copyOwner, lines) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (line in lines) CounterLine(line)
@@ -67,19 +67,26 @@ internal fun LocalDetailsCounters(infoHash: String, engine: () -> LocalDetailsPo
 
 private const val PAYLOAD_RATIO = "All-time payload ratio · "
 
-/** One line of the statistics. A ratio's own label and value stand on its badge; the sentence stays one text to select. */
+internal data class LocalCounterLine(val text: String, val ratio: RatioHighlight? = null) {
+    data class RatioHighlight(val end: Int, val reached: Boolean)
+}
+
+/** Keep the ratio sentence selectable as one text with a badge just behind its label and value. */
 @Composable
-private fun CounterLine(line: String) {
-    val value = line.substringAfter(PAYLOAD_RATIO, "").substringBefore(" sent per byte")
-    val shown = value.removePrefix("less than ")
+private fun CounterLine(line: LocalCounterLine) {
+    val ratio = line.ratio
+    if (ratio == null) {
+        Text(line.text, style = MaterialTheme.typography.bodySmall)
+        return
+    }
     var text by remember(line) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-    val badge = if (shown.toDoubleOrNull() == null) Modifier else Modifier.padding(vertical = 2.dp).drawBehind {
+    val badge = Modifier.padding(vertical = 2.dp).drawBehind {
         val laid = text ?: return@drawBehind
-        val ground = RatioDisplay.ground(shown)
-        val end = PAYLOAD_RATIO.length + value.length
-        for (row in 0..laid.getLineForOffset(end)) {
+        val ground = RatioDisplay.ground(ratio.reached)
+        val lastRow = laid.getLineForOffset(ratio.end)
+        for (row in 0..lastRow) {
             val left = laid.getLineLeft(row)
-            val right = if (row == laid.getLineForOffset(end)) laid.getHorizontalPosition(end, true) else laid.getLineRight(row)
+            val right = if (row == lastRow) laid.getHorizontalPosition(ratio.end, true) else laid.getLineRight(row)
             val out = 4.dp.toPx()
             val box = androidx.compose.ui.geometry.Size(right - left + 2 * out, laid.getLineBottom(row) - laid.getLineTop(row) + 2.dp.toPx())
             translate(left - out, laid.getLineTop(row) - 1.dp.toPx()) {
@@ -87,27 +94,27 @@ private fun CounterLine(line: String) {
             }
         }
     }
-    Text(line, badge, style = MaterialTheme.typography.bodySmall, onTextLayout = { text = it })
+    Text(line.text, badge, style = MaterialTheme.typography.bodySmall, onTextLayout = { text = it })
 }
 
-internal fun localCounterLines(view: LocalTransferCounters?): List<String> {
-    if (view == null) return listOf("Statistics could not be read. The local engine may not be running.")
+internal fun localCounterLines(view: LocalTransferCounters?): List<LocalCounterLine> {
+    if (view == null) return listOf(LocalCounterLine("Statistics could not be read. The local engine may not be running."))
     return listOf(
-        "Since this transfer last started: received ${Units.bytes(view.sinceReceived)} " +
+        LocalCounterLine("Since this transfer last started: received ${Units.bytes(view.sinceReceived)} " +
             "(${Units.bytes(view.sincePayloadReceived)} file data, ${Units.bytes(view.sinceReceivedOverhead)} protocol overhead); " +
             "sent ${Units.bytes(view.sinceSent)} (${Units.bytes(view.sincePayloadSent)} file data, " +
-            "${Units.bytes(view.sinceSentOverhead)} protocol overhead).",
-        "Discarded after failing a piece check: ${Units.bytes(view.failedBytes)}. " +
-            "Received again after already arriving: ${Units.bytes(view.redundantBytes)}.",
-        "All time file data: received ${Units.bytes(view.allTimePayloadReceived)}, sent ${Units.bytes(view.allTimePayloadSent)} " +
-            "(the engine adds to these about once a second).",
+            "${Units.bytes(view.sinceSentOverhead)} protocol overhead)."),
+        LocalCounterLine("Discarded after failing a piece check: ${Units.bytes(view.failedBytes)}. " +
+            "Received again after already arriving: ${Units.bytes(view.redundantBytes)}."),
+        LocalCounterLine("All time file data: received ${Units.bytes(view.allTimePayloadReceived)}, sent ${Units.bytes(view.allTimePayloadSent)} " +
+            "(the engine adds to these about once a second)."),
         localTrafficRatio(view.allTimePayloadSent, view.allTimePayloadReceived),
-        "Active time · ${nativeElapsed(view.activeSeconds)}. " +
+        LocalCounterLine("Active time · ${nativeElapsed(view.activeSeconds)}. " +
             "Time with selected files complete · ${nativeElapsed(view.finishedSeconds)}. " +
             "Time seeding all files · ${nativeElapsed(view.seedingSeconds)}. " +
-            "These times overlap and exclude pauses.",
-        "These are this device's own counts of traffic with peers. Tracker and DHT traffic and other apps " +
-            "are not included, and the counts since the last start reset when the transfer stops or the engine restarts."
+            "These times overlap and exclude pauses."),
+        LocalCounterLine("These are this device's own counts of traffic with peers. Tracker and DHT traffic and other apps " +
+            "are not included, and the counts since the last start reset when the transfer stops or the engine restarts.")
     )
 }
 
@@ -118,11 +125,12 @@ private fun nativeElapsed(seconds: Long?): String = when {
     else -> "${seconds / 3600} h ${seconds / 60 % 60} min ${seconds % 60} s"
 }
 
-internal fun localTrafficRatio(sent: Long, received: Long): String {
-    if (received == 0L) return "All-time payload ratio unavailable because no download traffic was recorded."
+internal fun localTrafficRatio(sent: Long, received: Long): LocalCounterLine {
+    if (received == 0L) return LocalCounterLine("All-time payload ratio unavailable because no download traffic was recorded.")
     val ratio = sent.toBigDecimal().divide(received.toBigDecimal(), 3, java.math.RoundingMode.HALF_UP)
     val label = if (sent > 0 && ratio.signum() == 0) "less than 0.001" else ratio.toPlainString()
-    return "$PAYLOAD_RATIO$label sent per byte received. Local file recovery adds no network traffic."
+    return LocalCounterLine("$PAYLOAD_RATIO$label sent per byte received. Local file recovery adds no network traffic.",
+        LocalCounterLine.RatioHighlight(PAYLOAD_RATIO.length + label.length, ratio >= java.math.BigDecimal.ONE))
 }
 
 internal fun exactTransferStatistics(sample: LocalTransferCounters): String = with(sample) {

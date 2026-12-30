@@ -36,7 +36,7 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
     val trackers = trackerEntries(hash)
     val counters = transferCounters(hash)
     val sections = buildList {
-        add("Transfer statistics" to localCounterLines(counters))
+        add("Transfer statistics" to localCounterLines(counters).map(LocalCounterLine::text))
         add("Peer discovery" to localDiscoveryLines(discovery(hash)))
         val incoming = reachability(hash)
         add("Incoming connections" to (incoming?.let(::localReachabilityLines)

@@ -126,20 +126,39 @@ internal object ColourChoices {
 
 /** The one way a ratio is written and coloured: by the two decimals that are shown, never by the exact value behind them. */
 internal object RatioDisplay {
-    fun text(thousandths: Long): String = String.format(java.util.Locale.US, "%.2f", thousandths / 1_000.0)
+    fun text(thousandths: Long): String {
+        // The usual client range needs no floating-point formatter. Retain the historical
+        // text for larger remote telemetry, where the Double conversion can lose precision.
+        if (thousandths !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong())
+            return text(thousandths / 1_000.0)
+        val cents = (kotlin.math.abs(thousandths) + 5) / 10
+        val fraction = cents % 100
+        return buildString {
+            if (thousandths < 0) append('-')
+            append(cents / 100)
+            append('.')
+            if (fraction < 10) append('0')
+            append(fraction)
+        }
+    }
 
-    fun reached(shown: String): Boolean = (shown.toDoubleOrNull() ?: 0.0) >= 1.0
+    fun text(ratio: Double): String = String.format(java.util.Locale.US, "%.2f", ratio)
+
+    fun reached(thousandths: Long): Boolean = thousandths >= 995
+
+    fun reached(ratio: Double): Boolean = ratio >= 0.995
+
 
     /**
      * What stands behind the "Ratio" label and value. The words keep the theme's text colour. Without colour coding it is
      * the neutral badge. A last-known ratio ([fresh] is false) has a fainter one.
      */
-    fun ground(shown: String, fresh: Boolean = true): Color = if (!ColourChoices.state.ratio) ChunksColors.SurfaceRaised
-        else subdued((if (reached(shown)) ColourRole.RATIO_REACHED else ColourRole.RATIO_BELOW).color, if (fresh) .42f else .22f)
+    fun ground(reached: Boolean, fresh: Boolean = true): Color = if (!ColourChoices.state.ratio) ChunksColors.SurfaceRaised
+        else subdued((if (reached) ColourRole.RATIO_REACHED else ColourRole.RATIO_BELOW).color, if (fresh) .42f else .22f)
 }
 
 /** [color] mixed into the surface by at most [most], and less where the theme's text would be hard to read on it. */
-internal fun subdued(color: Color, most: Float): Color {
+private fun subdued(color: Color, most: Float): Color {
     var share = most
     while (share > 0f) {
         val ground = lerp(ChunksColors.SurfaceRaised, color, share)

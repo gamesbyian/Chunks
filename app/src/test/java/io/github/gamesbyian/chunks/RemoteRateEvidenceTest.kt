@@ -15,8 +15,9 @@ class RemoteRateEvidenceTest {
 
     @Test fun downloadKnownButUploadAndRatioUnknownAreNotZero() {
         val transfer = row('a', down = 123L, up = null, ratio = null)
-        assertEquals(listOf("Download: 123 B/s", "Upload: not reported", "Ratio: not reported"),
-            RemoteRateEvidence.detailLines(transfer))
+        assertEquals(listOf("Download: 123 B/s", "Upload: not reported"),
+            RemoteRateEvidence.rateLines(transfer))
+        assertNull(RemoteRateEvidence.reportedRatio(transfer))
         val upload = RemoteRateEvidence.upload(listOf(transfer))
         assertEquals("Not reported", upload.tileLabel())
         assertEquals("Upload rates: 1 transfer(s) not reported; tile is a known-only subtotal.",
@@ -25,8 +26,9 @@ class RemoteRateEvidenceTest {
 
     @Test fun genuineZeroInEveryRateAndRatioRemainsReportedZero() {
         val transfer = row('a', 0L, 0L, 0L)
-        assertEquals(listOf("Download: 0 B/s", "Upload: 0 B/s", "Ratio: 0.0"),
-            RemoteRateEvidence.detailLines(transfer))
+        assertEquals(listOf("Download: 0 B/s", "Upload: 0 B/s"),
+            RemoteRateEvidence.rateLines(transfer))
+        assertEquals(0L, RemoteRateEvidence.reportedRatio(transfer))
         for (total in listOf(RemoteRateEvidence.download(listOf(transfer)),
             RemoteRateEvidence.upload(listOf(transfer)))) {
             assertEquals("0 B/s", total.tileLabel())
@@ -84,8 +86,8 @@ class RemoteRateEvidenceTest {
 
     @Test fun invalidNegativeTelemetryDoesNotMasqueradeAsValidRate() {
         val row = row('a', down = -1, up = -55, ratio = -1)
-        assertEquals(listOf("Download: not reported", "Upload: not reported",
-            "Ratio: not reported"), RemoteRateEvidence.detailLines(row))
+        assertEquals(listOf("Download: not reported", "Upload: not reported"), RemoteRateEvidence.rateLines(row))
+        assertNull(RemoteRateEvidence.reportedRatio(row))
         assertEquals(1, RemoteRateEvidence.download(listOf(row)).unknownRows)
     }
 }

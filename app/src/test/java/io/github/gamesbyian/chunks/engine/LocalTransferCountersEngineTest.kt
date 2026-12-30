@@ -220,10 +220,10 @@ class LocalTransferCountersEngineTest {
     }
 
     @Test fun ratioHandlesSeedOnlyTinyAndLargeTotals() {
-        assertTrue(localTrafficRatio(123, 0).contains("unavailable"))
-        assertTrue(localTrafficRatio(1, 8000).contains("less than 0.001"))
-        assertTrue(localTrafficRatio(Long.MAX_VALUE, Long.MAX_VALUE).contains("1.000"))
-        assertTrue(localTrafficRatio(1, 4).contains("0.250"))
+        assertTrue(localTrafficRatio(123, 0).text.contains("unavailable"))
+        assertTrue(localTrafficRatio(1, 8000).text.contains("less than 0.001"))
+        assertTrue(localTrafficRatio(Long.MAX_VALUE, Long.MAX_VALUE).text.contains("1.000"))
+        assertTrue(localTrafficRatio(1, 4).text.contains("0.250"))
     }
 
     @Test fun anUnknownTransferHasNoCounters() {
