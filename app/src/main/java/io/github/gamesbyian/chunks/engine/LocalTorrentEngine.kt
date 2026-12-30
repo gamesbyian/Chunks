@@ -7132,7 +7132,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         } catch (_: Exception) { return@recorded false }
         awaitSourceReadback(key, handle, owner, readbackTimeoutMs) {
-            it.status(TorrentHandle.QUERY_NAME).flags().and_(flag).non_zero() == on
+            it.status().flags().and_(flag).non_zero() == on
         }
     }
 
@@ -7212,7 +7212,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return LocalSuperSeedingOutcome.UNCONFIRMED }
         val flag = org.libtorrent4j.TorrentFlags.SUPER_SEEDING
         if (!awaitSourceReadback(key, dispatched, owner, readbackTimeoutMs) {
-            it.status(TorrentHandle.QUERY_NAME).flags().and_(flag).non_zero() == on
+            it.status(true).flags().and_(flag).non_zero() == on
         }) return LocalSuperSeedingOutcome.UNCONFIRMED
         if (config.stateDirectory == null) return LocalSuperSeedingOutcome.APPLIED
         val confirmed = saveAndVerifySources(dispatched, owner) { saved ->
