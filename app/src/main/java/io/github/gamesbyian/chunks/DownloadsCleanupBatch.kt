@@ -56,16 +56,14 @@ internal object DownloadsCleanupBatch {
                 it.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED && !requested(row.operationId)
         }?.let { Copy(row.operationId, it.requestedName, it.expectedSize) }
 
-    /** Published copies with no removal request yet, largest first. A requested one needs its own check first. */
-    fun list(inventory: DownloadsPublicationHistory.Inventory, requested: (String) -> Boolean): Listing =
-        Listing(inventory.rows.mapNotNull { copy(it, requested) }.sortedWith(compareByDescending<Copy> { it.sizeBytes }.thenBy { it.name }), inventory.limited)
-
-    /** Copies already removed take no place in the list, so the older ones behind them can still be reached. */
-    fun list(context: Context): Listing? {
+    /** Copies with an earlier request need their own check. They take no place in the newest eligible page. */
+    fun list(context: Context, current: () -> Boolean = { true }): Listing? {
         fun requested(id: String) = OwnedMediaStoreCopyRemoval.attempts(context, id)
             ?.any { it.state != OwnedMediaStoreCopyRemoval.AttemptState.PREPARED } != false
-        return DownloadsPublicationHistory.recent(context, MAX_LISTED) { copy(it, ::requested) != null }
-            ?.let { inventory -> list(inventory) { false } }
+        return DownloadsPublicationHistory.recentMatching(context, MAX_LISTED, current) { copy(it, ::requested) }
+            ?.let { (copies, limited) ->
+                Listing(copies.sortedWith(compareByDescending<Copy> { it.sizeBytes }.thenBy { it.name }), limited)
+            }
     }
 
     /** Null when [current] ended first. Two receipts of one file are both kept: neither alone explains it. */
@@ -131,10 +129,11 @@ internal fun DownloadsCleanupBatchPanel(busyElsewhere: Boolean, setBusy: (Boolea
             try { action { isActive && allowed() && !stop } } finally { working = false; setBusy(false) }
         }
     }
-    fun open() = work {
+    fun open() = work { live ->
         checked = null
         chosen = emptySet()
-        val found = withContext(Dispatchers.IO) { DownloadsCleanupBatch.list(context) }
+        val found = withContext(Dispatchers.IO) { DownloadsCleanupBatch.list(context, live) }
+        if (!live()) return@work
         listing = found
         message = when {
             found == null -> "The saved Downloads export receipts are unavailable."

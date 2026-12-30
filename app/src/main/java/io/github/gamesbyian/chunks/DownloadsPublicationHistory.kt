@@ -36,6 +36,8 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.PriorityQueue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -52,21 +54,30 @@ internal object DownloadsPublicationHistory {
 
     private val newestFirst = compareByDescending<Receipt> { it.modified }.thenBy { it.path.fileName }
 
-    /** The newest [shown] receipts matching [keep], opening receipts only while the list has room. */
-    fun recent(context: Context, shown: Int = MAX_DISPLAYED, keep: ((Row) -> Boolean)? = null): Inventory? {
+    fun recent(context: Context, shown: Int = MAX_DISPLAYED, current: () -> Boolean = { true }): Inventory? =
+        scan(context, shown, current, filtered = false) { it }?.let { (rows, limited) -> Inventory(rows, limited) }
+
+    /** Selects from the complete bounded metadata window, opening newer receipts first. */
+    fun <T : Any> recentMatching(context: Context, shown: Int, current: () -> Boolean, select: (Row) -> T?):
+        Pair<List<T>, Boolean>? = scan(context, shown, current, filtered = true, select)
+
+    private fun <T : Any> scan(context: Context, shown: Int, current: () -> Boolean, filtered: Boolean,
+        select: (Row) -> T?): Pair<List<T>, Boolean>? {
         require(shown >= 0)
         val capacity = minOf(shown, MAX_SCANNED) + 1
         return try {
+            if (!current()) return null
             val root = OwnedMediaStorePublicationJournal.journalRoot(context)
-            if (!Files.exists(root, NOFOLLOW_LINKS)) return Inventory(emptyList(), false)
+            if (!Files.exists(root, NOFOLLOW_LINKS)) return emptyList<T>() to false
             if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return null
             // Filters inspect receipt contents, so they need candidates beyond the newest page.
-            val all = if (keep == null) null else ArrayList<Receipt>()
-            val newest = if (keep == null) PriorityQueue(newestFirst.reversed()) else null
+            val all = if (filtered) ArrayList<Receipt>() else null
+            val newest = if (filtered) null else PriorityQueue(newestFirst.reversed())
             var scanned = 0
             val limited = Files.newDirectoryStream(root).use { entries ->
                 val iterator = entries.iterator()
                 while (scanned < MAX_SCANNED && iterator.hasNext()) {
+                    if (!current()) return null
                     val path = iterator.next()
                     scanned++
                     if (!receiptName.matches(path.fileName.toString())) continue
@@ -84,12 +95,17 @@ internal object DownloadsPublicationHistory {
                 }
                 iterator.hasNext()
             }
-            val candidates: Collection<Receipt> = all ?: checkNotNull(newest)
-            val rows = candidates.sortedWith(newestFirst).asSequence().map { receipt ->
+            if (!current()) return null
+            val candidates = (all ?: checkNotNull(newest)).sortedWith(newestFirst)
+            val rows = ArrayList<T>(minOf(shown, candidates.size))
+            for (receipt in candidates) {
+                if (!current()) return null
                 val id = receipt.path.fileName.toString().removeSuffix(".log")
-                Row(id, OwnedMediaStorePublicationJournal.readEvidence(context, id))
-            }.filter { keep?.invoke(it) != false }.take(capacity).toList()
-            Inventory(rows.take(shown), limited || rows.size > shown)
+                val row = select(Row(id, OwnedMediaStorePublicationJournal.readEvidence(context, id))) ?: continue
+                if (rows.size == shown) return if (current()) rows to true else null
+                rows.add(row)
+            }
+            if (current()) rows to limited else null
         } catch (_: IOException) {
             null
         } catch (_: DirectoryIteratorException) {
@@ -172,7 +188,10 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
     LaunchedEffect(open, revision, lifecycle, visibility) {
         if (open && canShow()) {
             loaded = false
-            val result = withContext(Dispatchers.IO) { DownloadsPublicationHistory.recent(context) }
+            val result = withContext(Dispatchers.IO) {
+                val task = currentCoroutineContext()
+                DownloadsPublicationHistory.recent(context) { task.isActive && canShow() }
+            }
             if (canShow()) {
                 inventory = result
                 loaded = true
