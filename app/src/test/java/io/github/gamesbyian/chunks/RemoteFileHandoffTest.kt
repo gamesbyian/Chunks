@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
@@ -9,7 +10,9 @@ import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
+import io.github.gamesbyian.chunks.storage.RevocableFileDescriptor
 import java.io.ByteArrayInputStream
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
@@ -54,6 +57,27 @@ class RemoteFileHandoffTest {
             TorrentMetainfoBuilder.Entry(listOf("b.dat"), second.size.toLong()) { second.inputStream() }), pieceLength = piece))
         val row = ClientTorrent(fx.infoHashV1, "Show", ClientRunState.SEEDING, fx.totalBytes, fx.totalBytes, 0, 0, "/downloads")
         (RemotePathMapper.check("/downloads", folder, row, fx.torrent) as MappingCheck.Verified).files
+    }
+
+    @Test fun descriptorCreationReleasesItsGrantAndAnyOpenedSourceOnFailure() {
+        val noStorage = object : ContextWrapper(context) {
+            override fun getSystemService(name: String): Any? =
+                if (name == Context.STORAGE_SERVICE) null else super.getSystemService(name)
+        }
+        var released = 0
+        var closed = 0
+        assertThrows(FileNotFoundException::class.java) {
+            RevocableFileDescriptor.open(context, 20, "Unavailable", { released++ }) { throw java.io.IOException("Unreadable") }
+        }
+        assertEquals(1, released)
+        assertThrows(FileNotFoundException::class.java) {
+            RevocableFileDescriptor.open(noStorage, 20, "Unavailable", { released++ }, waitingReaderName = "Fixture reader") {
+                RevocableFileDescriptor.Reader(
+                    current = { true }, read = { _, _, _ -> 0 }, close = { closed++ })
+            }
+        }
+        assertEquals(2, released)
+        assertEquals(1, closed)
     }
 
     @Test fun anyCompleteFileReadsSeeksAndEndsExactlyWithEveryPieceChecked() {

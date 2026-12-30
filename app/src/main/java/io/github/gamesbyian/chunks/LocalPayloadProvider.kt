@@ -5,14 +5,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
-import android.os.Handler
-import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
-import android.os.ProxyFileDescriptorCallback
-import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import io.github.gamesbyian.chunks.storage.RevocableFileDescriptor
 import io.github.gamesbyian.chunks.storage.openableDocumentCursor
 import java.io.FileNotFoundException
 
@@ -22,12 +19,6 @@ import java.io.FileNotFoundException
  * native/file identity checks. No pathname or direct raw FD leaves Chunks.
  */
 class LocalPayloadProvider : ContentProvider() {
-    companion object {
-        private val handler by lazy {
-            Handler(HandlerThread("Chunks local file reader").apply { start() }.looper)
-        }
-    }
-
     override fun onCreate() = true
 
     private fun resolve(uri: Uri): LocalPayloadAccess.Grant {
@@ -52,100 +43,45 @@ class LocalPayloadProvider : ContentProvider() {
         val grant = LocalPayloadAccess.acquire(ctx, uri)
             ?: throw FileNotFoundException("File access expired, unavailable or reader limit reached")
         if (grant.source is LocalPayloadAccess.Remote) return openRemote(ctx, uri, grant, grant.source)
-        val fd = try { LocalPayloadAccess.open(ctx, uri, grant) } catch (_: Exception) { null }
-        if (fd == null) {
-            LocalPayloadAccess.release(grant)
-            throw FileNotFoundException("Reviewed file is unavailable")
-        }
-        val released = java.util.concurrent.atomic.AtomicBoolean(false)
-        fun release() {
-            if (released.compareAndSet(false, true)) {
-                try { Os.close(fd) } finally { LocalPayloadAccess.release(grant) }
-            }
-        }
-        val callback = object : ProxyFileDescriptorCallback() {
-            private fun checkCurrent() {
-                if (released.get() || !LocalPayloadAccess.current(ctx, uri, grant, fd))
-                    throw ErrnoException("File access revoked", OsConstants.EACCES)
-            }
-            override fun onGetSize(): Long {
-                checkCurrent()
-                return grant.source.size
-            }
-            override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
-                checkCurrent()
-                val length = grant.source.size
-                if (offset < 0 || size < 0 || size > data.size)
-                    throw ErrnoException("Invalid read range", OsConstants.EINVAL)
-                if (offset >= length || size == 0) return 0
-                val requested = minOf(size.toLong(), length - offset).toInt()
-                var total = 0
-                while (total < requested) {
-                    val count = Os.pread(fd, data, total, requested - total, offset + total)
-                    if (count <= 0 || count > requested - total)
-                        throw ErrnoException("Incomplete file read", OsConstants.EIO)
-                    total += count
-                }
-                // Do not return the bytes if the source or grant changed
-                // during the range read. This cannot recall previously read bytes.
-                checkCurrent()
-                LocalPayloadAccess.renew(grant)
-                return total
-            }
-            override fun onRelease() { release() }
-        }
-        return try {
-            val manager = ctx.getSystemService(StorageManager::class.java)
-                ?: throw FileNotFoundException("Seekable access unavailable")
-            manager.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, callback, handler)
-        } catch (_: Exception) {
-            release()
-            throw FileNotFoundException("Seekable file access unavailable")
+        return RevocableFileDescriptor.open(ctx, grant.source.size, "Seekable file access unavailable",
+            releaseGrant = { LocalPayloadAccess.release(grant) }, sourceUnavailable = "Reviewed file is unavailable") {
+            val fd = LocalPayloadAccess.open(ctx, uri, grant) ?: throw FileNotFoundException()
+            RevocableFileDescriptor.Reader(
+                current = { LocalPayloadAccess.current(ctx, uri, grant, fd) },
+                read = { offset, requested, data ->
+                    var total = 0
+                    while (total < requested) {
+                        val count = Os.pread(fd, data, total, requested - total, offset + total)
+                        if (count <= 0 || count > requested - total)
+                            throw ErrnoException("Incomplete file read", OsConstants.EIO)
+                        total += count
+                    }
+                    total
+                },
+                close = { Os.close(fd) },
+                readCompleted = { if (it > 0) LocalPayloadAccess.renew(grant) })
         }
     }
 
-    /** Each open file has its own thread, so a slow remote read never holds up another reader. */
     private fun openRemote(ctx: Context, uri: Uri, grant: LocalPayloadAccess.Grant,
-                           source: LocalPayloadAccess.Remote): ParcelFileDescriptor {
-        val thread = HandlerThread("Chunks remote file reader")
-        val released = java.util.concurrent.atomic.AtomicBoolean(false)
-        fun release() {
-            if (released.compareAndSet(false, true)) {
-                LocalPayloadAccess.release(grant)
-                thread.quitSafely()
-            }
-        }
-        return try {
-            val reader = source.bytes { !released.get() && LocalPayloadAccess.current(ctx, uri, grant) }
+                           source: LocalPayloadAccess.Remote): ParcelFileDescriptor =
+        RevocableFileDescriptor.open(ctx, source.size, "Seekable file access unavailable",
+            releaseGrant = { LocalPayloadAccess.release(grant) }, waitingReaderName = "Chunks remote file reader") { isOpen ->
+            fun current() = LocalPayloadAccess.current(ctx, uri, grant)
+            val reader = source.bytes { isOpen() && current() }
             check(reader.size == source.size)
-            val callback = object : ProxyFileDescriptorCallback() {
-                private fun checkCurrent() {
-                    if (released.get() || !LocalPayloadAccess.current(ctx, uri, grant))
-                        throw ErrnoException("File access revoked", OsConstants.EACCES)
-                }
-                override fun onGetSize(): Long { checkCurrent(); return source.size }
-                override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
-                    checkCurrent()
-                    if (offset < 0 || size < 0 || size > data.size)
-                        throw ErrnoException("Invalid read range", OsConstants.EINVAL)
-                    // A piece that no longer matches fails the read; its bytes never leave Chunks.
-                    val bytes = try { reader.read(offset, size) }
+            RevocableFileDescriptor.Reader(
+                current = ::current,
+                read = { offset, requested, data ->
+                    // The exact piece verification belongs to this remote reader.
+                    val bytes = try { reader.read(offset, requested) }
                         catch (_: Exception) { throw ErrnoException("Remote file read failed", OsConstants.EIO) }
-                    checkCurrent()
+                    if (bytes.size > requested) throw ErrnoException("Invalid remote file read length", OsConstants.EIO)
                     bytes.copyInto(data)
-                    LocalPayloadAccess.renew(grant)
-                    return bytes.size
-                }
-                override fun onRelease() { release() }
-            }
-            thread.start()
-            requireNotNull(ctx.getSystemService(StorageManager::class.java))
-                .openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, callback, Handler(thread.looper))
-        } catch (_: Exception) {
-            release()
-            throw FileNotFoundException("Seekable file access unavailable")
+                    bytes.size
+                },
+                readCompleted = { LocalPayloadAccess.renew(grant) })
         }
-    }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = throw UnsupportedOperationException()
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int =

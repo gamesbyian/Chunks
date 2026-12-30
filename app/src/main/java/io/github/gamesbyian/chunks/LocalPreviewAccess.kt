@@ -7,12 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
-import android.os.Handler
-import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
-import android.os.ProxyFileDescriptorCallback
 import android.os.SystemClock
-import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
@@ -23,6 +19,7 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.inspection.FileMediaByteSource
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.storage.RevocableFileDescriptor
 import io.github.gamesbyian.chunks.storage.openableDocumentCursor
 import java.io.File
 import java.io.FileNotFoundException
@@ -177,47 +174,25 @@ class LocalPreviewProvider : ContentProvider() {
         val ctx = requireNotNull(context).applicationContext
         val grant = LocalPreviewAccess.acquire(ctx, uri)
             ?: throw FileNotFoundException("Preview access expired, unavailable or reader limit reached")
-        val reader = LocalPreviewAccess.reader(grant)
-        // A read may wait for pieces: each open file gets its own thread so it never blocks another reader.
-        val thread = HandlerThread("Chunks preview reader").apply { start() }
-        val released = java.util.concurrent.atomic.AtomicBoolean(false)
-        fun release() {
-            if (released.compareAndSet(false, true)) {
-                try { reader.close() } finally { LocalPreviewAccess.release(grant); thread.quitSafely() }
-            }
-        }
-        val callback = object : ProxyFileDescriptorCallback() {
-            private fun checkCurrent() {
-                if (released.get() || LocalPreviewAccess.lookup(ctx, uri) !== grant)
-                    throw ErrnoException("Preview access revoked", OsConstants.EACCES)
-            }
-            override fun onGetSize(): Long { checkCurrent(); return grant.source.file.sizeBytes }
-            override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
-                checkCurrent()
-                if (offset < 0 || size < 0 || size > data.size) throw ErrnoException("Invalid read range", OsConstants.EINVAL)
-                if (offset >= grant.source.file.sizeBytes || size == 0) return 0
-                val count = minOf(size, LocalPreviewReader.MAX_READ_BYTES)
-                return when (val read = reader.read(offset, count, LocalPreviewAccess.READ_WAIT_MS) {
-                    released.get() || LocalPreviewAccess.lookup(ctx, uri) !== grant
-                }) {
-                    is LocalPreviewReader.Read.Bytes -> {
-                        checkCurrent()
-                        read.bytes.copyInto(data); read.bytes.size
+        return RevocableFileDescriptor.open(ctx, grant.source.file.sizeBytes, "Seekable preview access unavailable",
+            releaseGrant = { LocalPreviewAccess.release(grant) }, waitingReaderName = "Chunks preview reader") { isOpen ->
+            fun current() = LocalPreviewAccess.lookup(ctx, uri) === grant
+            val reader = LocalPreviewAccess.reader(grant)
+            RevocableFileDescriptor.Reader(
+                current = ::current,
+                read = { offset, size, data ->
+                    val count = minOf(size, LocalPreviewReader.MAX_READ_BYTES)
+                    when (val read = reader.read(offset, count, LocalPreviewAccess.READ_WAIT_MS) { !isOpen() || !current() }) {
+                        is LocalPreviewReader.Read.Bytes -> {
+                            if (read.bytes.size > count) throw ErrnoException("Invalid preview read length", OsConstants.EIO)
+                            read.bytes.copyInto(data)
+                            read.bytes.size
+                        }
+                        is LocalPreviewReader.Read.Buffering -> throw ErrnoException("Not downloaded yet", OsConstants.EAGAIN)
+                        is LocalPreviewReader.Read.Unavailable -> throw ErrnoException("Preview unavailable", OsConstants.EIO)
                     }
-                    // Not downloaded and verified yet, or no longer available: a read error, never unverified bytes.
-                    is LocalPreviewReader.Read.Buffering -> throw ErrnoException("Not downloaded yet", OsConstants.EAGAIN)
-                    is LocalPreviewReader.Read.Unavailable -> throw ErrnoException("Preview unavailable", OsConstants.EIO)
-                }
-            }
-            override fun onRelease() { release() }
-        }
-        return try {
-            val manager = ctx.getSystemService(StorageManager::class.java)
-                ?: throw FileNotFoundException("Seekable access unavailable")
-            manager.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, callback, Handler(thread.looper))
-        } catch (_: Exception) {
-            release()
-            throw FileNotFoundException("Seekable preview access unavailable")
+                },
+                close = reader::close)
         }
     }
 
