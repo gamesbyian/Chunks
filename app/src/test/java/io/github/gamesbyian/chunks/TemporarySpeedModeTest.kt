@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.rpc.BandwidthField
+import io.github.gamesbyian.chunks.rpc.BandwidthTarget
 import io.github.gamesbyian.chunks.rpc.ClientSpeedModeEditor
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
@@ -196,6 +198,34 @@ class TemporarySpeedModeTest {
         }
         assertTrue(TemporarySpeedMode.sync(context))
         assertNotNull(scheduler.getPendingJob(TemporarySpeedMode.JOB_ID))
+    }
+
+    @Test fun jobFollowsEarliestRemoteDeadlineAndIgnoresRtorrentLimits() {
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        val limits = TimedLimits.Store(context)
+        val bans = TimedPeerBans.Store(context)
+        fun latency() = requireNotNull(scheduler.getPendingJob(TemporarySpeedMode.JOB_ID)).minLatencyMillis
+        val start = System.currentTimeMillis()
+        val later = start + 300_000L
+        val speed = override(later)
+        val remote = TimedLimits.Timed(profile.id, speed.binding, BandwidthField.DOWNLOAD,
+            BandwidthTarget.Limit(1000), BandwidthTarget.Unlimited, start + 180_000L)
+        assertTrue(limits.put(remote.copy(profileId = "rt", binding = "rt", nextTryMillis = start)))
+        assertTrue(limits.put(remote))
+        assertTrue(store.put(speed))
+        assertTrue(bans.put(TimedPeerBans.Ban(profile.id, speed.binding, "192.0.2.1", start)))
+
+        assertTrue(TemporarySpeedMode.sync(context))
+        assertEquals(TemporarySpeedMode.MIN_DELAY_MS, latency())
+        assertTrue(bans.reset())
+        assertTrue(TemporarySpeedMode.sync(context))
+        assertTrue(latency() in 120_000L..180_000L)
+        assertTrue(limits.forget(profile.id, BandwidthField.DOWNLOAD))
+        assertTrue(TemporarySpeedMode.sync(context))
+        assertTrue(latency() in 240_000L..300_000L)
+        assertTrue(store.reset())
+        assertTrue(TemporarySpeedMode.sync(context))
+        assertNull(scheduler.getPendingJob(TemporarySpeedMode.JOB_ID))
     }
 
     /** qBittorrent from CHUNKS_INTEROP_QBITTORRENT_URL/USER/PASS: switches alternative limits on, then back in the background pass. */
