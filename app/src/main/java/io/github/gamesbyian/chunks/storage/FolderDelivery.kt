@@ -1,0 +1,103 @@
+package io.github.gamesbyian.chunks.storage
+
+import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
+
+/** The source, journal state and readback evidence shared by folder delivery providers. */
+internal object FolderDelivery {
+    const val DAV_PART_SUFFIX = ".partial"
+
+    /** [read] lends the verified bytes and their SHA-256, which is empty when it is learned while sending ([Learned]). */
+    class Member(val path: List<String>, val size: Long, val read: ((InputStream, String) -> Unit) -> Unit) {
+        val key = path.joinToString("/")
+    }
+
+    /** The member's bytes, and their SHA-256 once every one of them was read. */
+    class Learned(private val input: InputStream, private val known: String, private val size: Long) : InputStream() {
+        private val digest = if (known.isEmpty()) MessageDigest.getInstance("SHA-256") else null
+        private var count = 0L
+
+        override fun read(): Int = input.read().also { byte ->
+            if (digest != null && byte >= 0) {
+                digest.update(byte.toByte())
+                count++
+            }
+        }
+
+        override fun read(target: ByteArray, offset: Int, length: Int): Int = input.read(target, offset, length).also {
+            if (digest != null && it > 0) {
+                digest.update(target, offset, it)
+                count += it
+            }
+        }
+
+        fun sha256(): String {
+            val learned = digest ?: return known
+            if (count != size) throw IOException("The file was not read completely")
+            return (learned.clone() as MessageDigest).digest().toHexString()
+        }
+    }
+
+    enum class Folder { NONE, INTENDED, CREATED }
+
+    data class State(
+        val folder: Folder = Folder.NONE,
+        /** An unfinished upload under a private name. Only this exact file may be continued or removed again. */
+        val part: String? = null,
+        /** The member [part] holds the start of, so a later run can continue it. */
+        val partOf: String? = null,
+        /** Digest of each file about to take, or holding, its final name. */
+        val sent: Map<String, String> = emptyMap(),
+        val verified: Set<String> = emptySet(),
+        /** WebDAV only: this server was seen to continue [part], so an interrupted one is worth keeping. */
+        val appends: Boolean = false,
+        /** WebDAV only: the server was asked for a folder that collects the pieces of [part]. */
+        val pieces: Boolean = false,
+        /** WebDAV only: the server was asked to join the pieces of [part], and may have done so. */
+        val joining: Boolean = false,
+        /** Different files found under members' names, for review. */
+        val held: Map<String, Held> = emptyMap(),
+        /** Members of [held] whose exact file was approved for replacement. */
+        val replace: Set<String> = emptySet(),
+        /** Private name of the approved old file of [asideOf], kept until the new one was read back. */
+        val aside: String? = null,
+        val asideOf: String? = null,
+        /** [SafFolderDelivery] only: how much of [part] was written, and the digest of exactly those bytes. */
+        val partHeld: Held? = null,
+        /** [SafFolderDelivery] only: the folder's app could not continue a file, so none is kept to continue. */
+        val restarts: Boolean = false
+    ) {
+        /** Grows with every finished file and with what an unfinished one can continue from. */
+        val progress: Long get() = (verified.size.toLong() shl 44) + (partHeld?.takeIf { part != null }?.size ?: 0).coerceIn(0, (1L shl 44) - 1)
+
+        init { require(part == null || part.startsWith(".chunks-") && '/' !in part &&
+            (part.endsWith(".part") || part.endsWith(DAV_PART_SUFFIX)))
+            require((aside == null) == (asideOf == null) && (aside == null || aside.startsWith(".chunks-") && '/' !in aside &&
+                aside.endsWith(".old")) && held.keys.containsAll(replace)) }
+    }
+
+    /** A destination file’s observed length and digest. */
+    data class Held(val size: Long, val sha256: String)
+
+    /** The destination differs from what this delivery recorded. Trying again cannot settle it. */
+    class Conflict(message: String) : Exception(message)
+
+    val emptyReadback = Held(0, MessageDigest.getInstance("SHA-256").digest().toHexString())
+
+    /** Check freshly opened destination bytes. The provider owns the handle and its authorization. */
+    fun readback(input: InputStream, blockSize: Int, checkActive: () -> Unit): Held {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(blockSize)
+        var size = 0L
+        while (true) {
+            checkActive()
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) throw IOException("The file read stalled")
+            digest.update(buffer, 0, read)
+            size = Math.addExact(size, read.toLong())
+        }
+        return Held(size, digest.digest().toHexString())
+    }
+}

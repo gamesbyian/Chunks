@@ -15,7 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
+import io.github.gamesbyian.chunks.storage.FolderDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.WebDavPlace
 import io.github.gamesbyian.chunks.storage.WebDavSeedUpload
@@ -34,7 +34,7 @@ internal class WebDavReadTree(
 
     /** Readers expect a failed read, whatever the server's reason was. */
     private fun <T> reading(action: () -> T): T = try { action() }
-        catch (refused: SftpFolderDelivery.Conflict) { throw IOException(refused.message, refused) }
+        catch (refused: FolderDelivery.Conflict) { throw IOException(refused.message, refused) }
 
     override fun root(): MappedTree.Node? {
         if (reading { server.entry(place, emptyList(), current) } != WebDavDelivery.Entry.FOLDER) return null

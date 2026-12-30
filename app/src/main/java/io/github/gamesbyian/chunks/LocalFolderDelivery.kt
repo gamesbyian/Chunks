@@ -17,6 +17,7 @@ import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.privacy.TransferLockMode
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
+import io.github.gamesbyian.chunks.storage.FolderDelivery
 import io.github.gamesbyian.chunks.storage.SafFolderDelivery
 import io.github.gamesbyian.chunks.storage.SafRoute
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
@@ -59,7 +60,7 @@ internal object LocalFolderDeliveries {
 
     data class Rule(
         val owner: String, val hash: String, val added: Long?, val route: String, val folder: String, val unmetered: Boolean, val charging: Boolean,
-        val phase: Phase = Phase.WAITING, val state: SftpFolderDelivery.State = SftpFolderDelivery.State(),
+        val phase: Phase = Phase.WAITING, val state: FolderDelivery.State = FolderDelivery.State(),
         val note: String? = null, val attempts: Int = 0,
         /** One confirmation. A late step of a forgotten delivery can never write over a new one. */
         val id: String = java.util.UUID.randomUUID().toString(),
@@ -98,10 +99,10 @@ internal object LocalFolderDeliveries {
     internal var ftps: (FtpsPlace) -> FtpsClient = { FtpsClient(it) }
 
     /** What writes to one folder on a WebDAV or FTPS server. */
-    internal class ServerWriter(val run: (List<SftpFolderDelivery.Member>, SftpFolderDelivery.State, (Long) -> Unit) -> SftpFolderDelivery.State,
-                                val discard: (SftpFolderDelivery.State) -> Unit)
+    internal class ServerWriter(val run: (List<FolderDelivery.Member>, FolderDelivery.State, (Long) -> Unit) -> FolderDelivery.State,
+                                val discard: (FolderDelivery.State) -> Unit)
 
-    internal fun writer(place: ServerPlace, folder: String, current: () -> Boolean, record: (SftpFolderDelivery.State) -> Unit) = when (place) {
+    internal fun writer(place: ServerPlace, folder: String, current: () -> Boolean, record: (FolderDelivery.State) -> Unit) = when (place) {
         is WebDavPlace -> WebDavFolderDelivery(dav(), place, folder, current, record).let { ServerWriter(it::run, it::discard) }
         is FtpsPlace -> FtpsFolderDelivery({ ftps(place) }, place.root, folder, current, record).let { ServerWriter(it::run, it::discard) }
     }
@@ -218,7 +219,7 @@ internal object LocalFolderDeliveries {
     /** Ends what a removed standing rule set up but did not begin. One already on the server finishes. */
     @Synchronized internal fun endStanding(context: Context, id: String) {
         SavedPassword(context).forget(standingOwner(id))
-        rules.values.filter { it.standing == id && it.unfinished && it.phase != Phase.SENDING && it.state == SftpFolderDelivery.State() }
+        rules.values.filter { it.standing == id && it.unfinished && it.phase != Phase.SENDING && it.state == FolderDelivery.State() }
             .forEach { forget(context, it.owner) }
     }
 
@@ -242,7 +243,7 @@ internal object LocalFolderDeliveries {
      * Allows [chosen] files on the server to be replaced, each only while it is still the exact file in [presented].
      * False when the delivery is no longer the one reviewed.
      */
-    @Synchronized fun replace(context: Context, owner: String, id: String, presented: Map<String, SftpFolderDelivery.Held>,
+    @Synchronized fun replace(context: Context, owner: String, id: String, presented: Map<String, FolderDelivery.Held>,
                               chosen: Set<String>): Boolean {
         val rule = rules[owner]?.takeIf { it.id == id && it.phase == Phase.REVIEW && it.state.held == presented } ?: return false
         if (chosen.isEmpty() || !presented.keys.containsAll(chosen)) return false
@@ -394,14 +395,14 @@ internal object LocalFolderDeliveries {
         return Rule(json.getString("owner"), json.getString("hash"),
             if (json.isNull("added")) null else json.getLong("added"), json.getString("route"), json.getString("folder"),
             json.getBoolean("unmetered"), json.getBoolean("charging"), Phase.valueOf(json.getString("phase")),
-            SftpFolderDelivery.State(SftpFolderDelivery.Folder.valueOf(json.getString("remote")), text("part"),
+            FolderDelivery.State(FolderDelivery.Folder.valueOf(json.getString("remote")), text("part"),
                 if (json.has("partOf")) text("partOf") else null, sent.keys().asSequence().associateWith(sent::getString),
                 (0 until verified.length()).map(verified::getString).toSet(), json.optBoolean("appends"), json.optBoolean("pieces"), json.optBoolean("joining"),
                 held.keys().asSequence().associateWith { key ->
-                    held.getJSONObject(key).let { SftpFolderDelivery.Held(it.getLong("size"), it.getString("sha256")) } },
+                    held.getJSONObject(key).let { FolderDelivery.Held(it.getLong("size"), it.getString("sha256")) } },
                 (0 until replace.length()).map(replace::getString).toSet(),
                 if (json.has("aside")) text("aside") else null, if (json.has("asideOf")) text("asideOf") else null,
-                json.optJSONObject("partHeld")?.let { SftpFolderDelivery.Held(it.getLong("size"), it.getString("sha256")) }, json.optBoolean("restarts")),
+                json.optJSONObject("partHeld")?.let { FolderDelivery.Held(it.getLong("size"), it.getString("sha256")) }, json.optBoolean("restarts")),
             text("note"), json.getInt("attempts"), json.getString("id"), if (json.has("standing")) text("standing") else null,
             Files.valueOf(json.optString("files", Files.ALL.name)), if (json.isNull("wanted")) null else json.getLong("wanted"),
             json.optBoolean("plex"))
@@ -524,7 +525,7 @@ internal object LocalFolderDeliveryRunner {
                     .discard(rule.state)
                 if (current()) LocalFolderDeliveries.forget(app, owner)
             } catch (failure: Exception) {
-                val reason = (failure as? SftpFolderDelivery.Conflict)?.message ?: LocalFolderDeliveries.NOT_REMOVED
+                val reason = (failure as? FolderDelivery.Conflict)?.message ?: LocalFolderDeliveries.NOT_REMOVED
                 if (LocalFolderDeliveries.update(app, rule.copy(phase = LocalFolderDeliveries.Phase.REVIEW, note = reason)))
                     LocalFolderDeliveries.finished(app, rule)
             }
@@ -571,7 +572,7 @@ internal object LocalFolderDeliveryRunner {
                 else stop(app, rule, "This download has none of the chosen files. Nothing was sent.")
                 return
             }
-            val record: (SftpFolderDelivery.State) -> Unit = { next ->
+            val record: (FolderDelivery.State) -> Unit = { next ->
                 val advanced = next.verified.size > rule.state.verified.size
                 rule = rule.copy(state = next, attempts = if (advanced) 0 else rule.attempts)
                 if (!LocalFolderDeliveries.update(app, rule)) throw IOException("Delivery ended")
@@ -593,7 +594,7 @@ internal object LocalFolderDeliveryRunner {
             if (rule.files == LocalFolderDeliveries.Files.ALL) TransferActionLog.finished(EnvironmentSnapshots.LOCAL.value,
                 row.localRecordIdentity(), TransferActionKind.DELIVER, TransferActionResult.VERIFIED, TransferActionOrigin.DELIVERY)
             LocalFolderDeliveries.finished(app, rule)
-        } catch (conflict: SftpFolderDelivery.Conflict) {
+        } catch (conflict: FolderDelivery.Conflict) {
             stop(app, rule, conflict.message ?: "The server's files differ.")
         } catch (_: UserAuthException) {
             // Its rule first, so no other delivery can try the refused password meanwhile.
@@ -637,14 +638,14 @@ internal object LocalFolderDeliveryRunner {
 
     /** Every wanted, complete file that [chosen] takes, read through the same pinned and piece-checked source as library copies. */
     private fun members(engine: LocalTorrentEngine, row: LocalTransferStatus, rule: LocalFolderDeliveries.Rule,
-                        cancelled: () -> Boolean): List<SftpFolderDelivery.Member>? {
+                        cancelled: () -> Boolean): List<FolderDelivery.Member>? {
         if (!engine.flushCompletedForLibraryRead(row.infoHash, 30_000L)) return null
         val source = LocalLibraryCopySource.of(engine, row) ?: return null
         val names = if (!rule.plex) emptyMap() else PlexDeliveryNames.changes(plexRoster(engine, row.infoHash) ?: return null, rule.folder)
         return source.files.filter { rule.files.takes(it.outputPath) }.map { file ->
             val path = (names[file.outputPath] ?: file.outputPath).split('/')
             if (path.any { !RemotePaths.safeSegment(it) } || file.sizeBytes > LocalPinnedPayloadRead.MAX_BYTES) return null
-            SftpFolderDelivery.Member(path, file.sizeBytes) { use ->
+            FolderDelivery.Member(path, file.sizeBytes) { use ->
                 LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled, source.proof, use)
             }
         }

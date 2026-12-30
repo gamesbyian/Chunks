@@ -1,10 +1,10 @@
 package io.github.gamesbyian.chunks.storage
 
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Conflict
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Folder
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Held
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.Member
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Conflict
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Folder
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Held
+import io.github.gamesbyian.chunks.storage.FolderDelivery.Member
+import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Entry
 import java.io.IOException
 import java.io.InputStream
@@ -112,7 +112,7 @@ internal class WebDavFolderDelivery(
     }
 
     private fun begin(member: Member) {
-        val part = ".chunks-" + UUID.randomUUID().toString().replace("-", "") + PRIVATE_SUFFIX
+        val part = ".chunks-" + UUID.randomUUID().toString().replace("-", "") + FolderDelivery.DAV_PART_SUFFIX
         record(state.copy(part = part, partOf = member.key, appends = false, pieces = false, joining = false))
     }
 
@@ -120,7 +120,7 @@ internal class WebDavFolderDelivery(
         while (pieces.suits(member.size) || ranges.suits(member.size)) {
             var sent = false
             member.read { source, sha256 ->
-                val input = SftpFolderDelivery.Learned(source, sha256, member.size)
+                val input = FolderDelivery.Learned(source, sha256, member.size)
                 val inRangesAlready = state.part != null && state.appends && !state.pieces
                 sent = if (pieces.suits(member.size) && !inRangesAlready) inPieces(member, input, progress)
                     else inRanges(member, input, progress)
@@ -133,7 +133,7 @@ internal class WebDavFolderDelivery(
         discardPart()
         begin(member)
         member.read { source, sha256 ->
-            val input = SftpFolderDelivery.Learned(source, sha256, member.size)
+            val input = FolderDelivery.Learned(source, sha256, member.size)
             active()
             if (!server.put(place, listOf(name, requireNotNull(state.part)), input, member.size, progress, current))
                 throw IOException("The server did not accept the upload.")
@@ -160,7 +160,7 @@ internal class WebDavFolderDelivery(
     }
 
     /** False when the file has to be sent again from its start. */
-    private fun inPieces(member: Member, input: SftpFolderDelivery.Learned, progress: (Long) -> Unit): Boolean {
+    private fun inPieces(member: Member, input: FolderDelivery.Learned, progress: (Long) -> Unit): Boolean {
         if (state.part == null) begin(member)
         var pending = state.joining
         return when (pieces.send(partPath(), input, member.size, state.pieces,
@@ -197,6 +197,5 @@ internal class WebDavFolderDelivery(
 
     companion object {
         /** Nextcloud always refuses names ending in `.part`, which it uses itself. */
-        const val PRIVATE_SUFFIX = ".partial"
     }
 }

@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks.storage
 
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery.State
+import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -29,7 +29,7 @@ class FtpsFolderDeliveryTest {
 
     /** The digest is learned while sending, as for a copy from another server. */
     private fun member(path: String, bytes: ByteArray) =
-        SftpFolderDelivery.Member(path.split('/'), bytes.size.toLong()) { use -> use(bytes.inputStream(), "") }
+        FolderDelivery.Member(path.split('/'), bytes.size.toLong()) { use -> use(bytes.inputStream(), "") }
     private val members = listOf(member("Fílm ünd.mkv", film), member("Subs/en.srt", subtitles), member("Subs/empty", ByteArray(0)))
 
     private fun assertDelivered(folder: File) {
@@ -98,11 +98,11 @@ class FtpsFolderDeliveryTest {
         val disk = File(root, "disk").apply { mkdir() }
         LocalFtps(temp.root, root).use { server ->
             File(disk, "Taken").mkdir()
-            assertThrows(SftpFolderDelivery.Conflict::class.java) { FtpsFolderDelivery({ server.client() }, "/disk", "Taken", { true }) {}.run(members, State()) {} }
+            assertThrows(FolderDelivery.Conflict::class.java) { FtpsFolderDelivery({ server.client() }, "/disk", "Taken", { true }) {}.run(members, State()) {} }
             var saved = FtpsFolderDelivery({ server.client() }, "/disk", "Film", { true }) {}.run(members, State()) {}
             val theirs = File(disk, "Film/Subs/en.srt").apply { writeText("someone else's") }
             val again = saved.copy(verified = emptySet())
-            assertThrows(SftpFolderDelivery.Conflict::class.java) {
+            assertThrows(FolderDelivery.Conflict::class.java) {
                 FtpsFolderDelivery({ server.client() }, "/disk", "Film", { true }) { saved = it }.run(members, again) {} }
             assertEquals("someone else's", theirs.readText())
             val held = requireNotNull(saved.held["Subs/en.srt"])
@@ -120,12 +120,12 @@ class FtpsFolderDeliveryTest {
         val root = temp.newFolder("server")
         File(root, "disk").mkdir()
         LocalFtps(temp.root, root, offersTls = false).use { server ->
-            assertThrows(SftpFolderDelivery.Conflict::class.java) { server.client().use { it.open() } }
+            assertThrows(FolderDelivery.Conflict::class.java) { server.client().use { it.open() } }
             assertEquals(listOf("PLAIN AUTH TLS"), server.commands.toList())
         }
         LocalFtps(temp.root, root).use { server ->
             val untrusted = assertThrows(IOException::class.java, { throw runCatching { server.client(trusted = false).use { it.open() } }
-                .exceptionOrNull().let { if (it is SftpFolderDelivery.Conflict) IOException(it.message) else AssertionError(it) } })
+                .exceptionOrNull().let { if (it is FolderDelivery.Conflict) IOException(it.message) else AssertionError(it) } })
             assertTrue(untrusted.message, "does not trust" in untrusted.message.orEmpty())
             assertEquals(listOf("PLAIN AUTH TLS"), server.commands.toList())
             assertThrows(WebDavDelivery.SignInRefused::class.java) { server.client(password = "wrong").use { it.open() } }

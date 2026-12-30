@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.storage.FolderDelivery
 import io.github.gamesbyian.chunks.storage.SafFolderDelivery
 import io.github.gamesbyian.chunks.storage.SafRoute
 import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
@@ -148,7 +149,7 @@ internal object RemoteFolderCopies {
         if (SafRoute.of(route) == null && !(if (password != null) signIn(owner, route, password) else signedIn(owner, route))) return false
         val before = copies[owner]?.takeIf { it.route == route && it.folder == folder }
         val rule = LocalFolderDeliveries.Rule(owner, hash, null, route, folder, unmetered = false, charging = false,
-            phase = LocalFolderDeliveries.Phase.SENDING, state = before?.state ?: SftpFolderDelivery.State(),
+            phase = LocalFolderDeliveries.Phase.SENDING, state = before?.state ?: FolderDelivery.State(),
             standing = standing ?: before?.standing, plex = plex)
         running[owner] = rule.id
         if (!save(app, rule)) { running.remove(owner); return false }
@@ -196,11 +197,11 @@ internal object RemoteFolderCopies {
     }
 
     /** The delivery engine of the copy's folder or server. */
-    private class Writer(val run: (List<SftpFolderDelivery.Member>, SftpFolderDelivery.State, (Long) -> Unit) -> SftpFolderDelivery.State,
-                         val discard: (SftpFolderDelivery.State) -> Unit)
+    private class Writer(val run: (List<FolderDelivery.Member>, FolderDelivery.State, (Long) -> Unit) -> FolderDelivery.State,
+                         val discard: (FolderDelivery.State) -> Unit)
 
     private fun writer(app: Context, rule: LocalFolderDeliveries.Rule, current: () -> Boolean,
-                       record: (SftpFolderDelivery.State) -> Unit): Writer {
+                       record: (FolderDelivery.State) -> Unit): Writer {
         SafRoute.of(rule.route)?.let { route ->
             return SafFolderDelivery(app.contentResolver, Uri.parse(route.tree), rule.folder, current, record).let { Writer(it::run, it::discard) }
         }
@@ -227,7 +228,7 @@ internal object RemoteFolderCopies {
         try {
             val names = if (rule.plex) PlexDeliveryNames.changes(items.map { it.path }, rule.folder) else emptyMap()
             val members = items.map { item ->
-                SftpFolderDelivery.Member((names[item.path] ?: item.path).split('/'), item.size) { use ->
+                FolderDelivery.Member((names[item.path] ?: item.path).split('/'), item.size) { use ->
                     // One checked block at a time, however small the pieces a server is sent.
                     use(BufferedInputStream(Bytes(item.open(current)), 1 shl 20), "") }
             }
@@ -243,7 +244,7 @@ internal object RemoteFolderCopies {
                 if (unproven > 0) " ${Units.bytes(unproven)} of them could not be checked against the torrent." else "")
             if (unproven == 0L && wholeFrom != null) TransferActionLog.finished(wholeFrom, rule.hash, TransferActionKind.DELIVER,
                 TransferActionResult.VERIFIED, if (rule.standing != null) TransferActionOrigin.DELIVERY else null)
-        } catch (conflict: SftpFolderDelivery.Conflict) {
+        } catch (conflict: FolderDelivery.Conflict) {
             settle(LocalFolderDeliveries.Phase.REVIEW, conflict.message ?: "The folder has different files.")
         } catch (_: UserAuthException) {
             refused(app, rule.owner, byRule)
