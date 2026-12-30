@@ -54,8 +54,10 @@ class PortableSettingsFileTest {
     private val seeding = SeedingRule("rule", "Private ones", true, setOf("tracker.example"),
         policy = SeedingPolicy(ratioGoal = java.math.BigDecimal("2")), environments = setOf(studio))
 
+    private val preferences = mapOf(DevicePreferences.all.first().let { it.id to it.default })
+
     private fun file(routing: List<SmartRoutingPreview.Rule>) = requireNotNull(PortableSettingsFile.export(
-        mapOf(DevicePreferences.all.first().let { it.id to it.default }), clients, listOf(seeding), routing, clients))
+        preferences, clients, listOf(seeding), routing, clients))
 
     @Test fun everyPartSurvivesInOrderAndNamesNoAccount() {
         val export = file(listOf(route("low", 1, local), route("high", 9, studio), route("other", 5, attic), route("lost", 7, gone)))
@@ -69,7 +71,7 @@ class PortableSettingsFileTest {
         assertTrue(read.seeding.single().matches(seeding))
         assertEquals(listOf("Studio", "Attic", null), read.routes.map { it.target.name })
         assertEquals(route("high", 9, studio).conditions, read.routes.first().conditions)
-        assertTrue(PortableDevicePreferences.parse(requireNotNull(read.preferences)) is PortableDevicePreferences.Parsed.Ok)
+        assertEquals(preferences, requireNotNull(read.preferences).values)
     }
 
     @Test fun aDamagedPartRefusesTheWholeFileAndANewerPartIsOnlyCounted() {

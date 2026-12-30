@@ -1,4 +1,5 @@
 package io.github.gamesbyian.chunks
+import android.content.Context
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,17 @@ internal data class PreferenceComparison(val current: Map<String, String>, val o
     val source: String, val notes: List<String> = emptyList()) {
     val differences = DevicePreferences.all.filter { it.id in current && it.id in other && current[it.id] != other[it.id] }
     val same = other.keys.count { current[it] == other[it] }
+
+    data class Applied(val comparison: PreferenceComparison, val receipts: List<String>)
+
+    suspend fun applySelected(context: Context, chosen: Set<String>): Applied {
+        val outcomes = DevicePreferences.apply(context, current, other.filterKeys { it in chosen })
+        val next = copy(current = DevicePreferences.read(context, other.keys))
+        val receipts = DevicePreferences.all.mapNotNull { field ->
+            outcomes[field.id]?.let { "${field.label} · ${it.text}" }
+        }
+        return Applied(next, receipts)
+    }
 }
 
 internal fun preferenceComparison(parsed: PortableDevicePreferences.Parsed.Ok, current: Map<String, String>): PreferenceComparison {
@@ -135,10 +147,11 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
         }
         comparison?.let { shown ->
             PreferenceDifferences(shown, busy) { chosen ->
+                if (comparison !== shown) return@PreferenceDifferences
                 work {
-                    val outcome = DevicePreferences.apply(context, shown.current, shown.other.filterKeys { it in chosen })
-                    comparison = shown.copy(current = DevicePreferences.read(context, shown.other.keys))
-                    results = DevicePreferences.all.mapNotNull { field -> outcome[field.id]?.let { "${field.label} · ${it.text}" } }
+                    val applied = shown.applySelected(context, chosen)
+                    comparison = applied.comparison
+                    results = applied.receipts
                 }
             }
         }
