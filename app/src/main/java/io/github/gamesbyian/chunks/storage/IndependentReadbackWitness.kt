@@ -27,19 +27,9 @@ internal object IndependentReadbackWitness {
     fun checkedDigest(
         input: InputStream, size: Long, cancelled: () -> Boolean
     ): OwnedPublicationRecovery.Digest? {
-        if (size < 0 || stopped(cancelled)) return null
         val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(size.coerceIn(1L, 64L * 1024).toInt())
-        var remaining = size
-        while (remaining > 0) {
-            if (stopped(cancelled)) return null
-            val requested = minOf(remaining, buffer.size.toLong()).toInt()
-            val count = input.read(buffer, 0, requested)
-            if (count !in 1..requested) return null
-            digest.update(buffer, 0, count)
-            remaining -= count
-        }
-        if (stopped(cancelled) || input.read() != -1 || stopped(cancelled)) return null
+        if (!digest.updatePrefix(input, size) { !stopped(cancelled) }) return null
+        if (input.read() != -1 || stopped(cancelled)) return null
         return OwnedPublicationRecovery.Digest(size, digest.digest().toHexString())
     }
 

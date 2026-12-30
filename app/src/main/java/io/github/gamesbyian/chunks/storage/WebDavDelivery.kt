@@ -375,20 +375,12 @@ internal class WebDavDelivery(
             refuse(response.status)
             if (response.status != 200) throw IOException("The server did not return the file (${response.status}).")
             if (response.contentLength >= 0 && response.contentLength != size) return null
-            val digest = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(64 * 1024)
-            var total = 0L
-            response.body().use { stream ->
-                while (true) {
+            return response.body().use { stream ->
+                IndependentReadbackWitness.checkedDigest(stream, size) {
                     if (!current()) throw IOException("Delivery paused")
-                    val count = stream.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    if (total > size) return null
-                    digest.update(buffer, 0, count)
-                }
+                    false
+                }?.sha256
             }
-            return if (total == size) digest.digest().toHexString() else null
         }
     }
 
@@ -534,15 +526,7 @@ internal class WebDavDelivery(
         val digest = MessageDigest.getInstance("SHA-256")
         // Kept bytes are hashed before the request, so a long rehash never leaves a reply waiting.
         if (file != null && prefix > 0) file.inputStream().use { kept ->
-            val block = ByteArray(64 * 1024)
-            var left = prefix
-            while (left > 0) {
-                if (!current()) return Readback.UNKNOWN
-                val count = kept.read(block, 0, minOf(left, block.size.toLong()).toInt())
-                if (count <= 0) return Readback.UNKNOWN
-                digest.update(block, 0, count)
-                left -= count
-            }
+            if (!digest.updatePrefix(kept, prefix, current)) return Readback.UNKNOWN
         }
         val pinned = addresses(uri, current)
         val hop = if (size > MAX_DAV_UPLOAD_BYTES) transport.getSignedLarge(uri, pinned, TIMEOUT, headers, current)
