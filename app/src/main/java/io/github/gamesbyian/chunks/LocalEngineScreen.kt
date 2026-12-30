@@ -1612,8 +1612,8 @@ internal fun LocalEngineScreen(
                                 val saved = withContext(Dispatchers.IO) {
                                     try {
                                         // Recheck the exact root, including removable-volume identity.
-                                        LocalDownloadPlaces.choices(context).singleOrNull {
-                                            LocalAddPlacePolicy.identity(it.place) == LocalAddPlacePolicy.identity(choice.place) && it.verified
+                                        LocalDownloadPlaces.choice(context, choice.place.kind)?.takeIf {
+                                            LocalAddPlacePolicy.identity(it.place) == LocalAddPlacePolicy.identity(choice.place)
                                         }?.let { LocalDownloadPlaces.remember(context, it) } == true
                                     } catch (_: Exception) { false }
                                 }

@@ -59,9 +59,8 @@ internal class LocalFeedTarget(
     private val media: TransferMediaController,
     private val minimized: Boolean = false
 ) : FeedAutoIntake.Target {
-    private fun downloads() = LocalDownloadPlaces.choices(context).singleOrNull {
-        it.place.kind == LocalPlaceKind.PUBLIC_DOWNLOADS && it.verified
-    }?.place
+    private fun downloads() = LocalDownloadPlaces.choice(context, LocalPlaceKind.PUBLIC_DOWNLOADS)
+        ?.takeIf { it.verified }?.place
 
     override suspend fun observe(hash: String): FeedAutoIntake.ObservedJob? {
         val engine = LocalEngineHolder.current() ?: return null
