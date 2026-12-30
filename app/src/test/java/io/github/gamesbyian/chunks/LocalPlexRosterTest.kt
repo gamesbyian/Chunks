@@ -41,12 +41,23 @@ class LocalPlexRosterTest {
             val unresolved = temp.newFolder()
             source.copyRecursively(File(unresolved, "Source"))
             assertFalse(complete(engine, engine.addStopped(torrent(v1 = false), unresolved)).allWanted)
-            val files = complete(engine, engine.addStopped(torrent(v1 = true), root))
+            val added = engine.addStopped(torrent(v1 = true), root) as LocalAddResult.AddedStopped
+            val files = complete(engine, added)
             assertTrue(files.allWanted)
             val paths = files.files.map { it.outputPath }
             val proposed = requireNotNull(LocalMultiLibraryMediaStoreCopy.plexNames("Source", paths, paths))
             assertEquals("Some.Show.s01e05.720p.HDTV.eng.forced.srt", proposed["$stem.eng.forced.srt"])
             assertEquals("Some.Show.s01e05.720p.HDTV.mkv", proposed["$stem.mkv"])
+
+            var namingReads = 0
+            val delivery = requireNotNull(LocalLibraryCopySource.of(engine, requireNotNull(engine.status(added.status.infoHash))) { roster ->
+                namingReads++
+                assertEquals(paths.toSet(), roster.toSet())
+                PlexDeliveryNames.changes(roster, "Source")
+            })
+            assertEquals(1, namingReads)
+            assertEquals(paths.associateWith { File(source, it) }, delivery.files.associate { it.source.name to it.source })
+            assertEquals(proposed, delivery.files.associate { it.source.name to it.outputPath })
         }
     }
 }

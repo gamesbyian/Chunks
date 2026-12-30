@@ -5,7 +5,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -81,10 +81,16 @@ internal fun DeliveryNames(plex: Boolean, tag: String, folder: String = "", file
     Text("Small documented changes only, such as (1999) around a movie's year, s01e05 for 1x05, or Season for Staffel. Subtitles follow " +
         "their video. Names that are unclear stay as they are, and so do the names in this transfer.", style = MaterialTheme.typography.bodySmall)
     if (files == null) return
-    val changes by produceState<Map<String, String>?>(null, folder, files) {
-        value = withContext(Dispatchers.IO) { files()?.let { PlexDeliveryNames.changes(it, folder) } }
-    }
-    val shown = changes ?: return
+    val roster = key(files) {
+        produceState<List<String>?>(null) {
+            value = withContext(Dispatchers.IO) { files() }
+        }.value
+    } ?: return
+    val shown = key(roster, folder) {
+        produceState<Map<String, String>?>(null) {
+            value = withContext(Dispatchers.Default) { PlexDeliveryNames.changes(roster, folder) }
+        }.value
+    } ?: return
     val lines = remember(shown) { shown.entries.take(SHOWN).map { "${shownPath(it.key)} → ${shownPath(it.value)}" } }
     Column(Modifier.testTag("$tag.plex_changes")) {
         if (shown.isEmpty()) Text("No file here needs another name.", style = MaterialTheme.typography.bodySmall)

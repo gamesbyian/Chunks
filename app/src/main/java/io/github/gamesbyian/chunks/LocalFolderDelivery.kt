@@ -658,10 +658,10 @@ internal object LocalFolderDeliveryRunner {
     private fun members(engine: LocalTorrentEngine, row: LocalTransferStatus, rule: LocalFolderDeliveries.Rule,
                         cancelled: () -> Boolean): List<FolderDelivery.Member>? {
         if (!engine.flushCompletedForLibraryRead(row.infoHash, 30_000L)) return null
-        val source = LocalLibraryCopySource.of(engine, row) ?: return null
-        val names = if (!rule.plex) emptyMap() else PlexDeliveryNames.changes(plexRoster(engine, row.infoHash) ?: return null, rule.folder)
+        val names = if (rule.plex) { roster: List<String> -> PlexDeliveryNames.changes(roster, rule.folder) } else null
+        val source = LocalLibraryCopySource.of(engine, row, outputNames = names) ?: return null
         return source.files.filter { rule.files.takes(it.outputPath) }.map { file ->
-            val path = (names[file.outputPath] ?: file.outputPath).split('/')
+            val path = file.outputPath.split('/')
             if (path.any { !RemotePaths.safeSegment(it) } || file.sizeBytes > LocalPinnedPayloadRead.MAX_BYTES) return null
             FolderDelivery.Member(path, file.sizeBytes) { use ->
                 LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled, source.proof, use)
@@ -672,8 +672,8 @@ internal object LocalFolderDeliveryRunner {
     /** Every path of the transfer, wanted or not, as [LocalLibraryCopySource] lays its wanted files out. */
     fun plexRoster(engine: LocalTorrentEngine, infoHash: String): List<String>? {
         val files = engine.files(infoHash, LocalLibraryCopySelection.PROBE_LIMIT)?.takeIf { it.size <= LocalLibraryCopySelection.MAX_FILES } ?: return null
-        val top = files.filter { it.wanted }.map { if ('/' in it.path) it.path.substringBefore('/') + "/" else "" }.distinct().singleOrNull().orEmpty()
-        return files.map { it.path.removePrefix(top) }
+        val prefix = LocalLibraryCopySelection.topFolderPrefix(files)
+        return files.map { it.path.removePrefix(prefix) }
     }
 
     private const val PROGRESS_STEP = 1L shl 20
