@@ -64,19 +64,6 @@ internal data class LocalZipReview(
  */
 internal object LocalZipDocumentInspector {
     const val MAX_INPUT_BYTES = ZipArchiveInventory.DEFAULT_MAX_INPUT_BYTES
-    /**
-     * Legacy cache objects are not authority to delete. Names, age and file
-     * type cannot prove that the current node is the original stage. The new
-     * anonymous staging path leaves NO directory entry; its close releases
-     * bytes without a delete operation. Preserve old ambiguous named copies
-     * for user/OS cache review instead of risking unrelated bytes.
-     */
-    @Suppress("UNUSED_PARAMETER")
-    fun cleanAbandonedCopies(
-        cacheDir: File,
-        nowMs: Long = System.currentTimeMillis()
-    ): Int = 0
-
     fun inspect(context: Context, uri: Uri, maxInputBytes: Long = MAX_INPUT_BYTES): LocalZipReview {
         require(maxInputBytes in 1..MAX_INPUT_BYTES)
         if (uri.scheme != "content")

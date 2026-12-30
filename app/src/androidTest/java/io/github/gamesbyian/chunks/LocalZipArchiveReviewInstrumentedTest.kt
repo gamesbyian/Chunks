@@ -23,6 +23,7 @@ import androidx.test.uiautomator.Until
 import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.model.ZipPreflightStatus
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
@@ -98,6 +99,44 @@ class LocalZipArchiveReviewInstrumentedTest {
     private fun stagedCopies(): Set<String> =
         context.cacheDir.listFiles().orEmpty().map { it.name }
             .filter { it.startsWith("chunks-zip-review-") }.toSet()
+
+    @Test fun inspectingAnArchiveDoesNotTouchOlderNamedReviewFiles() {
+        val cache = context.cacheDir
+        val old = File.createTempFile("chunks-zip-review-", ".zip", cache)
+        val unrelated = File.createTempFile("chunks-unrelated-", ".zip", cache)
+        try {
+            old.writeText("earlier staged bytes")
+            unrelated.writeText("unrelated bytes")
+            assertTrue(old.setLastModified(System.currentTimeMillis() - 48L * 60 * 60 * 1000))
+            val stagedBefore = stagedCopies()
+            withDocument(zip("member.txt", byteArrayOf(5, 8, 13))) { uri ->
+                val result = LocalZipDocumentInspector.inspect(context, uri)
+                assertEquals(ZipPayloadStatus.VERIFIED_READ_ONLY, result.verification?.status)
+            }
+            assertEquals(stagedBefore, stagedCopies())
+            assertEquals("earlier staged bytes", old.readText())
+            assertEquals("unrelated bytes", unrelated.readText())
+        } finally {
+            old.delete()
+            unrelated.delete()
+        }
+    }
+
+    @Test fun anUnusableArchiveDoesNotTouchAFutureDatedReviewFile() {
+        val future = File.createTempFile("chunks-zip-review-", ".zip", context.cacheDir)
+        try {
+            future.writeText("future timestamp")
+            assertTrue(future.setLastModified(System.currentTimeMillis() + 60_000))
+            val stagedBefore = stagedCopies()
+            withDocument("invalid archive".toByteArray()) { uri ->
+                assertEquals(ZipPreflightStatus.BLOCKED, LocalZipDocumentInspector.inspect(context, uri).inventory?.status)
+            }
+            assertEquals(stagedBefore, stagedCopies())
+            assertEquals("future timestamp", future.readText())
+        } finally {
+            future.delete()
+        }
+    }
 
     @Test fun documentUriVerifiesActualBytesRendersResultsAndRemovesPrivateCopy() {
         val before = stagedCopies()
