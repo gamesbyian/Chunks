@@ -225,8 +225,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
     /** Only fields used by the count-only checkpoint and terminal receipt writer. */
     data class History(val activeIds: List<Long> = emptyList(), val terminal: List<Entry> = emptyList())
-    private val historyState = MutableStateFlow(History())
-    val history: History get() = historyState.value
+    @Volatile var history = History()
+        private set
 
     private val watches = LinkedHashMap<Key, Watch>()
     private val state = MutableStateFlow<Map<Key, Outcome>>(emptyMap())
@@ -466,8 +466,8 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         state.value = watches.mapValues { it.value.outcome }
         val active = watches.values.mapNotNull { it.takeIf { watch -> watch.outcome == Outcome.WATCHING }?.entry() }
         val recorded = terminal.filter { it.recordedAt > 0 }
-        historyState.value = History(active.map { it.id }, recorded)
         centreState.value = active + terminal
+        history = History(active.map { it.id }, recorded)
     }
 
     companion object {
