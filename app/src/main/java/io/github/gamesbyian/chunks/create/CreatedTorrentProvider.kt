@@ -26,11 +26,11 @@ class CreatedTorrentProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Read-only")
-        return PinnedReadOnlyShare.open(file(uri)).descriptor
+        return PinnedReadOnlyShare.open(file(uri))
     }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor {
-        return PinnedReadOnlyShare.open(file(uri)).query(projection)
+        return PinnedReadOnlyShare.query(file(uri), projection)
     }
 
     override fun getType(uri: Uri) = "application/x-bittorrent"

@@ -132,18 +132,16 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Export documents are read-only")
-        return PinnedReadOnlyShare.open(ownedFile(uri)).descriptor
+        return PinnedReadOnlyShare.open(ownedFile(uri))
     }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                        selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
-        return PinnedReadOnlyShare.open(ownedFile(uri)).query(projection)
+        return PinnedReadOnlyShare.query(ownedFile(uri), projection)
     }
 
     override fun getType(uri: Uri): String {
-        return PinnedReadOnlyShare.open(ownedFile(uri)).use { pinned ->
-            mime(pinned.name) ?: throw FileNotFoundException()
-        }
+        return mime(PinnedReadOnlyShare.verifiedName(ownedFile(uri))) ?: throw FileNotFoundException()
     }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = throw UnsupportedOperationException()
