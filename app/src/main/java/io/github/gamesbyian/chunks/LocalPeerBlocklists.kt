@@ -31,12 +31,16 @@ internal data class LocalBlocklistProvenance(
 internal interface LocalBlocklistJournal {
     /** The saved list and its provenance; null when none is saved. */
     fun read(): Pair<LocalPeerBlocklist, LocalBlocklistProvenance>?
-    /** Whether something is saved but could not be read back intact. */
-    fun damaged(): Boolean
     /** Durable before returning true. */
     fun save(list: LocalPeerBlocklist, provenance: LocalBlocklistProvenance): Boolean
     /** Durable before returning true. */
     fun clear(): Boolean
+}
+
+internal sealed interface LocalBlocklistStatus {
+    data object Empty : LocalBlocklistStatus
+    data object Damaged : LocalBlocklistStatus
+    data class Saved(val provenance: LocalBlocklistProvenance) : LocalBlocklistStatus
 }
 
 /** One private binary copy of the parsed ranges, plus provenance and the copy's own checksum in preferences. */
@@ -44,8 +48,16 @@ internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val file = File(context.applicationContext.filesDir, FILE)
 
-    override fun read(): Pair<LocalPeerBlocklist, LocalBlocklistProvenance>? {
-        val json = prefs.getString(K_META, null) ?: return null
+    override fun read(): Pair<LocalPeerBlocklist, LocalBlocklistProvenance>? =
+        prefs.getString(K_META, null)?.let(::decode)
+
+    fun status(): LocalBlocklistStatus {
+        val json = prefs.getString(K_META, null) ?: return LocalBlocklistStatus.Empty
+        val provenance = decode(json)?.second ?: return LocalBlocklistStatus.Damaged
+        return LocalBlocklistStatus.Saved(provenance)
+    }
+
+    private fun decode(json: String): Pair<LocalPeerBlocklist, LocalBlocklistProvenance>? {
         return try {
             val meta = JSONObject(json)
             val bytes = file.readBytes()
@@ -56,8 +68,6 @@ internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
                 meta.getInt("skipped"), meta.getInt("allow"), meta.getBoolean("covers_private"))
         } catch (_: Exception) { null }
     }
-
-    override fun damaged(): Boolean = prefs.contains(K_META) && read() == null
 
     override fun save(list: LocalPeerBlocklist, provenance: LocalBlocklistProvenance): Boolean = try {
         val bytes = ByteArrayOutputStream().also(list::write).toByteArray()

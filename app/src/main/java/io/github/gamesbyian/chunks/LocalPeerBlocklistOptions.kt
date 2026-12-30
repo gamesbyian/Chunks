@@ -35,17 +35,15 @@ import kotlinx.coroutines.withContext
 
 /** The panel's I/O, so it can be tested without an engine or a document picker. */
 internal interface LocalBlocklistPort {
-    fun current(): LocalBlocklistProvenance?
-    fun damaged(): Boolean
+    fun status(): LocalBlocklistStatus
     fun review(uri: Uri): LocalPeerBlocklists.Review
     fun use(review: LocalPeerBlocklists.Review.Ready): LocalPeerBlocklists.Result
     fun remove(): LocalPeerBlocklists.Result
 }
 
 internal class EngineLocalBlocklistPort(private val context: android.content.Context) : LocalBlocklistPort {
-    private val store get() = LocalBlocklistStore(context)
-    override fun current() = store.read()?.second
-    override fun damaged() = store.damaged()
+    private val store by lazy { LocalBlocklistStore(context) }
+    override fun status() = store.status()
     override fun review(uri: Uri): LocalPeerBlocklists.Review {
         val resolver = context.contentResolver
         val name = try {
@@ -74,19 +72,16 @@ internal fun LocalPeerBlocklistOptions(
     val context = LocalContext.current.applicationContext
     val port = remember(context) { portFactory(context) }
     val scope = rememberCoroutineScope()
-    var current by remember { mutableStateOf<LocalBlocklistProvenance?>(null) }
-    var damaged by remember { mutableStateOf(false) }
-    var loaded by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<LocalBlocklistStatus?>(null) }
     var review by remember { mutableStateOf<LocalPeerBlocklists.Review.Ready?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     suspend fun reload() {
-        val read = withContext(Dispatchers.IO) {
-            try { port.current() to port.damaged() }
+        status = withContext(Dispatchers.IO) {
+            try { port.status() }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { null to true }
+            catch (_: Exception) { LocalBlocklistStatus.Damaged }
         }
-        current = read.first; damaged = read.second; loaded = true
     }
     LaunchedEffect(Unit) { reload() }
     fun run(work: () -> String) {
@@ -129,29 +124,30 @@ internal fun LocalPeerBlocklistOptions(
         Text("Optional. Transfers on this device refuse peers whose address is in a list you choose (P2P, eMule DAT " +
             "or one range or address per line, also gzip). Chunks never downloads or updates a list by itself.",
             style = MaterialTheme.typography.bodySmall)
-        val active = current
-        if (loaded && active != null) {
+        val observed = status
+        val active = (observed as? LocalBlocklistStatus.Saved)?.provenance
+        if (active != null) {
             val summary = "Using ${active.name}: ${active.ranges} ranges" +
                 (if (active.v4Addresses > 0) ", about ${active.v4Addresses} IPv4 addresses" else "") +
                 ". Chosen ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(active.importedAtMillis))}. " +
                 "SHA-256 ${active.sourceSha256.take(16)}…"
             Column(Modifier.testTag("$TAG.current")) {
                 CopyableClientSettingValues(active, displayed = listOf(summary), complete = listOf(active.sourceSha256),
-                    copyLabel = "Copy saved blocklist SHA-256", current = { !busy && !damaged && current === active })
+                    copyLabel = "Copy saved blocklist SHA-256", current = { !busy && status === observed })
             }
             OutlinedButton(onClick = { run { describe(port.remove(), "The blocklist is no longer used.",
                 "The blocklist was forgotten, but the engine did not confirm it. It stops applying when the engine restarts.") } },
                 enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.remove")) {
                 Text("Stop using this blocklist")
             }
-        } else if (loaded && damaged) {
+        } else if (observed == LocalBlocklistStatus.Damaged) {
             Text("The saved blocklist could not be read back intact, so it is not applied. Choose the file again or " +
                 "stop using it.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             OutlinedButton(onClick = { run { describe(port.remove(), "The damaged blocklist was removed.",
                 "The damaged blocklist was removed.") } }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Remove the damaged blocklist") }
         }
-        OutlinedButton(onClick = { message = null; chooseForTest?.let { picked(it()) } ?: picker.launch(arrayOf("*/*")) }, enabled = loaded && !busy,
+        OutlinedButton(onClick = { message = null; chooseForTest?.let { picked(it()) } ?: picker.launch(arrayOf("*/*")) }, enabled = observed != null && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(TAG)) {
             Text(if (active == null) "Choose a blocklist file…" else "Replace with another file…")
         }
