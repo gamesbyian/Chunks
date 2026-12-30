@@ -94,6 +94,13 @@ INSTALLED_GROUPS = {
     ),
     "owned-platform-fixture-cohort": tuple(CASES["installed"][alias] for alias in
                                            ("watched-picker-add-review", "watched-picker-revocation", "clipboard-uri-fixture")),
+    "foreign-partial-rebind": tuple(
+        PKG + "LocalStoppedRecheckInstrumentedTest#" + case for case in (
+            "androidHardLinkCountRefusesReviewedAndLateLinkedForeignPartials",
+            "androidUndoPreflightsEveryPartialNameAndPreservesUnrelatedCollision",
+            "foreignQbittorrentMixedPartialIsAdoptedVerifiedAndFinished",
+        )
+    ),
     "local-allocated-storage": tuple(
         PKG + "LocalAllocatedFolderProbeInstrumentedTest#" + case for case in (
             "sparseFileReportsLogicalAndAllocatedSeparately",

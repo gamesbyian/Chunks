@@ -68,6 +68,10 @@ internal object ForeignPartialAddPlan {
         if (!folder.isDirectory || declaredPaths.isEmpty()) return null
         val found = ForeignPartialLayoutScanner.scan(folder, declaredPaths, suffix)
             as? ForeignPartialLayoutScanner.Result.Found ?: return null
+        return offerFromScan(folder, suffix, found)
+    }
+
+    private fun offerFromScan(folder: File, suffix: String?, found: ForeignPartialLayoutScanner.Result.Found): Offer? {
         val unambiguous = found.candidates.filter { it.kind.importable && it.declaredPath !in found.ambiguous }
         val reusable = unambiguous.filterNot { it.sharedOrUnknownLinks }
         val offer = Offer(
@@ -100,12 +104,17 @@ internal object ForeignPartialAddPlan {
             return Adoption.Refused("A partial name also belongs to the declared payload")
         if (canonical(folder) != reviewed.folder)
             return Adoption.Refused("The download folder changed after review")
-        val live = offerForPaths(declaredPaths, folder, reviewed.suffix)
-            ?: return Adoption.Refused("The partial files are no longer present")
-        // Exactly the reviewed set, unchanged in kind and size; anything else needs a new review.
-        if (live.reusable.toSet() != reviewed.reusable.toSet())
-            return Adoption.Refused("The partial files changed after review")
-        return when (val result = ForeignPartialRebind.adopt(folder, reviewed.reusable, cancelled)) {
+        val result = ForeignPartialRebind.adoptAfterScan(folder, reviewed.reusable, cancelled) inspect@{ _, _ ->
+            val scan = ForeignPartialLayoutScanner.scan(folder, declaredPaths, reviewed.suffix)
+                as? ForeignPartialLayoutScanner.Result.Found
+            val live = scan?.let { offerFromScan(folder, reviewed.suffix, it) }
+            if (scan == null || live == null)
+                return@inspect ForeignPartialLayoutScanner.Result.Unknown("The partial files are no longer present")
+            if (live.reusable.toSet() != reviewed.reusable.toSet())
+                return@inspect ForeignPartialLayoutScanner.Result.Unknown("The partial files changed after review")
+            scan
+        }
+        return when (result) {
             is ForeignPartialRebind.Result.Adopted -> Adoption.Renamed(result.receipt)
             is ForeignPartialRebind.Result.Refused -> Adoption.Refused(
                 result.problem + if (result.rolledBack) "" else ". Some names could not be restored")

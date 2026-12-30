@@ -119,6 +119,21 @@ class ForeignPartialRebindTest {
         assertEquals("A", File(root2, "a.bin.part").readText()); assertFalse(File(root2, "a.bin").exists())
     }
 
+    @Test fun staleFileLateInReviewRefusesBeforeAnyEarlierNameMoves() {
+        val root = tmp.newFolder()
+        put(root, "a.bin.part", "A")
+        put(root, "z.bin.part", "Z")
+        val reviewed = found(root, "a.bin", "z.bin")
+        put(root, "z.bin.part", "external change")
+        val result = R.adopt(root, reviewed) {
+            assertFalse("Review the entire roster before its first write", File(root, "a.bin").exists())
+            false
+        } as R.Result.Refused
+        assertTrue(result.rolledBack)
+        assertEquals("A", File(root, "a.bin.part").readText())
+        assertEquals("external change", File(root, "z.bin.part").readText())
+    }
+
     @Test fun aBlockedReverseDoesNotPreventOtherSafeRollbacks() {
         val root = tmp.newFolder()
         put(root, "a.bin", "A"); put(root, "b.bin", "B"); put(root, "c.bin", "C")
@@ -127,9 +142,9 @@ class ForeignPartialRebindTest {
         put(root, "b.bin.part", "UNRELATED")
         val base = root.toPath().toRealPath()
         val moved = listOf("a.bin", "b.bin", "c.bin").map {
-            base.resolve("${it}.part") to base.resolve(it)
+            R.MovedFile("${it}.part", it, requireNotNull(R.capture(base.resolve(it))))
         }
-        assertFalse(R.rollbackMovedFiles(base, moved, moved.map { requireNotNull(R.capture(it.second)) }))
+        assertFalse(R.rollbackMovedFiles(base, moved))
         assertEquals("A", File(root, "a.bin.part").readText())
         assertFalse(File(root, "a.bin").exists())
         assertEquals("C", File(root, "c.bin.part").readText())
@@ -158,7 +173,8 @@ class ForeignPartialRebindTest {
         put(outside, "unrelated.bin", "UNRELATED")
         put(root, "a.bin.part", "A")
         val adopted = R.adopt(root, found(root, "a.bin")) as R.Result.Adopted
-        val receipt = R.Receipt(listOf("../outside/unrelated.bin.part" to "../outside/unrelated.bin"))
+        val stamp = requireNotNull(R.capture(outside.toPath().resolve("unrelated.bin")))
+        val receipt = R.Receipt(listOf(R.MovedFile("../outside/unrelated.bin.part", "../outside/unrelated.bin", stamp)))
         assertFalse(R.undo(root, receipt))
         assertEquals("UNRELATED", File(outside, "unrelated.bin").readText())
         assertFalse(File(outside, "unrelated.bin.part").exists())
