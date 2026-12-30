@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -86,6 +87,29 @@ class QBittorrentReadOnlyRpcTest {
             assertNotEquals(io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(environment, hash), observed.key)
             assertEquals(observed.key, io.github.gamesbyian.chunks.model.UnifiedTransferKey.restore(
                 environment, observed.key.storedIdentity()))
+        }
+    }
+
+    @Test fun exactFullRegistrationStillValidatesEveryBystanderIdentity() = runBlocking {
+        val identity = TorrentIdentity("b".repeat(40), hash + "c".repeat(24))
+        val exact = pieceIdentity(v1 = requireNotNull(identity.v1), v2 = requireNotNull(identity.v2))
+            .body.removeSurrounding("[", "]")
+        val unrelated = List(1024) { row(it.toString(16).padStart(40, '0')) }
+        fun response(rows: List<String>) = ok(rows.joinToString(",", "[", "]"))
+        val valid = response(unrelated + exact)
+        val script = Scripted(loginOk(), valid, valid)
+        val credentials = RemoteCredentials(root, "alice", "disposable")
+        val adapter = QBittorrentClient(credentials, script)
+        assertEquals(identity, adapter.reportedMagnet(identity)?.reportedBep52?.identity)
+        assertEquals(listOf("POST", "GET", "GET"), script.calls.map { it.method })
+        assertTrue(script.calls.drop(1).all { it.url.query == null })
+
+        for (bystander in listOf(row("invalid"), unrelated.first(), row(requireNotNull(identity.v1)))) {
+            val bad = Scripted(loginOk(), response(unrelated + exact + bystander))
+            try {
+                QBittorrentClient(credentials, bad).reportedMagnet(identity)
+                fail("The full scan must refuse an invalid or overlapping locator")
+            } catch (_: IOException) { }
         }
     }
 
