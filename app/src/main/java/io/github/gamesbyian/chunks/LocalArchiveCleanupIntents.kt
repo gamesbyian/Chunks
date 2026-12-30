@@ -110,11 +110,10 @@ internal object LocalArchiveCleanupIntents {
         return Observation(native, place)
     }
 
-    private class Observation(inventory: LocalVerifiedFileInventory, private val place: String) {
+    private class Observation(private val inventory: LocalVerifiedFileInventory, private val place: String) {
         val status = inventory.status
         private val identity = status.verifiedV2Identity ?: TorrentIdentity(status.infoHash, null)
         private val root = File(status.savePath).toPath()
-        private val files = inventory.files.associateBy { it.index }
 
         fun origin(record: Record) =
             LocalArchiveSourceCleanup.Origin.Interrupted(record, status.verifiedV2Identity, status.infoHash,
@@ -123,7 +122,7 @@ internal object LocalArchiveCleanupIntents {
         fun skippedFiles(record: Record): List<LocalTransferFile>? {
             if (record.identity != identity || record.place != place) return null
             return record.volumes.map { volume ->
-                files[volume.index]?.takeIf {
+                inventory.file(volume.index)?.takeIf {
                     it.path == volume.path && it.sizeBytes == volume.size && !it.wanted && it.priority == 0
                 } ?: return null
             }
