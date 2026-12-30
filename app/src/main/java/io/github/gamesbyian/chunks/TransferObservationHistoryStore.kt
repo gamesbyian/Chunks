@@ -15,12 +15,14 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** Removes expired entries and accepts events from at most one current Details observation. */
-    fun observe(scope: String, hash: String, at: Long?, changes: List<ObservedChange>): History? = synchronized(lock) {
+    fun observe(scope: String, hash: String, at: Long?, changes: List<ObservedChange>,
+        authorize: () -> Boolean = { true }): History? = synchronized(lock) {
+        if (!authorize()) return@synchronized null
         val key = transferObservationHistoryKey(scope, hash)
         val current = readKey(key) ?: return@synchronized null
         val now = clock()
         if (current.expired(now)) {
-            commit(key, null)
+            if (authorize()) commit(key, null)
             return@synchronized null
         }
         val recent = current.recent(now)
@@ -30,12 +32,15 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
         } else emptyList()
         val next = if (newRows.isEmpty()) recent else
             recent.copy(changes = (recent.changes + newRows).distinct().takeLast(TransferChangeRecord.MAX_CHANGES))
+        if (!authorize()) return@synchronized null
         if (next != current) commit(key, next)
-        next
+        next.takeIf { authorize() }
     }
 
     /** A cancelled or stale UI edit cannot reset a newer review's retained observations. */
-    fun edit(scope: String, hash: String, expectedGeneration: String?, edit: Edit): History? = synchronized(lock) {
+    fun edit(scope: String, hash: String, expectedGeneration: String?, edit: Edit,
+        authorize: () -> Boolean = { true }): History? = synchronized(lock) {
+        check(authorize()) { "History owner is unavailable" }
         val key = transferObservationHistoryKey(scope, hash)
         val now = clock()
         val slotsUsed = pruneExpired(now)
@@ -52,6 +57,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
             }
             Edit.DISABLE -> null
         }
+        check(authorize()) { "History owner changed before the edit" }
         commit(key, next)
         next
     }
