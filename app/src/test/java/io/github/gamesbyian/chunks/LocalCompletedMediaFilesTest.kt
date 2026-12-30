@@ -1,8 +1,10 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.media.HostMediaReadPort
 import io.github.gamesbyian.chunks.media.MediaFileHint
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.File
@@ -47,6 +49,19 @@ class LocalCompletedMediaFilesTest {
             listOf(a, file(0, "other.mkv", 8, 8))))
         assertEquals(emptyMap<String, LocalTransferFile>(), LocalCompletedMediaFiles.eligible(
             listOf(file(0, a.path, 8, 9))))
+    }
+
+    @Test fun archiveBoundariesRequireTheExactUniqueRowAndMayBeIncomplete() {
+        val selected = file(0, "archive.part1.rar", 16, 8)
+        write(selected.path, ByteArray(16))
+        val unrelated = file(1, "other", 16, 16)
+        fun open(rows: List<LocalTransferFile>, requested: LocalTransferFile = selected) =
+            LocalCompletedMediaFiles(root.absolutePath, rows, HostMediaReadPort).openPieceBoundary(requested)
+
+        assertNotNull(open(listOf(selected, unrelated, unrelated)))
+        assertNull(open(listOf(selected), selected.copy(doneBytes = 16)))
+        assertNull(open(listOf(selected, unrelated.copy(index = selected.index))))
+        assertNull(open(listOf(selected, unrelated.copy(path = selected.path))))
     }
 
     @Test fun symlinksEscapesAndMissingFoldersAreRefused() {
