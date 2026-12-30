@@ -11,8 +11,10 @@ import io.github.gamesbyian.chunks.model.MediaMetadataReceiptState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -981,6 +983,24 @@ class MediaEnrichmentServiceTest {
             val reopened = FileMediaQueryCache(file)
             assertEquals(entries.size, reopened.size)
             assertEquals(entries, entries.map { reopened.get(it.receipt.key) })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun failedStreamPublicationPreservesTheExistingSnapshot() {
+        val dir = Files.createTempDirectory("media-cache-publication").toFile()
+        try {
+            val file = dir.resolve("queries.json")
+            MediaFiles.atomicWrite(file, """{"v":1,"entries":[]}""")
+            assertThrows(IOException::class.java) {
+                MediaFiles.atomicWrite(file) { output ->
+                    output.write("""{"v":1,"entries":[""".toByteArray())
+                    throw IOException("Fixture interrupted the staging writer")
+                }
+            }
+            assertEquals("""{"v":1,"entries":[]}""", file.readText())
+            assertEquals(listOf(file.name), dir.list()?.toList())
         } finally {
             dir.deleteRecursively()
         }
