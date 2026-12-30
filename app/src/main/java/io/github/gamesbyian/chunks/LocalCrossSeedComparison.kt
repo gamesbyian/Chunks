@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.sortedByNaturalPath
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -846,8 +847,8 @@ internal object LocalCrossSeedComparison {
         val to = candidate.filterNot { it.padding }
         val plain = Arrangement(from.indices.toList(), to.indices.toList())
         if (onlyDeclared) return listOf(plain)
-        fun natural(files: List<TorrentMetainfoFile>, ordinals: List<Int>) = ordinals.sortedWith { a, b ->
-            io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.naturalCompare(files[a].path, files[b].path) }
+        fun natural(files: List<TorrentMetainfoFile>, ordinals: List<Int>) =
+            ordinals.sortedByNaturalPath { files[it].path }
         // Only a pair unique on both sides names itself.
         val whole = LinkedHashMap<Int, Int>()
         fun pair(key: (List<TorrentMetainfoFile>, Int, Boolean) -> Any?) {
@@ -911,9 +912,8 @@ internal object LocalCrossSeedComparison {
 
     /** Whole files paired by size alone, and by numbered name among equal sizes. The weakest proposal: only the bytes decide. */
     internal fun sizeMapping(source: List<TorrentMetainfoFile>, candidate: List<TorrentMetainfoFile>): List<Int?>? {
-        fun ranked(files: List<TorrentMetainfoFile>) = files.indices.sortedWith { a, b ->
-            files[a].sizeBytes.compareTo(files[b].sizeBytes).takeIf { it != 0 }
-                ?: io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.naturalCompare(files[a].path, files[b].path) }
+        fun ranked(files: List<TorrentMetainfoFile>) =
+            files.indices.sortedByNaturalPath(primary = compareBy { files[it].sizeBytes }) { files[it].path }
         val from = source.filterNot { it.padding }
         val to = candidate.filterNot { it.padding }
         if (from.size != to.size || from.map { it.sizeBytes }.sorted() != to.map { it.sizeBytes }.sorted()) return null

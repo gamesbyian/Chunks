@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Decision
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.FileRole
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Observed
+import io.github.gamesbyian.chunks.model.sortedByNaturalPath
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,6 +18,21 @@ class FinishInOrderPlannerTest {
     /** 26 episodes whose native indexes are deliberately interleaved. */
     private val season = (1..26).map { episode ->
         file((episode * 7) % 29, "Show S01E${episode.toString().padStart(2, '0')}.mkv")
+    }
+
+    @Test fun naturalFileOrderReadsEachPathOnceAndRetainsNumericTies() {
+        val names = listOf("Part 10.mkv", "Part 02.mkv", "part 2.MKV", "Part 0.mkv",
+            "Part 000.mkv", "Part 99999999999999999999.mkv", "Part ٢.mkv")
+        var reads = 0
+        val order = names.indices.sortedByNaturalPath(ties = compareByDescending { it }) {
+            reads++
+            names[it]
+        }
+        assertEquals(listOf(4, 3, 2, 1, 6, 0, 5), order)
+        assertEquals(names.size, reads)
+        assertEquals(listOf(3, 4, 1, 2, 6, 5, 0), names.indices.sortedByNaturalPath(
+            primary = compareBy { it == 0 }
+        ) { names[it] })
     }
 
     @Test fun reviewedGroupsSurviveReloadAndAdvancePastVerifiedCompanions() {

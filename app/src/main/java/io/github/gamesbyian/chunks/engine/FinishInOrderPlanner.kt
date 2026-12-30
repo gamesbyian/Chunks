@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.sortedByNaturalPath
 import java.util.Locale
 
 /**
@@ -118,7 +119,7 @@ internal object FinishInOrderPlanner {
         if (content.size < 2 || content.count { digits.containsMatchIn(it.path.substringAfterLast('/')) } < 2)
             return null
         return Suggestion(OrderSource.FILENAMES,
-            content.sortedWith { a, b -> naturalCompare(a.path, b.path).takeIf { it != 0 } ?: a.index.compareTo(b.index) }
+            content.sortedByNaturalPath(ties = compareBy { it.index }) { it.path }
                 .map { it.index })
     }
 
@@ -128,7 +129,7 @@ internal object FinishInOrderPlanner {
         val byIndex = files.associateBy { it.index }
         if (order.any { it !in byIndex } || order.distinct() != order) return order
         val added = files.filter { it.wanted && it.sizeBytes > 0 && it.index !in order }
-            .sortedWith { a, b -> naturalCompare(a.path, b.path) }
+            .sortedByNaturalPath { it.path }
         if (includeExtras) return order + added.filter { LocalEpisodeFocusPlanner.isExtra(it.path) }.map { it.index }
 
         // Same directory and exact stem only. A language suffix is allowed for subtitles.
@@ -242,28 +243,5 @@ internal object FinishInOrderPlanner {
         }
         return Decision.Plan(changes, desired, roles, active?.file?.index, newlyPinned,
             active?.blocked == true)
-    }
-
-    /** Digit-aware, case-insensitive comparison: "Part 2" sorts before "Part 10". */
-    fun naturalCompare(a: String, b: String): Int {
-        val x = a.lowercase(Locale.ROOT)
-        val y = b.lowercase(Locale.ROOT)
-        var i = 0
-        var j = 0
-        while (i < x.length && j < y.length) {
-            if (x[i].isDigit() && y[j].isDigit()) {
-                val si = i; while (i < x.length && x[i].isDigit()) i++
-                val sj = j; while (j < y.length && y[j].isDigit()) j++
-                val nx = x.substring(si, i).trimStart('0')
-                val ny = y.substring(sj, j).trimStart('0')
-                if (nx.length != ny.length) return nx.length - ny.length
-                val c = nx.compareTo(ny)
-                if (c != 0) return c
-            } else {
-                if (x[i] != y[j]) return x[i] - y[j]
-                i++; j++
-            }
-        }
-        return (x.length - i) - (y.length - j)
     }
 }

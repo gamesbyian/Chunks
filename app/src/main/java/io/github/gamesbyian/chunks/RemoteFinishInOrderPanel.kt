@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.sortedByNaturalPath
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -355,7 +356,7 @@ internal fun ServerFinishInOrderPanel(
             else {
                 val suggestion = remember(asLocal) { FinishInOrderPlanner.suggest(asLocal) }
                 val initial = suggestion?.order ?: asLocal.filter { it.wanted }
-                    .sortedWith { a, b -> FinishInOrderPlanner.naturalCompare(a.path, b.path) }.map { it.index }
+                    .sortedByNaturalPath { it.path }.map { it.index }
                 if (supportsCategoryAdds) FinishCategoryChoice(store, remember(asLocal) {
                     FinishOrderCategory.classify(asLocal.filter { it.sizeBytes > 0 }.map { it.path })
                 }, !stale && !working)
