@@ -138,9 +138,10 @@ class RemoteSessionRecreationTest {
         rule.runOnIdle {
             owner.postAdd.rememberRemote(remote, RemoteAddedRecord(scope, hash, "main|ALL"))
             owner.handoff.stage("magnet:?xt=urn:btih:$hash", RemoteSessionStamp(remote, scope))
-            // What Disconnect, Forget-then-disconnect and a profile switch all do to the owner.
-            session.server.value = null
-            session.aliasScope.value = ""
+            session.detach()
+            assertEquals("", session.aliasScope.value)
+            assertEquals(null, session.transfersObservedAt.value)
+            assertTrue(session.transfers.value.isEmpty())""
         }
         // A state change made outside a frame needs one frame to recompose here.
         rule.mainClock.advanceTimeByFrame()
@@ -284,7 +285,7 @@ class RemoteSessionRecreationTest {
         val revision = session.snapshotRevision.longValue
         rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).performClick()
         assertTrue("a read is in flight", held.await(15, java.util.concurrent.TimeUnit.SECONDS))
-        // The session ends (disconnect, forget, profile switch) while the read is in flight.
+        // Replace the principal without invalidating the ticket to exercise the separate identity check.
         rule.runOnIdle { session.server.value = null; session.aliasScope.value = "" }
         release.countDown()
         Thread.sleep(500)

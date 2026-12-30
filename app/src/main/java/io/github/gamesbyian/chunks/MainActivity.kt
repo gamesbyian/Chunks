@@ -360,7 +360,7 @@ internal fun ChunksApp(
     var chosenBackend by rememberSaveable { mutableStateOf(RemoteBackendKind.RTORRENT) }
     val setupImport = rememberSetupImportReview()
     val connectionUi = remember(retainedAddOwner, remoteSession) {
-        ConnectionUiState(retainedAddOwner.savedAddReconnect, remoteSession)
+        ConnectionUiState(retainedAddOwner.savedAddReconnect)
     }
     // The verified typed (Transmission/qBittorrent/Deluge) connection is
     // retained with the rTorrent session through recreation (A2611-02).
@@ -391,18 +391,18 @@ internal fun ChunksApp(
         savedProfiles.isNotEmpty() || savedProtocolProfiles.isNotEmpty()
     // A2611-02: the authenticated session, its inventory, fences and readback
     // gate are retained together through recreation (RemoteSessionOwner).
-    var server by remoteSession.server
-    var version by remoteSession.version
-    var transfers by remoteSession.transfers
+    val server by remoteSession.server
+    val version by remoteSession.version
+    val transfers by remoteSession.transfers
     // Wall-clock time of the last accepted server list, for honest freshness in combined views.
-    var transfersObservedAt by remoteSession.transfersObservedAt
+    val transfersObservedAt by remoteSession.transfersObservedAt
     // Advances ONLY when the server has delivered a fresh, accepted queue read.
     // The operation UI can then allow another separately confirmed lifecycle command.
     var snapshotRevision by remoteSession.snapshotRevision
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var stale by remoteSession.stale
-    var currentView by remoteSession.currentView
+    val currentView by remoteSession.currentView
     var requestedView by remoteSession.requestedView
     // Open the canonical catalog by default. A saved login can temporarily
     // delegate its one read-only reconnect to the existing Connections owner.
@@ -550,7 +550,7 @@ internal fun ChunksApp(
     // A plain remembered map prevents getOrPut writes during composition from
     // being rolled back; each value has observable Compose state fields.
     val aliasSessions = remember { mutableMapOf<String, TransferAliasEditSession>() }
-    var aliasScope by remoteSession.aliasScope
+    val aliasScope by remoteSession.aliasScope
     // The selected source text, reviewed local metainfo, remote account session,
     // Place and Start remain parent-owned when Add changes its target in place.
     // Switching never authorizes or starts an engine operation.
@@ -668,32 +668,22 @@ internal fun ChunksApp(
     val inspectionFence = remoteSession.inspectionFence
     val mutationGate = remoteSession.mutationGate
 
-    // A profile switch is a read-only navigation/authentication choice, but
-    // it must retire the old authenticated principal before displaying the
-    // connection form. Reuse the ordinary Disconnect revocation path; do not
-    // clear any Add source, reviewed bytes, exact-job attempt or account-specific
-    // Add preferences. No remote RPC or torrent mutation is sent here.
-    fun detachAuthenticatedRemoteSession() {
-        remoteFence.invalidate()
-        connectionUi.connectJob?.cancel()
-        RemoteCredentialLock.invalidate()
-        inspectionFence.invalidate()
-        mutationGate.reset()
-        server = null
-        aliasScope = ""
-        aliasSessions.clear()
-        version = ""
-        transfers = emptyList()
-        transfersObservedAt = null
+    fun clearRemoteInspection() {
         expandedHash = null
         files = null
         filesError = null
         filesLoading = false
+    }
+
+    // Profile switches and Disconnect retire the same session and view state.
+    // Their sign-out and pending Connect choices are separate user actions.
+    fun detachAuthenticatedRemoteSession(cancelConnect: Boolean = true) {
+        remoteSession.detach()
+        if (cancelConnect) connectionUi.connectJob?.cancel()
+        aliasSessions.clear()
+        clearRemoteInspection()
         loading = false
         error = null
-        stale = false
-        currentView = "main"
-        requestedView = "main"
     }
 
     /**
@@ -984,12 +974,7 @@ internal fun ChunksApp(
                 scope.launch {
                     remoteSession.readInventory(remote,
                         onReadStarted = { error = null },
-                        onAccepted = {
-                            expandedHash = null
-                            files = null
-                            filesError = null
-                            filesLoading = false
-                        },
+                        onAccepted = ::clearRemoteInspection,
                         onFailure = { failure ->
                             error = readableFailure(failure)
                             connectionUi.loginRefusedError = if (isLoginRefused(failure)) error else null
@@ -1028,25 +1013,7 @@ internal fun ChunksApp(
             explicitDisconnectSuppressed = true
             vault.setSignedOut(true)
         }
-        remoteFence.invalidate()
-        RemoteCredentialLock.invalidate()
-        inspectionFence.invalidate()
-        mutationGate.reset()
-        server = null
-        aliasScope = ""
-        aliasSessions.clear()
-        version = ""
-        transfers = emptyList()
-        transfersObservedAt = null
-        expandedHash = null
-        files = null
-        filesError = null
-        filesLoading = false
-        loading = false
-        error = null
-        stale = false
-        currentView = "main"
-        requestedView = "main"
+        detachAuthenticatedRemoteSession(cancelConnect = false)
         connectionUi.verifiedConnectionNotice = null
         connectionName = ""
         section = Section.SERVER
@@ -1298,14 +1265,8 @@ internal fun ChunksApp(
                     // single candidate. Never scope a verified
                     // principal to an unverified draft address.
                     val verifiedSettings = discovered.credentials
-                    if (remoteFence.current(ticket) && server == null) {
-                        inspectionFence.invalidate()
-                        mutationGate.reset()
-                        transfers = list
-                        transfersObservedAt = System.currentTimeMillis()
-                        snapshotRevision++
-                        version = v
-                        aliasScope = RemoteVerifiedUiIdentity.aliasScopeOf(verifiedSettings)
+                    if (remoteSession.attachVerified(ticket, candidate,
+                            RemoteVerifiedUiIdentity.aliasScopeOf(verifiedSettings), v, list)) {
                         // A local-prepared magnet may have waited through login.
                         // Apply its source-mode selection once to this exact account.
                         remoteAddSessions.forAccount(aliasScope)
@@ -1320,13 +1281,11 @@ internal fun ChunksApp(
                             // The full address now carries the path.
                             rpcPath = ""
                         }
-                        server = candidate
                         // Only an authenticated, positively verified
                         // manual/new session clears deliberate Disconnect.
                         // A failed login cannot re-enable auto retry.
                         explicitDisconnectSuppressed = false
                         vault.setSignedOut(false)
-                        stale = false
                         // A local-origin .torrent can be prepared before a
                         // remote login. Keep its reviewed Add draft visible
                         // after connecting, without submitting any RPC.
@@ -1352,8 +1311,6 @@ internal fun ChunksApp(
                             }
                             // Signing in again never moves the current screen.
                         }
-                        currentView = ticket.view
-                        requestedView = ticket.view
                         // A successful authenticated Connect is the only time
                         // the default-on vault may save fresh credentials.
                         // Failures never persist an unverified password.
@@ -3202,7 +3159,7 @@ private fun eligibleSeedingEnvironments(
     }.distinctBy { it.id }
 
 /** Composition lifetime only. Never saved or retained across Activity recreation. */
-private class ConnectionUiState(val addLogin: SavedAddProfileReconnect, session: RemoteSessionOwner) {
+private class ConnectionUiState(val addLogin: SavedAddProfileReconnect) {
     var delugeDaemonHostId by mutableStateOf("")
     var readOnlyBackendError by mutableStateOf<String?>(null)
     var readOnlyConnectJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
