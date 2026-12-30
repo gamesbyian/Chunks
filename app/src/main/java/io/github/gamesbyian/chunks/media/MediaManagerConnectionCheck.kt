@@ -86,10 +86,16 @@ internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, p
             if (library) return readReportedFolders(version, body) ?: invalid
             val entries = JSONArray(body.toString(Charsets.UTF_8))
             if (entries.length() > 100) return MediaManagerCheckResult.Refused.RECEIPT
-            val types = List(entries.length()) { entries.getJSONObject(it).getString("type") }
-            if (types.any { it !in HEALTH_TYPES }) return MediaManagerCheckResult.Refused.RECEIPT
-            MediaManagerCheckResult.Checked(version, types.count { it == "notice" }, types.count { it == "warning" },
-                types.count { it == "error" })
+            var notices = 0
+            var warnings = 0
+            var errors = 0
+            for (index in 0 until entries.length()) when (entries.getJSONObject(index).getString("type")) {
+                "notice" -> notices++
+                "warning" -> warnings++
+                "error" -> errors++
+                else -> return MediaManagerCheckResult.Refused.RECEIPT
+            }
+            MediaManagerCheckResult.Checked(version, notices, warnings, errors)
         } catch (_: IOException) {
             MediaManagerCheckResult.Refused.REACHABILITY
         } catch (_: JSONException) {
@@ -126,7 +132,6 @@ internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, p
 
     private companion object {
         val API_KEY = Regex("[A-Fa-f0-9]{32}")
-        val HEALTH_TYPES = setOf("notice", "warning", "error")
         val WINDOWS_PATH = Regex("^(?:[A-Za-z]:[/\\\\]|\\\\\\\\[^\\\\]+\\\\[^\\\\]+)")
     }
 }

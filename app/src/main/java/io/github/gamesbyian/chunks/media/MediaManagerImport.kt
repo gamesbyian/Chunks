@@ -48,6 +48,8 @@ internal class MediaManagerImport(
 
     enum class CommandState { QUEUED, STARTED, COMPLETED, FAILED, ABORTED, CANCELLED, UNKNOWN }
 
+    private data class ScanObservation(val id: Long, val state: CommandState, val message: String?)
+
     /**
      * One request per manager address + folder; values are command IDs (null = uncertain).
      *
@@ -217,8 +219,8 @@ internal class MediaManagerImport(
         }
         if (status != 201 && status != 200) return Outcome.Uncertain
         val accepted = command(bytes, path) ?: return Outcome.Uncertain
-        io { receipts.record(receipt, accepted.first) }
-        return follow(base, key, receipt, path, accepted.first)
+        io { receipts.record(receipt, accepted.id) }
+        return follow(base, key, receipt, path, accepted.id)
     }
 
     /** Read one previously acknowledged automatic scan. Never settle or release the import claim here. */
@@ -235,7 +237,7 @@ internal class MediaManagerImport(
             val row = ExactRpcJson.objectBody(bytes.decodeToString(throwOnInvalidSequence = true))
             val path = row.optJSONObject("body")?.opt("path") as? String ?: return null
             if (normalPath(path) != path || !expectedPath(path)) return null
-            command(row, path)?.takeIf { it.first == id && current() }?.second
+            command(row, path)?.takeIf { it.id == id && current() }?.state
         } catch (_: IOException) { null }
     }
 
@@ -255,32 +257,32 @@ internal class MediaManagerImport(
             val rows = try { ExactRpcJson.arrayBody(bytes.decodeToString(throwOnInvalidSequence = true)) }
                 catch (_: IOException) { return Outcome.Uncertain }
             if (rows.length() > 1_000) return Outcome.Uncertain
-            val matches = (0 until rows.length()).mapNotNull { index ->
-                rows.optJSONObject(index)?.toString()?.toByteArray()?.let { command(it, path) }
+            var candidate: Long? = null
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                val match = command(row, path) ?: continue
+                // Two matches are ambiguous. A sole match can still belong to an earlier request.
+                if (candidate != null) return Outcome.Uncertain
+                candidate = match.id
             }
-            // Zero: the manager has no such command now (it may have expired). Two: ambiguous.
-            matches.singleOrNull()?.first ?: return Outcome.Uncertain
+            candidate ?: return Outcome.Uncertain
         }
-        val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: return Outcome.Uncertain
-        if (status != 200) return Outcome.Uncertain
-        val observed = command(bytes, path)?.takeIf { it.first == id } ?: return Outcome.Uncertain
+        val observed = readCommand(base, key, id, path) ?: return Outcome.Uncertain
         // The list can contain a single older scan even if our POST never arrived.
         // A candidate is useful for investigation but can never authorize another send.
-        if (known == null) return Outcome.Candidate(id, observed.second)
-        settle(receipt, id, observed.second)
-        return Outcome.Observed(id, observed.second, observed.third)
+        if (known == null) return Outcome.Candidate(id, observed.state)
+        settle(receipt, id, observed.state)
+        return Outcome.Observed(id, observed.state, observed.message)
     }
 
     /** Even a terminal POST response needs a separate read before it can settle a claim. */
     private suspend fun follow(base: String, key: String, receipt: String, path: String, id: Long): Outcome {
         repeat(polls.coerceAtLeast(1)) { index ->
             if (index > 0) delay(pollDelayMs)
-            val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: return Outcome.Uncertain
-            if (status != 200) return Outcome.Uncertain
-            val observed = command(bytes, path)?.takeIf { it.first == id } ?: return Outcome.Uncertain
-            if (observed.second !in ACTIVE || index + 1 >= polls) {
-                settle(receipt, id, observed.second)
-                return Outcome.Observed(id, observed.second, observed.third)
+            val observed = readCommand(base, key, id, path) ?: return Outcome.Uncertain
+            if (observed.state !in ACTIVE || index + 1 >= polls) {
+                settle(receipt, id, observed.state)
+                return Outcome.Observed(id, observed.state, observed.message)
             }
         }
         return Outcome.Uncertain
@@ -299,14 +301,20 @@ internal class MediaManagerImport(
         runInterruptible(Dispatchers.IO) { http.get(uri, signed(key)) }
     } catch (_: IOException) { null }
 
-    /** id, state, bounded message of exactly this manager's Copy scan for [path]. */
-    private fun command(bytes: ByteArray, path: String): Triple<Long, CommandState, String?>? {
+    private suspend fun readCommand(base: String, key: String, id: Long, path: String): ScanObservation? {
+        val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: return null
+        if (status != 200) return null
+        return command(bytes, path)?.takeIf { it.id == id }
+    }
+
+    /** An exact manager Copy scan for [path], with a bounded display message. */
+    private fun command(bytes: ByteArray, path: String): ScanObservation? {
         val row = try { ExactRpcJson.objectBody(bytes.decodeToString(throwOnInvalidSequence = true)) }
             catch (_: IOException) { return null }
         return command(row, path)
     }
 
-    private fun command(row: JSONObject, path: String): Triple<Long, CommandState, String?>? {
+    private fun command(row: JSONObject, path: String): ScanObservation? {
         val id = row.exactFileInteger("id")?.takeIf { it > 0 } ?: return null
         val body = row.optJSONObject("body") ?: return null
         if (row.opt("name") != kind.scanCommand || body.opt("name") != kind.scanCommand ||
@@ -323,7 +331,7 @@ internal class MediaManagerImport(
         val message = (row.opt("message") as? String)
             ?.filterNot { it.isISOControl() || it in ' '..'‮' || it in '⁦'..'⁩' }
             ?.take(300)?.ifBlank { null }
-        return Triple(id, state, message)
+        return ScanObservation(id, state, message)
     }
 
     private fun refused(reason: MediaManagerCheckResult.Refused) = Outcome.Refused(reason.message(kind))
