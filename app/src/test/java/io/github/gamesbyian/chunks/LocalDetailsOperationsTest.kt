@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.engine.LocalTrackerEditReview
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalQueueDeletion
 import io.github.gamesbyian.chunks.engine.LocalVerifiedDeletion
@@ -144,13 +145,20 @@ class LocalDetailsOperationsTest {
             io.github.gamesbyian.chunks.engine.LocalTransferCounters(3_145_728, 2_097_152, 2048, 0, 32_768, 0, 2_097_152, 1024)
         override fun transferCounters(infoHash: String) = counters.also { counterReads++ }
         override fun trackerEntries(infoHash: String) = trackers
-        override fun requestReannounce(infoHash: String) = trackerOutcome.also { calls += "announce:$infoHash" }
-        override fun requestScrape(infoHash: String) = trackerOutcome.also { calls += "scrape:$infoHash" }
+        override fun requestReviewedTrackers(reviewed: LocalTransferStatus, tokens: List<String>, announce: Boolean,
+                                             current: () -> Boolean) = trackerOutcome.also {
+            check(this.current == reviewed && tokens == trackers.orEmpty().map { it.token } && current())
+            calls += (if (announce) "announce:" else "scrape:") + reviewed.infoHash
+        }
         var editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.APPLIED
-        override fun addTracker(infoHash: String, url: String) = editOutcome.also { calls += "addTracker:$infoHash:$url" }
+        override fun editReviewedTracker(review: LocalTrackerEditReview, value: String, remove: Boolean) = editOutcome.also {
+            val row = requireNotNull(current)
+            check(review.identity.v1 == row.infoHash && review.registration == row.nativeReviewToken &&
+                review.place == row.savePath && review.tokens == trackers.orEmpty().map { it.token } && review.current())
+            calls += (if (remove) "removeTracker:" else "addTracker:") + row.infoHash + ":" + value
+        }
         override fun promoteTrackerTier(infoHash: String, witness: String, tier: Int) =
             editOutcome.also { calls += "promote:$infoHash:$witness:$tier" }
-        override fun removeTracker(infoHash: String, token: String) = editOutcome.also { calls += "removeTracker:$infoHash:$token" }
         var webSeedOutcome = io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome.APPLIED
         override fun addWebSeed(infoHash: String, witness: String, url: String) = webSeedOutcome.also { calls += "addWebSeed:$infoHash:$witness:$url" }
         override fun replaceWebSeed(infoHash: String, witness: String, token: String, url: String) =
@@ -192,6 +200,19 @@ class LocalDetailsOperationsTest {
             }
         }
     }
+    private fun showTrackers(port: FakePort, stale: Boolean = false) {
+        val reviewed = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, requireNotNull(port.current))
+        val owner = DetailCopyOwner(reviewed.key) { true }
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalDetailsOperations(hash, current = true, stale = stale, engine = { port },
+                        reviewedRegistration = reviewed, copyOwner = owner)
+                }
+            }
+        }
+    }
+
     private fun waitText(text: String) = rule.waitUntil(5_000) {
         rule.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
     }
@@ -823,8 +844,8 @@ class LocalDetailsOperationsTest {
     }
 
     @Test fun trackersAreListedByHostAndAnnounceIsRequestedNotClaimed() {
-        val port = FakePort(status)
-        show(port)
+        val port = FakePort(status.copy(stopped = false))
+        showTrackers(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         waitText("Tier 1: tracker.example.org (HTTPS), responding. Tracker reports 5 seeds, 3 downloading, 7 completed.")
@@ -841,7 +862,7 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status).apply {
             trackerOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome.TOO_SOON
         }
-        show(port)
+        showTrackers(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("tracker.example.org (HTTPS)")
@@ -854,7 +875,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun aTransferWithoutTrackersOffersNoTrackerRequest() {
         val port = FakePort(status).apply { trackers = emptyList() }
-        show(port)
+        showTrackers(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
         waitText("This transfer has no trackers.")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertIsNotEnabled()
@@ -864,7 +885,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun aStaleListOffersNoTrackerRequest() {
         val port = FakePort(status)
-        show(port, stale = true)
+        showTrackers(port, stale = true)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST).performClick()
         waitText("tracker.example.org (HTTPS)")
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST_ANNOUNCE).assertIsNotEnabled()
@@ -921,7 +942,7 @@ class LocalDetailsOperationsTest {
             trackers = listOf(first, first.copy(tier = 2, host = "two.example", token = "t2"),
                 first.copy(tier = 2, host = "three.example", token = "t3"))
         }
-        show(port)
+        showTrackers(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         val promote = "Move tier 3 earlier…"
@@ -942,7 +963,7 @@ class LocalDetailsOperationsTest {
 
     @Test fun removingATrackerNeedsAReviewedSecondStepAndNamesTheExactEntry() {
         val port = FakePort(status)
-        show(port)
+        showTrackers(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         waitText("tracker.example.org (HTTPS)")
@@ -961,7 +982,7 @@ class LocalDetailsOperationsTest {
         val port = FakePort(status).apply {
             editOutcome = io.github.gamesbyian.chunks.engine.LocalTrackerEditOutcome.PRIVATE
         }
-        show(port)
+        showTrackers(port)
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST)
             .performScrollTo().assertIsDisplayed().performClick()
         // The list is read off the main thread; the Add controls exist only once it has arrived.
