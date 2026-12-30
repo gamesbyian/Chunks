@@ -1,13 +1,10 @@
 package io.github.gamesbyian.chunks.exports
 
 import android.app.Activity
-import android.content.ContentProvider
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
-import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -15,13 +12,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.FixtureFileProvider
+import io.github.gamesbyian.chunks.NativeSettingsGroup
 import io.github.gamesbyian.chunks.PortableSetup
 import io.github.gamesbyian.chunks.PortableSetupPanel
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.snapshots.SnapshotDocumentReaderV1
 import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
 import java.io.File
-import java.io.FileNotFoundException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
@@ -49,26 +47,9 @@ class SaveFileTest {
     private val resolver get() = ApplicationProvider.getApplicationContext<Context>().contentResolver
     private val bytes = byteArrayOf(1, 2, 3)
 
-    class Documents : ContentProvider() {
-        var beforeWrite: () -> Unit = {}
-        var beforeRead: (File) -> Unit = {}
-        override fun onCreate() = true
-        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-            val file = File(requireNotNull(uri.path))
-            if (!file.exists() || file.name == "refuses" && mode != "r") throw FileNotFoundException()
-            if (mode == "r") beforeRead(file) else beforeWrite()
-            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
-        }
-        override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
-        override fun getType(uri: Uri) = null
-        override fun insert(uri: Uri, values: ContentValues?) = null
-        override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
-        override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<out String>?) = 0
-    }
-
     private fun uri(file: File) = Uri.parse("content://save.test${file.path}")
-    private lateinit var provider: Documents
-    @Before fun setUpProvider() { provider = Robolectric.setupContentProvider(Documents::class.java, "save.test") }
+    private lateinit var provider: FixtureFileProvider
+    @Before fun setUpProvider() { provider = Robolectric.setupContentProvider(FixtureFileProvider::class.java, "save.test") }
 
     @Test fun snapshotStreamsFromTheChosenDocumentWithoutWriting() {
         val manifest = SnapshotManifestV1.Manifest("chunks-android", "2026-12-30T09:00:00Z",
@@ -117,6 +98,17 @@ class SaveFileTest {
         val parsed = kotlinx.coroutines.runBlocking { PortableSetup.readDocument(resolver, uri(fixture)) }
         assertEquals(PortableSetup.Parsed.Ok(listOf(entry), 0), parsed)
         assertEquals(contents, fixture.readText())
+    }
+
+    @Test fun nativeReportsReadOnlyTheSelectedAsciiDocument() {
+        val report = "CHUNKS-NATIVE-GROUP-V1\r\nreport"
+        val fixture = temp.newFile("native-report.txt").apply { writeText(report) }
+        provider.beforeWrite = { error("Native settings import is read-only") }
+        kotlinx.coroutines.runBlocking {
+            assertEquals(report, NativeSettingsGroup.readDocument(resolver, uri(fixture)))
+            fixture.writeText("non-ASCII report: é")
+            assertNull(NativeSettingsGroup.readDocument(resolver, uri(fixture)))
+        }
     }
 
     @Test fun aSetupIsSavedWhereThePersonChoosesAndCancellingIsTold() {

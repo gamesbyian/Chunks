@@ -16,9 +16,7 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.exports.SaveFile
 import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** One existing numeric report, with no profile, job identifier or durable URI permission. */
 @Composable
@@ -89,11 +87,8 @@ private fun ReportPicker(
     if (uri != null) LaunchedEffect(uri, lifecycle) {
         try {
             if (!current()) return@LaunchedEffect
-            val report = withContext(Dispatchers.IO) {
-                require(uri.scheme == "content")
-                context.contentResolver.openInputStream(uri)?.let(NativeSettingsGroup::readText)
-                    ?.let { PortableNativeSettings.parse(client, it) }
-            }
+            val report = NativeSettingsGroup.readDocument(context.contentResolver, uri)
+                ?.let { PortableNativeSettings.parse(client, it) }
             if (current() && lifecycle == TransferPrivacyRuntime.lifecycleRevision) compared(report)
         } catch (cancel: CancellationException) {
             throw cancel

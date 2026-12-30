@@ -94,12 +94,7 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
     }
     val picker = rememberLauncherForActivityResult(remember { androidx.activity.result.contract.ActivityResultContracts.OpenDocument() }) { uri ->
         if (uri != null) work {
-            compare(withContext(Dispatchers.IO) {
-                try {
-                    if (uri.scheme != "content") null
-                    else context.contentResolver.openInputStream(uri)?.let(NativeSettingsGroup::readText)
-                } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-            })
+            compare(NativeSettingsGroup.readDocument(context.contentResolver, uri))
         }
     }
 
