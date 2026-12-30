@@ -30,6 +30,8 @@ class TemporarySpeedModeTest {
     /** Bandwidth only; [loseReply] applies the switch but loses the answer. */
     private class Client(var value: NativeBandwidth?) : TorrentClient {
         override val kind = TorrentClientKind.QBITTORRENT
+        override val supportsPeerBans = true
+        override suspend fun bannedPeerAddresses(): Set<String> = emptySet()
         var writes = 0
         var loseReply = false
         var applyOnLoss = true
@@ -149,6 +151,33 @@ class TemporarySpeedModeTest {
         pass()
         assertEquals(1, client.writes)
         assertTrue(store.results().single().text.startsWith("This client changed"))
+    }
+
+    @Test fun automaticSettlementReusesOneClientAndRetainsChangesForAnUnreadableRoster() = runBlocking {
+        val bans = TimedPeerBans.Store(context)
+        assertTrue(bans.reset())
+        val saved = override()
+        assertTrue(store.put(saved))
+        assertTrue(bans.put(TimedPeerBans.Ban(profile.id, saved.binding, "192.0.2.1", now)))
+        val client = Client(on)
+        var creations = 0
+        var roster: List<RememberedRemoteProtocolProfiles.Profile>? = null
+        suspend fun pass() = TemporarySpeedMode.runOnce(context, profiles = { roster }, clientFor = {
+            creations++
+            client
+        }, locked = { false }, now = { now })
+
+        pass()
+        assertEquals(0, creations)
+        assertEquals(saved, store.overridesOrNull()?.single())
+        assertEquals(1, bans.bansOrNull()?.size)
+
+        roster = listOf(profile)
+        pass()
+        assertEquals(1, creations)
+        assertEquals(1, client.writes)
+        assertTrue(store.overridesOrNull()!!.isEmpty())
+        assertTrue(bans.bansOrNull()!!.isEmpty())
     }
 
     @Test fun anOlderServiceCompletionCannotRetireTheNewSchedulerOwner() {

@@ -18,9 +18,11 @@ import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -289,11 +291,17 @@ internal object TemporarySpeedMode {
         } catch (_: RuntimeException) { false }
     }
 
+    private fun readableProfiles(context: Context): List<RememberedRemoteProtocolProfiles.Profile>? =
+        synchronized(RemoteCredentialLock.monitor) {
+            val roster = RememberedRemoteProtocolProfiles(context)
+            roster.list().takeUnless { roster.unreadable }
+        }
+
     /** Background pass: each due change with its saved client, under the login generation at the start. */
     suspend fun runOnce(
         context: Context,
         cancelled: () -> Boolean = { false },
-        profiles: () -> List<RememberedRemoteProtocolProfiles.Profile> = { RememberedRemoteProtocolProfiles(context).list() },
+        profiles: () -> List<RememberedRemoteProtocolProfiles.Profile>? = { readableProfiles(context) },
         clientFor: (RememberedRemoteProtocolProfiles.Profile) -> TorrentClient = {
             OverallRateClient.of(it) ?: RemoteTorrentClients.create(it.backend, it.credentials, it.delugeDaemonHostId)
         },
@@ -304,34 +312,56 @@ internal object TemporarySpeedMode {
         now: () -> Long = System::currentTimeMillis
     ) {
         val generation = RemoteCredentialLock.capture()
-        val saved = profiles()
-        for (o in changes(context)) {
-            if (cancelled()) break
-            if (now() < o.nextTryMillis) continue
-            val profile = saved.firstOrNull { it.id == o.profileId }
+        val snapshotTime = now()
+        val due = changes(context).filter { it.nextTryMillis <= snapshotTime }.groupBy { it.profileId }
+        if (due.isEmpty() || cancelled()) return
+        val saved = profiles()?.associateBy { it.id } ?: return
+        fun active() = !cancelled() && RemoteCredentialLock.current(generation)
+        for ((id, pending) in due) {
+            currentCoroutineContext().ensureActive()
+            if (!active()) return
+            val profile = saved[id]
             if (profile == null ||
                 !RemoteBackgroundMonitor.automatable(profile) && !AdditionalClientFeedIntake.serves(profile) ||
-                !RemoteBackgroundMonitor.eligible(profile) ||
-                CompletionHandoff.clientBinding(profile) != o.binding) {
-                o.gone(now())
+                !RemoteBackgroundMonitor.eligible(profile)) {
+                pending.forEach { it.gone(now()) }
                 continue
             }
-            if (locked(profile)) { o.later(now()); continue }
-            // The foreground is handling this client: look again later.
-            val lease = AutomationGate.tryAcquire(profile.id)
-            if (lease == null) { o.later(now()); continue }
+            val binding = CompletionHandoff.clientBinding(profile)
+            val (matching, differentAccount) = pending.partition { it.binding == binding }
+            differentAccount.forEach { it.gone(now()) }
+            if (matching.isEmpty()) continue
+            val lease = if (locked(profile)) null else AutomationGate.tryAcquire(id)
+            if (lease == null) {
+                matching.forEach { it.later(now()) }
+                continue
+            }
             try {
-                val owner = { !cancelled() && RemoteCredentialLock.current(generation) && !locked(profile) &&
-                    profiles().firstOrNull { it.id == profile.id } == profile }
-                kotlinx.coroutines.withContext(TransferActionRule(TransferActionOrigin.TIMER)) {
-                    o.settle(now(), owner, clientFor(profile))
+                val owner = { active() && !locked(profile) && profiles()?.firstOrNull { it.id == id } == profile }
+                if (!owner()) continue
+                val client = try {
+                    clientFor(profile)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    matching.forEach { it.later(now()) }
+                    continue
                 }
-            } catch (cancel: CancellationException) {
-                // Only a stop of the job ends the pass; a changed owner affects this client only.
-                if (cancelled()) throw cancel
-            } catch (_: Exception) {
-                // The client could not be created; the change stays for a later try.
-                o.later(now())
+                kotlinx.coroutines.withContext(TransferActionRule(TransferActionOrigin.TIMER)) {
+                    for (change in matching) {
+                        currentCoroutineContext().ensureActive()
+                        if (!owner()) break
+                        try {
+                            change.settle(now(), owner, client)
+                        } catch (cancel: CancellationException) {
+                            currentCoroutineContext().ensureActive()
+                            if (!active()) throw cancel
+                            if (!owner()) break
+                        } catch (_: Exception) {
+                            change.later(now())
+                        }
+                    }
+                }
             } finally {
                 lease.close()
             }
