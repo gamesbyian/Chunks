@@ -32,10 +32,21 @@ internal interface TorrentLinkHop : AutoCloseable {
     fun body(): InputStream
 }
 
+/** A response was received, but its body cannot be relied on. */
+internal class IncompletePinnedBody(val exceedsLimit: Boolean = false) : IOException("Incomplete service response")
+
+internal fun TorrentLinkHop.readCompleteBody(maxBytes: Int, current: () -> Boolean): ByteArray? =
+    try {
+        requireCompleteBody(maxBytes, current)
+    } catch (_: IncompletePinnedBody) {
+        null
+    }
+
 /** One complete bounded body for an identified response. Status and representation belong to the caller. */
-internal fun TorrentLinkHop.readCompleteBody(maxBytes: Int, current: () -> Boolean): ByteArray? {
+internal fun TorrentLinkHop.requireCompleteBody(maxBytes: Int, current: () -> Boolean): ByteArray {
     val declared = contentLength
-    if (declared > maxBytes || !current()) return null
+    if (declared > maxBytes) throw IncompletePinnedBody(exceedsLimit = true)
+    if (!current()) throw IncompletePinnedBody()
     val limit = if (declared < 0) maxBytes else declared.toInt()
     val buffer = ByteArray(minOf(limit, 8191) + 1)
     val output = ByteArrayOutputStream(minOf(limit, buffer.size))
@@ -44,13 +55,15 @@ internal fun TorrentLinkHop.readCompleteBody(maxBytes: Int, current: () -> Boole
             val remaining = limit - output.size()
             val count = input.read(buffer, 0, minOf(buffer.size - 1, remaining) + 1)
             if (count < 0) {
-                return if (current() && (declared < 0 || remaining == 0)) output.toByteArray() else null
+                if (!current() || (declared >= 0 && remaining != 0)) throw IncompletePinnedBody()
+                return output.toByteArray()
             }
-            if (count == 0 || count > remaining) return null
+            if (count == 0) throw IncompletePinnedBody()
+            if (count > remaining) throw IncompletePinnedBody(exceedsLimit = count > maxBytes - output.size())
             output.write(buffer, 0, count)
         }
     }
-    return null
+    throw IncompletePinnedBody()
 }
 
 internal fun interface TorrentLinkTransport {

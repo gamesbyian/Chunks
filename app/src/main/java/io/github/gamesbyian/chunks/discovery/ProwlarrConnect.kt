@@ -36,6 +36,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.SOURCE_AUTHORITY_CHANGED
+import io.github.gamesbyian.chunks.IncompletePinnedBody
+import io.github.gamesbyian.chunks.requireCompleteBody
 import io.github.gamesbyian.chunks.HomeServiceAccess
 import io.github.gamesbyian.chunks.HomeServices
 import io.github.gamesbyian.chunks.TorrentLinkCheck
@@ -193,19 +195,11 @@ internal class PinnedServiceHttp(
         try {
             (if (body == null) transport.getSigned(check.uri, addresses, timeoutMs, headers, current)
                 else transport.postJsonSigned(check.uri, addresses, timeoutMs, headers, body)).use { hop ->
-                if (hop.contentLength > ProwlarrClient.MAX_BYTES) throw IOException(ProwlarrClient.TOO_LARGE)
-                val out = java.io.ByteArrayOutputStream()
-                hop.body().use { input ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        if (out.size() + n > ProwlarrClient.MAX_BYTES) throw IOException(ProwlarrClient.TOO_LARGE)
-                        out.write(buffer, 0, n)
-                    }
-                }
-                return hop.status to out.toByteArray()
+                return hop.status to hop.requireCompleteBody(ProwlarrClient.MAX_BYTES, current)
             }
+        } catch (invalid: IncompletePinnedBody) {
+            if (invalid.exceedsLimit) throw IOException(ProwlarrClient.TOO_LARGE)
+            throw invalid
         } catch (refused: TorrentLinkTransportRefusal) { notSent(refused.reason) }
     }
 }
