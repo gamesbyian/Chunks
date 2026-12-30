@@ -161,8 +161,7 @@ internal object OwnedMediaStoreDocumentPublication {
     private fun shaHex(bytes: ByteArray): String =
         hex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-    private fun hex(bytes: ByteArray): String =
-        bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+    private fun hex(bytes: ByteArray): String = bytes.toHexString()
 
     private fun row(resolver: ContentResolver, uri: Uri): Row {
         val columns = arrayOf(
@@ -244,12 +243,15 @@ internal object OwnedMediaStoreDocumentPublication {
         else -> "observed-long"
     }
 
-    private fun readIndependent(
+    /** Verify bytes through a new read-only descriptor after the caller proves the exact row. */
+    internal fun readIndependent(
         resolver: ContentResolver,
         uri: Uri,
         expectedSize: Long,
-        expectedSha256: String
+        expectedSha256: String,
+        cancelled: () -> Boolean = { false }
     ) {
+        if (cancelled()) throw IOException("MediaStore readback was cancelled")
         val parcel = resolver.openFileDescriptor(uri, "r")
             ?: throw IOException("Published row cannot be independently reopened")
         parcel.use { descriptor ->
@@ -265,6 +267,7 @@ internal object OwnedMediaStoreDocumentPublication {
             val buffer = ByteArray(CHUNK)
             var done = 0L
             while (done < expectedSize) {
+                if (cancelled()) throw IOException("MediaStore readback was cancelled")
                 val count = Os.pread(descriptor.fileDescriptor, buffer, 0,
                     minOf(buffer.size.toLong(), expectedSize - done).toInt(), done)
                 if (count <= 0) throw IOException("MediaStore readback ended unexpectedly")
@@ -272,6 +275,7 @@ internal object OwnedMediaStoreDocumentPublication {
                 done += count
             }
             val extra = Os.pread(descriptor.fileDescriptor, buffer, 0, 1, done)
+            if (cancelled()) throw IOException("MediaStore readback was cancelled")
             if (extra != 0 || hex(digest.digest()) != expectedSha256)
                 throw IOException("Independent MediaStore readback did not match original bytes")
         }
