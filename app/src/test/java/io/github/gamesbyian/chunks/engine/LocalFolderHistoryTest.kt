@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.FileTime
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -56,6 +58,31 @@ class LocalFolderHistoryTest {
         assertTrue(attempt(temp.root))
         assertEquals(1, calls)
         assertTrue(LocalFolderHistory(temp.root).read(owner).single().contains("Folder change unconfirmed"))
+    }
+
+    @Test fun readsOneDatedRosterInNewestOrderAndCanStopBetweenRecords() {
+        val from = temp.newFolder()
+        val to = temp.newFolder()
+        val owner = LocalFolderOwner(identity, "same", to.path)
+        val history = LocalFolderHistory(temp.root)
+        for (number in 1..6) {
+            val old = temp.root.walk().filter { it.extension == "log" }.toSet()
+            history.record(owner, LocalFolderHistory.Action.REMOVE, from, to, false, { "PARTIAL $number 10" }) { true }
+            val log = temp.root.walk().single { it.extension == "log" && it !in old }
+            Files.setLastModifiedTime(log.toPath(), FileTime.fromMillis(1_000L * number))
+        }
+        val rows = history.read(owner)
+        assertEquals(6, rows.size)
+        for ((index, number) in (6 downTo 1).withIndex())
+            assertTrue(rows[index], "Removed $number of 10 originals." in rows[index])
+        var checks = 0
+        val cancelled = assertThrows(java.util.concurrent.CancellationException::class.java) {
+            history.read(owner) {
+                if (++checks == 9) throw java.util.concurrent.CancellationException("observer left")
+            }
+        }
+        assertEquals("observer left", cancelled.message)
+        assertEquals(rows, history.read(owner))
     }
 
     @Test fun reportsPartialRemovalWithoutTurningItIntoPermissionToFinish() {

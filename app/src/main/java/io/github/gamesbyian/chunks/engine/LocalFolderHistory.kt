@@ -134,8 +134,9 @@ internal class LocalFolderHistory(root: () -> File) {
             }, dispatch)
     }
 
-    fun review(owner: LocalFolderOwner, engine: LocalTorrentEngine): List<String> {
-        val records = read(owner)
+    fun review(owner: LocalFolderOwner, engine: LocalTorrentEngine, checkActive: () -> Unit): List<String> {
+        val records = read(owner, checkActive)
+        checkActive()
         val key = owner.identity.legacyLocator()
         val current = engine.exactStatus(key)
         val proof = engine.readVerifiedInfohashes(key)
@@ -150,13 +151,26 @@ internal class LocalFolderHistory(root: () -> File) {
         return listOf("Live folder\n${owner.place}\n$saved\n\n${records.first()}") + records.drop(1)
     }
 
-    fun read(owner: LocalFolderOwner): List<String> {
+    fun read(owner: LocalFolderOwner, checkActive: () -> Unit = {}): List<String> {
+        checkActive()
         val directory = directory(owner)
         if (Files.notExists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        val tokenDigest = digest(owner.token)
         var damaged = false
-        val records = logs(directory).sortedByDescending { Files.getLastModifiedTime(it.toPath(), LinkOption.NOFOLLOW_LINKS) }.mapNotNull { log ->
+        val dated = logs(directory).mapNotNull { log ->
+            checkActive()
+            val path = log.toPath()
             try {
-                val lines = requireNotNull(ExclusiveFsyncJournal.readCompleteLines(log.toPath()))
+                path to Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: java.io.IOException) {
+                damaged = true
+                null
+            }
+        }
+        val records = dated.sortedByDescending { it.second }.mapNotNull { (path, _) ->
+            checkActive()
+            try {
+                val lines = requireNotNull(ExclusiveFsyncJournal.readCompleteLines(path))
                 val fields = lines.first().split(' ')
                 val candidate = fields.size == 7 && fields[0] == "V2"
                 require(candidate || fields.size == 6 && fields[0] == "V1")
@@ -169,7 +183,7 @@ internal class LocalFolderHistory(root: () -> File) {
                 } else ""
                 val from = decoded(fields[4])
                 val to = decoded(fields[5])
-                val registration = if (fields[2] == digest(owner.token)) "" else " Earlier registration."
+                val registration = if (fields[2] == tokenDigest) "" else " Earlier registration."
                 val place = when (owner.place) {
                     to -> "Currently at the destination."
                     from -> "Currently at the original folder."

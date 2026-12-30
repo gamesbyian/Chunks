@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -20,15 +21,16 @@ import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
 internal fun LocalFolderHistoryReview(history: LocalFolderHistory, owner: LocalFolderOwner, engine: LocalTorrentEngine) {
-    val scope = rememberCoroutineScope()
-    var entries by remember(owner) { mutableStateOf<List<String>?>(null) }
-    var busy by remember(owner) { mutableStateOf(false) }
-    var page by remember(owner) { mutableStateOf(0) }
+    val scope = key(owner, engine) { rememberCoroutineScope() }
+    var entries by remember(owner, engine) { mutableStateOf<List<String>?>(null) }
+    var busy by remember(owner, engine) { mutableStateOf(false) }
+    var page by remember(owner, engine) { mutableStateOf(0) }
     OutlinedButton(
         enabled = !busy,
         modifier = Modifier.heightIn(min = 48.dp),
@@ -40,7 +42,7 @@ internal fun LocalFolderHistoryReview(history: LocalFolderHistory, owner: LocalF
                 scope.launch {
                     try {
                         entries = withContext(Dispatchers.IO) {
-                            val records = history.review(owner, engine)
+                            val records = history.review(owner, engine) { ensureActive() }
                             if (LocalEngineHolder.current() !== engine) listOf("Transfer changed. Reopen Details.")
                             else records
                         }

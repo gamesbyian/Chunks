@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -130,7 +131,7 @@ private fun PeerCopyPanel(
     owner: List<Any>, stale: Boolean, onReviewLocalAdd: (String) -> Unit,
     read: suspend (String?) -> ServerToLocalCopy.Plan
 ) {
-    val scope = rememberCoroutineScope()
+    val scope = key(owner) { rememberCoroutineScope() }
     var checking by remember(owner) { mutableStateOf(false) }
     var plan by remember(owner) { mutableStateOf<ServerToLocalCopy.Plan?>(null) }
     var addressDraft by remember(owner) { mutableStateOf("") }
