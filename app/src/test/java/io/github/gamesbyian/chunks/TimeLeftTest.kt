@@ -24,4 +24,9 @@ class TimeLeftTest {
         assertNull("under 1 KiB/s is noise, not a trend", Units.timeLeft(mib, 1023))
         assertNull("beyond a week is not a useful estimate", Units.timeLeft(8L * 24 * 3600 * 2048, 2048))
     }
+
+    @Test fun roundingDoesNotOverflowForLargeClientValues() {
+        assertNull(Units.timeLeft(Long.MAX_VALUE, 1024))
+        assertEquals("about 1 min left", Units.timeLeft(Long.MAX_VALUE, Long.MAX_VALUE / 59))
+    }
 }
