@@ -52,7 +52,7 @@ internal data class DiscoverListing(
 }
 
 internal data class DiscoverRow(val key: String, val listings: List<DiscoverListing>) {
-    val preferred get() = listings.maxBy { listing ->
+    val preferred = listings.maxBy { listing ->
         when {
             listing.entry.magnet != null -> 2
             listing.entry.torrentLink != null -> 1
@@ -121,11 +121,13 @@ object ReleaseTags {
     }
 
     val RESOLUTIONS = listOf(360, 480, 540, 576, 720, 1080, 1440, 2160, 4320)
+    private val wordBoundary = Regex("[^a-z0-9]+")
+    private val resolutionToken = Regex("(\\d{3,4})p")
     private val episodeTag = Regex("(?i)(?<![a-z0-9])(?:s(\\d{1,3})e|(\\d{1,3})x)(\\d{1,3})(?![a-z0-9])")
 
     /** Words split at anything that is not a letter or digit; "H.265" and "WEB-DL" are joined. */
     fun words(title: String): List<String> {
-        val raw = title.lowercase(Locale.ROOT).split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+        val raw = title.lowercase(Locale.ROOT).split(wordBoundary).filter { it.isNotEmpty() }
         val out = ArrayList<String>(raw.size)
         var i = 0
         while (i < raw.size) {
@@ -142,7 +144,7 @@ object ReleaseTags {
 
     fun resolution(word: String): Int? = when (word) {
         "4k", "uhd" -> 2160
-        else -> Regex("(\\d{3,4})p").matchEntire(word)?.groupValues?.get(1)?.toInt()?.takeIf { it in RESOLUTIONS }
+        else -> resolutionToken.matchEntire(word)?.groupValues?.get(1)?.toInt()?.takeIf { it in RESOLUTIONS }
     }
 
     fun of(title: String): Tags {
@@ -150,14 +152,14 @@ object ReleaseTags {
         // The highest stated resolution: a title may mention an upscale source.
         return Tags(
             resolution = w.mapNotNull(::resolution).maxOrNull(),
-            codec = Codec.values().firstOrNull { c -> w.any { it in c.words } },
-            source = Source.values().firstOrNull { s -> w.any { it in s.words } },
+            codec = Codec.entries.firstOrNull { c -> w.any { it in c.words } },
+            source = Source.entries.firstOrNull { s -> w.any { it in s.words } },
             hdr = w.any { it == "hdr" || it == "hdr10" || it == "hdr10plus" || it == "dv" },
             audio = audioToken.findAll(title.lowercase(Locale.ROOT)).mapNotNull { match ->
                 val alias = match.groupValues[1].replace("-", "")
-                Audio.values().firstOrNull { alias in it.aliases }
+                Audio.entries.firstOrNull { alias in it.aliases }
             }.toSet(),
-            languages = Language.values().filter { l -> w.any { it in l.words } }.toSet(),
+            languages = Language.entries.filter { l -> w.any { it in l.words } }.toSet(),
             episodes = episodeTag.findAll(title).map { match ->
                 val season = match.groupValues[1].ifEmpty { match.groupValues[2] }
                 season.toInt() to match.groupValues[3].toInt()
@@ -204,18 +206,18 @@ data class DiscoveryFilter(
         class TitlePattern(val expression: Pattern, val text: String, negated: Boolean) : Term(negated)
 
         /** True, false, or null when the title (or, for age, the feed) does not state the attribute. */
-        internal fun holds(t: ReleaseTags.Tags, title: String, entry: FeedEntry?, host: String?,
+        private inline fun holds(tags: () -> ReleaseTags.Tags, title: String, entry: FeedEntry?, host: String?,
             publishedAtMillis: Long?, now: Long?): Boolean? = when (this) {
-            is MinResolution -> t.resolution?.let { it >= p }
-            is MaxResolution -> t.resolution?.let { it <= p }
-            is Resolution -> t.resolution?.let { it == p }
-            is AudioIs -> if (t.audio.isEmpty()) null else audio in t.audio
-            is CodecIs -> t.codec?.let { it == codec }
-            is SourceIs -> t.source?.let { it == source }
+            is MinResolution -> tags().resolution?.let { it >= p }
+            is MaxResolution -> tags().resolution?.let { it <= p }
+            is Resolution -> tags().resolution?.let { it == p }
+            is AudioIs -> tags().audio.takeIf { it.isNotEmpty() }?.contains(audio)
+            is CodecIs -> tags().codec?.let { it == codec }
+            is SourceIs -> tags().source?.let { it == source }
             // HDR is only ever stated, never denied, by a title.
-            is Hdr -> t.hdr == wanted
+            is Hdr -> tags().hdr == wanted
             // Most titles name no language; that is unknown, not "not this language".
-            is LanguageIs -> if (t.languages.isEmpty()) null else language in t.languages
+            is LanguageIs -> tags().languages.takeIf { it.isNotEmpty() }?.contains(language)
             // A date in the future (clock skew) counts as just published.
             is Publication -> publishedAtMillis?.let { it >= start && it < endExclusive }
             is Age -> if (publishedAtMillis == null || now == null) null else now - publishedAtMillis <= millis
@@ -229,8 +231,8 @@ data class DiscoveryFilter(
             is Freeleech -> entry?.terms?.freeleech?.let { it == wanted }
             is Files -> entry?.terms?.files?.let { if (minimum) it >= count else it <= count }
             is Grabs -> entry?.terms?.grabs?.let { it >= count }
-            is Season -> t.episodes.takeIf { it.isNotEmpty() }?.any { it.first == number }
-            is Episode -> t.episodes.takeIf { it.isNotEmpty() }?.any {
+            is Season -> tags().episodes.takeIf { it.isNotEmpty() }?.any { it.first == number }
+            is Episode -> tags().episodes.takeIf { it.isNotEmpty() }?.any {
                 it.second == number && (season == null || season == it.first)
             }
             is TitlePattern -> expression.matcher(title).find()
@@ -260,9 +262,9 @@ data class DiscoveryFilter(
         }
 
         /** Why a title fails this term, or null when it passes. */
-        internal fun failure(t: ReleaseTags.Tags, title: String, entry: FeedEntry?, host: String?,
+        internal fun failure(tags: () -> ReleaseTags.Tags, title: String, entry: FeedEntry?, host: String?,
             publishedAtMillis: Long?, now: Long?): String? {
-            val holds = holds(t, title, entry, host, publishedAtMillis, now)
+            val holds = holds(tags, title, entry, host, publishedAtMillis, now)
             return when {
                 !negated && holds == true -> null
                 !negated && holds == null && (this is Age || this is Publication) -> "the feed does not state when it was published"
@@ -308,12 +310,15 @@ data class DiscoveryFilter(
         explain(title, publishedAtMillis, now, null, null)
 
     private fun explain(title: String, publishedAtMillis: Long?, now: Long?, entry: FeedEntry?, host: String?): String? {
-        val t = title.lowercase(Locale.ROOT)
-        include.firstOrNull { it !in t }?.let { return "missing \"$it\"" }
-        exclude.firstOrNull { it in t }?.let { return "contains \"$it\"" }
+        if (include.isNotEmpty() || exclude.isNotEmpty()) {
+            val t = title.lowercase(Locale.ROOT)
+            include.firstOrNull { it !in t }?.let { return "missing \"$it\"" }
+            exclude.firstOrNull { it in t }?.let { return "contains \"$it\"" }
+        }
         if (terms.isEmpty()) return null
-        val tags = ReleaseTags.of(title)
-        return terms.firstNotNullOfOrNull { it.failure(tags, title, entry, host, publishedAtMillis, now) }
+        val tags by lazy(LazyThreadSafetyMode.NONE) { ReleaseTags.of(title) }
+        val readTags = { tags }
+        return terms.firstNotNullOfOrNull { it.failure(readTags, title, entry, host, publishedAtMillis, now) }
     }
 
     val isEmpty: Boolean get() = include.isEmpty() && exclude.isEmpty() && terms.isEmpty()
@@ -336,6 +341,8 @@ data class DiscoveryFilter(
         private val sizeToken = Regex("[0-9]{1,12}(?:\\.[0-9]{1,3})?[kmgt]?i?b")
         private val exactEpisode = Regex("s(\\d{1,3})e(\\d{1,3})")
         private val countedRepetition = Regex("\\{[0-9]")
+        private val queryWhitespace = Regex("\\s+")
+        private val relativeAge = Regex("([1-9][0-9]{0,3})([hdw])")
         private const val HOUR = 3_600_000L
 
         // Keep the existing reserved key so saved literal title searches retain their meaning.
@@ -355,7 +362,7 @@ data class DiscoveryFilter(
         }
 
         fun parse(text: String): DiscoveryFilter {
-            val words = text.take(200).split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val words = text.take(200).split(queryWhitespace).filter { it.isNotEmpty() }
             val include = ArrayList<String>(); val exclude = ArrayList<String>()
             val terms = ArrayList<Term>(); val invalid = ArrayList<String>()
             for (word in words) {
@@ -376,18 +383,18 @@ data class DiscoveryFilter(
             "min" -> ReleaseTags.resolution(value)?.let { Term.MinResolution(it, negated) }
             "max" -> ReleaseTags.resolution(value)?.let { Term.MaxResolution(it, negated) }
             "res" -> ReleaseTags.resolution(value)?.let { Term.Resolution(it, negated) }
-            "audio" -> ReleaseTags.Audio.values().firstOrNull { value in it.aliases }
+            "audio" -> ReleaseTags.Audio.entries.firstOrNull { value in it.aliases }
                 ?.let { Term.AudioIs(it, negated) }
-            "codec" -> ReleaseTags.Codec.values().firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
+            "codec" -> ReleaseTags.Codec.entries.firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
                 ?.let { Term.CodecIs(it, negated) }
-            "source" -> ReleaseTags.Source.values().firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
+            "source" -> ReleaseTags.Source.entries.firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
                 ?.let { Term.SourceIs(it, negated) }
-            "age" -> Regex("([1-9][0-9]{0,3})([hdw])").matchEntire(value)?.let { m ->
+            "age" -> relativeAge.matchEntire(value)?.let { m ->
                 val n = m.groupValues[1].toLong()
                 val (unit, name) = when (m.groupValues[2]) { "h" -> HOUR to "hour"; "d" -> 24 * HOUR to "day"; else -> 168 * HOUR to "week" }
                 (n * unit).takeIf { it <= 366 * 24 * HOUR }?.let { Term.Age(it, if (n == 1L) name else "$n ${name}s", negated) }
             } ?: publication(value, negated)
-            "lang" -> ReleaseTags.Language.values().firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
+            "lang" -> ReleaseTags.Language.entries.firstOrNull { value in it.words || value == it.name.lowercase(Locale.ROOT) }
                 ?.let { Term.LanguageIs(it, negated) }
             "hdr" -> when (value) { "yes", "on" -> Term.Hdr(true, negated); "no", "off" -> Term.Hdr(false, negated); else -> null }
             "category" -> value.replace('_', ' ').takeIf { it.isNotBlank() }?.let { Term.Category(it, negated) }
@@ -568,7 +575,9 @@ internal object DiscoveryResults {
             }
             if (matching.isEmpty()) return@mapNotNull null
             val exclusion = group.exclusion(matching)
-            if (exclusion == null) row.copy(listings = matching)
+            if (exclusion == null) {
+                if (matching.size == row.listings.size) row else row.copy(listings = matching)
+            }
             else {
                 matching.forEach { hidden += it to exclusion }
                 null
