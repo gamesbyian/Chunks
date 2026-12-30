@@ -53,7 +53,6 @@ import org.libtorrent4j.swig.address
 import org.libtorrent4j.swig.entry
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
-import org.libtorrent4j.swig.int_string_map
 import org.libtorrent4j.swig.ip_filter
 import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.swig.sha256_hash
@@ -4245,27 +4244,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (base.size > LocalRetainedFileMap.MAX_PRIOR_BYTES)
                 return LocalFileRelink.Refused("The saved transfer state is too large to keep for recovery")
             val replacement = try {
-                val error = error_code()
-                val raw = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(base), error)
-                require(raw != null && error.value() == 0)
-                val params = AddTorrentParams(raw)
-                require(params.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) == proof.identity)
-                require(File(params.savePath).absolutePath == root.absolutePath)
-                val stored = retainedLayout(LocalRetainedFileMap.Fields(base), params).getOrThrow()
-                require(stored?.map == prior?.map)
-                raw.set_renamed_files(int_string_map().apply { (merged - returned).forEach { (i, p) -> put(i, p) } })
-                // The old layout's verified pieces are not evidence for the new one.
-                raw.set_have_pieces(org.libtorrent4j.swig.bitfield())
-                raw.set_verified_pieces(org.libtorrent4j.swig.bitfield())
-                raw.set_unfinished_pieces(org.libtorrent4j.swig.int_bitfield_map())
-                params.setFlags(params.flags.and_(org.libtorrent4j.TorrentFlags.SEED_MODE.inv()))
-                val native = requireNotNull(persistableResume(params))
-                // Pending until identity and a complete stopped check confirm it; the snapshot it
-                // replaces travels with it for an explicit recovery.
-                val selection = deferredStartNotices[key]?.takeIf { it.selection }
-                requireNotNull(LocalRetainedFileMap.amend(native,
-                    LocalRetainedFileMap.Record(merged, verified = false, identities = identities, prior = base, returned = returned),
-                    selectionNeedsReview = selection != null, requestedSelection = selection?.requested))
+                requireNotNull(readNativeResume(base) { raw ->
+                    val params = AddTorrentParams(raw)
+                    require(params.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) == proof.identity)
+                    require(File(params.savePath).absolutePath == root.absolutePath)
+                    val stored = retainedLayout(LocalRetainedFileMap.Fields(base), params).getOrThrow()
+                    require(stored?.map == prior?.map)
+                    raw.replaceRenamedFiles(merged - returned)
+                    // The old layout's verified pieces are not evidence for the new one.
+                    val noPieces = org.libtorrent4j.swig.bitfield()
+                    try {
+                        raw.set_have_pieces(noPieces)
+                        raw.set_verified_pieces(noPieces)
+                    } finally { noPieces.delete() }
+                    val noBlocks = org.libtorrent4j.swig.int_bitfield_map()
+                    try { raw.set_unfinished_pieces(noBlocks) } finally { noBlocks.delete() }
+                    params.setFlags(params.flags.and_(org.libtorrent4j.TorrentFlags.SEED_MODE.inv()))
+                    val native = requireNotNull(persistableResume(params))
+                    // Pending until identity and a complete stopped check confirm it; the snapshot it
+                    // replaces travels with it for an explicit recovery.
+                    val selection = deferredStartNotices[key]?.takeIf { it.selection }
+                    requireNotNull(LocalRetainedFileMap.amend(native,
+                        LocalRetainedFileMap.Record(merged, verified = false, identities = identities, prior = base, returned = returned),
+                        selectionNeedsReview = selection != null, requestedSelection = selection?.requested))
+                })
             } catch (_: Exception) {
                 return LocalFileRelink.Refused("The saved transfer state cannot carry the reviewed files; nothing changed")
             }
@@ -4373,12 +4375,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val proof = readVerifiedInfohashes(key)?.takeIf { it.nativeRegistration == reviewToken }
                 ?: return LocalFileRelink.Refused("The transfer identity changed since review")
             val matches = try {
-                val error = error_code()
-                val raw = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(prior), error)
-                require(raw != null && error.value() == 0)
-                val params = AddTorrentParams(raw)
-                params.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) == proof.identity &&
-                    File(params.savePath).absolutePath == root.absolutePath && retainedLayout(LocalRetainedFileMap.Fields(prior), params).isSuccess
+                readNativeResume(prior) { raw ->
+                    val params = AddTorrentParams(raw)
+                    params.torrentInfo?.takeIf { it.isValid }?.let(LocalResumeIdentity::read) == proof.identity &&
+                        File(params.savePath).absolutePath == root.absolutePath && retainedLayout(LocalRetainedFileMap.Fields(prior), params).isSuccess
+                } == true
             } catch (_: Exception) { false }
             if (!matches) return LocalFileRelink.Refused("The previous layout does not match this transfer and Place")
             val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) {
@@ -9259,12 +9260,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * abort restoration of unrelated, valid transfers; every failed input is preserved on disk.
      */
     private fun admitStoredRecord(store: LocalResumeStore, key: String, bytes: ByteArray): String? {
-        val params = try {
-            val error = error_code()
-            val raw = libtorrent.read_resume_data_ex(Vectors.bytes2byte_vector(bytes), error)
-            if (raw == null || error.value() != 0) null else AddTorrentParams(raw)
-        } catch (_: Exception) { null }
-        if (params == null) return store.savedSourceName(key)
+        readNativeResume<Unit>(bytes) { raw ->
+            return admitDecodedRecord(store, key, bytes, AddTorrentParams(raw))
+        }
+        return store.savedSourceName(key)
+    }
+
+    private fun admitDecodedRecord(store: LocalResumeStore, key: String, bytes: ByteArray, params: AddTorrentParams): String? {
         // libtorrent can restore renamed backing files while torrentFile()
         // continues to report the declared paths, and its own export loses the
         // torrent-folder component of a mapped path. Admit a native map only when
@@ -9275,80 +9277,85 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (retained.isFailure) return "${store.savedSourceName(key)} (native file layout is unsupported)"
         val record = retained.getOrNull()
         var unresolvedRename: String? = null
-        record?.let { params.swig().set_renamed_files(int_string_map().apply { it.nativeOverrides.forEach { (i, p) -> put(i, p) } }) }
+        record?.let { params.swig().replaceRenamedFiles(it.nativeOverrides) }
         // The saved verified-piece claim, read from the record itself rather
         // than from asynchronous post-add native state.
         val claimed = try { org.libtorrent4j.PieceIndexBitfield(params.swig().get_have_pieces()) }
             catch (_: Exception) { null }
-        val restored = try {
-            val expected = params.torrentInfo?.takeIf { it.isValid }?.let { info ->
-                confirmedRestoredIdentity(store, key, bytes, params, info)
-            }
-            if (expected == null) null
-            else {
-                unresolvedRename = reconcileRename(key, params, record, expected)
-                // A native lookup can alias different full v2 digests at
-                // the same 20-byte prefix. Do not adopt an existing handle.
-                params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED)
-                    .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
-                    .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER)
-                    .and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED.inv()))
-                // Resume data written by an earlier build may still carry
-                // a ws:// or wss:// tracker from a magnet.
-                admitNativeTrackersOnly(params)
-                constrainPeerExchange(params)
-                val addError = error_code()
-                val handle = session.swig().add_torrent(params.swig(), addError)
-                if (addError.value() != 0 || !handle.is_valid) null
-                else {
-                    val candidate = TorrentHandle(handle)
-                    val actual = candidate.torrentFile()?.takeIf { it.isValid }?.let(LocalResumeIdentity::read)
-                    candidate.takeIf { actual == expected }
+        val restored: TorrentHandle
+        val admission: Result<LocalEffectivePayloadRoster>
+        try {
+            restored = try {
+                val expected = params.torrentInfo?.takeIf { it.isValid }?.let { info ->
+                    confirmedRestoredIdentity(store, key, bytes, params, info)
                 }
+                if (expected == null) null
+                else {
+                    unresolvedRename = reconcileRename(key, params, record, expected)
+                    // A native lookup can alias different full v2 digests at
+                    // the same 20-byte prefix. Do not adopt an existing handle.
+                    params.setFlags(params.flags.or_(org.libtorrent4j.TorrentFlags.PAUSED)
+                        .or_(org.libtorrent4j.TorrentFlags.DUPLICATE_IS_ERROR)
+                        .or_(org.libtorrent4j.TorrentFlags.APPLY_IP_FILTER)
+                        .and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED.inv()))
+                    // Resume data written by an earlier build may still carry
+                    // a ws:// or wss:// tracker from a magnet.
+                    admitNativeTrackersOnly(params)
+                    constrainPeerExchange(params)
+                    val addError = error_code()
+                    val handle = session.swig().add_torrent(params.swig(), addError)
+                    if (addError.value() != 0 || !handle.is_valid) null
+                    else {
+                        val candidate = TorrentHandle(handle)
+                        val actual = candidate.torrentFile()?.takeIf { it.isValid }?.let(LocalResumeIdentity::read)
+                        candidate.takeIf { actual == expected }
+                    }
+                }
+            } catch (_: Exception) { null } ?: return store.savedSourceName(key)
+            nativeReviewTokens[key] = mintReviewToken()
+            fields.orderId()?.let { magnetOrderIds[key] = it }
+            if (record != null) effectiveMaps[key] = record else effectiveMaps.remove(key)
+            if (fields.needsSelectionReview) {
+                val requested = fields.heldSelection()
+                val detail = requested?.let { bits ->
+                    runCatching {
+                        val info = requireNotNull(params.torrentInfo)
+                        val files = info.files()
+                        val count = files.numFiles()
+                        require(LocalPayloadCollisionSurvey.supportsNativeFileCount(count))
+                        val wanted = BooleanArray(count) { bits[it] && !files.padFileAt(it) }
+                        if (wanted.count { it } == bits.cardinality()) null else LocalMagnetSelection.mismatch(bits, wanted, restored = true)
+                    }.getOrNull()
+                }
+                deferredStartNotices[key] = StartNotice(detail ?: ("The magnet’s file selection could not be confirmed. " +
+                    "Starting could download all files. Review files in Details before starting."), true, requested)
             }
-        } catch (_: Exception) { null }
-        if (restored == null) return store.savedSourceName(key)
-        nativeReviewTokens[key] = mintReviewToken()
-        fields.orderId()?.let { magnetOrderIds[key] = it }
-        if (record != null) effectiveMaps[key] = record else effectiveMaps.remove(key)
-        if (fields.needsSelectionReview) {
-            val requested = fields.heldSelection()
-            val detail = requested?.let { bits ->
-                runCatching {
-                    val info = requireNotNull(params.torrentInfo)
-                    val files = info.files()
-                    val count = files.numFiles()
-                    require(LocalPayloadCollisionSurvey.supportsNativeFileCount(count))
-                    val wanted = BooleanArray(count) { bits[it] && !files.padFileAt(it) }
-                    if (wanted.count { it } == bits.cardinality()) null else LocalMagnetSelection.mismatch(bits, wanted, restored = true)
-                }.getOrNull()
+            // Install the recovery hold before publishing the handle, including when the
+            // private directory is inaccessible or replaced by a link.
+            shareModeRecords?.let { records ->
+                if (records.present(key)) shareRecovery[key] = records.read(key)?.added ?: 0L
             }
-            deferredStartNotices[key] = StartNotice(detail ?: ("The magnet’s file selection could not be confirmed. " +
-                "Starting could download all files. Review files in Details before starting."), true, requested)
-        }
-        // Install the recovery hold before publishing the handle, including when the
-        // private directory is inaccessible or replaced by a link.
-        shareModeRecords?.let { records ->
-            if (records.present(key)) shareRecovery[key] = records.read(key)?.added ?: 0L
-        }
-        handles[key] = restored
-        unresolvedVerifiedRestores.remove(key)
-        restoredNativeJobs.add(key)
-        // O216: a choice recorded before its flag reached resume data still holds after restart.
-        if (uploadOnlyIntents.present(key)) restored.setFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
-        // Reserve before subsequent fresh checked Adds register native
-        // handles. A failed reservation leaves this restored job stopped
-        // and visible, with a refusal until the conflict is resolved.
-        val admission = reserveRestoredJobPaths(key, restored)
-        if (admission.isFailure) {
-            checkedStartProblems[key] = "Restored path admission: ${admission.exceptionOrNull()?.message}"
-        }
-        // An unverified reviewed map carries no trusted pieces and Start stays refused
-        // until an explicit stopped Recheck files promotes it (promoteCheckedMap).
-        else if (record != null && !record.verified) checkedStartProblems[key] = UNCHECKED_REATTACHMENT
-        // Only paths the admission survey just accepted inside the Place are stat'ed.
-        else if (claimed != null && restoredPayloadIsShort(restored, claimed, admission.getOrThrow())) {
-            armRestoredRecheck(key, restored)
+            handles[key] = restored
+            unresolvedVerifiedRestores.remove(key)
+            restoredNativeJobs.add(key)
+            // O216: a choice recorded before its flag reached resume data still holds after restart.
+            if (uploadOnlyIntents.present(key)) restored.setFlags(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
+            // Reserve before subsequent fresh checked Adds register native
+            // handles. A failed reservation leaves this restored job stopped
+            // and visible, with a refusal until the conflict is resolved.
+            admission = reserveRestoredJobPaths(key, restored)
+            if (admission.isFailure) {
+                checkedStartProblems[key] = "Restored path admission: ${admission.exceptionOrNull()?.message}"
+            }
+            // An unverified reviewed map carries no trusted pieces and Start stays refused
+            // until an explicit stopped Recheck files promotes it (promoteCheckedMap).
+            else if (record != null && !record.verified) checkedStartProblems[key] = UNCHECKED_REATTACHMENT
+            // Only paths the admission survey just accepted inside the Place are stat'ed.
+            else if (claimed != null && restoredPayloadIsShort(restored, claimed, admission.getOrThrow())) {
+                armRestoredRecheck(key, restored)
+            }
+        } finally {
+            claimed?.swig()?.delete()
         }
         // Every reviewed layout is bound to the reviewed files, not to whatever now holds their names.
         unresolvedBacking.remove(key)
