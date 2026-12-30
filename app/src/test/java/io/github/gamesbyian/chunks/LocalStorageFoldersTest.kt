@@ -110,13 +110,17 @@ class LocalStorageFoldersTest {
         val gib = 1024L * 1024 * 1024
         assertTrue(store.set(a, gib))
         assertTrue(store.set(b, 2 * gib))
+        val allocationReads = java.util.concurrent.atomic.AtomicInteger()
         rule.setContent {
             CompositionLocalProvider(LocalContext provides context) {
                 MaterialTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         LocalStoragePanel(readSpace = { DeviceSpaceSnapshot(10000, 5000, false) },
                             readVolume = { LocalVolumeSpace(65536, if (it == a) 32768 else 8192) },
-                            readAllocated = { LocalAllocatedInventory(null, null, 0, 0, false, false) })
+                            readAllocated = {
+                                allocationReads.incrementAndGet()
+                                LocalAllocatedInventory(null, null, 0, 0, false, false)
+                            })
                     }
                 }
             }
@@ -132,7 +136,10 @@ class LocalStorageFoldersTest {
         await("available volume space · 8.0 KiB")
         await("4.0 KiB in 1 file")
         await("Current advisory limit: 2.0 GiB")
+        assertEquals(0, allocationReads.get())
         rule.onNodeWithText("Advanced local device storage").performScrollTo().performClick()
+        await("Allocated usage unavailable")
+        assertEquals(1, allocationReads.get())
         rule.onNodeWithText("Clear advisory limit").performScrollTo().performClick()
         await("Advisory limit cleared")
         assertEquals(gib, store.get(a))

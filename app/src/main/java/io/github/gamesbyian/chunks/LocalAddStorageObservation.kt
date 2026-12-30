@@ -15,6 +15,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** The folder advisory budget and target volume are distinct observations.
@@ -29,6 +30,7 @@ internal object LocalAddStorageObservation {
         capReader: (File) -> Long?,
         freeReader: (File) -> Long?,
         folderPercent: (File) -> Int? = { null },
+        checkCurrent: () -> Unit = {},
         volumeLimit: (File) -> LocalAddStoragePreflight.VolumeProjection? = { null }
     ): LocalAddStoragePreflight {
         fun unavailable() = LocalAddStoragePlanner.assess(declaredBytes, null, null, null)
@@ -50,7 +52,7 @@ internal object LocalAddStorageObservation {
             // An existing non-directory, link or inaccessible target is not
             // a lazily created child. Do not borrow free space for it.
             val free = volumeFolder?.let { safeRead { freeReader(it) } }
-            val survey = if (rootExists) safeRead { LocalFolderInventoryProbe.measure(root) } else null
+            val survey = if (rootExists) safeRead { LocalFolderInventoryProbe.measure(root, checkCurrent = checkCurrent) } else null
             val cap = if (rootExists) safeRead { capReader(root) } else null
             val volume = volumeFolder?.let { safeRead { volumeLimit(it) } }
             val percent = if (cap != null) safeRead { folderPercent(root) } else null
@@ -71,17 +73,19 @@ internal object LocalAddStorageObservation {
         null
     }
 
-    fun read(context: Context, root: File, target: File, declaredBytes: Long): LocalAddStoragePreflight {
+    fun read(context: Context, root: File, target: File, declaredBytes: Long,
+             checkCurrent: () -> Unit): LocalAddStoragePreflight {
         val store = LocalCapPreferenceStore(context)
         return read(root, target, declaredBytes,
             capReader = store::get,
             freeReader = { StatFs(it.absolutePath).availableBytes.takeIf { bytes -> bytes >= 0L } },
             folderPercent = store::percent,
-            volumeLimit = { readLimit(context, it, store) })
+            checkCurrent = checkCurrent,
+            volumeLimit = { readLimit(context, it, store, checkCurrent) })
     }
 
     private fun readLimit(context: Context, target: File,
-                          store: LocalCapPreferenceStore): LocalAddStoragePreflight.VolumeProjection? {
+                          store: LocalCapPreferenceStore, checkCurrent: () -> Unit): LocalAddStoragePreflight.VolumeProjection? {
         val manager = context.getSystemService(android.os.storage.StorageManager::class.java) ?: return null
         val id = manager.getUuidForPath(target)
         val limit = store.volume(id) ?: return null
@@ -90,7 +94,7 @@ internal object LocalAddStorageObservation {
         fun scope() = LocalVolumeFolders.readAll(context, LocalDownloadPlaces.storageFolders(context).map { it.root })
             .singleOrNull { it.id == id }
         val folders = scope()
-        val measurement = folders?.let { LocalAllocatedFolderProbe.measureRoots(it.roots) }
+        val measurement = folders?.let { LocalAllocatedFolderProbe.measureRoots(it.roots, checkCurrent = checkCurrent) }
         if (manager.getUuidForPath(target) != id || store.volume(id) != limit) return null
         val used = measurement?.takeIf { it.complete && scope() == folders }?.allocatedBytes
         return LocalAddStoragePreflight.VolumeProjection(limit, used, store.volumePercent(id))
@@ -108,7 +112,7 @@ internal fun rememberLocalAddStoragePreflight(
     target: File?,
     placeRevision: Int,
     resumeRevision: Int,
-    read: (Context, File, File, Long) -> LocalAddStoragePreflight = LocalAddStorageObservation::read
+    read: ((Context, File, File, Long) -> LocalAddStoragePreflight)? = null
 ): LocalAddStoragePreflight? {
     val context = LocalContext.current
     val result = remember(context, review, root, target, placeRevision, resumeRevision, read) {
@@ -117,7 +121,8 @@ internal fun rememberLocalAddStoragePreflight(
     LaunchedEffect(result) {
         if (review != null && root != null && target != null) {
             result.value = withContext(Dispatchers.IO) {
-                read(context, root, target, review.preview.sizeBytes)
+                read?.invoke(context, root, target, review.preview.sizeBytes)
+                    ?: LocalAddStorageObservation.read(context, root, target, review.preview.sizeBytes) { ensureActive() }
             }
         }
     }

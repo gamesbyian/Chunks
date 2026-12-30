@@ -50,6 +50,7 @@ on:
           - watched-picker-revocation
           - archive-registration
           - local-storage-cap
+          - local-allocated-storage
           - plex-publication-owner
           - create-share-review
           - create-share-cohort
