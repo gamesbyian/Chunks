@@ -32,24 +32,10 @@ object SeedingEnforcement {
         data class CannotJudge(val reason: String) : Decision()
     }
 
-    private fun unjudged(conditions: List<Pair<String, Boolean?>>): String {
-        val unknown = conditions.filter { it.second == null }.map { it.first }
-        return when {
-            unknown == listOf("ratio") ->
-                "Nothing was downloaded here, so a ratio goal can't be measured; seeding continues."
-            unknown == listOf("time") ->
-                "This client doesn't report seeding time, so the time limit can't be checked; seeding continues."
-            else -> "Neither the ratio goal nor the seeding time can be measured here; seeding continues."
-        }
-    }
-
-    fun ratio(o: SeedingObservation): BigDecimal? =
-        if (o.downloadedBytes <= 0) null
-        else BigDecimal(o.uploadedBytes).divide(BigDecimal(o.downloadedBytes), 4, RoundingMode.DOWN)
+    private enum class Condition { DISABLED, UNKNOWN, BELOW_LIMIT, AT_LIMIT }
 
     fun decide(policy: SeedingPolicy, o: SeedingObservation): Decision {
-        if (!o.seeding) return Decision.KeepSeeding
-        if (policy.seedsForever) return Decision.KeepSeeding
+        if (!o.seeding || policy.seedsForever) return Decision.KeepSeeding
         if (o.uploadedBytes < 0 || o.downloadedBytes < 0 || (o.seedingSeconds ?: 0) < 0)
             return Decision.CannotJudge("The engine reported invalid counters.")
         if (policy.minSeedSeconds != null) {
@@ -58,48 +44,53 @@ object SeedingEnforcement {
             if (seconds < policy.minSeedSeconds) return Decision.KeepSeeding
         }
 
-        // Comparing a ratio rounded down to four decimals can miss a
-        // legitimately reached goal (for example 1,000,001 / 1,000,000
-        // exactly reaches 1.000001). Compare exact integer counters against
-        // the decimal goal; round only the explanation shown to the owner.
-        val displayScale = maxOf(4, policy.ratioGoal?.scale() ?: 4)
-        val ratioNow = if (o.downloadedBytes > 0)
-            BigDecimal(o.uploadedBytes).divide(BigDecimal(o.downloadedBytes),
-                displayScale, RoundingMode.DOWN) else null
-        val ratioMet: Boolean? = policy.ratioGoal?.let { goal ->
-            if (o.downloadedBytes > 0)
-                BigDecimal(o.uploadedBytes) >= goal.multiply(BigDecimal(o.downloadedBytes))
-            else null
+        val goal = policy.ratioGoal
+        // Compare exact integer counters. Rounding is only for a reached goal's receipt.
+        val ratio = when {
+            goal == null -> Condition.DISABLED
+            o.downloadedBytes == 0L -> Condition.UNKNOWN
+            BigDecimal.valueOf(o.uploadedBytes) >= goal.multiply(BigDecimal.valueOf(o.downloadedBytes)) ->
+                Condition.AT_LIMIT
+            else -> Condition.BELOW_LIMIT
         }
-        val timeMet: Boolean? = policy.maxSeedSeconds?.let { max -> o.seedingSeconds?.let { it >= max } }
-        val goalText = policy.ratioGoal?.let {
-            it.setScale(maxOf(2, it.scale()), RoundingMode.HALF_UP).toPlainString()
+        val time = when {
+            policy.maxSeedSeconds == null -> Condition.DISABLED
+            o.seedingSeconds == null -> Condition.UNKNOWN
+            o.seedingSeconds >= policy.maxSeedSeconds -> Condition.AT_LIMIT
+            else -> Condition.BELOW_LIMIT
         }
-        val conditions = listOfNotNull(
-            policy.ratioGoal?.let { "ratio" to ratioMet },
-            policy.maxSeedSeconds?.let { "time" to timeMet })
-        val reasonFor = { met: List<String> -> met.joinToString(" and ") { if (it == "ratio")
-            "ratio ${ratioNow!!.setScale(maxOf(2, policy.ratioGoal?.scale() ?: 2), RoundingMode.DOWN).toPlainString()} reached the goal of $goalText"
-            else "seeded for the maximum time" } }
+        val ratioMet = ratio == Condition.AT_LIMIT
+        val timeMet = time == Condition.AT_LIMIT
+        val ratioUnknown = ratio == Condition.UNKNOWN
+        val timeUnknown = time == Condition.UNKNOWN
 
-        return when (policy.combine) {
-            SeedingPolicy.Combine.ANY -> {
-                val met = conditions.filter { it.second == true }.map { it.first }
-                when {
-                    met.isNotEmpty() -> Decision.Stop(reasonFor(met).replaceFirstChar { it.uppercase() } + ".")
-                    conditions.all { it.first == "ratio" && it.second == null } -> Decision.CannotJudge(
-                        "Nothing was downloaded here, so a ratio goal can't be measured; seeding continues.")
-                    conditions.isNotEmpty() && conditions.all { it.second == null } -> Decision.CannotJudge(
-                        unjudged(conditions))
-                    else -> Decision.KeepSeeding
-                }
+        when (policy.combine) {
+            SeedingPolicy.Combine.ANY -> if (!ratioMet && !timeMet) {
+                if (ratio == Condition.BELOW_LIMIT || time == Condition.BELOW_LIMIT) return Decision.KeepSeeding
+                return cannotJudge(ratioUnknown, timeUnknown)
             }
-            SeedingPolicy.Combine.ALL -> when {
-                conditions.any { it.second == null } -> Decision.CannotJudge(unjudged(conditions))
-                conditions.all { it.second == true } ->
-                    Decision.Stop(reasonFor(conditions.map { it.first }).replaceFirstChar { it.uppercase() } + ".")
-                else -> Decision.KeepSeeding
+            SeedingPolicy.Combine.ALL -> {
+                if (ratioUnknown || timeUnknown) return cannotJudge(ratioUnknown, timeUnknown)
+                if (ratio == Condition.BELOW_LIMIT || time == Condition.BELOW_LIMIT) return Decision.KeepSeeding
             }
         }
+        val reason = if (ratioMet && goal != null) {
+            val scale = maxOf(2, goal.scale())
+            val current = BigDecimal.valueOf(o.uploadedBytes)
+                .divide(BigDecimal.valueOf(o.downloadedBytes), scale, RoundingMode.DOWN)
+            val reached = "Ratio ${current.toPlainString()} reached the goal of ${goal.setScale(scale).toPlainString()}"
+            if (timeMet) "$reached and seeded for the maximum time." else "$reached."
+        } else "Seeded for the maximum time."
+        return Decision.Stop(reason)
     }
+
+    private fun cannotJudge(ratioUnknown: Boolean, timeUnknown: Boolean): Decision.CannotJudge =
+        Decision.CannotJudge(when {
+            ratioUnknown && timeUnknown ->
+                "Neither the ratio goal nor the seeding time can be measured here; seeding continues."
+            ratioUnknown ->
+                "Nothing was downloaded here, so a ratio goal can't be measured; seeding continues."
+            else ->
+                "This client doesn't report seeding time, so the time limit can't be checked; seeding continues."
+        })
 }

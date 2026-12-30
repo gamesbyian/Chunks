@@ -60,4 +60,18 @@ class SeedingEnforcementTest {
             SeedingEnforcement.decide(notQuite, seen(1_000_001, 1_000_000)))
     }
 
+    @Test fun unavailableConditionKeepsItsExistingAnyAndAllSemantics() {
+        val policy = SeedingPolicy(ratioGoal = BigDecimal("3"), maxSeedSeconds = 10)
+        val unknownTime = SeedingObservation(Long.MAX_VALUE, Long.MAX_VALUE, null, true)
+        assertEquals(Decision.KeepSeeding, SeedingEnforcement.decide(policy, unknownTime))
+        assertEquals(Decision.CannotJudge(
+            "This client doesn't report seeding time, so the time limit can't be checked; seeding continues."
+        ), SeedingEnforcement.decide(policy.copy(combine = SeedingPolicy.Combine.ALL), unknownTime))
+        assertEquals(Decision.CannotJudge(
+            "Neither the ratio goal nor the seeding time can be measured here; seeding continues."
+        ), SeedingEnforcement.decide(policy, unknownTime.copy(downloadedBytes = 0)))
+        assertEquals(Decision.Stop("Seeded for the maximum time."),
+            SeedingEnforcement.decide(SeedingPolicy(maxSeedSeconds = 10), seen(12, 3, 10)))
+    }
+
 }
