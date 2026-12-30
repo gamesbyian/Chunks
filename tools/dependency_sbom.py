@@ -28,7 +28,8 @@ import uuid
 from pathlib import Path
 from zipfile import ZipFile
 
-from verify_native_dependency_notices import ENGINE_PINS, apk_native_engine_digests, read_native_lock
+from native_engine_lock import APK_DIGEST_KEYS as ENGINE_PINS, read_native_lock
+from verify_native_dependency_notices import apk_native_engine_digests
 
 ROOT = Path(__file__).resolve().parents[1]
 TRIAGE = ROOT / "tools/dependency_advisory_triage.json"

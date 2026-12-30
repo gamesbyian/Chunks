@@ -18,6 +18,8 @@ import subprocess
 import sys
 import zipfile
 
+from tools.native_engine_lock import RELEASE_DIGEST_KEYS as NATIVES, read_native_lock
+
 PROFILE = "linux-x86_64-jdk17-gradle9.3.1-qaMinified"
 WORKFLOW = "Distributed offline R8 dependency cache pilot"
 MAX_FILES = 50_000
@@ -31,11 +33,6 @@ HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 # The independent archive and member digests remain SHA-256.
 GRADLE_FILE_KEY = re.compile(r"(?:0|[1-9a-f][0-9a-f]{0,39})\Z")
 SEGMENT = re.compile(r"[A-Za-z0-9_.+@-]{1,240}\Z")
-NATIVES = {
-    "libtorrent4j-android-arm64.so": "android_arm64_v8a_sha256",
-    "libtorrent4j-android-x86_64.so": "android_x86_64_sha256",
-    "libtorrent4j-linux-x86_64.so": "linux_x86_64_sha256",
-}
 WITNESSES = {
     "qaMinifiedCompileClasspath", "qaMinifiedRuntimeClasspath",
     "qaMinifiedAndroidTestCompileClasspath", "qaMinifiedAndroidTestRuntimeClasspath",
@@ -126,18 +123,6 @@ def validate_witness(text):
                 "invalid dependency graph witness")
         seen.add(match[1])
     require(seen == WITNESSES, "incomplete dependency graph witness")
-
-
-def native_pins(path):
-    values = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if "=" in line and not line.startswith("#"):
-            key, value = line.split("=", 1)
-            if key in NATIVES.values():
-                require(key not in values and HEX64.fullmatch(value), "invalid native digest pin")
-                values[key] = value
-    require(set(values) == set(NATIVES.values()), "missing native digest pin")
-    return values
 
 
 def collect_tree(directory, *, cache_source=False):
@@ -315,7 +300,7 @@ def main():
     try:
         expected = origin(args.toolchain)
         stage = "native-pins"
-        pins = native_pins(Path("app/native/libtorrent4j-native.properties"))
+        pins = read_native_lock()
         stage = args.command
         if args.command == "pack":
             require(all(x is not None for x in (args.modules, args.natives, args.witness)), "missing pack inputs")

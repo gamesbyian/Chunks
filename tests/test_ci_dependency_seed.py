@@ -106,7 +106,7 @@ class DependencySeedTests(unittest.TestCase):
                 "--archive", str(self.archive), "--modules", str(self.modules),
                 "--natives", str(self.natives), "--witness", str(self.witness)]
         with patch("sys.argv", argv), patch("tools.ci_dependency_seed.origin", return_value=self.origin), \
-                patch("tools.ci_dependency_seed.native_pins", return_value=self.pins):
+                patch("tools.ci_dependency_seed.read_native_lock", return_value=self.pins):
             stderr = io.StringIO()
             with redirect_stderr(stderr):
                 self.assertEqual(1, main())

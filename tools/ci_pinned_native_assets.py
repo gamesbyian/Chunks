@@ -6,24 +6,14 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from tools.ci_dependency_seed import NATIVES, SeedRejected, digest_file, native_pins, require
+from tools.ci_dependency_seed import SeedRejected, digest_file, require
+from tools.native_engine_lock import LOCK, NativeLockError, RELEASE_DIGEST_KEYS as NATIVES, read_native_lock
 
 MAX_NATIVE = 64 * 1024 * 1024
-LOCK = Path("app/native/libtorrent4j-native.properties")
-
-
-def release_tag(lock):
-    require(lock.is_file() and not lock.is_symlink(), "invalid native release lock")
-    tags = [line.split("=", 1)[1] for line in lock.read_text(encoding="utf-8").splitlines()
-            if line.startswith("release_tag=")]
-    require(len(tags) == 1 and re.fullmatch(r"[A-Za-z0-9._-]+", tags[0]),
-            "invalid native release tag")
-    return tags[0]
 
 
 def verify_assets(directory, lock=LOCK):
-    release_tag(lock)
-    return verify_members(directory, native_pins(lock))
+    return verify_members(directory, read_native_lock(lock))
 
 
 def verify_members(directory, pins):
@@ -55,8 +45,8 @@ def download(tag, name, target):
 
 
 def fetch_assets(directory, lock=LOCK, fetch=download):
-    tag = release_tag(lock)
-    pins = native_pins(lock)
+    pins = read_native_lock(lock)
+    tag = pins["release_tag"]
     require(not directory.exists() and not directory.is_symlink(),
             "native asset destination already exists")
     require(directory.parent.is_dir(), "native asset parent unavailable")
@@ -81,7 +71,7 @@ def main():
         total = operation(args.directory)
         print(f"CHUNKS_PINNED_NATIVE_ASSETS: operation={args.operation} files=3 bytes={total} "
               f"lock_sha256={digest_file(LOCK)[1]}")
-    except SeedRejected as exc:
+    except (SeedRejected, NativeLockError) as exc:
         raise SystemExit(f"CHUNKS_PINNED_NATIVE_ASSETS: refused: {exc}") from None
     except (OSError, UnicodeError, subprocess.SubprocessError):
         raise SystemExit("CHUNKS_PINNED_NATIVE_ASSETS: unavailable") from None

@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/distributed-r8-cache-pilot.yml"
+      - "tools/native_engine_lock.py"
       - "tools/ci_dependency_seed.py"
       - "tools/gradle_distributed_cache_probe.sh"
       - "tests/test_ci_dependency_seed.py"
