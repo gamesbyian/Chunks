@@ -132,10 +132,12 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
 
     /** Saved rules in a stable order. An unreadable or unconfirmed list grants nothing. */
     fun rules(): List<LocalArchiveRule> = synchronized(writes) {
-        val stored = stringSet(RULES) ?: return@synchronized emptyList()
-        if (rulesUnconfirmed || stored.size > MAX_RULES) return@synchronized emptyList()
-        val decoded = stored.map(LocalArchiveRule::decode)
-        if (decoded.any { it == null }) emptyList() else decoded.filterNotNull().sortedBy { it.encoded }
+        if (rulesUnconfirmed) return@synchronized emptyList()
+        val stored = stringSet(RULES)?.takeIf { it.size <= MAX_RULES } ?: return@synchronized emptyList()
+        decodedRules?.takeIf { it.encoded == stored }?.let { return@synchronized it.rules }
+        val rules = stored.map { LocalArchiveRule.decode(it) ?: return@synchronized emptyList() }
+            .sortedBy { it.encoded }
+        RuleObservation(stored.toSet(), java.util.Collections.unmodifiableList(rules)).also { decodedRules = it }.rules
     }
 
     /** Adding never revives a retired grant; removing one retires every grant already handed out. */
@@ -258,6 +260,8 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         return MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
     }
 
+    private data class RuleObservation(val encoded: Set<String>, val rules: List<LocalArchiveRule>)
+
     private companion object {
         const val ENABLED = "automatic-enabled"
         const val EARLY = "early-verified-archive-sets"
@@ -272,6 +276,7 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         val epoch = androidx.compose.runtime.mutableStateOf(Any())
         var timingUnconfirmed = false
         var rulesUnconfirmed = false
+        var decodedRules: RuleObservation? = null
         var heldExclusions: Set<String>? = null
         // The legacy disk key identifies only the hash and path. It grants no authority here.
         val registrations = mutableMapOf<String, String>()
