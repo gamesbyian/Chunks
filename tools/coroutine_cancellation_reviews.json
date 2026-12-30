@@ -90,10 +90,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
   "kind": "broad-catch",
-  "fingerprint": "fcdbeee5ecd90220698e6462",
+  "fingerprint": "ef5cb325ff531d779d36da40",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "LocalDownloadPlaces.choices / remember and LocalAddPlacePolicy.identity are plain funs."
+  "reason": "LocalDownloadPlaces.choice and remember, and LocalAddPlacePolicy.identity are synchronous operations."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
