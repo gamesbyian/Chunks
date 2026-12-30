@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /** Android owns this app-wide grant. Never infer it from a saved client or a successful connection. */
@@ -46,16 +46,9 @@ internal fun NetworkAccessControls(
     settings: () -> Unit
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val check by rememberUpdatedState(granted)
-    var allowed by remember(lifecycle, completedRequests) { mutableStateOf(check()) }
+    var allowed by remember(lifecycle, completedRequests) { mutableStateOf(granted()) }
     var unavailable by remember { mutableStateOf(false) }
-    DisposableEffect(lifecycle, completedRequests) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) allowed = check()
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allowed = granted() }
     fun launch(action: () -> Unit) {
         unavailable = false
         try {
@@ -72,7 +65,7 @@ internal fun NetworkAccessControls(
             "This permission applies to all of Chunks. Internet clients work without it.")
         if (!allowed) {
             OutlinedButton(onClick = {
-                allowed = check()
+                allowed = granted()
                 if (!allowed) launch(request)
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Allow local network access") }
             if (completedRequests > 0) Text("Access is still off. You can change it in Android app settings.")

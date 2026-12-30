@@ -7,7 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.ui.MediaTechnicalDetails
@@ -34,11 +34,7 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
     var failed by remember { mutableStateOf(false) }
     fun allowed() = admitted.get() && lifecycle.currentState == Lifecycle.State.RESUMED && owner.current() &&
         policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) close() }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { close() }
     ReviewableAlertDialog(onDismissRequest = close, title = { Text(if (file.textEligible()) "Mapped text" else if (file.pictureEligible()) "Mapped picture" else "Mapped media") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(file.path)
