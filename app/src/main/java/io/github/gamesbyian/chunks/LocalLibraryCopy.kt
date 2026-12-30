@@ -22,8 +22,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
-import io.github.gamesbyian.chunks.model.LibraryCopyByteTotals
 import io.github.gamesbyian.chunks.model.LibraryCopyFile
+import io.github.gamesbyian.chunks.model.checkedByteTotal
 import java.io.File
 
 /**
@@ -38,20 +38,27 @@ internal object LocalLibraryCopySelection {
     fun completeWanted(files: List<io.github.gamesbyian.chunks.engine.LocalTransferFile>):
         List<io.github.gamesbyian.chunks.engine.LocalTransferFile>? {
         if (files.size > MAX_FILES) return null
-        return files.filter { it.wanted }.takeIf { wanted ->
-            wanted.isNotEmpty() && wanted.all { it.sizeBytes >= 0L && it.doneBytes == it.sizeBytes }
-        }
+        return buildList {
+            for (file in files) {
+                if (!file.wanted) continue
+                if (file.sizeBytes < 0L || file.doneBytes != file.sizeBytes) return null
+                add(file)
+            }
+        }.takeIf { it.isNotEmpty() }
     }
 }
 
 /** The finished, wanted files of one transfer, laid out relative to a new library folder. */
-internal class LocalLibraryCopySource(
-    val sourceRoot: File, val files: List<LibraryCopyFile>, val proof: LocalLibraryPieceProof? = null,
-    val allWanted: Boolean = false
+internal class LocalLibraryCopySource private constructor(
+    val sourceRoot: File, val files: List<LibraryCopyFile>, val proof: LocalLibraryPieceProof?,
+    val allWanted: Boolean, val bytes: Long
 ) {
-    val bytes: Long = requireNotNull(LibraryCopyByteTotals.checked(files)) {
+    constructor(
+        sourceRoot: File, files: List<LibraryCopyFile>, proof: LocalLibraryPieceProof? = null,
+        allWanted: Boolean = false
+    ) : this(sourceRoot, files, proof, allWanted, requireNotNull(files.checkedByteTotal(LibraryCopyFile::sizeBytes)) {
         "A library copy cannot exceed the supported total file size"
-    }
+    })
 
     /** Skip only exact reviewed names. The full inventory remains the authority for revalidation. */
     fun excluding(skipped: Set<String>): LocalLibraryCopySource? {
@@ -79,14 +86,15 @@ internal class LocalLibraryCopySource(
             val scanned = engine.files(transfer.infoHash, LocalLibraryCopySelection.PROBE_LIMIT) ?: return null
             val wanted = LocalLibraryCopySelection.completeWanted(scanned) ?: return null
             val save = File(transfer.savePath)
-            val top = wanted.map { it.path.substringBefore('/', "") }.distinct().singleOrNull()
-            val nested = !top.isNullOrEmpty() && wanted.all { it.path.contains('/') }
-            val root = if (nested) File(save, top!!) else save
+            val top = wanted.first().path.substringBefore('/', "")
+            val prefix = "$top/"
+            val nested = top.isNotEmpty() && wanted.all { it.path.startsWith(prefix) }
+            val root = if (nested) File(save, top) else save
             val selected = wanted.map {
                 val relative = if (nested) it.path.substringAfter('/') else it.path
                 LibraryCopyFile(File(root, relative), relative, it.sizeBytes)
             }
-            if (LibraryCopyByteTotals.checked(selected) == null) return null
+            val bytes = selected.checkedByteTotal(LibraryCopyFile::sizeBytes) ?: return null
             val proof = transfer.verifiedV2Identity?.let { identity ->
                 if (!engine.registrationCurrent(transfer)) return null
                 val bytes = engine.comparisonMetainfo(transfer.infoHash) ?: return null
@@ -107,7 +115,7 @@ internal class LocalLibraryCopySource(
                             row == scanned[index].copy(doneBytes = 0L)
                     }
                 } == true && engine.registrationCurrent(transfer)
-            return LocalLibraryCopySource(root, selected, proof, complete)
+            return LocalLibraryCopySource(root, selected, proof, complete, bytes)
         }
     }
 }

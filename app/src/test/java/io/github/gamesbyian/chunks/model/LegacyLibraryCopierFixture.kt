@@ -48,7 +48,7 @@ object LibraryCopier {
         // Unsigned-looking provider lengths can overflow a signed Long in
         // aggregate, even when each individual file length is nonnegative.
         // Never create a destination folder with a wrapped space forecast.
-        val expected = LibraryCopyByteTotals.checked(request.files)
+        val expected = request.files.checkedByteTotal(LibraryCopyFile::sizeBytes)
             ?: return blocked("Total file size is invalid or exceeds the supported size")
         validate(request)?.let { return blocked(it) }
 
