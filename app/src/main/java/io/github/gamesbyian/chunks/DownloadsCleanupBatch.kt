@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.model.checkedByteTotal
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Outcome
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
@@ -45,8 +46,7 @@ internal object DownloadsCleanupBatch {
     data class Listing(val copies: List<Copy>, val limited: Boolean)
     data class Checked(val ready: List<OwnedMediaStoreCopyRemoval.Reviewed>, val kept: List<Pair<Copy, String>>) {
         /** Null when Android did not report the storage of every copy. */
-        val allocated: Long? = ready.map { it.allocatedBytes }.takeIf { null !in it }?.filterNotNull()
-            ?.fold(0L as Long?) { sum, next -> sum?.let { runCatching { Math.addExact(it, next) }.getOrNull() } }
+        val allocated: Long? = ready.checkedByteTotal { it.allocatedBytes }
     }
     data class Removed(val copy: OwnedMediaStoreCopyRemoval.Reviewed, val result: OwnedMediaStoreCopyRemoval.Result?)
 

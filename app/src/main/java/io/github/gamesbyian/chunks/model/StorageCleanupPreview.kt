@@ -76,13 +76,8 @@ object StorageCleanupPreview {
             "Duplicate physical object identity could double-count space"
         }
         val previews = objects.map(::inspect)
-        var total: Long? = 0L
-        for (item in previews) {
-            if (item.disposition == CleanupDisposition.BLOCKED) continue
-            val bytes = item.potentialReleasedBytes
-            val previous = total
-            total = if (previous == null || bytes == null) null
-                else runCatching { Math.addExact(previous, bytes) }.getOrNull()
+        val total = previews.checkedByteTotal { item ->
+            if (item.disposition == CleanupDisposition.BLOCKED) 0L else item.potentialReleasedBytes
         }
         return CleanupBatchPreview(previews, total)
     }
