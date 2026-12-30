@@ -46,6 +46,17 @@ class SelectedFileSearchTest {
             SelectedFileSearch.scan("", listOf(first), { true }, filters = filter))
     }
 
+    @Test fun byteTotalsStayExactAcrossRepeatedOverflowsAndUnknownProgress() = runBlocking {
+        val limit = Long.MAX_VALUE
+        val large = (1..4).map { index ->
+            file(index, "large-$index", if (index == 4) null else 0).copy(sizeBytes = limit)
+        }
+        val report = result(SelectedFileSearch.scan("large", listOf(target("one", large)), { true }))
+        assertEquals(limit.toBigInteger() * 4.toBigInteger(), report.matchedBytes)
+        assertEquals(limit.toBigInteger() * 3.toBigInteger(), report.reportedRemaining)
+        assertEquals(1, report.unknownProgress)
+    }
+
     @Test fun sortingUsesObservedRowsWithoutRequeryOrIndexChanges() = runBlocking {
         var reads = 0
         val first = target("first", emptyList()).copy(read = {
