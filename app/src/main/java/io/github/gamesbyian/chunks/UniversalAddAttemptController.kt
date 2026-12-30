@@ -61,6 +61,8 @@ internal class UniversalAddAttemptController(
     fun isChecking(environment: EnvironmentId): Boolean = checking.containsKey(environment)
     /** Changes whenever a read-only observation for this client was applied. */
     fun observationRevision(environment: EnvironmentId): Int = observations[environment] ?: 0
+    /** A bounded app-owned read-only follow-up is scheduled for this client. */
+    internal fun isFollowingUp(environment: EnvironmentId): Boolean = following.containsKey(environment)
 
     /**
      * Execute [ticket] once in the app-owned scope. A second ticket for a
