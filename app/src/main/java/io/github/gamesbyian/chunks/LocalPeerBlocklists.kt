@@ -93,8 +93,7 @@ internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
         const val PREFS = "chunks_local_peer_blocklist_v1"
         private const val FILE = "peer_blocklist_v1.bin"
         private const val K_META = "meta"
-        fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
     }
 }
 
@@ -119,7 +118,7 @@ internal object LocalPeerBlocklists {
         return when (parsed) {
             is LocalPeerBlocklist.Parse.Refused -> Review.Refused(parsed.reason)
             is LocalPeerBlocklist.Parse.Ready -> Review.Ready(parsed.list, LocalBlocklistProvenance(
-                name.take(120), digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }, now,
+                name.take(120), digest.digest().toHexString(), now,
                 parsed.list.rangeCount, parsed.list.v4Addresses, parsed.lines, parsed.skipped, parsed.allowEntries,
                 parsed.list.coversPrivate))
         }

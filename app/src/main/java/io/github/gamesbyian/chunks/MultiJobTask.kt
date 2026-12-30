@@ -73,7 +73,7 @@ internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val 
     companion object {
         private val RESTARTS = setOf(TransferActionKind.ADD, TransferActionKind.REMOVE, TransferActionKind.REMOVE_DATA)
         fun ownerOf(scope: String): String = MessageDigest.getInstance("SHA-256")
-            .digest(scope.toByteArray()).joinToString("") { "%02x".format(it) }
+            .digest(scope.toByteArray()).toHexString()
     }
 }
 

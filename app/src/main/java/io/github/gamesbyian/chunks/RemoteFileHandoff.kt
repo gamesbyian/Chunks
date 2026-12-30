@@ -93,7 +93,7 @@ internal object RemoteFileSave {
                 sha.update(buffer, 0, count)
             }
         }
-        return sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        return sha.digest().toHexString()
     }
 
     fun hasRoom(size: Long, available: Long) = size >= 0 && available - HEADROOM >= size

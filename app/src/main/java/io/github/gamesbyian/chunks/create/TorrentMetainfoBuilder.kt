@@ -286,7 +286,7 @@ object TorrentMetainfoBuilder {
         }
         return Result(torrent, requireNotNull(identity.v1), pieceLength, pieces.size / 20, total, magnet,
             paddingBytes, identity.v2, choices,
-            browserDigest?.digest()?.joinToString("") { "%02x".format(it.toInt() and 255) })
+            browserDigest?.digest()?.toHexString())
     }
 
     private fun hashPieces(

@@ -296,6 +296,6 @@ internal object LocalRarDownloadsExtraction {
             record(volume.file.path)
             record(hash)
         }
-        return digest.digest().take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
+        return digest.digest().toHexString(0, 16)
     }
 }

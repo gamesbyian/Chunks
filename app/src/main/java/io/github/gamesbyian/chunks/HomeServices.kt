@@ -56,8 +56,7 @@ internal object HomeServices {
         return "$scheme://$host:${if (uri.port != -1) uri.port else if (scheme == "ftps") 21 else 443}"
     }
 
-    private fun digest(origin: String, use: Use) = MessageDigest.getInstance("SHA-256").digest("$use $origin".toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
+    private fun digest(origin: String, use: Use) = MessageDigest.getInstance("SHA-256").digest("$use $origin".toByteArray(Charsets.UTF_8)).toHexString()
 
     fun isAllowed(origin: String, use: Use) = digest(origin, use) in allowed
     fun wasRefused(origin: String) = origin in seen

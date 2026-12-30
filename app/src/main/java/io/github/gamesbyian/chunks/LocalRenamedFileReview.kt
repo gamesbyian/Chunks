@@ -258,8 +258,7 @@ internal object LocalRenamedFileCheck {
         if (cancelled()) return Result.CANCELLED
         if (!review.current(currentPort())) return Result.CHANGED
         val buffer = ByteArray(64 * 1024)
-        val sha256 = readRange(fd, 0, window.length, buffer, cancelled)
-            ?.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val sha256 = readRange(fd, 0, window.length, buffer, cancelled)?.toHexString()
             ?: return if (cancelled()) Result.CANCELLED else Result.UNAVAILABLE
         val verification = if (review.bep52 != null) {
             val (proof, declared) = review.bep52

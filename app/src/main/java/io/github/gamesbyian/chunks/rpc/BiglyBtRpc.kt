@@ -28,7 +28,7 @@ internal class BiglyBtRpc(
             (if (endpoint.port != -1) endpoint.port else if (endpoint.scheme.equals("https", true)) 443 else 80).toString(),
             endpoint.rawPath, credentials.username)
         val digest = MessageDigest.getInstance("SHA-256").digest(JSONArray(exactEndpoint).toString().toByteArray())
-        "biglybt-queue:" + digest.joinToString("") { "%02x".format(it) }
+        "biglybt-queue:" + digest.toHexString()
     }
 
     data class Snapshot(val engineVersion: String, val webUiVersion: String, val jobs: List<Job>,

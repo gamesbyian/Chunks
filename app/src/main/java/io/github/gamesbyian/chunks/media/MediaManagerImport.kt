@@ -151,7 +151,7 @@ internal class MediaManagerImport(
             private const val ID = ".id"
             private val ACK = Regex("ack-v1:([1-9][0-9]{0,18})\n")
             private fun digest(key: String): String = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+                .digest(key.toByteArray(Charsets.UTF_8)).toHexString()
 
             private var app: Receipts? = null
             /** The one durable store for this app's process, in no-backup app storage. */

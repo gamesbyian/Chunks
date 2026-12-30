@@ -132,7 +132,7 @@ internal object ChecksumSidecar {
             else -> "MD5"
         })
         each(source, size, live, progress) { digest.update(it) }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        return digest.digest().toHexString()
     }
 
     private fun each(source: MediaByteSource, size: Long, live: () -> Boolean, progress: (Long) -> Unit, use: (ByteArray) -> Unit) {

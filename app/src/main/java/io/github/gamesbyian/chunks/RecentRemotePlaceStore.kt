@@ -131,6 +131,6 @@ internal class RecentRemotePlaceStore(
         require(scope.isNotBlank() && scope.length <= 8192) { "Invalid remote profile scope" }
         val bytes = MessageDigest.getInstance("SHA-256")
             .digest(scope.toByteArray(Charsets.UTF_8))
-        return "scope_" + bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "scope_" + bytes.toHexString()
     }
 }

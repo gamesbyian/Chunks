@@ -1,8 +1,12 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.discovery.FeedParser
+import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
+import io.github.gamesbyian.chunks.rpc.ClientHashes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,13 +33,24 @@ class MagnetDraftCheckTest {
     }
 
     @Test fun base32HashIsTheSameTorrentInHex() {
-        assertEquals(hex, MagnetDraftCheck.base32ToHex(base32))
-        assertEquals(hex, MagnetDraftCheck.base32ToHex(base32.lowercase()))
+        val lower = "magnet:?xt=urn:btih:${base32.lowercase()}"
+        assertEquals(hex, TorrentMagnetTopics.parse(lower).btih)
+        assertEquals(hex, ClientHashes.magnetInfoHash(lower))
+        assertEquals(hex, FeedParser.normalizeHash(base32))
         val check = valid("magnet:?dn=x&xt=urn:btih:$base32&tr=udp%3A%2F%2Ft.example%3A1")
         assertEquals(hex, check.infoHash)
         assertTrue(check.convertedFromBase32)
         // Only the identity changes; order and trackers are kept byte for byte.
         assertEquals("magnet:?dn=x&xt=urn:btih:$hex&tr=udp%3A%2F%2Ft.example%3A1", check.normalized)
+    }
+
+    @Test fun base32IdentityRefusesNonAsciiCharactersAtEveryEntry() {
+        val confusable = "K" + base32.drop(1)
+        val link = "magnet:?xt=urn:btih:$confusable"
+        assertEquals(MagnetDraftCheck.BAD_HASH, problem(link))
+        assertNull(FeedParser.normalizeHash(confusable))
+        assertThrows(IllegalArgumentException::class.java) { TorrentMagnetTopics.parse(link) }
+        assertThrows(IllegalArgumentException::class.java) { ClientHashes.magnetInfoHash(link) }
     }
 
     @Test fun normalizedLinkPassesTheExistingStrictServerValidator() {

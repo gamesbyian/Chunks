@@ -165,7 +165,7 @@ internal object CompletionHandoff {
     }
 
     private fun sha256(text: String) = MessageDigest.getInstance("SHA-256")
-        .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        .digest(text.toByteArray(Charsets.UTF_8)).toHexString()
 
     /**
      * The client reports every selected byte present and the job seeding, or idle where the adapter reports a data

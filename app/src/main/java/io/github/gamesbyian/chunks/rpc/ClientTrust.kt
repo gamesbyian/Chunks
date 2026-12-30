@@ -136,9 +136,11 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
             return digits.takeIf(HEX::matches)
         }
 
-        fun certificateDigest(certificate: X509Certificate) = hex(MessageDigest.getInstance("SHA-256").digest(certificate.encoded))
-        fun keyDigest(certificate: X509Certificate) = hex(MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded))
-        private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+        fun certificateDigest(certificate: X509Certificate) =
+            MessageDigest.getInstance("SHA-256").digest(certificate.encoded).toHexString()
+
+        fun keyDigest(certificate: X509Certificate) =
+            MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded).toHexString()
 
         private const val NOT_CERTIFICATE = "This is not one X.509 certificate file."
         private const val NOT_AUTHORITY = "This certificate is for a single server, not a certificate authority. Use its fingerprint instead."

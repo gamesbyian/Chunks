@@ -145,5 +145,5 @@ internal object LocalNestedZipPublication {
     }
 
     private fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-        .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        .digest(bytes).toHexString()
 }

@@ -73,8 +73,7 @@ internal object RemoteBackendIdentity {
         val payload = listOf(DOMAIN, kind.name, endpoint, username, delugeDaemonHostId.orEmpty())
             .joinToString("\u0000")
         val hash = MessageDigest.getInstance("SHA-256")
-            .digest(payload.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
+            .digest(payload.toByteArray(Charsets.UTF_8)).toHexString()
         return EnvironmentId(hash)
     }
 }

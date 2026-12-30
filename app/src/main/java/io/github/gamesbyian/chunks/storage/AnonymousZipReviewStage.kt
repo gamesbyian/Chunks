@@ -117,7 +117,7 @@ internal class AnonymousZipReviewStage private constructor(
                 } finally {
                     Os.close(readonly)
                 }
-                val sha256 = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                val sha256 = digest.digest().toHexString()
                 val staged = AnonymousZipReviewStage(descriptor, view, total, sha256)
                 transferred = true
                 return staged

@@ -171,7 +171,7 @@ class ArtworkRepository(
         val square = ArtworkComposer.fit(decoded, POSTER_EDGE)
         if (square !== decoded) decoded.recycle()
         val encoded = ArtworkComposer.encode(square)
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(encoded).take(20).joinToString("") { "%02x".format(it) }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(encoded).toHexString(0, 20)
         val candidate = ArtworkCandidate(io.github.gamesbyian.chunks.media.LOCAL_PROVIDER, "local:$digest", ArtworkRole.SQUARE,
             square.width, square.height)
         val k = key(candidate, ArtworkRole.SQUARE)
@@ -231,7 +231,7 @@ class ArtworkRepository(
             return@synchronized null
         val k = key(c, ArtworkRole.SQUARE)
         val bytes = importedDisk.get(k) ?: return@synchronized null
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).take(20).joinToString("") { "%02x".format(it) }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString(0, 20)
         if (c.url != "local:$digest" || !importedDisk.isPinned(k)) return@synchronized null
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@synchronized null
         ArtworkLoadResult.Loaded(bitmap, c, true)

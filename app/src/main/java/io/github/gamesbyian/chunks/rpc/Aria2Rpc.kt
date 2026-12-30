@@ -36,7 +36,7 @@ internal class Aria2Rpc(
             (if (address.port != -1) address.port else if (address.scheme.equals("https", true)) 443 else 80).toString(),
             address.rawPath)
         val digest = MessageDigest.getInstance("SHA-256").digest(JSONArray(normalized).toString().encodeToByteArray())
-        "aria2-queue:" + digest.joinToString("") { "%02x".format(it) }
+        "aria2-queue:" + digest.toHexString()
     }
 
     init {
@@ -268,8 +268,7 @@ internal class Aria2Rpc(
             val identity = io.github.gamesbyian.chunks.model.RemoteBackendIdentity.of(
                 io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2, endpoint.toString(), "")
             require(identity.value == profileId)
-            return MessageDigest.getInstance("SHA-256").digest("$profileId:$session".encodeToByteArray())
-                .joinToString("") { "%02x".format(it) }
+            return MessageDigest.getInstance("SHA-256").digest("$profileId:$session".encodeToByteArray()).toHexString()
         }
 
         suspend fun limits(): Aria2GlobalLimits = withTimeout(40_000) {
@@ -1447,8 +1446,7 @@ internal class Aria2Rpc(
         val session = sessionId()
         val rows = readInventory(true).snapshot.torrents.filter { !it.metadataPending }
         if (sessionId() != session) throw IOException("aria2 restarted during the read")
-        val run = MessageDigest.getInstance("SHA-256").digest("traffic:$session".encodeToByteArray())
-            .joinToString("") { "%02x".format(it) }
+        val run = MessageDigest.getInstance("SHA-256").digest("traffic:$session".encodeToByteArray()).toHexString()
         ClientJobTraffic(run, rows.associate { row ->
             row.gid to row.uploadedBytes.takeUnless { row.state == State.PAUSED || row.state == State.WAITING }
         })
