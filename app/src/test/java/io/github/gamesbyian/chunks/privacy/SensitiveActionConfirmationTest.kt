@@ -20,6 +20,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -134,6 +135,31 @@ class SensitiveActionConfirmationTest {
             requireNotNull(held)(true)
         }
         assertEquals(1, first); assertEquals(0, second)
+    }
+
+    @Test fun aDestroyedOwnersCallbackCannotClearTheNewerRequest() {
+        lock(a)
+        val callbacks = mutableListOf<(Boolean) -> Unit>()
+        SensitiveActionConfirmation.prompt = { _, _, _, finished -> callbacks += finished }
+        var old = 0
+        var current = 0
+        var overlapping = 0
+        rule.runOnUiThread {
+            val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+            val replaced = controller.get()
+            shadowOf(replaced.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+            SensitiveActionConfirmation.request(replaced, "Old request", a) { old++ }
+            controller.pause().stop().destroy()
+            SensitiveActionConfirmation.request(rule.activity, "Current request", a) { current++ }
+            assertEquals(2, callbacks.size)
+            callbacks.first()(true)
+            SensitiveActionConfirmation.request(rule.activity, "Overlapping request", a) { overlapping++ }
+            assertEquals(2, callbacks.size)
+            callbacks.last()(true)
+        }
+        assertEquals(0, old)
+        assertEquals(1, current)
+        assertEquals(0, overlapping)
     }
 
     @Test fun anUnavailableBiometricFallsBackToTheScreenLock() {
