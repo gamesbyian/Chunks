@@ -15,6 +15,35 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
+/** Wall-clock budgets shared by the isolated archive formats and their parent session. */
+internal object LocalArchiveDecodeTime {
+    const val BIND_MS = 20_000L
+    private const val WORKER_SETUP_MS = 25_000L
+
+    /** Mirrors the native worker's wall-clock allowance (slow-device floor of 2 MiB/s). */
+    fun decodeSeconds(inputBytes: Long, outputBudget: Long): Long =
+        if (inputBytes < 0 || outputBudget < 0) 0L
+        else minOf(86_400L, 10L + (inputBytes + outputBudget) / (2L * 1024 * 1024))
+
+    fun parentMs(inputBytes: Long, outputBytes: Long): Long =
+        BIND_MS + workerMs(inputBytes, outputBytes)
+
+    private fun workerMs(inputBytes: Long, outputBytes: Long): Long =
+        WORKER_SETUP_MS + decodeSeconds(inputBytes, outputBytes) * 1000
+
+    /** One independent process backstop, even if the parent disappears during decode. */
+    class Backstop {
+        private val timer = Executors.newSingleThreadScheduledExecutor()
+        private val retire = Runnable { android.os.Process.killProcess(android.os.Process.myPid()) }
+        private val setup = timer.schedule(retire, WORKER_SETUP_MS, TimeUnit.MILLISECONDS)
+
+        fun extend(inputBytes: Long, outputBytes: Long, additionalMs: Long = 0L) {
+            timer.schedule(retire, workerMs(inputBytes, outputBytes) + additionalMs, TimeUnit.MILLISECONDS)
+            setup.cancel(false)
+        }
+    }
+}
+
 /** One bounded request from an app archive owner, followed by independent Binder death. */
 internal class LocalArchiveWorkerSession(
     private val context: Context,
@@ -43,7 +72,7 @@ internal class LocalArchiveWorkerSession(
             Thread(action, "Chunks archive binder").apply { isDaemon = true }
         }
         try {
-            val bound = SystemClock.elapsedRealtime() + BIND_TIMEOUT_MS
+            val bound = SystemClock.elapsedRealtime() + LocalArchiveDecodeTime.BIND_MS
             val endpoint = await(bound) { ready.poll(it, TimeUnit.MILLISECONDS) } ?: return null
             // The (possibly size-derived) work allowance starts only once the worker is connected.
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
@@ -74,10 +103,6 @@ internal class LocalArchiveWorkerSession(
             thread.shutdownNow()
             app.unbindService(connection)
         }
-    }
-
-    private companion object {
-        const val BIND_TIMEOUT_MS = 20_000L
     }
 
     private fun <T> await(deadline: Long, poll: (Long) -> T?): T? {

@@ -15,6 +15,30 @@ import kotlinx.coroutines.withContext
 
 /** RAR and 7z hold a private decoded stage while streaming new Downloads rows. */
 internal object LocalArchiveSpace {
+    private const val MIN_RESERVE = 64L * 1024 * 1024
+    private const val MAX_RESERVE = 500L * 1024 * 1024
+    private const val SMALL_BUDGET = LocalArchiveOutputManifest.MAX_OUTPUT_BYTES
+
+    /**
+     * Half of the space beyond a reserve like Android's low-storage threshold (10% of the volume,
+     * at most 500 MiB): one private verified output plus one published copy. When that leaves
+     * nothing, small outputs keep the earlier 16 MiB budget if it still fits above 64 MiB.
+     */
+    fun outputBudget(available: Long, total: Long): Long? {
+        val reserve = (total / 10).coerceIn(MIN_RESERVE, MAX_RESERVE)
+        val large = ((available - reserve) / 2).coerceAtMost(LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES)
+        return when {
+            large >= SMALL_BUDGET -> large
+            available - 2 * SMALL_BUDGET >= MIN_RESERVE -> SMALL_BUDGET
+            else -> null
+        }
+    }
+
+    fun outputBudget(privateCache: File): Long? = runCatching {
+        val space = StatFs(privateCache.absolutePath)
+        outputBudget(space.availableBytes, space.totalBytes)
+    }.getOrNull()
+
     fun free(path: File): Long? = try {
         StatFs(path.absolutePath).let { fs ->
             val total = fs.totalBytes
@@ -29,7 +53,7 @@ internal object LocalArchiveSpace {
     // The decoder already budgets for two copies. Check the actual publication volume
     // again after private staging, even when Downloads and the cache are on different mounts.
     fun fits(output: Long, free: Long? = downloads()): Boolean =
-        output >= 0 && free != null && free >= 64L * 1024 * 1024 && output <= free - 64L * 1024 * 1024
+        output >= 0 && free != null && free >= MIN_RESERVE && output <= free - MIN_RESERVE
 
     fun report(input: Long, decoded: Long, output: Long, cache: Long?, shared: Long?): String {
         val temporary = if (input <= LocalArchivePiecePlan.CaptureBudget.DISK.selectedBytes) input else 0L

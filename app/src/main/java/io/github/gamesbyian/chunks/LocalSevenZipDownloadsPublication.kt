@@ -47,7 +47,7 @@ internal object LocalSevenZipDownloadsPublication {
 
         if (!current()) return Outcome.Refused
         // Room for the private checked output plus the Downloads copy, beyond the storage reserve.
-        val budget = LocalRarDownloadsExtraction.outputBudget(context.cacheDir) ?: return Outcome.Refused
+        val budget = LocalArchiveSpace.outputBudget(context.cacheDir) ?: return Outcome.Refused
         val staged = LocalArchiveInventory.captureFilesInputStage(engine, reviewed.hash, reviewed.token,
             reviewed.place, reviewed.full, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return Outcome.Refused
         return staged.use { input ->
@@ -129,7 +129,7 @@ internal object LocalSevenZipDownloadsPublication {
         fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
         fun current(): Boolean = !cancelled() && LocalSevenZipInventory.matches(engine, review, candidate)
         if (!current()) return refused
-        val budget = LocalRarDownloadsExtraction.outputBudget(context.cacheDir) ?: return refused
+        val budget = LocalArchiveSpace.outputBudget(context.cacheDir) ?: return refused
         val staged = LocalArchiveInventory.captureFilesInputStage(engine, review.hash, review.token,
             review.place, review.full, candidate.files, context.cacheDir, ::cancelled, ::current) ?: return refused
         return staged.use { input ->
