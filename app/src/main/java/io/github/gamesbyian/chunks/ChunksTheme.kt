@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import android.graphics.drawable.ColorDrawable
+import android.view.Window
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -8,11 +10,14 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -20,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import io.github.gamesbyian.chunks.model.EnvironmentHue
 
 /**
@@ -229,12 +235,26 @@ private fun chunksColorScheme(c: ChunksPalette, accent: Color) = (if (c === Chun
 )
 
 @Composable
-internal fun ChunksTheme(theme: AppTheme = AppTheme.DARK, content: @Composable () -> Unit) {
+internal fun ChunksTheme(
+    theme: AppTheme = AppTheme.DARK,
+    window: Window? = null,
+    content: @Composable () -> Unit
+) {
     val light = theme.light(isSystemInDarkTheme())
     val palette = if (light) ChunksLightPalette else ChunksDarkPalette
+    if (window != null) {
+        // The app surface extends behind system bars; apply the same palette to the window.
+        DisposableEffect(window, palette) {
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            bars.isAppearanceLightStatusBars = light
+            bars.isAppearanceLightNavigationBars = light
+            window.setBackgroundDrawable(ColorDrawable(palette.background.toArgb()))
+            onDispose { }
+        }
+    }
     // Applied before any child reads a token, so one frame never mixes two palettes.
     if (ChunksColors.palette !== palette) ChunksColors.palette = palette
     val accent = ColourRole.ACCENT.color
-    MaterialTheme(colorScheme = androidx.compose.runtime.remember(palette, accent) { chunksColorScheme(palette, accent) }, typography = ChunksTypography,
+    MaterialTheme(colorScheme = remember(palette, accent) { chunksColorScheme(palette, accent) }, typography = ChunksTypography,
         shapes = ChunksShapes, content = content)
 }

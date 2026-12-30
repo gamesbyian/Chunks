@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -76,18 +75,5 @@ internal fun AppThemeOptions(modifier: Modifier = Modifier) {
         }
         if (failed) Text("Could not save this theme.", color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-/** The app surface extends behind the system bars, so their icons must contrast with the applied theme. */
-@Composable
-internal fun ChunksSystemBars(window: android.view.Window) {
-    val light = AppThemePreference.current.light(androidx.compose.foundation.isSystemInDarkTheme())
-    androidx.compose.runtime.SideEffect {
-        val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-        bars.isAppearanceLightStatusBars = light
-        bars.isAppearanceLightNavigationBars = light
-        val background = (if (light) ChunksLightPalette else ChunksDarkPalette).background
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background.toArgb()))
     }
 }
