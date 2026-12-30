@@ -49,6 +49,47 @@ internal class RemoteSessionOwner : ViewModel() {
     val inspectionFence = RemoteUiRequestFence()
     val mutationGate = RemoteMutationReadbackGate()
 
+    /** A verified login and its first exact inventory enter together. */
+    fun attachVerified(
+        ticket: RemoteUiRequestFence.Ticket, connected: RTorrentRemote,
+        account: String, verifiedVersion: String, observed: List<RemoteTransfer>
+    ): Boolean {
+        if (!remoteFence.current(ticket) || server.value != null) return false
+        mutationGate.reset()
+        version.value = verifiedVersion
+        aliasScope.value = account
+        requestedView.value = ticket.view
+        publishInventory(ticket.view, observed)
+        server.value = connected
+        return true
+    }
+
+    /** Retire the exact rTorrent principal, its inventory and in-flight authority. */
+    fun detach() {
+        remoteFence.invalidate()
+        RemoteCredentialLock.invalidate()
+        inspectionFence.invalidate()
+        mutationGate.reset()
+        server.value = null
+        activeReads = null
+        aliasScope.value = ""
+        version.value = ""
+        transfers.value = emptyList()
+        transfersObservedAt.value = null
+        stale.value = false
+        currentView.value = "main"
+        requestedView.value = "main"
+    }
+
+    private fun publishInventory(view: String, observed: List<RemoteTransfer>) {
+        transfers.value = observed
+        transfersObservedAt.value = System.currentTimeMillis()
+        snapshotRevision.longValue++
+        currentView.value = view
+        stale.value = false
+        inspectionFence.invalidate()
+    }
+
     /**
      * Reads the exact live session and repeats if another read was queued behind it.
      * The gate accepts a mutation readback only if its ticket began after that write settled.
@@ -68,12 +109,7 @@ internal class RemoteSessionOwner : ViewModel() {
                 val observed = remote.listTransfersWithMetadata(ticket.view)
                 if (server.value === remote && remoteFence.current(ticket)) {
                     if (mutationGate.acceptFreshRead(readback)) {
-                        transfers.value = observed
-                        transfersObservedAt.value = System.currentTimeMillis()
-                        snapshotRevision.longValue++
-                        currentView.value = ticket.view
-                        stale.value = false
-                        inspectionFence.invalidate()
+                        publishInventory(ticket.view, observed)
                         onAccepted()
                     } else stale.value = true
                 }
