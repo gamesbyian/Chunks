@@ -150,7 +150,7 @@ internal suspend fun runRemotePolicyLoop(
                 }
             }
             // O040/O043: phone rules, then the end of a timed limit.
-            savedConsent({ (PhoneSpeedRules.due(context, savedId) || TimedLimits.rTorrentDue(context, savedId)) && clientSaved(savedId) }) {
+            savedConsent({ (PhoneSpeedRules.due(context, savedId, savedId) || TimedLimits.rTorrentDue(context, savedId)) && clientSaved(savedId) }) {
                 val client = RTorrentClientAdapter(connectedRemote)
                 val held = PhoneSpeedRules.tick(context, savedId, savedId, ownerCurrent, { client })
                 TimedLimits.tickRTorrent(context, savedId, ownerCurrent, client) || held.sent
