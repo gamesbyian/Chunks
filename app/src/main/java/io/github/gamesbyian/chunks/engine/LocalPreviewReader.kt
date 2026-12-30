@@ -21,7 +21,8 @@ internal class LocalPreviewSource(
 ) {
     private val span = spans.single { it.file.index == file.index }
 
-    private val payloadIndex = spans.filter { it.file.index >= 0 }.indexOf(span)
+    private val payloadIndex = if (definition == null) -1 else
+        spans.asSequence().takeWhile { it != span }.count { it.file.index >= 0 }
 
     fun matches(piece: Int, bytes: ByteArray): Boolean {
         val full = definition ?: return sha1HexMatches(piece, bytes)
@@ -63,27 +64,41 @@ internal class LocalPreviewSource(
      */
     fun sharesSkippedFile(piece: Int): Boolean {
         if (piece !in 0 until pieceCount) return false
-        val start = piece.toLong() * pieceLength
-        val end = minOf(start + pieceLength, total)
-        return spans.any { s -> !s.file.wanted && maxOf(start, s.offset) < minOf(end, s.offset + s.file.sizeBytes) }
+        forPieceSpans(piece) { current, _, _ -> if (!current.file.wanted) return true }
+        return false
     }
 
     /** The file slices making up one whole piece, or null when part of it lies in a skipped file. */
     fun slices(piece: Int): List<LocalArchivePiecePlan.Slice>? {
         if (piece !in 0 until pieceCount) return null
-        val start = piece.toLong() * pieceLength
-        val end = minOf(start + pieceLength, total)
         val out = ArrayList<LocalArchivePiecePlan.Slice>()
-        var covered = 0L
-        for (s in spans) {
-            val from = maxOf(start, s.offset)
-            val until = minOf(end, s.offset + s.file.sizeBytes)
-            if (until <= from) continue
-            if (!s.file.wanted) return null
-            out += LocalArchivePiecePlan.Slice(s.file, from - s.offset, (until - from).toInt())
-            covered += until - from
+        var covered = 0
+        forPieceSpans(piece) { current, offset, length ->
+            if (!current.file.wanted) return null
+            out += LocalArchivePiecePlan.Slice(current.file, offset, length)
+            covered += length
         }
-        return out.takeIf { covered == end - start }
+        return out.takeIf { covered.toLong() == minOf(pieceLength.toLong(), total - piece.toLong() * pieceLength) }
+    }
+
+    /** Preview seeks out of order. Find the first overlapping span without scanning preceding files. */
+    private inline fun forPieceSpans(piece: Int, visit: (LocalArchivePiecePlan.Span, Long, Int) -> Unit) {
+        val start = piece.toLong() * pieceLength
+        val end = start + minOf(pieceLength.toLong(), total - start)
+        var low = 0
+        var high = spans.size
+        while (low < high) {
+            val middle = low + (high - low) / 2
+            val current = spans[middle]
+            if (current.offset + current.file.sizeBytes <= start) low = middle + 1 else high = middle
+        }
+        for (index in low until spans.size) {
+            val current = spans[index]
+            if (current.offset >= end) return
+            val from = maxOf(start, current.offset)
+            val until = minOf(end, current.offset + current.file.sizeBytes)
+            if (until > from) visit(current, from - current.offset, (until - from).toInt())
+        }
     }
 
     fun pieceStartInFile(piece: Int): Long = piece.toLong() * pieceLength - span.offset
@@ -95,7 +110,7 @@ internal class LocalPreviewSource(
                 (total - 1) / pieceLength + 1 != pieceCount.toLong()) return false
             var cursor = 0L
             for (s in spans) {
-                if (s.offset != cursor || s.file.sizeBytes < 0) return false
+                if (s.offset != cursor || s.file.sizeBytes !in 0L..(total - cursor)) return false
                 cursor += s.file.sizeBytes
             }
             return cursor == total
@@ -117,7 +132,7 @@ internal class LocalPreviewReader(
     private val port: Port,
     private val open: (LocalTransferFile) -> MediaByteSource?,
     private val sleep: (Long) -> Unit = Thread::sleep,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     /** A larger piece is never held whole. It is read through once, then each block read again must equal what that saw. */
     private val heldPieceBytes: Int = 16 * 1024 * 1024,
     private val blockBytes: Int = 1024 * 1024
@@ -157,10 +172,11 @@ internal class LocalPreviewReader(
         val filePieces = source.filePieces ?: return Read.Unavailable(UNAVAILABLE)
         val aheadEnd = minOf(filePieces.last, range.last + maxOf(1, READ_AHEAD_BYTES / source.pieceLength))
         val ahead = ((range.last + 1)..aheadEnd).toList()
+        val needed = range.toList()
         val deadline = clock() + waitMs
         while (true) {
             if (cancelled() || closed) return Read.Unavailable("The preview was closed.")
-            val missing = port.demand(source.token, range.toList(), ahead) ?: return Read.Unavailable(UNAVAILABLE)
+            val missing = port.demand(source.token, needed, ahead) ?: return Read.Unavailable(UNAVAILABLE)
             if (missing.isNotEmpty()) {
                 if (clock() >= deadline) return Read.Buffering(missing.size)
                 sleep(POLL_MS); continue
