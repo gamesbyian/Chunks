@@ -141,7 +141,7 @@ class RemoteSessionRecreationTest {
             session.detach()
             assertEquals("", session.aliasScope.value)
             assertEquals(null, session.transfersObservedAt.value)
-            assertTrue(session.transfers.value.isEmpty())""
+            assertTrue(session.transfers.value.isEmpty())
         }
         // A state change made outside a frame needs one frame to recompose here.
         rule.mainClock.advanceTimeByFrame()
