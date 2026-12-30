@@ -116,6 +116,9 @@ object FeedParser {
     const val MAX_ENTRIES = 500
     private const val MAX_TITLE = 300
     private const val MAX_FIELD = 8192
+    private val fieldWhitespace = Regex("\\s+")
+    private val sizeGrouping = Regex(",(?=[0-9]{3}(?![0-9]))")
+    private val sizeField = Regex("^([0-9]+(?:\\.[0-9]+)?)\\s*([KMGT]?i?B|bytes?)?$", RegexOption.IGNORE_CASE)
 
     const val NOT_A_FEED = "This address did not return an RSS or Atom feed."
     const val DOCTYPE = "This feed declares a document type, which Chunks does not process for safety."
@@ -316,7 +319,7 @@ object FeedParser {
     }
 
     private fun clean(value: String, max: Int): String =
-        value.filterNot { it.isISOControl() }.replace(Regex("\\s+"), " ").trim().take(max)
+        value.filterNot { it.isISOControl() }.replace(fieldWhitespace, " ").trim().take(max)
 
     internal fun magnetOf(raw: String): String? {
         val candidate = raw.trim()
@@ -345,9 +348,8 @@ object FeedParser {
 
     internal fun parseSize(raw: String): Long? {
         // "1,234 KB" groups thousands; "1,5 GiB" is a decimal comma.
-        val normalized = raw.trim().replace(Regex(",(?=[0-9]{3}(?![0-9]))"), "").replace(',', '.')
-        val m = Regex("^([0-9]+(?:\\.[0-9]+)?)\\s*([KMGT]?i?B|bytes?)?$", RegexOption.IGNORE_CASE)
-            .find(normalized) ?: return null
+        val normalized = raw.trim().replace(sizeGrouping, "").replace(',', '.')
+        val m = sizeField.find(normalized) ?: return null
         val number = m.groupValues[1].toDoubleOrNull() ?: return null
         val unit = m.groupValues[2].uppercase(Locale.ROOT)
         val power = when (unit.firstOrNull()) { 'K' -> 1; 'M' -> 2; 'G' -> 3; 'T' -> 4; else -> 0 }

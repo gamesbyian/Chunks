@@ -118,7 +118,8 @@ internal object DiscoveryWatchPolicy {
     ): Outcome {
         val targets = subs.filter { it.kind == FeedSubscription.Kind.FEED || it.id in watchedIndexers }
         // Removed feeds leave no state behind.
-        val states = previous.filterKeys { id -> targets.any { it.id == id } }.toMutableMap()
+        val watchedIds = targets.mapTo(HashSet(targets.size)) { it.id }
+        val states = previous.filterKeys { it in watchedIds }.toMutableMap()
         val policy = AlertConditions(filters)
         val fresh = mutableSetOf<String>()
         var checked = 0
