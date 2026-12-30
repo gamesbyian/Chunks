@@ -127,15 +127,20 @@ class ArtworkDiskCache(
         pinned.clear(); negative.clear(); saveNegative(); savePins()
     }
 
-    private fun images() = dir.listFiles { f -> f.isFile && f.name.endsWith(".img") }?.toList() ?: emptyList()
+    private fun images(): Array<File> =
+        dir.listFiles { f -> f.name.endsWith(".img") && f.isFile } ?: emptyArray()
 
     private fun trim() {
-        var total = images().sumOf { it.length() }
+        val current = images()
+        var total = current.sumOf { it.length() }
         if (total <= maxBytes) return
-        for (f in images().sortedBy { it.lastModified() }) {
+        val evictable = current.mapNotNull { file ->
+            if (file.nameWithoutExtension in pinned) null else file to file.lastModified()
+        }.sortedBy { it.second }
+        for ((file, _) in evictable) {
             if (total <= maxBytes) break
-            if (f.nameWithoutExtension in pinned) continue
-            total -= f.length(); f.delete()
+            val size = file.length()
+            if (file.delete()) total -= size
         }
     }
 
