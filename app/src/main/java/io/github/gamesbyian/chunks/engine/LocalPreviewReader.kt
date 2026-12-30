@@ -185,7 +185,9 @@ internal class LocalPreviewReader(
             // within the same wait, and never served.
             val out = assemble(source, range, offset, wanted)
             if (out != null) {
-                if (cancelled() || closed || port.source()?.token != source.token) return Read.Unavailable(UNAVAILABLE)
+                if (cancelled() || closed) return Read.Unavailable(UNAVAILABLE)
+                val current = port.source()?.takeIf { it.token == source.token } ?: return Read.Unavailable(UNAVAILABLE)
+                if (range.any(current::sharesSkippedFile)) return Read.Unavailable(SHARED_WITH_SKIPPED)
                 return Read.Bytes(out)
             }
             if (clock() >= deadline) return Read.Unavailable("Part of this file could not be verified against the torrent.")

@@ -155,6 +155,17 @@ class LocalPreviewReaderTest {
         assertFalse(source().sharesSkippedFile(3))
     }
 
+    @Test fun aNeighborSkippedDuringProofDoesNotExposeTheBoundaryPiece() {
+        val port = Port(source())
+        val open = opener(mapOf(3 to {
+            port.source = source(cWanted = false)
+            c
+        }))
+        val reader = reader(port, open)
+        assertTrue(reader.read(37, 1, 0) is LocalPreviewReader.Read.Unavailable)
+        assertArrayEquals(b.copyOfRange(8, 24), (reader.read(8, 16, 0) as LocalPreviewReader.Read.Bytes).bytes)
+    }
+
     @Test fun readAheadIsBoundedToThisFileAndCloseReleasesOnce() {
         val port = Port(source())
         val r = reader(port)
