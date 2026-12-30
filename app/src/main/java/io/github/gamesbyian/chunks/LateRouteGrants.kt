@@ -79,10 +79,13 @@ internal class LateRouteGrantStore(context: Context) {
 
     /** Null when the saved permissions cannot be read: then none may act. */
     fun read(): List<LateRouteGrant>? = synchronized(LOCK) {
-        try {
-            JSONArray(prefs.getString(K_GRANTS, null) ?: return@synchronized emptyList())
-                .let { a -> (0 until a.length()).map { decode(a.getJSONObject(it)) } }
-        } catch (_: Exception) { null }
+        try { decodeRows(prefs.getString(K_GRANTS, null)) } catch (_: Exception) { null }
+    }
+
+    private fun decodeRows(packed: String?): List<LateRouteGrant> {
+        if (packed == null) return emptyList()
+        val rows = JSONArray(packed)
+        return List(rows.length()) { decode(rows.getJSONObject(it)) }
     }
 
     /** One waiting permission per magnet; a claimed one for the same magnet and client is never replaced. */
@@ -104,19 +107,28 @@ internal class LateRouteGrantStore(context: Context) {
     fun remove(id: String): Boolean = change { rows -> rows.filterNot { it.id == id }.takeIf { it.size != rows.size } }
 
     /** Ends unused grants that a standing permission gave, in one edit, so a claimed one is never erased. */
-    fun withdrawStanding(which: (LateRouteGrant) -> Boolean): Boolean {
-        fun unused(g: LateRouteGrant) = g.standing && g.state == LateRouteGrant.State.WAITING && which(g)
-        // Unreadable permissions cannot act either.
-        return synchronized(LOCK) { read().orEmpty().none(::unused) || change { rows -> rows.filterNot(::unused) } }
-    }
+    fun withdrawStanding(which: (LateRouteGrant) -> Boolean): Boolean =
+        change(unreadableIsNoOp = true) { rows ->
+            rows.filterNot { it.standing && it.state == LateRouteGrant.State.WAITING && which(it) }
+        }
 
     private fun replace(expected: LateRouteGrant, next: LateRouteGrant) = change { rows ->
         if (rows.none { it == expected }) null else rows.map { if (it == expected) next else it }
     }
 
-    private fun change(edit: (List<LateRouteGrant>) -> List<LateRouteGrant>?): Boolean = synchronized(LOCK) {
-        val next = edit(read() ?: return@synchronized false) ?: return@synchronized false
-        val before = prefs.getString(K_GRANTS, null)
+    private fun change(
+        unreadableIsNoOp: Boolean = false, edit: (List<LateRouteGrant>) -> List<LateRouteGrant>?
+    ): Boolean = synchronized(LOCK) {
+        val before: String?
+        val rows = try {
+            before = prefs.getString(K_GRANTS, null)
+            decodeRows(before)
+        } catch (_: Exception) {
+            // Withdrawals may finish without rewriting unreadable permissions that cannot act.
+            return@synchronized unreadableIsNoOp
+        }
+        val next = edit(rows) ?: return@synchronized false
+        if (next == rows) return@synchronized true
         val saved = try {
             prefs.edit().putString(K_GRANTS, JSONArray().apply { next.forEach { put(encode(it)) } }.toString()).commit()
         } catch (_: RuntimeException) { false }

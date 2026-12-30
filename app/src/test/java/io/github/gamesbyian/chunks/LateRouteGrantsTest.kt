@@ -310,6 +310,22 @@ class LateRouteGrantsTest {
         assertTrue(standing.reset())
     }
 
+    @Test fun standingWithdrawalReviewsEachWaitingGrantOnceAndSkipsAnUnchangedWrite() {
+        val store = LateRouteGrantStore(context)
+        val target = LateRouteGrants.grant("b".repeat(40), "/downloads", 1_000, targetId, "account",
+            "/media", 1, "music", standing = true)
+        val other = target.copy(id = "other", hash = "c".repeat(40))
+        assertTrue(store.add(target))
+        assertTrue(store.add(other))
+        val reviewed = mutableListOf<LateRouteGrant>()
+        assertTrue(store.withdrawStanding { reviewed += it; it == target })
+        assertEquals(listOf(target, other), reviewed)
+        assertEquals(listOf(other), store.read())
+        val revision = LateRouteGrantStore.revision.value
+        assertTrue(store.withdrawStanding { it == target })
+        assertEquals(revision, LateRouteGrantStore.revision.value)
+    }
+
     @Test fun aWaitingMagnetCanBeKeptFromOptions() {
         policies()
         val now = (SmartRoutingPolicyStore(context).read() as SmartRoutingPolicyStore.Read.Ready).revision
