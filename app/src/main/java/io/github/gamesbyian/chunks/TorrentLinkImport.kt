@@ -211,7 +211,7 @@ internal sealed class TorrentLinkResult {
  */
 internal class TorrentLinkFetcher(
     private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(),
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(homeUse = HomeServices.Use.SOURCES),
     private val maxBytes: Int = MAX_BYTES,
     private val maxRedirects: Int = 5,
     private val timeoutMs: Int = 15_000,

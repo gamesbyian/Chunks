@@ -82,9 +82,11 @@ internal class WebDavPlace private constructor(val collection: URI, val principa
 
 internal class WebDavDelivery(
     private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY)
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.DELIVERY, HomeServices.Use.WEBDAV)
 ) {
-    constructor(traffic: WebTraffic) : this(defaultTorrentLinkResolver(traffic), defaultTorrentLinkTransport(traffic)) {
+    constructor(traffic: WebTraffic) : this(
+        defaultTorrentLinkResolver(traffic), defaultTorrentLinkTransport(traffic, HomeServices.Use.WEBDAV)
+    ) {
         require(traffic == WebTraffic.DAV_RELAY || traffic == WebTraffic.DAV_ATOM || traffic == WebTraffic.DAV_QUOTA)
     }
 

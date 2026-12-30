@@ -39,7 +39,7 @@ internal object HomeServices {
     /** Addresses that were refused in this process only because they are at home, so a form can offer them. */
     private var seen by mutableStateOf<Set<String>>(emptySet())
 
-    fun initialize(context: Context) {
+    @Synchronized fun initialize(context: Context) {
         app = context.applicationContext
         allowed = try {
             context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getStringSet(KEY, null).orEmpty().toSet()
@@ -74,11 +74,11 @@ internal object HomeServices {
     private val HOME_NAMES = listOf(".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain")
 
     /** False when the choice could not be saved; nothing changes then. */
-    fun allow(origin: String, use: Use): Boolean = allowed.size < MAX && save(allowed + digest(origin, use))
-    fun forget(origin: String, use: Use): Boolean = save(allowed - digest(origin, use))
-    fun forgetAll(): Boolean = save(emptySet())
+    @Synchronized fun allow(origin: String, use: Use): Boolean = allowed.size < MAX && save(allowed + digest(origin, use))
+    @Synchronized fun forget(origin: String, use: Use): Boolean = save(allowed - digest(origin, use))
+    @Synchronized fun forgetAll(): Boolean = save(emptySet())
 
-    @Synchronized private fun save(next: Set<String>): Boolean {
+    private fun save(next: Set<String>): Boolean {
         val preferences = app?.getSharedPreferences(FILE, Context.MODE_PRIVATE) ?: return false
         // Taking an address back applies at once, whatever the disk says.
         if (allowed.containsAll(next)) allowed = next
@@ -89,18 +89,26 @@ internal object HomeServices {
 
     /** RFC 1918, shared address space (used by mesh VPNs) and IPv6 unique local addresses. */
     fun home(address: InetAddress): Boolean {
-        val b = address.address.map { it.toInt() and 0xFF }
+        val bytes = address.address
         return when (address) {
-            is Inet4Address -> b[0] == 10 || (b[0] == 172 && b[1] in 16..31) || (b[0] == 192 && b[1] == 168) ||
-                (b[0] == 100 && b[1] in 64..127)
-            is Inet6Address -> (b[0] and 0xFE) == 0xFC
+            is Inet4Address -> {
+                val first = bytes[0].toInt() and 0xFF
+                val second = bytes[1].toInt() and 0xFF
+                first == 10 || (first == 172 && second in 16..31) || (first == 192 && second == 168) ||
+                    (first == 100 && second in 64..127)
+            }
+            is Inet6Address -> (bytes[0].toInt() and 0xFE) == 0xFC
             else -> false
         }
     }
 
-    /** The transport's own last check of one [address]. Its caller already asked [admits] for the one use it has. */
-    fun permits(uri: URI, address: InetAddress): Boolean = TorrentLinkAddressPolicy.allowed(address) ||
-        (home(address) && origin(uri)?.let { origin -> Use.entries.any { isAllowed(origin, it) } } == true)
+    /** Bind the requested purpose once, then consult current consent for every transport check. */
+    fun peerPermission(uri: URI, use: Use?): (InetAddress) -> Boolean {
+        val grant = use?.let { purpose -> origin(uri)?.let { digest(it, purpose) } }
+        return { address ->
+            TorrentLinkAddressPolicy.allowed(address) || (grant != null && grant in allowed && home(address))
+        }
+    }
 
     /** Whether every answer for [uri] may be used. Remembers an address that only needs the person's approval. */
     fun admits(uri: URI, addresses: Collection<InetAddress>, use: Use): Boolean {

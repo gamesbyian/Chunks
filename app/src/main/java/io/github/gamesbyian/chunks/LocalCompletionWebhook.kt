@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 
 internal class CompletionWebhook(
     private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.WEBHOOKS),
-    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.WEBHOOKS)
+    private val transport: TorrentLinkTransport = defaultTorrentLinkTransport(WebTraffic.WEBHOOKS, HomeServices.Use.WEBHOOK)
 ) {
     class Review internal constructor(val label: String, val uri: URI, internal val pins: Set<InetAddress>,
                                       val omitTime: Boolean = false) {
