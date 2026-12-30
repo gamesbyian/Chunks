@@ -252,7 +252,7 @@ internal object DurableDownloadNotices {
                              nickname: String? = expected.nickname, current: () -> Boolean): Boolean {
         if (nickname != null && !validLabel(nickname)) return false
         if (expected.state !in setOf(State.WAITING, State.PAUSED) || expected.rule.onError != rule.onError ||
-            (expected.fileCount != null && rule.offerHandoff) || (expected.rule == rule && nickname == expected.nickname) || PortableCompletionTemplate.decode(PortableCompletionTemplate.encode(rule)) != rule) return false
+            (expected.fileCount != null && rule.offerHandoff) || (expected.rule == rule && nickname == expected.nickname) || !PortableCompletionTemplate.roundTrips(rule)) return false
         val rows = read(context)?.toMutableList() ?: return false
         val index = rows.indexOf(expected)
         if (index < 0 || !current()) return false
