@@ -38,7 +38,7 @@ class PortableSetupDocumentInstrumentedTest {
         val file = File(FixtureDocumentsProvider.baseDir(context), "portable-setup-witness.json")
         val uri = DocumentsContract.buildDocumentUri(FixtureDocumentsProvider.authority(context), "root/${file.name}")
         val entry = PortableSetup.Entry(RemoteBackendKind.DELUGE, "Other account", "https://d.example.com/json")
-        val bytes = PortableSetup.export(listOf(entry)).toByteArray(Charsets.UTF_8)
+        val bytes = PortableSetup.exportPlan(listOf(entry)).document().toString(2).toByteArray(Charsets.UTF_8)
         var selected: PortableSetup.Entry? = null
         var opened = 0
         val registry = object : ActivityResultRegistryOwner {

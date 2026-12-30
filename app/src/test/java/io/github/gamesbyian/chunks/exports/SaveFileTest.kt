@@ -94,7 +94,7 @@ class SaveFileTest {
 
     @Test fun portableSetupReopensTheSelectedDocumentWithoutWriting() {
         val entry = PortableSetup.Entry(RemoteBackendKind.DELUGE, "Home", "https://d.example.com/json")
-        val contents = PortableSetup.export(listOf(entry))
+        val contents = PortableSetup.exportPlan(listOf(entry)).document().toString(2)
         val fixture = temp.newFile("portable.json").apply { writeText(contents) }
         provider.beforeWrite = { error("A portable review only opens its source for reading") }
         val parsed = kotlinx.coroutines.runBlocking { PortableSetup.readDocument(resolver, uri(fixture)) }
@@ -138,7 +138,7 @@ class SaveFileTest {
         answer(Activity.RESULT_OK, Intent().setData(uri(file)))
         settle()
         rule.onNodeWithText("Saved and checked.").assertIsDisplayed()
-        assertEquals(PortableSetup.export(listOf(entry)), file.readText())
+        assertEquals(PortableSetup.exportPlan(listOf(entry)).document().toString(2), file.readText())
     }
 
     private fun settle() {
