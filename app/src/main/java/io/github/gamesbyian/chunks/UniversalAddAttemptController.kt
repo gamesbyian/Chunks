@@ -162,7 +162,7 @@ internal class UniversalAddAttemptController(
         onResult: (UniversalAddCoordinator.Readback?) -> Unit = {}
     ): Boolean {
         val ticket = coordinator.retainedTicket ?: return false
-        if (coordinator.phase !in UniversalAddLifecycle.UNRESOLVED) return false
+        if (!coordinator.phase.writeUnresolved) return false
         val environment = ticket.intent.target.environment
         val owner = FollowUp()
         following.put(environment, owner)?.job?.cancel()
@@ -172,7 +172,7 @@ internal class UniversalAddAttemptController(
                     delay(wait)
                     currentCoroutineContext().ensureActive()
                     if (following[environment] !== owner || coordinator.retainedTicket !== ticket ||
-                        coordinator.phase !in UniversalAddLifecycle.UNRESOLVED) break
+                        !coordinator.phase.writeUnresolved) break
                     // Never alongside a write or a person's own Check status.
                     if (writing.containsKey(environment) || isChecking(environment)) continue
                     checking[environment] = Check.FOLLOW_UP
@@ -210,8 +210,7 @@ internal class UniversalAddAttemptController(
         val ticket = coordinator.retainedTicket ?: return false.also { note("manual-refused:no-ticket") }
         val environment = ticket.intent.target.environment
         if (writing.containsKey(environment)) return false.also { note("manual-refused:writing") }
-        if (coordinator.phase !in UniversalAddLifecycle.UNRESOLVED &&
-            coordinator.phase != UniversalAddCoordinator.Phase.SESSION_CONFIRMED)
+        if (!coordinator.phase.needsResolution)
             return false.also { note("manual-refused:" + coordinator.phase.name) }
         if (isChecking(environment)) {
             // A background follow-up must not swallow the person's own check: run it right after.

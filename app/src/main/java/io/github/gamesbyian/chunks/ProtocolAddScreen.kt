@@ -45,7 +45,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UniversalAddCoordinator
-import io.github.gamesbyian.chunks.model.UniversalAddLifecycle
 import io.github.gamesbyian.chunks.model.UniversalAddRun
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.BiglyBtAddPlan
@@ -470,10 +469,7 @@ internal fun ProtocolAddScreen(
     // An unresolved earlier write on this client (uncertain, readback pending, Start
     // unverified) blocks a new Add until the person dismisses it: never a blind retry.
     // A session found by Check status also needs the person's acknowledgement first.
-    val unresolved = attempt.coordinator(profileId).phase.let {
-        it in io.github.gamesbyian.chunks.model.UniversalAddLifecycle.UNRESOLVED ||
-            it == UniversalAddCoordinator.Phase.SESSION_CONFIRMED
-    }
+    val unresolved = attempt.coordinator(profileId).phase.needsResolution
     val unavailable = ProtocolAddAvailability.unavailableReason(
         hasSession = session != null, sessionProblem = sessionError != null,
         hasSource = source != null || topics != null, refusal = sourceRefusal, supported = supported,
@@ -1051,7 +1047,7 @@ internal fun ProtocolAddScreen(
             }
             // Read-only recovery of an unresolved write: one exact-hash read on
             // this client, never a second Add.
-            if (result !is ClientOperationOutcome.Refused && phase in UniversalAddLifecycle.UNRESOLVED) {
+            if (result !is ClientOperationOutcome.Refused && phase.writeUnresolved) {
                 val checkingNow = controller.isChecking(intentEnvironment(profileId))
                 val pendingSource = coordinatorNow.retainedTicket?.intent?.source
                 if (pendingSource?.reviewedIdentity != null && pendingSource.kind == UniversalAddSource.Kind.TORRENT_METAINFO)

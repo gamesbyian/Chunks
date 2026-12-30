@@ -92,14 +92,6 @@ internal sealed interface UniversalAddRun<out R : Any> {
 }
 
 internal object UniversalAddLifecycle {
-    /** Phases in which a ticket's write may have landed but is not yet settled. */
-    val UNRESOLVED: Set<UniversalAddCoordinator.Phase> = setOf(
-        UniversalAddCoordinator.Phase.WRITE_ATTEMPTED,
-        UniversalAddCoordinator.Phase.READBACK_REQUIRED,
-        UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN,
-        UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED
-    )
-
     suspend fun <R : Any> run(
         coordinator: UniversalAddCoordinator,
         ticket: UniversalAddCoordinator.Ticket,
@@ -184,8 +176,7 @@ internal object UniversalAddLifecycle {
         observer: UniversalAddObserver
     ): UniversalAddCoordinator.Readback? {
         val ticket = coordinator.retainedTicket ?: return null
-        if (coordinator.phase !in UNRESOLVED && coordinator.phase != UniversalAddCoordinator.Phase.SESSION_CONFIRMED)
-            return null
+        if (!coordinator.phase.needsResolution) return null
         val observation = observer.observe(ticket) ?: return null
         // The ticket may have been resolved while the read was in flight.
         if (coordinator.retainedTicket !== ticket) return null
