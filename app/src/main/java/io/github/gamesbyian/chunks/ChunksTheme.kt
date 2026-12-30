@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -50,7 +51,35 @@ internal class ChunksPalette(
     val text: Color,
     val textSecondary: Color,
     val onAccent: Color
-)
+) {
+    private val readableHues by lazy { EnvironmentHue.entries.map { readable(hue(it)) } }
+
+    fun readableHue(hue: EnvironmentHue): Color = readableHues[hue.ordinal]
+
+    fun hue(hue: EnvironmentHue): Color = when (hue) {
+        EnvironmentHue.CYAN -> cyan
+        EnvironmentHue.BLUE -> blue
+        EnvironmentHue.PINK -> pink
+        EnvironmentHue.GREEN -> green
+        EnvironmentHue.ORANGE -> orange
+        EnvironmentHue.PURPLE -> purple
+        EnvironmentHue.LAVENDER -> purpleLight
+        EnvironmentHue.YELLOW -> yellow
+        EnvironmentHue.RED -> red
+    }
+
+    /** Move toward the palette's text only as far as readability on every surface requires. */
+    private fun readable(color: Color): Color {
+        val grounds = listOf(background, surface, surfaceRaised)
+        var share = 0f
+        while (share < 1f) {
+            val shown = lerp(color, text, share)
+            if (grounds.all { contrast(shown, it) >= 4.5f }) return shown
+            share += .05f
+        }
+        return text
+    }
+}
 
 internal val ChunksDarkPalette = ChunksPalette(
     pink = Color(0xFFFF4EC4),
@@ -136,17 +165,7 @@ internal object ChunksColors {
 }
 
 /** Client colours are saved as hues; the shown shade follows the theme. */
-internal val EnvironmentHue.displayColor: Color get() = when (this) {
-    EnvironmentHue.CYAN -> ChunksColors.Cyan
-    EnvironmentHue.BLUE -> ChunksColors.Blue
-    EnvironmentHue.PINK -> ChunksColors.Pink
-    EnvironmentHue.GREEN -> ChunksColors.Green
-    EnvironmentHue.ORANGE -> ChunksColors.Orange
-    EnvironmentHue.PURPLE -> ChunksColors.Purple
-    EnvironmentHue.LAVENDER -> ChunksColors.PurpleLight
-    EnvironmentHue.YELLOW -> ChunksColors.Yellow
-    EnvironmentHue.RED -> ChunksColors.Red
-}
+internal val EnvironmentHue.displayColor: Color get() = ChunksColors.palette.hue(this)
 
 internal val ChunksDisplayFamily = FontFamily(Font(R.font.chunks_extrabold, weight = FontWeight.ExtraBold))
 
