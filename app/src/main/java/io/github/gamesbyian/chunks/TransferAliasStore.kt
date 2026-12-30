@@ -229,8 +229,9 @@ internal class TransferAliasStore(context: Context) {
      */
     @Synchronized
     fun saveReviewedBatch(endpoint: String, writes: List<AliasReviewWrite>,
-                          validIdentity: (String) -> Boolean = AliasReviewPlanner::isV1Hash): Boolean = synchronized(aliasWriteLock) {
-        if (endpoint.isBlank() || writes.isEmpty() ||
+                          validIdentity: (String) -> Boolean = AliasReviewPlanner::isV1Hash,
+                          authorize: () -> Boolean = { true }): Boolean = synchronized(aliasWriteLock) {
+        if (!authorize() || endpoint.isBlank() || writes.isEmpty() ||
             writes.size > AliasReviewPlanner.MAX_REVIEW_ITEMS) return false
         // A staged (pending) label is already a name; a batch never replaces it.
         if (writes.any { w -> pendingAlias(endpoint, w.hash)?.let(preferences::contains) == true }) return false
@@ -243,7 +244,7 @@ internal class TransferAliasStore(context: Context) {
         if (keys.toSet().size != keys.size || keys.any(preferences::contains)) return false
         val editor = preferences.edit()
         writes.forEachIndexed { i, entry -> editor.putString(keys[i], entry.alias) }
-        val committed = editor.commit()
+        val committed = authorize() && editor.commit()
         if (committed) changed()
         return committed
     }
@@ -253,8 +254,9 @@ internal class TransferAliasStore(context: Context) {
      * batch that Chunks applied. Never erase a newer manually edited alias.
      */
     @Synchronized
-    fun undoReviewedBatch(endpoint: String, writes: List<AliasReviewWrite>): Boolean = synchronized(aliasWriteLock) {
-        if (endpoint.isBlank() || writes.isEmpty() ||
+    fun undoReviewedBatch(endpoint: String, writes: List<AliasReviewWrite>,
+        authorize: () -> Boolean = { true }): Boolean = synchronized(aliasWriteLock) {
+        if (!authorize() || endpoint.isBlank() || writes.isEmpty() ||
             writes.size > AliasReviewPlanner.MAX_REVIEW_ITEMS) return false
         val keys = writes.map { key(endpoint, it.hash) }
         if (keys.toSet().size != keys.size ||
@@ -262,7 +264,7 @@ internal class TransferAliasStore(context: Context) {
             return false
         val editor = preferences.edit()
         keys.forEach(editor::remove)
-        val committed = editor.commit()
+        val committed = authorize() && editor.commit()
         if (committed) changed()
         return committed
     }

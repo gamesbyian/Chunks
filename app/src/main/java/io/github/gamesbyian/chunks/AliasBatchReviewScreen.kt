@@ -14,11 +14,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -26,7 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.AliasReviewPlanner
-import io.github.gamesbyian.chunks.model.AliasReviewWrite
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 
 /**
@@ -42,30 +39,29 @@ internal fun AliasBatchReviewScreen(
     aliasRevision: Int,
     onAliasesChanged: () -> Unit,
     generation: Long = 0L,
-    canCopy: () -> Boolean = { false },
+    canCopy: () -> Boolean,
     onBack: () -> Unit
 ) {
-    // Confirmed media identity (automatic or chosen) for this exact account, never filename guesses.
-    val confirmed = io.github.gamesbyian.chunks.media.rememberConfirmedMediaAssignments().value
+    val current = canCopy
+    val state = remember(aliasScope) { TransferNamesReviewState() }
+    val coroutines = rememberCoroutineScope()
     val serverEnvironment = remember(aliasScope) {
-        io.github.gamesbyian.chunks.model.EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
+        EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
     }
-    val pages = remember(aliasScope) { NameReviewPages() }
+    val pages = state.pages
     val (total, shown) = remember(transfers, pages.query, pages.page) {
         AliasReviewPlanner.page(transfers, pages.query, pages.page) { it.name }
     }
-    val proposals = remember(shown, aliasScope, aliasRevision, confirmed) {
-        AliasReviewPlanner.discover(shown, { aliasStore.get(aliasScope, it.hash) != null },
-            identified = { t -> identifiedMediaNameSuggestions(remoteTransferKey(serverEnvironment, t.hash)
-                ?.let { confirmed[io.github.gamesbyian.chunks.media.MediaTransferKey.of(it)] }, t.name) })
+    val rows = remember(shown, serverEnvironment) {
+        shown.map { TransferNameRow(it.hash, it.name, remoteTransferKey(serverEnvironment, it.hash)) }
     }
-    val selected = remember(aliasScope) { mutableStateMapOf<String, Boolean>() }
-    val edits = remember(aliasScope) { mutableStateMapOf<String, String>() }
-    var awaitingApproval by remember(aliasScope) { mutableStateOf<List<AliasReviewWrite>>(emptyList()) }
-    var undoAvailable by remember(aliasScope) { mutableStateOf<List<AliasReviewWrite>>(emptyList()) }
-    var feedback by remember(aliasScope) { mutableStateOf<String?>(null) }
-
-    val selectedCount = proposals.count { selected[it.hash] == true }
+    val proposals = rememberNameProposals(rows, aliasStore, aliasScope, aliasRevision, AliasReviewPlanner::isV1Hash)
+    val selected = state.selected
+    val edits = state.edits
+    val awaitingApproval = state.awaiting
+    val undoAvailable = state.undoable
+    val feedback = state.feedback
+    val selectedCount = proposals?.count { selected[it.hash] == true } ?: 0
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -88,15 +84,13 @@ internal fun AliasBatchReviewScreen(
                         Text("Undo is available while none of those names has since been edited.")
                         OutlinedButton(
                             onClick = {
-                                if (aliasStore.undoReviewedBatch(aliasScope, undoAvailable)) {
-                                    undoAvailable = emptyList()
-                                    onAliasesChanged()
-                                    feedback = "Restored original queue labels for that batch."
-                                } else {
-                                    undoAvailable = emptyList()
-                                    feedback = "Some names have changed; nothing was undone. Review them individually."
+                                state.undo(coroutines, aliasStore, aliasScope, current) { undone ->
+                                    if (undone) onAliasesChanged()
+                                    state.feedback = if (undone) "Restored original queue labels for that batch."
+                                        else "Some names have changed; nothing was undone. Review them individually."
                                 }
                             },
+                            enabled = !state.working && current(),
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) { Text("Undo last batch") }
                     }
@@ -115,27 +109,17 @@ internal fun AliasBatchReviewScreen(
                             style = MaterialTheme.typography.titleLarge)
                         Text("Only local Chunks labels will change. No RPC requests or filesystem changes.")
                         ResponsiveActionGroup(maxColumns = 2) { place ->
-                            OutlinedButton(onClick = { awaitingApproval = emptyList() },
-                                modifier = place) {
+                            OutlinedButton(onClick = { state.awaiting = emptyList() },
+                                enabled = !state.working, modifier = place) {
                                 Text("Back to editing")
                             }
                             Button(onClick = {
-                                val review = awaitingApproval
-                                val saved = runCatching {
-                                    aliasStore.saveReviewedBatch(aliasScope, review)
-                                }.getOrDefault(false)
-                                if (saved) {
-                                    undoAvailable = review
-                                    awaitingApproval = emptyList()
-                                    selected.clear()
-                                    edits.clear()
-                                    onAliasesChanged()
-                                    feedback = "Names saved on this device."
-                                } else {
-                                    awaitingApproval = emptyList()
-                                    feedback = "No names were changed. One or more already have aliases or local saving failed. Refresh the review."
+                                state.apply(coroutines, aliasStore, aliasScope, current, AliasReviewPlanner::isV1Hash) { saved, _ ->
+                                    if (saved) onAliasesChanged()
+                                    state.feedback = if (saved) "Names saved on this device."
+                                        else "No names were changed. One or more already have aliases or local saving failed. Refresh the review."
                                 }
-                            }, modifier = place) {
+                            }, enabled = !state.working && current(), modifier = place) {
                                 Text("Apply these local display names")
                             }
                         }
@@ -153,54 +137,47 @@ internal fun AliasBatchReviewScreen(
             }
         } else {
             item {
-                pages.Controls(total, true) { selected.clear(); edits.clear(); feedback = null }
-                Text(proposals.size.toString() + " suggestions ready for review")
+                pages.Controls(total, !state.working, state::clearDraft)
+                Text(if (proposals == null) "Preparing suggestions…" else "${proposals.size} suggestions ready for review")
                 Text("Existing custom names and filenames without a safe suggestion are skipped. Nothing is selected or saved automatically.",
                     style = MaterialTheme.typography.bodySmall)
-                if (proposals.isNotEmpty()) {
+                if (!proposals.isNullOrEmpty()) {
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ResponsiveActionGroup(maxColumns = 2) { place ->
                             OutlinedButton(onClick = {
                                 proposals.forEach { selected[it.hash] = true }
-                                feedback = null
+                                state.feedback = null
                             }, modifier = place) {
                                 Text("Select shown")
                             }
                             OutlinedButton(onClick = {
                                 selected.clear()
-                                feedback = null
+                                state.feedback = null
                             }, modifier = place) {
                                 Text("Clear")
                             }
                         }
                     }
                     Button(
-                        enabled = selectedCount > 0,
+                        enabled = selectedCount > 0 && !state.working && current(),
                         onClick = {
-                            val names = proposals.filter { selected[it.hash] == true }
-                                .associate { it.hash to (edits[it.hash] ?: it.suggestedName) }
-                            try {
-                                awaitingApproval = AliasReviewPlanner.prepare(proposals, names)
-                                feedback = null
-                            } catch (failure: IllegalArgumentException) {
-                                feedback = failure.message ?: "Fix invalid names before continuing."
-                            }
+                            state.prepare(proposals, AliasReviewPlanner::isV1Hash)
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                     ) { Text("Review " + selectedCount + " selected names") }
                 }
             }
-            if (proposals.isEmpty()) item {
+            if (proposals?.isEmpty() == true) item {
                 Text("No eligible names on this page. Existing custom labels will never be overwritten.")
             }
-            items(proposals, key = { it.hash }) { item ->
+            items(proposals.orEmpty(), key = { it.hash }) { item ->
                 Card {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Checkbox("AliasBatchReviewScreen.1",
                                 checked = selected[item.hash] == true,
-                                onCheckedChange = { selected[item.hash] = it; feedback = null },
+                                onCheckedChange = { selected[item.hash] = it; state.feedback = null },
                                 modifier = Modifier.semantics {
                                     contentDescription = "Select proposed display name for " + item.originalName
                                 }
@@ -216,7 +193,7 @@ internal fun AliasBatchReviewScreen(
                         }
                         val proposal = edits[item.hash] ?: item.suggestedName
                         NameProposalSelection(item, proposal, generation) {
-                            canCopy() && awaitingApproval.isEmpty() && (edits[item.hash] ?: item.suggestedName) == proposal
+                            current() && !state.working && state.awaiting.isEmpty() && (edits[item.hash] ?: item.suggestedName) == proposal
                         }
                         if (selected[item.hash] == true) {
                             for (suggestion in item.alternatives) {

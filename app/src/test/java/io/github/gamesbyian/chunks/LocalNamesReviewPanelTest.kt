@@ -48,6 +48,22 @@ class LocalNamesReviewPanelTest {
     @Before fun before() { prefs.edit().clear().commit() }
     @After fun after() { prefs.edit().clear().commit() }
 
+    @Test fun retiredNameReviewCannotSaveOrUndoItsBatch() {
+        val store = TransferAliasStore(ApplicationProvider.getApplicationContext())
+        val scope = "retired-name-review"
+        val hash = "a".repeat(40)
+        val writes = listOf(AliasReviewWrite(hash, "Original", "Renamed"))
+        var checks = 0
+        assertFalse(store.saveReviewedBatch(scope, writes, authorize = { ++checks == 1 }))
+        assertNull(store.get(scope, hash))
+        assertTrue(store.saveReviewedBatch(scope, writes))
+
+        checks = 0
+        assertFalse(store.undoReviewedBatch(scope, writes) { ++checks == 1 })
+        assertEquals("Renamed", store.get(scope, hash))
+        assertTrue(store.undoReviewedBatch(scope, writes))
+    }
+
     @Test fun localIdentitiesAreAcceptedExactlyAndSavedAsReviewedBatchWithUndo() {
         assertTrue(isLocalAliasIdentity("c".repeat(40)))
         assertTrue(isLocalAliasIdentity("d".repeat(64)))
@@ -117,7 +133,7 @@ class LocalNamesReviewPanelTest {
         rule.setContent {
             val scope = rememberCoroutineScope()
             ChunksTheme { Surface { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (shown.value) ClientNamesReviewPanel("Box", environment, profile, rows, stale.value, store, state, scope, 1L) { true }
+                if (shown.value) ClientNamesReviewPanel("Box", environment, profile, { rows }, stale.value, store, state, scope, 1L) { true }
             } } }
         }
         rule.onNodeWithText("Review transfer names on Box").performClick()

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -66,11 +67,14 @@ class AliasBatchReviewInstrumentedTest {
                 AliasBatchReviewScreen(
                     transfers, store, scope, revision,
                     onAliasesChanged = { revision++ },
+                    canCopy = { true },
                     onBack = {}
                 )
             }
         }
-        rule.onNodeWithText("2 suggestions ready for review").assertExists()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("2 suggestions ready for review").fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithContentDescription(
             "Select proposed display name for Celebrity.Jeopardy.S04E02.720p.HEVC.x265-MeGusta.mkv"
         ).assertExists()
@@ -87,12 +91,16 @@ class AliasBatchReviewInstrumentedTest {
         }
         rule.onNodeWithText("Confirm 2 display names").assertExists()
         rule.onNodeWithText("Apply these local display names").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Names saved on this device.").fetchSemanticsNodes().isNotEmpty() }
         rule.runOnIdle {
             assertEquals("Celebrity Jeopardy S04E02", store.get(scope, hash1))
             assertEquals("A Movie (2024)", store.get(scope, hash2))
         }
         saveImage("batch-alias-saved-native-compose")
         rule.onNodeWithText("Undo last batch").performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Restored original queue labels for that batch.").fetchSemanticsNodes().isNotEmpty()
+        }
         rule.runOnIdle {
             assertNull(store.get(scope, hash1))
             assertNull(store.get(scope, hash2))
@@ -111,15 +119,20 @@ class AliasBatchReviewInstrumentedTest {
                         100, 50, false, "/remote")),
                     store, scope, revision,
                     onAliasesChanged = { revision++ },
+                    canCopy = { true },
                     onBack = {}
                 )
             }
+        }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("1 suggestions ready for review").fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("Select shown").performClick()
         rule.onNode(hasSetTextAction()).performTextReplacement("My chosen title")
         rule.onNodeWithText("Review 1 selected names").performClick()
         rule.onNodeWithText("Display as: My chosen title").assertExists()
         rule.onNodeWithText("Apply these local display names").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Names saved on this device.").fetchSemanticsNodes().isNotEmpty() }
         rule.runOnIdle {
             assertEquals("My chosen title", store.get(scope, hash))
             assertEquals(true, store.save(scope, hash, "Changed later"))
@@ -128,8 +141,10 @@ class AliasBatchReviewInstrumentedTest {
         rule.runOnIdle {
             assertEquals("Changed later", store.get(scope, hash))
         }
-        rule.onNodeWithText("Some names have changed; nothing was undone. Review them individually.")
-            .assertExists()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Some names have changed; nothing was undone. Review them individually.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
     }
     @Test fun staleBatchFailsAtomicallyRatherThanOverwriteAManualAlias() {
         val store = TransferAliasStore(InstrumentationRegistry.getInstrumentation().targetContext)

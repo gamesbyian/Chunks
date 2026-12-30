@@ -42,7 +42,12 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,20 +76,21 @@ internal fun LocalNamesReviewPanel(
         Text(if (state.open) "Hide transfer name review" else "Review transfer names on this device")
     }
     val coroutines = rememberCoroutineScope()
+    if (!state.open) return
     val blocked = LocalMutationFence.revision.blockingState.value
     val fence = LocalMutationFence.revision.snapshot()
     val rows = remember(transfers) { transfers.mapNotNull { t -> localTransferKey(t)?.let { TransferNameRow(it, t.name) } } }
-    if (state.open) TransferNamesReview(EnvironmentSnapshots.LOCAL, TransferCollectionStore.LOCAL_ENGINE_SCOPE, rows, stale,
+    TransferNamesReview(EnvironmentSnapshots.LOCAL, TransferCollectionStore.LOCAL_ENGINE_SCOPE, rows, stale,
         aliasStore, aliasRevision, state, coroutines, fence,
-        { !blocked && LocalMutationFence.revision.isCurrent(fence) }, onAliasesChanged)
+        { state.open && !blocked && LocalMutationFence.revision.isCurrent(fence) }, onAliasesChanged)
 }
 
 /**
  * One exact client's name review. [identity] is that client's alias key: a v1 or v2 digest, or a
  * verified pair. A truncated client locator never reaches this list.
  */
-internal class TransferNameRow(val key: UnifiedTransferKey, val name: String) {
-    val identity: String get() = key.storedIdentity()
+internal data class TransferNameRow(val identity: String, val name: String, val key: UnifiedTransferKey?) {
+    constructor(key: UnifiedTransferKey, name: String) : this(key.storedIdentity(), name, key)
 }
 
 /** Held by the caller so scrolling a list cannot drop selections or edits. Bound to one exact client. */
@@ -97,6 +103,92 @@ internal class TransferNamesReviewState {
     var undoable by mutableStateOf<List<AliasReviewWrite>>(emptyList())
     var feedback by mutableStateOf<String?>(null)
     var working by mutableStateOf(false)
+        private set
+
+    fun clearDraft() {
+        selected.clear()
+        edits.clear()
+        feedback = null
+    }
+
+    fun prepare(proposals: List<AliasReviewProposal>, validIdentity: (String) -> Boolean) {
+        if (working) return
+        val names = proposals.filter { selected[it.hash] == true }
+            .associate { it.hash to (edits[it.hash] ?: it.suggestedName) }
+        try {
+            awaiting = AliasReviewPlanner.prepare(proposals, names, validIdentity)
+            feedback = null
+        } catch (failure: IllegalArgumentException) {
+            feedback = failure.message ?: "Fix invalid names before continuing."
+        }
+    }
+
+    fun apply(coroutines: CoroutineScope, store: TransferAliasStore, scope: String,
+        current: () -> Boolean, validIdentity: (String) -> Boolean, settled: (Boolean, Int) -> Unit) {
+        val batch = awaiting
+        if (batch.isEmpty()) return
+        write(coroutines, current, { store.saveReviewedBatch(scope, batch, validIdentity, it) }) { saved ->
+            awaiting = emptyList()
+            if (saved) {
+                clearDraft()
+                undoable = batch
+            }
+            settled(saved, batch.size)
+        }
+    }
+
+    fun undo(coroutines: CoroutineScope, store: TransferAliasStore, scope: String,
+        current: () -> Boolean, settled: (Boolean) -> Unit) {
+        val batch = undoable
+        if (batch.isEmpty()) return
+        write(coroutines, current, { store.undoReviewedBatch(scope, batch, it) }) { undone ->
+            undoable = emptyList()
+            settled(undone)
+        }
+    }
+
+    private fun write(coroutines: CoroutineScope, current: () -> Boolean,
+        change: (() -> Boolean) -> Boolean, settled: (Boolean) -> Unit) {
+        if (working || !current()) return
+        working = true
+        coroutines.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val committed = withContext(Dispatchers.IO) {
+                    val task = currentCoroutineContext()
+                    try {
+                        change { task.isActive && current() }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: RuntimeException) {
+                        false
+                    }
+                }
+                settled(committed)
+            } finally {
+                working = false
+            }
+        }
+    }
+}
+
+/** Shared proposal read for the visible page of each name-review surface. */
+@Composable
+internal fun rememberNameProposals(shown: List<TransferNameRow>, aliasStore: TransferAliasStore,
+    scope: String, aliasRevision: Int, validIdentity: (String) -> Boolean): List<AliasReviewProposal>? {
+    val confirmed = rememberConfirmedMediaAssignments().value
+    return androidx.compose.runtime.key(shown, scope, aliasRevision, confirmed) {
+        produceState<List<AliasReviewProposal>?>(null) {
+            value = withContext(Dispatchers.IO) {
+                val task = currentCoroutineContext()
+                val eligible = shown.filter { validIdentity(it.identity) }
+                val aliases = aliasStore.getBatch(scope, eligible.mapTo(mutableSetOf()) { it.identity }) { task.ensureActive() }
+                AliasReviewPlanner.discoverFrom(eligible, { it.identity }, { it.name },
+                    hasAlias = { it.identity in aliases },
+                    identified = { row -> identifiedMediaNameSuggestions(row.key?.let { confirmed[MediaTransferKey.of(it)] }, row.name) },
+                    validIdentity = { true })
+            }
+        }.value
+    }
 }
 
 /** Exact stored identity in one environment: v1, full v2 or a verified pair. */
@@ -110,7 +202,7 @@ internal fun isAliasIdentity(environment: EnvironmentId, identity: String): Bool
  */
 @Composable
 internal fun ClientNamesReviewPanel(
-    clientLabel: String, environment: EnvironmentId, aliasScope: String, rows: List<TransferNameRow>, stale: Boolean,
+    clientLabel: String, environment: EnvironmentId, aliasScope: String, rows: @Composable () -> List<TransferNameRow>, stale: Boolean,
     aliasStore: TransferAliasStore, state: TransferNamesReviewState, coroutines: CoroutineScope, generation: Long,
     current: () -> Boolean
 ) {
@@ -119,8 +211,8 @@ internal fun ClientNamesReviewPanel(
             .semantics { stateDescription = if (state.open) "Expanded" else "Collapsed" }) {
             Text(if (state.open) "Hide name review for $clientLabel" else "Review transfer names on $clientLabel")
         }
-        if (state.open) TransferNamesReview(environment, aliasScope, rows, stale, aliasStore, TransferAliasStore.revision,
-            state, coroutines, generation, current) {}
+        if (state.open) TransferNamesReview(environment, aliasScope, rows(), stale, aliasStore, TransferAliasStore.revision,
+            state, coroutines, generation, { state.open && current() }) {}
     }
 }
 
@@ -139,23 +231,12 @@ private fun TransferNamesReview(
     current: () -> Boolean,
     onAliasesChanged: () -> Unit
 ) {
-    val confirmed = rememberConfirmedMediaAssignments().value
     val pages = state.pages
     val validIdentity = { identity: String -> isAliasIdentity(environment, identity) }
     val (total, shown) = remember(transfers, pages.query, pages.page) {
         AliasReviewPlanner.page(transfers, pages.query, pages.page) { it.name }
     }
-    // Preferences reads happen off the main thread; null until the review is ready.
-    val proposals by androidx.compose.runtime.key(pages.query, pages.page) {
-        produceState<List<AliasReviewProposal>?>(null, shown, aliasRevision, confirmed) {
-            value = withContext(Dispatchers.IO) {
-                AliasReviewPlanner.discoverFrom(shown, { it.identity }, { it.name },
-                    hasAlias = { aliasStore.get(scope, it.identity) != null },
-                    identified = { identifiedMediaNameSuggestions(confirmed[MediaTransferKey.of(it.key)], it.name) },
-                    validIdentity = validIdentity)
-            }
-        }
-    }
+    val proposals = rememberNameProposals(shown, aliasStore, scope, aliasRevision, validIdentity)
     val selected = state.selected
     val edits = state.edits
 
@@ -165,34 +246,24 @@ private fun TransferNamesReview(
             style = MaterialTheme.typography.bodySmall)
         state.feedback?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         if (state.undoable.isNotEmpty()) OutlinedButton(enabled = !state.working, onClick = {
-            val batch = state.undoable; state.working = true
-            coroutines.launch {
-                val undone = withContext(Dispatchers.IO) { aliasStore.undoReviewedBatch(scope, batch) }
-                state.undoable = emptyList(); state.working = false
+            state.undo(coroutines, aliasStore, scope, current) { undone ->
                 state.feedback = if (undone) "Restored the original names for that batch."
                     else "Some names have changed since; nothing was undone."
                 if (undone) onAliasesChanged()
             }
         }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo last batch (${state.undoable.size})") }
 
-        if (state.awaiting.isEmpty()) pages.Controls(total, !state.working) { selected.clear(); edits.clear(); state.feedback = null }
+        if (state.awaiting.isEmpty()) pages.Controls(total, !state.working, state::clearDraft)
         val list = proposals
         when {
             list == null -> Text("Preparing suggestions…", style = MaterialTheme.typography.bodySmall)
             state.awaiting.isNotEmpty() -> ConfirmNames(state.awaiting, stale || state.working,
                 onBack = { state.awaiting = emptyList() },
-                onApply = apply@{
-                    if (!current()) return@apply
-                    val batch = state.awaiting; state.working = true
-                    coroutines.launch {
-                        val saved = withContext(Dispatchers.IO) {
-                            runCatching { aliasStore.saveReviewedBatch(scope, batch, validIdentity) }.getOrDefault(false)
-                        }
-                        state.working = false; state.awaiting = emptyList()
-                        if (saved) {
-                            state.undoable = batch; selected.clear(); edits.clear(); onAliasesChanged()
-                            state.feedback = "Saved ${batch.size} names on this device."
-                        } else state.feedback = "No names were changed. One or more already have a name, or saving failed. Review again."
+                onApply = {
+                    state.apply(coroutines, aliasStore, scope, current, validIdentity) { saved, count ->
+                        if (saved) onAliasesChanged()
+                        state.feedback = if (saved) "Saved $count names on this device."
+                            else "No names were changed. One or more already have a name, or saving failed. Review again."
                     }
                 })
             list.isEmpty() -> Text("No suggestions on this page. Existing names are never overwritten.",
@@ -206,12 +277,7 @@ private fun TransferNamesReview(
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Select shown") }
                     TextButton(onClick = { selected.clear(); state.feedback = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear") }
                     Button(enabled = count > 0 && !stale, onClick = {
-                        val names = list.filter { selected[it.hash] == true }.associate { it.hash to (edits[it.hash] ?: it.suggestedName) }
-                        try {
-                            state.awaiting = AliasReviewPlanner.prepare(list, names, validIdentity); state.feedback = null
-                        } catch (failure: IllegalArgumentException) {
-                            state.feedback = failure.message ?: "Fix invalid names before continuing."
-                        }
+                        state.prepare(list, validIdentity)
                     }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review $count selected") }
                 }
                 if (stale) Text("Waiting for a current list before names can be saved.",
@@ -290,11 +356,12 @@ internal fun LazyListScope.combinedNameReviews(
         val scope = scopes[source.environment] ?: return@forEach
         item(key = "name-review-" + source.environment.value) {
             val store = LocalContext.current.let { remember(it) { TransferAliasStore(it) } }
-            val rows = remember(source.transfers) {
-                source.transfers.mapNotNull { row -> row.aliasOwner?.let { TransferNameRow(it, row.originalName) } }
-            }
-            ClientNamesReviewPanel(labels[source.environment] ?: "this client", source.environment, scope, rows,
-                stale = !source.canClaimCompleteLiveInventory, store,
+            ClientNamesReviewPanel(labels[source.environment] ?: "this client", source.environment, scope,
+                rows = {
+                    remember(source.transfers) {
+                        source.transfers.mapNotNull { row -> row.aliasOwner?.let { TransferNameRow(it, row.originalName) } }
+                    }
+                }, stale = !source.canClaimCompleteLiveInventory, store,
                 states.getOrPut(source.environment) { TransferNamesReviewState() }, coroutines, snapshotRevision, current)
         }
     }
