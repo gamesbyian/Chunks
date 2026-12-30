@@ -1,14 +1,18 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.net.Uri
 import android.system.Os
 import android.system.OsConstants
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
@@ -53,7 +57,32 @@ internal class RetrievalCheckpoint private constructor(
         file.delete() && !file.exists()
     }
 
+    sealed interface Publication {
+        data object Missing : Publication
+        data object Unconfirmed : Publication
+        data class Recovered(val name: String, val uri: Uri) : Publication
+    }
+
     companion object {
+        /** A recorded publication can only be recovered, even if its current bytes cannot be verified. */
+        fun recoverPublication(
+            context: Context, id: String, stage: File, size: Long, digest: String,
+            active: () -> Boolean, authorized: () -> Boolean
+        ): Publication {
+            val assessment = OwnedMediaStorePublicationJournal.assessExpected(context, id, size, digest) { !active() }
+            if (assessment.phase == null) {
+                val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$id.log")
+                return if (active() && Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) Publication.Missing
+                    else Publication.Unconfirmed
+            }
+            if (size > MAX_DAV_UPLOAD_BYTES) stage.delete()
+            val receipt = assessment.publishedEvidence ?: return Publication.Unconfirmed
+            val uri = receipt.rowUri ?: return Publication.Unconfirmed
+            if (!authorized()) return Publication.Unconfirmed
+            stage.delete()
+            return Publication.Recovered(receipt.requestedName, Uri.parse(uri))
+        }
+
         fun davId(record: LocalWebDavReceiptJournal.Pending) =
             sha256("retrieve-v1:${record.place}:${record.source}:${record.id}:${record.digest}".toByteArray()).take(32)
         fun sftpId(record: LocalWebDavReceiptJournal.Pending, uid: Int) =
