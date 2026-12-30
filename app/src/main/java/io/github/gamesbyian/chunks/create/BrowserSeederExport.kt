@@ -19,11 +19,14 @@ import kotlinx.coroutines.*
 internal class BrowserSeederExport private constructor(val bytes: ByteArray, val hash: String,
                                                        val name: String, val size: Long, val fileSha256: String?) {
     // The browser companion holds a single small file in memory. No URL or tracker is encoded.
-    fun peerCode(): String? {
+    private val code: String? by lazy {
         if (size !in 1L..67_108_864L || bytes.size > 100_000 || name.length > 255 ||
-            name.indices.any { name[it].isISOControl() || Character.getType(name.codePointAt(it)) == Character.FORMAT.toInt() }) return null
-        return "chunks-peer-v1:" + java.util.Base64.getEncoder().encodeToString(bytes)
+            name.indices.any { name[it].isISOControl() || Character.getType(name.codePointAt(it)) == Character.FORMAT.toInt() })
+            null
+        else "chunks-peer-v1:" + java.util.Base64.getEncoder().encodeToString(bytes)
     }
+
+    fun peerCode(): String? = code
 
     companion object {
         /** Match the browser compact mode, leaving extra room for long UTF-8 filenames. */
@@ -103,7 +106,7 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
     Text("Definition only · ${plan.name} · ${plan.size} bytes\nV1 · ${plan.hash}")
     Text("Includes the filename, length and piece hashes. Excludes trackers, web seeds, comments, nodes and file contents.")
     val clipboard = rememberInformationClipboard(plan, sensitive = true) { authorized() && export === plan }
-    val peerCode = remember(plan) { plan.peerCode() }
+    val peerCode = plan.peerCode()
     if (peerCode != null) {
         Text("Chunks browser peer · Open a trusted copy of the Chunks browser peer page on both devices. " +
             "Paste this code or choose the exported definition. Compare the V1 hash and enter the same trusted " +

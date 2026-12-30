@@ -22,7 +22,8 @@ internal fun BrowserSeederExport.receiverLink(page: String): String? {
     if (labels.size < 2 || !labels.last().matches(Regex("[a-z]{2,63}"))) return null
     if (labels.any { it.length !in 1..63 || it.startsWith("xn--") || it.startsWith('-') || it.endsWith('-') ||
             it.any { c -> c !in 'a'..'z' && c !in '0'..'9' && c != '-' } }) return null
-    return (page + "#" + (peerCode() ?: return null)).takeIf { it.length <= 2048 }
+    val code = peerCode() ?: return null
+    return if (page.length + 1 + code.length <= 2048) "$page#$code" else null
 }
 
 @Composable
