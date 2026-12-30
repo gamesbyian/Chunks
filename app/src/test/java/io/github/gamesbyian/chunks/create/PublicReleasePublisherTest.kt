@@ -225,21 +225,21 @@ class PublicReleasePublisherTest {
         assertEquals(Outcome.WRONG_ACCOUNT, publishSecond(token).outcome)
         assertEquals(Outcome.PUBLISHED, publishSecond(other).outcome)
         assertEquals(selected.mapValues { Result.MATCH }, compare())
-        println("PROBE published $tag ${listing.inspect(repo, "publisher", tag, entry) { true }}")
+        println("PROBE published $tag ${listing.inspect(repo, "publisher", tag, entry) { true }.outcome}")
         assertEquals(Outcome.NOT_READY, run(Action.PUBLISH, entry).outcome)
         val revised = PublicShareManifest.review(TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("file.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("file.bin"), 4L) { "data".byteInputStream() }
         ), trackerTiers = emptyList(), private = false)), false, "Release two", "Summary two", Instant.EPOCH)
-        assertEquals(Result.BOTH, listing.inspect(repo, "publisher", tag, revised) { true })
+        assertEquals(Result.BOTH, listing.inspect(repo, "publisher", tag, revised) { true }.outcome)
         assertEquals(Outcome.WRONG_ACCOUNT, run(Action.REVISE, revised, other).outcome)
         val previous = checked()
         assertEquals(Outcome.REVISED, run(Action.REVISE, revised).outcome)
         assertEquals(Outcome.NOT_READY, publisher.run(Action.REVISE, repo, "publisher", tag,
             entry, 1, token, previous) { true }.outcome)
-        assertEquals(Result.MATCH, listing.inspect(repo, "publisher", tag, revised) { true })
+        assertEquals(Result.MATCH, listing.inspect(repo, "publisher", tag, revised) { true }.outcome)
         assertEquals(Outcome.NOT_READY, run(Action.WITHDRAW, entry).outcome)
         assertEquals(Outcome.WITHDRAWN, run(Action.WITHDRAW, revised).outcome)
-        assertEquals(Result.TAG_NOT_FOUND, listing.inspect(repo, "publisher", tag, revised, checkMissingTag = true) { true })
+        assertEquals(Result.TAG_NOT_FOUND, listing.inspect(repo, "publisher", tag, revised, checkMissingTag = true) { true }.outcome)
         assertEquals(Outcome.NOT_READY, run(Action.PUBLISH, revised).outcome)
         println("PROBE signed $signed")
     }
