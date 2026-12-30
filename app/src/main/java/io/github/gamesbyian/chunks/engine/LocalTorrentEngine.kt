@@ -5033,14 +5033,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             synchronized(this) {
                 if (!started || handles[key] != dispatched || nativeReviewTokens[key] != generation || !dispatched.isValid)
                     return LocalCommandResult(LocalCommandOutcome.UNCERTAIN, null)
-                val observed = dispatched.status(TorrentHandle.QUERY_NAME)
-                val flags = observed.flags()
-                val stopped = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
-                    !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
-                if (stopped == wantStopped || System.nanoTime() >= deadline) {
-                    val outcome = if (stopped == wantStopped) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
-                    return LocalCommandResult(outcome, projectTransferStatus(key, dispatched, observed,
-                        readTrackers = false, readAvailability = false))
+                dispatched.withOwnedStatus(TorrentHandle.QUERY_NAME) { observed ->
+                    val flags = observed.runFlags()
+                    if (flags.stopped == wantStopped || System.nanoTime() >= deadline) {
+                        val outcome = if (flags.stopped == wantStopped) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
+                        return LocalCommandResult(outcome, projectTransferStatus(key, dispatched, observed,
+                            readTrackers = false, readAvailability = false, flags = flags))
+                    }
                 }
             }
             Thread.sleep(25)
@@ -8068,16 +8067,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val held = session.isPaused
         val rows = handles.map { (hash, handle) ->
             if (!handle.isValid) return@synchronized null
-            val status = handle.status(TorrentHandle.QUERY_NAME)
-            val flags = status.flags()
-            val managed = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
-            val identity = if (managed) readVerifiedInfohashes(hash)?.identity else null
-            LocalQueueActivity.Job(transferState(status.state()),
-                flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero(),
-                managed, status.errorCode()?.isError == true,
-                nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null,
-                if (identity != null) status.name().orEmpty() else "", if (identity != null) hash else "",
-                identity?.takeIf { it.v2 != null }, handle.queuePosition())
+            handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { status ->
+                val flags = status.runFlags()
+                val identity = if (flags.automaticallyManaged) readVerifiedInfohashes(hash)?.identity else null
+                LocalQueueActivity.Job(transferState(status.state()), flags.paused, flags.automaticallyManaged,
+                    status.errorCode()?.isError == true,
+                    nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null,
+                    if (identity != null) status.name().orEmpty() else "", if (identity != null) hash else "",
+                    identity?.takeIf { it.v2 != null }, handle.queuePosition())
+            }
         }
         if (held != session.isPaused) return@synchronized null
         LocalQueueActivity(settings.activeDownloads(), settings.activeSeeds(), settings.activeLimit(),
@@ -8412,14 +8410,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             for ((hash, handle) in roster) {
                 if (!handle.isValid) continue
-                val status = handle.status(fields)
-                val flags = status.flags()
-                if (flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero() &&
-                    !flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()) stopped++
-                val hold = transferCompletionHold(hash, status)
-                val state = if (hold == null) transferState(status.state()) else LocalTransferState.UNKNOWN
-                states[state.ordinal]++
-                if (transferError(hash, handle, status, nativeStatusError(status), hold) != null) errors++
+                handle.withOwnedStatus(fields) { status ->
+                    if (status.runFlags().stopped) stopped++
+                    val hold = transferCompletionHold(hash, status)
+                    val state = if (hold == null) transferState(status.state()) else LocalTransferState.UNKNOWN
+                    states[state.ordinal]++
+                    if (transferError(hash, handle, status, nativeStatusError(status), hold) != null) errors++
+                }
             }
         } finally {
             fields.delete()
@@ -8435,11 +8432,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             return current.any { handle ->
                 if (!handle.isValid) return@any false
-                // Use a fresh status call, like list(), but leave optional fields unrequested.
-                val flags = handle.status(statusQueries).flags()
-                val paused = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
-                val automaticallyManaged = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
-                !paused || automaticallyManaged
+                handle.withOwnedStatus(statusQueries) { !it.runFlags().stopped }
             }
         } finally {
             statusQueries.delete()
@@ -9643,11 +9636,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         readAvailability: Boolean = true
     ): LocalTransferStatus? {
         if (!handle.isValid) return null
-        val status = if (!readAvailability) handle.status(TorrentHandle.QUERY_NAME) else {
-            val fields = TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES)
-            try { handle.status(fields) } finally { fields.delete() }
+        if (!readAvailability) return handle.withOwnedStatus(TorrentHandle.QUERY_NAME) {
+            projectTransferStatus(hash, handle, it, readTrackers, readAvailability = false)
         }
-        return projectTransferStatus(hash, handle, status, readTrackers, readAvailability)
+        val fields = TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES)
+        return try {
+            handle.withOwnedStatus(fields) { projectTransferStatus(hash, handle, it, readTrackers, readAvailability = true) }
+        } finally {
+            fields.delete()
+        }
     }
 
     private fun nativeStatusError(status: TorrentStatus): String? =
@@ -9670,11 +9667,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         handle: TorrentHandle,
         status: TorrentStatus,
         readTrackers: Boolean,
-        readAvailability: Boolean
+        readAvailability: Boolean,
+        flags: NativeObservedRunFlags = status.runFlags()
     ): LocalTransferStatus {
-        val flags = status.flags()
-        val paused = flags.and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()
-        val automaticallyManaged = flags.and_(org.libtorrent4j.TorrentFlags.AUTO_MANAGED).non_zero()
         val error = nativeStatusError(status)
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
         // reread its BLOB on a list tick. A locator alone cannot confirm a BEP 52 job.
@@ -9688,9 +9683,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             selectionHeld = deferredStartNotices[hash]?.selection == true,
             name = status.name(),
             state = if (completionHold == null) transferState(status.state()) else LocalTransferState.UNKNOWN,
-            stopped = paused && !automaticallyManaged,
-            automaticallyManaged = automaticallyManaged,
-            waitingForSlot = paused && automaticallyManaged,
+            stopped = flags.stopped,
+            automaticallyManaged = flags.automaticallyManaged,
+            waitingForSlot = flags.paused && flags.automaticallyManaged,
             progressPpm = if (completionHold == null) truthfulProgressPpm(status, error) else 0,
             wantedBytes = status.totalWanted(),
             doneBytes = status.totalWantedDone(),
@@ -9698,7 +9693,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             payloadUploadedBytes = status.allTimeUpload(),
             peers = status.numPeers(),
             metadataKnown = status.hasMetadata(),
-            uploadOnly = status.flags().and_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE).non_zero(),
+            uploadOnly = flags.uploadOnly,
             savePath = handle.savePath(),
             error = transferError(hash, handle, status, error, completionHold),
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
@@ -9715,8 +9710,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             addedAtEpochMillis = status.addedTime().takeIf { it > 0 },
             finishedAtEpochMillis = status.completedTime().takeIf { it > 0 },
             nativeReviewToken = nativeReviewTokens[hash].orEmpty(),
-            stopsAfterCheck = !paused &&
-                status.flags().and_(org.libtorrent4j.TorrentFlags.STOP_WHEN_READY).non_zero()
+            stopsAfterCheck = !flags.paused && flags.stopWhenReady
         )
     }
 

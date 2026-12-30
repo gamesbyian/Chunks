@@ -19,10 +19,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.libtorrent4j.TorrentBuilder
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentStatus
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.int_string_map
 import org.libtorrent4j.swig.libtorrent
+import org.libtorrent4j.swig.torrent_flags_t
+import org.libtorrent4j.swig.torrent_status
 
 /**
  * Real libtorrent sessions transferring real bytes over loopback BitTorrent
@@ -85,6 +89,38 @@ class LocalTorrentEngineTest {
     private fun added(result: LocalAddResult): LocalTransferStatus {
         assertTrue(result.toString(), result is LocalAddResult.AddedStopped)
         return (result as LocalAddResult.AddedStopped).status
+    }
+
+    @Test fun scalarRunFlagsMatchThePackagedNativeMasks() {
+        val masks = listOf(TorrentFlags.PAUSED, TorrentFlags.AUTO_MANAGED, TorrentFlags.UPLOAD_MODE, TorrentFlags.STOP_WHEN_READY)
+        val raw = torrent_status()
+        try {
+            for (combination in 0 until (1 shl masks.size)) {
+                var flags = torrent_flags_t()
+                try {
+                    for ((index, mask) in masks.withIndex()) if (combination and (1 shl index) != 0) {
+                        val next = flags.or_(mask)
+                        flags.delete()
+                        flags = next
+                    }
+                    raw.setFlags(flags)
+                    val observed = TorrentStatus(raw).runFlags()
+                    fun native(index: Int): Boolean {
+                        val match = flags.and_(masks[index])
+                        return try { match.non_zero() } finally { match.delete() }
+                    }
+                    assertEquals(native(0), observed.paused)
+                    assertEquals(native(1), observed.automaticallyManaged)
+                    assertEquals(native(0) && !native(1), observed.stopped)
+                    assertEquals(native(2), observed.uploadOnly)
+                    assertEquals(native(3), observed.stopWhenReady)
+                } finally {
+                    flags.delete()
+                }
+            }
+        } finally {
+            raw.delete()
+        }
     }
 
     @Test fun downloadsRealBytesFromALoopbackSeedAndThenSeeds() {
