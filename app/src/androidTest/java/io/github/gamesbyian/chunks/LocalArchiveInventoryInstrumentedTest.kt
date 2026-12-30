@@ -331,7 +331,6 @@ class LocalArchiveInventoryInstrumentedTest {
             assertNull("Revoked authority must withhold the staged volumes", cancelledStage)
             assertTrue(requireNotNull(staging.list()).isEmpty())
             requireNotNull(LocalArchiveInventory.captureExactDiskStage(engine, review, group, staging)).use { staged ->
-                assertEquals(snapshot.sizeBytes, staged.sizeBytes)
                 assertEquals(names.map { name ->
                     MessageDigest.getInstance("SHA-256").digest(archives.getValue(name))
                         .joinToString("") { "%02x".format(it.toInt() and 255) }
@@ -341,6 +340,7 @@ class LocalArchiveInventoryInstrumentedTest {
                 val firstLend = requireNotNull(staged.withReadOnlyVolumes { volumes ->
                     assertNull(staged.withReadOnlyVolumes { error("overlapping consumer") })
                     assertEquals(staged.sha256, volumes.map { it.sha256 })
+                    assertEquals(snapshot.sizeBytes, volumes.sumOf { it.size })
                     volumes.zip(names).map { (volume, name) ->
                         val fd = volume.descriptor.fileDescriptor
                         val stat = Os.fstat(fd)

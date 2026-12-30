@@ -23,8 +23,6 @@ internal class LocalArchiveDiskStage private constructor(
     private data class Volume(val descriptor: ParcelFileDescriptor, val size: Long)
     private data class Writer(val descriptor: ParcelFileDescriptor, val digest: MessageDigest)
 
-    val sizeBytes: Long get() = volumes.sumOf { it.size }
-
     override fun openVolume(index: Int): ArchiveReadOnlyVolume? {
         val volume = volumes[index]
         val descriptor = reopenForHandoff(volume) ?: return null
@@ -68,7 +66,7 @@ internal class LocalArchiveDiskStage private constructor(
         fun stage(privateCache: File, plan: LocalArchivePiecePlan,
                   open: (LocalTransferFile) -> MediaByteSource?,
                   cancelled: () -> Boolean,
-                  writeChunk: (FileDescriptor, ByteArray, Int, Int, Long) -> Int = Os::pwrite): LocalArchiveDiskStage? {
+                  writeChunk: (FileDescriptor, ByteArray, Int, Int, Long) -> Int = Os::pwrite): LocalArchiveInputStage? {
             val bytes = plan.selected.sumOf { it.sizeBytes }
             if (bytes !in 1..LocalArchivePiecePlan.CaptureBudget.DISK.selectedBytes ||
                 !active.tryAcquire()) return null
