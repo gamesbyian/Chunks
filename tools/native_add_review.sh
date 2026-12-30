@@ -51,14 +51,15 @@ fi
 export CHUNKS_ATLAS_MANIFEST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/native_atlas_manifest.json"
 python3 - <<'PY'
 from pathlib import Path
-import json, struct, os
+import json, os, sys
 root=Path(os.environ["RUNNER_TEMP"])/"chunks-add-native-review"
-manifest=json.load(open(os.environ["CHUNKS_ATLAS_MANIFEST"], encoding="utf-8"))
+manifest_path=Path(os.environ["CHUNKS_ATLAS_MANIFEST"])
+sys.path.insert(0, str(manifest_path.parent))
+from png_header import png_dimensions
+with manifest_path.open(encoding="utf-8") as source:
+    manifest=json.load(source)
 for name in [e["image"] for e in manifest["required"]]:
-    raw=(root/name).read_bytes()
-    assert raw[:8]==b"\x89PNG\r\n\x1a\n", "Not a real PNG screenshot"
-    assert raw[12:16]==b"IHDR"
-    w,h=struct.unpack(">II",raw[16:24])
+    w,h=png_dimensions(root/name)
     assert w>=300 and h>=500
     print("CHUNKS_ADD_NATIVE_ATLAS validated",name,w,h)
 PY
