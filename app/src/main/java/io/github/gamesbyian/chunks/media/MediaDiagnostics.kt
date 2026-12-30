@@ -46,14 +46,29 @@ object LocalCoverFinder {
     private val names = listOf("cover", "folder", "front", "poster", "albumartsmall", "albumart", "thumb")
     private val exts = setOf("jpg", "jpeg", "png", "webp")
 
-    fun pick(files: List<MediaFileHint>): MediaFileHint? = files.mapNotNull { f ->
-        val leaf = f.path.substringAfterLast('/').substringAfterLast('\\')
-        val ext = leaf.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        val stem = leaf.substringBeforeLast('.').lowercase(Locale.ROOT).replace(Regex("[^a-z]"), "")
-        val rank = names.indexOfFirst { stem == it || stem.startsWith(it) }
-        val depth = f.path.count { it == '/' || it == '\\' }
-        val size = f.sizeBytes
-        if (ext !in exts || rank < 0 || depth > 2 || (size != null && size !in 4_096L..6L * 1024 * 1024)) null
-        else Triple(f, rank, depth)
-    }.minWithOrNull(compareBy<Triple<MediaFileHint, Int, Int>> { it.third }.thenBy { it.second }.thenBy { it.first.path })?.first
+    private val nonLetters = Regex("[^a-z]")
+
+    fun pick(files: List<MediaFileHint>): MediaFileHint? {
+        var best: MediaFileHint? = null
+        var bestDepth = Int.MAX_VALUE
+        var bestRank = Int.MAX_VALUE
+        for (file in files) {
+            val size = file.sizeBytes
+            if (size != null && size !in 4_096L..6L * 1024 * 1024) continue
+            val leaf = file.path.substringAfterLast('/').substringAfterLast('\\')
+            if (leaf.substringAfterLast('.', "").lowercase(Locale.ROOT) !in exts) continue
+            val depth = file.path.count { it == '/' || it == '\\' }
+            if (depth > 2 || depth > bestDepth) continue
+            val stem = leaf.substringBeforeLast('.').lowercase(Locale.ROOT).replace(nonLetters, "")
+            val rank = names.indexOfFirst { stem.startsWith(it) }
+            if (rank < 0) continue
+            val previous = best
+            if (depth == bestDepth && previous != null &&
+                (rank > bestRank || rank == bestRank && file.path >= previous.path)) continue
+            best = file
+            bestDepth = depth
+            bestRank = rank
+        }
+        return best
+    }
 }
