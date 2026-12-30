@@ -13,18 +13,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-/**
- * A newly added local transfer that the current search or filter hides.
- * Only an exact infohash present in the observed inventory counts; a pending,
- * refused or unobserved Add never produces this notice.
- */
-internal object LocalAddedVisibility {
-    fun hiddenByView(addedHash: String?, inventory: List<String>, shown: List<String>): Boolean {
-        val hash = addedHash ?: return false
-        return inventory.any { it.equals(hash, ignoreCase = true) } &&
-            shown.none { it.equals(hash, ignoreCase = true) }
-    }
-}
+internal fun addedTransferViewKey(query: String, filterName: String) = query + "\u0000" + filterName
 
 /**
  * Clearing changes only the view (search text and filter), never sort, jobs or destinations.
@@ -53,10 +42,11 @@ internal fun LocalAddedHiddenNotice(
  * account, retires the notice just as on the local device.
  */
 internal data class RemoteAddedRecord(val aliasScope: String, val hash: String, val viewKey: String) {
-    fun hiddenIn(
-        scope: String, currentViewKey: String, inventory: List<String>, shown: List<String>
+    inline fun <T> hiddenIn(
+        scope: String, currentViewKey: String, inventory: List<T>, shown: List<T>, locator: (T) -> String
     ): Boolean = scope == aliasScope && currentViewKey == viewKey &&
-        LocalAddedVisibility.hiddenByView(hash, inventory, shown)
+        inventory.any { locator(it).equals(hash, ignoreCase = true) } &&
+        shown.none { locator(it).equals(hash, ignoreCase = true) }
 
     /**
      * The exact Combined key for this verified Add, only while the same
@@ -74,9 +64,6 @@ internal data class RemoteAddedRecord(val aliasScope: String, val hash: String, 
         }
     }
 
-    companion object {
-        fun viewKey(query: String, filterName: String) = query + "\u0000" + filterName
-    }
 }
 
 /** The local's exact Combined key for an acknowledged Add, or null for a malformed hash. */

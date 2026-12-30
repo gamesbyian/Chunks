@@ -1053,8 +1053,8 @@ internal fun TransfersScreen(
     }
     val visible = searched.orEmpty()
     val addedHidden = searched != null && remember(addedRecord, aliasScope, query, filter, list, visible) {
-        addedRecord?.hiddenIn(aliasScope, RemoteAddedRecord.viewKey(query, filter.name),
-            list.map { it.hash }, visible.map { it.hash }) == true
+        addedRecord?.hiddenIn(aliasScope, addedTransferViewKey(query, filter.name),
+            list, visible) { it.hash } == true
     }
     val topControlScope = rememberCoroutineScope()
     val context = LocalContext.current
