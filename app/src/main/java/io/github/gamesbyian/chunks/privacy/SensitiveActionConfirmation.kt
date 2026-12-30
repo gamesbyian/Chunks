@@ -31,6 +31,7 @@ import io.github.gamesbyian.chunks.LocalEngineService
 import io.github.gamesbyian.chunks.OutlinedButton
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.TransferCollectionStore
+import java.util.UUID
 
 /**
  * Asks Android for a fresh confirmation before a sensitive action while a transfer lock is on.
@@ -45,7 +46,9 @@ internal object SensitiveActionConfirmation {
     /** One Android prompt. Replaced in tests, which have no biometric or keyguard screen. */
     internal var prompt: (Activity, String, TransferUnlockMethod, (Boolean) -> Unit) -> Unit = ::askAndroid
 
-    private var waiting: Activity? = null
+    private class Confirmation(val activity: Activity)
+
+    private var waiting: Confirmation? = null
 
     /** [always] asks even with no transfer lock on: for the one action that lets saved passwords leave the app. */
     fun request(context: Context, title: String, scope: String?, always: Boolean = false, action: () -> Unit) {
@@ -57,20 +60,24 @@ internal object SensitiveActionConfirmation {
             refused(context, "Set up a screen lock in Android Settings first. Nothing was changed.")
             return
         }
-        if (waiting?.isDestroyed == false) return
-        waiting = activity
-        ask(activity, title, needed.toList()) { confirmed ->
-            waiting = null
-            if (confirmed && !activity.isDestroyed) action()
-            else refused(context, "Not confirmed. Nothing was changed.")
-        }
-    }
+        if (waiting?.activity?.isDestroyed == false) return
+        val request = Confirmation(activity)
+        waiting = request
+        val methods = needed.iterator()
 
-    /** Locks can ask for different methods; each one asked for has to pass. */
-    private fun ask(activity: Activity, title: String, methods: List<TransferUnlockMethod>, finished: (Boolean) -> Unit) {
-        prompt(activity, title, methods.first()) { passed ->
-            if (!passed || methods.size == 1) finished(passed) else ask(activity, title, methods.drop(1), finished)
+        fun askNext() {
+            prompt(activity, title, methods.next()) { confirmed ->
+                if (waiting !== request) return@prompt
+                if (confirmed && !activity.isDestroyed && methods.hasNext()) {
+                    askNext()
+                } else {
+                    waiting = null
+                    if (confirmed && !activity.isDestroyed) action()
+                    else refused(context, "Not confirmed. Nothing was changed.")
+                }
+            }
         }
+        askNext()
     }
 
     private fun refused(context: Context, message: String) =
@@ -93,14 +100,20 @@ internal object SensitiveActionConfirmation {
         val session = TransferPrivacyRuntime.session
         val open = session.unlockedScopes()
         var launcher: ActivityResultLauncher<android.content.Intent>? = null
-        launcher = registry.register("chunks-sensitive-action", ActivityResultContracts.StartActivityForResult()) { result ->
-            launcher?.unregister()
-            val passed = result.resultCode == Activity.RESULT_OK && TransferDeviceAuthenticator.hasSecureLock(activity)
+        // An Android-restored result from another request has a different key.
+        val requestKey = "chunks-sensitive-action-${UUID.randomUUID()}"
+        launcher = registry.register(requestKey, ActivityResultContracts.StartActivityForResult()) { result ->
+            val active = launcher ?: return@register
+            launcher = null
+            active.unregister()
+            val passed = result.resultCode == Activity.RESULT_OK && !activity.isDestroyed &&
+                TransferDeviceAuthenticator.hasSecureLock(activity)
             if (passed) open.forEach { scope -> session.beginUnlock(scope)?.let { session.finishUnlock(it, true) } }
             finished(passed)
         }
-        try { launcher.launch(intent) } catch (_: Exception) {
-            launcher.unregister()
+        try { requireNotNull(launcher).launch(intent) } catch (_: RuntimeException) {
+            launcher?.unregister()
+            launcher = null
             finished(false)
         }
     }
