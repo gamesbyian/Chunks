@@ -44,7 +44,7 @@ internal object LocalEngineHolder {
             }
             return it
         }
-        val savedCalendar = checkNotNull(LocalSpeedCalendarStore(context).read()) { "Local speed calendar is unreadable" }
+        val savedCalendar = checkNotNull(LocalSpeedCalendarStore.shared(context).read()) { "Local speed calendar is unreadable" }
         val startupLimits = checkNotNull(effectiveSpeed(context, savedCalendar, rateLimitsPreferred(context), Instant.now())) {
             "Local limits by network are unreadable"
         }
@@ -476,7 +476,7 @@ internal object LocalEngineHolder {
         deviceCommand(TransferActionKind.CLIENT_SPEED, ::recordedFlag) { setRateLimitsPreferredNow(context, limits) }
 
     private fun setRateLimitsPreferredNow(context: Context, limits: LocalRateLimits): Boolean {
-        val calendar = LocalSpeedCalendarStore(context).read() ?: return false
+        val calendar = LocalSpeedCalendarStore.shared(context).read() ?: return false
         val desired = effectiveSpeed(context, calendar, limits, Instant.now()) ?: return false
         val running = engine
         return LocalRateLimitPreferenceTransaction.commitIfApplied(
@@ -494,7 +494,7 @@ internal object LocalEngineHolder {
     @Synchronized
     fun refreshSpeedCalendar(context: Context, now: Instant = Instant.now()): Boolean {
         val live = engine ?: return true
-        val store = LocalSpeedCalendarStore(context)
+        val store = LocalSpeedCalendarStore.shared(context)
         val state = store.read() ?: return false
         if (state.overrideWindow?.let { now >= it.end } == true) store.save(state.copy(overrideWindow = null))
         val desired = effectiveSpeed(context, state, rateLimitsPreferred(context), now) ?: return false
@@ -509,7 +509,7 @@ internal object LocalEngineHolder {
     @Synchronized
     fun readSpeedStatus(context: Context, showNetwork: Boolean = false): LocalSpeedStatus {
         val now = Instant.now()
-        val calendar = LocalSpeedCalendarStore(context).read()
+        val calendar = LocalSpeedCalendarStore.shared(context).read()
         val limits = LocalNetworkSpeedLimitStore(context).read()
         val networks = if (showNetwork || (calendar != null && limits?.caps?.isNotEmpty() == true))
             LocalNetworkKind.observe(context) else null
@@ -526,7 +526,7 @@ internal object LocalEngineHolder {
         deviceCommand(TransferActionKind.CLIENT_SCHEDULE, ::recordedFlag) { saveSpeedCalendarNow(context, expected, proposed) }
 
     private fun saveSpeedCalendarNow(context: Context, expected: LocalSpeedCalendarState?, proposed: LocalSpeedCalendarState): Boolean {
-        val store = LocalSpeedCalendarStore(context)
+        val store = LocalSpeedCalendarStore.shared(context)
         if (store.read() != expected || (expected == null && proposed.calendar != null)) return false
         val now = Instant.now()
         if (proposed.overrideWindow != null && (proposed.calendar != expected?.calendar ||
@@ -552,7 +552,7 @@ internal object LocalEngineHolder {
     private fun saveNetworkSpeedNow(context: Context, expected: LocalNetworkSpeedLimits?, proposed: LocalNetworkSpeedLimits): Boolean {
         val store = LocalNetworkSpeedLimitStore(context)
         if (store.read() != expected || (expected == null && proposed.caps.isNotEmpty())) return false
-        val calendar = LocalSpeedCalendarStore(context).read() ?: return false
+        val calendar = LocalSpeedCalendarStore.shared(context).read() ?: return false
         val desired = effectiveSpeed(context, calendar, rateLimitsPreferred(context), Instant.now(), proposed) ?: return false
         val live = engine
         if (live != null && !speedEnforcement.reconcile(desired, explicit = true,

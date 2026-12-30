@@ -174,7 +174,7 @@ internal object DevicePreferences {
         }, show = { if (it == 0) "No limit" else "${it / 1024} KiB/s" })
 
     private val calendar = PreferenceOwner("$NOW_AND_LATER A temporary override is cleared.",
-        { LocalSpeedCalendarStore(it).read() }, live = true) { context, reviewed, target ->
+        { LocalSpeedCalendarStore.shared(it).read() }, live = true) { context, reviewed, target ->
         LocalEngineHolder.saveSpeedCalendar(context, reviewed, target)
     }
 

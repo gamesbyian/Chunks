@@ -11,6 +11,7 @@ import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,12 +27,12 @@ class LocalSpeedCalendarStoreTest {
         LocalRateLimits(64 * 1024, 32 * 1024))
 
     @Test fun calendarAndExpiryRoundTripTogetherAndMalformedFileIsPreserved() {
-        val store = LocalSpeedCalendarStore(context)
+        val store = LocalSpeedCalendarStore.shared(context)
         assertEquals(LocalSpeedCalendarState(), store.read())
         val active = Instant.parse("2026-12-06T01:00:00Z")
         val expected = LocalSpeedCalendarState(calendar, requireNotNull(calendar.windowAt(active)))
         assertTrue(store.save(expected))
-        assertEquals(expected, LocalSpeedCalendarStore(context).read())
+        assertEquals(expected, LocalSpeedCalendarStore.shared(context).read())
         val file = File(context.filesDir, "local-speed-calendar.json")
         file.writeText("{invalid")
         assertNull(store.read())
@@ -39,6 +40,24 @@ class LocalSpeedCalendarStoreTest {
         assertEquals("{invalid", file.readText())
         assertTrue(LocalEngineHolder.saveSpeedCalendar(context, null, LocalSpeedCalendarState()))
         assertEquals(LocalSpeedCalendarState(), store.read())
+    }
+
+    @Test fun exactReadsReuseTheCalendarButStillReopenChangedOrRestoredBytes() {
+        val store = LocalSpeedCalendarStore.shared(context)
+        assertTrue(store.save(LocalSpeedCalendarState(calendar)))
+        val first = requireNotNull(store.read())
+        assertSame(first, LocalSpeedCalendarStore.shared(context).read())
+
+        val path = File(context.filesDir, "local-speed-calendar.json")
+        val original = path.readText()
+        val changed = original.replace("Evening café", "Earlier café")
+        assertEquals(original.toByteArray().size, changed.toByteArray().size)
+        path.writeText(changed)
+        assertEquals("Earlier café", store.read()?.calendar?.name)
+        path.writeText(changed.dropLast(1))
+        assertNull(store.read())
+        path.writeText(original)
+        assertEquals(first, store.read())
     }
 
     @Test fun savingFutureCalendarKeepsNormalLimitsAndDoesNotStartTheEngine() {

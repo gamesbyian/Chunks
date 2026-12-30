@@ -53,7 +53,7 @@ class LocalNetworkSpeedLimitsTest {
 
     @Before fun reset() {
         store.save(LocalNetworkSpeedLimits())
-        LocalSpeedCalendarStore(context).save(LocalSpeedCalendarState())
+        LocalSpeedCalendarStore.shared(context).save(LocalSpeedCalendarState())
         assertTrue(LocalEngineHolder.setRateLimitsPreferred(context, normal))
     }
     @After fun clear() = reset()

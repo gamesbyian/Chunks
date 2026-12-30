@@ -55,7 +55,7 @@ class LocalSpeedCalendarUiTest {
             .performScrollTo().performTextInput("48")
         rule.onNodeWithText("Save speed calendar").performScrollTo().performClick()
         waitText("Speed calendar saved.")
-        val saved = requireNotNull(LocalSpeedCalendarStore(context).read()?.calendar)
+        val saved = requireNotNull(LocalSpeedCalendarStore.shared(context).read()?.calendar)
         assertTrue(saved.enabled)
         assertEquals(LocalRateLimits(48 * 1024, 0), saved.limits)
         assertEquals(normal, LocalEngineHolder.rateLimitsPreferred(context))
@@ -69,7 +69,7 @@ class LocalSpeedCalendarUiTest {
         val calendar = LocalSpeedCalendar(true, "Café schedule", ZoneId.of("UTC"), setOf(DayOfWeek.MONDAY),
             LocalTime.of(22, 0), LocalTime.of(5, 0), LocalRateLimits(2049, 0))
         assertTrue(LocalEngineHolder.setRateLimitsPreferred(context, normal))
-        assertTrue(LocalSpeedCalendarStore(context).save(LocalSpeedCalendarState(calendar)))
+        assertTrue(LocalSpeedCalendarStore.shared(context).save(LocalSpeedCalendarState(calendar)))
         rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) { LocalSpeedLimits() } } }
         rule.onNode(hasText("Download") and hasSetTextAction()).performScrollTo().performTextReplacement("999")
         rule.onNodeWithText("Copy exact saved normal limits").performScrollTo().performClick()
@@ -88,7 +88,7 @@ class LocalSpeedCalendarUiTest {
                 clipboard.primaryClip?.getItemAt(0)?.text?.toString())
             assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
         }
-        assertEquals(calendar, LocalSpeedCalendarStore(context).read()?.calendar)
+        assertEquals(calendar, LocalSpeedCalendarStore.shared(context).read()?.calendar)
         assertEquals(normal, LocalEngineHolder.rateLimitsPreferred(context))
         assertNull(LocalEngineHolder.current())
     }

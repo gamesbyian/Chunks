@@ -12,6 +12,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.Collections
 import org.json.JSONObject
 
 internal data class LocalSpeedCalendar(
@@ -82,22 +83,42 @@ internal data class LocalSpeedStatus(
 )
 
 /** The aggregate is committed together so a saved override cannot outlive its reviewed schedule. */
-internal class LocalSpeedCalendarStore(context: Context) {
-    private val file = AtomicFile(File(context.filesDir, "local-speed-calendar.json"))
+internal class LocalSpeedCalendarStore private constructor(path: File) {
+    private val file = AtomicFile(path)
+    private val scratch = ByteArray(MAX_BYTES)
+    private var observed: Observation? = null
+
+    private class Observation(val bytes: ByteArray, val state: LocalSpeedCalendarState) {
+        fun matches(buffer: ByteArray, size: Int): Boolean {
+            if (bytes.size != size) return false
+            for (index in bytes.indices) if (bytes[index] != buffer[index]) return false
+            return true
+        }
+    }
 
     fun read(): LocalSpeedCalendarState? = synchronized(fileAccess) {
         try {
             file.openRead().use { input ->
-                val size = input.channel.size()
-                require(size in 1..4096)
-                val bytes = ByteArray(size.toInt())
+                val length = input.channel.size()
+                require(length in 1..MAX_BYTES.toLong())
+                val size = length.toInt()
                 val stream = DataInputStream(input)
-                stream.readFully(bytes)
+                stream.readFully(scratch, 0, size)
                 require(stream.read() == -1)
-                decode(JSONObject(bytes.decodeToString(throwOnInvalidSequence = true)))
+                // Every caller still reopens the durable record. A confirmed
+                // decode can be reused only after the exact bytes match.
+                val previous = observed
+                if (previous != null && previous.matches(scratch, size)) previous.state
+                else {
+                    val bytes = scratch.copyOf(size)
+                    decode(JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))).also {
+                        observed = Observation(bytes, it)
+                    }
+                }
             }
         } catch (_: FileNotFoundException) {
-            if (Files.notExists(file.baseFile.toPath())) LocalSpeedCalendarState() else null
+            observed = null
+            if (Files.notExists(file.baseFile.toPath())) empty else null
         } catch (_: Exception) { null }
     }
 
@@ -113,10 +134,19 @@ internal class LocalSpeedCalendarStore(context: Context) {
         read() == state
     }
 
-    private companion object {
-        // AtomicFile.openRead can remove a pending write. Every instance uses
-        // the same lock across the file operation and its independent readback.
-        val fileAccess = Any()
+    companion object {
+        private const val MAX_BYTES = 4096
+        private val empty = LocalSpeedCalendarState()
+        // AtomicFile.openRead can remove a pending write. Keep it under the
+        // same lock as the write and its independent readback.
+        private val fileAccess = Any()
+        private var sharedStore: LocalSpeedCalendarStore? = null
+
+        fun shared(context: Context): LocalSpeedCalendarStore = synchronized(fileAccess) {
+            val path = File(context.filesDir, "local-speed-calendar.json")
+            sharedStore?.takeIf { it.file.baseFile == path }
+                ?: LocalSpeedCalendarStore(path).also { sharedStore = it }
+        }
     }
 
     private fun encode(state: LocalSpeedCalendarState) = JSONObject().put("version", 1).apply {
@@ -138,11 +168,11 @@ internal class LocalSpeedCalendarStore(context: Context) {
 
     private fun decode(saved: JSONObject): LocalSpeedCalendarState {
         require(saved.get("version") == 1)
-        if (saved.length() == 1) return LocalSpeedCalendarState()
+        if (saved.length() == 1) return empty
         val mask = saved.get("days") as Int
         require(mask in 1..127)
         val calendar = LocalSpeedCalendar(saved.get("enabled") as Boolean, saved.get("name") as String,
-            ZoneId.of(saved.get("zone") as String), DayOfWeek.values().filter { mask and (1 shl it.ordinal) != 0 }.toSet(),
+            ZoneId.of(saved.get("zone") as String), Collections.unmodifiableSet(DayOfWeek.entries.filterTo(linkedSetOf()) { mask and (1 shl it.ordinal) != 0 }),
             LocalTime.parse(saved.get("start") as String), LocalTime.parse(saved.get("end") as String),
             LocalRateLimits(saved.get("download") as Int, saved.get("upload") as Int))
         val override = if (saved.has("overrideStart") || saved.has("overrideEnd")) {
