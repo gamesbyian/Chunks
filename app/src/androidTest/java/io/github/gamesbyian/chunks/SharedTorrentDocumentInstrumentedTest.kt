@@ -368,7 +368,7 @@ class SharedTorrentDocumentInstrumentedTest {
                 assertNull(empty.exactStatus(identity))
                 assertTrue(empty.list().isEmpty())
             }
-            assertArrayEquals(created.torrent, SharedTorrentDocument.readLocal(context.contentResolver, uri).bytes)
+            assertArrayEquals(created.torrent, SharedTorrentDocument.readForFullReview(context.contentResolver, uri).bytes)
         } finally { assertTrue(root.deleteRecursively()) }
     }
 

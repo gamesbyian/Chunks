@@ -67,6 +67,10 @@ class BoundedReadTest {
         assertThrows(CancellationException::class.java) {
             closing.readAtMost(32) { if (revoked) throw CancellationException("Document closed") }
         }
+        revoked = false
+        assertThrows(CancellationException::class.java) {
+            closing.readTorrentDefinition(32) { if (revoked) throw CancellationException("Document closed") }
+        }
     }
 
     @Test fun productionSourcesNeverCallApi33OnlyStreamReads() {

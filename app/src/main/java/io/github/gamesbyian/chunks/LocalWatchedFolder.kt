@@ -228,7 +228,9 @@ internal class LocalWatchedFolder(
         val fresh = scan(folder) { mayRead() && selectedGeneration(folder) == generation } as? Scan.Listed ?: return null
         if (entry !in fresh.files || selectedGeneration(folder) != generation || !mayRead()) return null
         return try {
-            val read = SharedTorrentDocument.readLocal(app.contentResolver, entry.uri)
+            val read = SharedTorrentDocument.readPickedLocal(app.contentResolver, entry.uri) {
+                mayRead() && selectedGeneration(folder) == generation
+            }
             currentCoroutineContext().ensureActive()
             if (entry.sizeBytes != null && entry.sizeBytes != read.bytes.size.toLong()) return null
             if (!mayRead() || selectedGeneration(folder) != generation ||
