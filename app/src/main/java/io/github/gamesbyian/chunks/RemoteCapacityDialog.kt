@@ -124,13 +124,25 @@ internal class RemoteCapacityDialog(
             try {
                 val outcome = withContext(ClientOperationWriteBoundary {
                     if (consent.lease !== lease || !receipts.possibleWrite(ticket)) throw ClientRefusedException("Action unavailable")
+                    stage("stop-dispatch-$index")
                     lines[index] = "${row.name} · ${action(row)} unconfirmed"
                 }) {
                     // The next step compares the complete queue, so a job that is still there stops the sequence.
                     if (row.hash in deletes) operations.removeReviewedPayload(row.hash, row.directory)
                     else client.applyAdmissionStep(plan, choice.mode, holds, done, removals)
                 }
-                stage("after-stop-read-$index")
+                val result = when (outcome) {
+                    is ClientOperationOutcome.Refused -> when (outcome.reason) {
+                        "Queue or account changed. Review again" -> "changed"
+                        "Could not confirm the complete reviewed queue" -> "unreadable"
+                        "Review all selected jobs again" -> "selection"
+                        else -> "refused"
+                    }
+                    is ClientOperationOutcome.Verified -> "verified"
+                    is ClientOperationOutcome.Pending -> "pending"
+                    is ClientOperationOutcome.Uncertain -> "uncertain"
+                }
+                stage("stop-outcome-$index-$result")
                 val cleared = receipts.completeAdmissionStep(ticket, if (outcome.hash == row.hash) outcome.under(row.receiptHash) else outcome)
                 if (receipts.receipt(ticket.key)?.clearancePending == true) {
                     lines[index] = "${row.name} · ${action(row)} · $RECEIPT_SAVE_FAILURE"
