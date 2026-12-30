@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -46,16 +47,19 @@ internal fun CombinedSelectedFileSearch(
     includedClientsUnavailable: Boolean = false,
     privacyScopes: Map<EnvironmentId, String?> = emptyMap()
 ) {
-    if (query == null) SelectedFilePriorityReceipt(priorityRun)
-    if (selected.isEmpty() && query == null) return
-    if (query == null && selected.size > SelectedFileSearch.MAX_TRANSFERS) {
+    val selectedSearch = query == null
+    if (selectedSearch) SelectedFilePriorityReceipt(priorityRun)
+    if (selectedSearch && selected.isEmpty()) return
+    if (selectedSearch && selected.size > SelectedFileSearch.MAX_TRANSFERS) {
         androidx.compose.material3.Text("Find files: select at most " +
             SelectedFileSearch.MAX_TRANSFERS + " transfers for one search.")
         return
     }
-    val visibleByKey = (if (query != null) visible else visible.filter { it.key in selected }).associateBy { it.key }
+    val visibleByKey = remember(visible, selected, selectedSearch) {
+        visible.asSequence().filter { !selectedSearch || it.key in selected }.associateBy { it.key }
+    }
     // Do not silently narrow a previously selected batch after filters change.
-    if (query == null && visibleByKey.keys != selected) {
+    if (selectedSearch && visibleByKey.keys != selected) {
         androidx.compose.material3.Text("Some selected transfers are hidden. Clear the selection before finding files.")
         return
     }
@@ -73,7 +77,9 @@ internal fun CombinedSelectedFileSearch(
     val viewNow = rememberUpdatedState(viewStillCurrent)
 
     // Not the list's own order: a list sorted by speed moves its rows all the time, and that must not end a search.
-    val ordered = visibleByKey.values.sortedWith(compareBy({ it.displayName }, { it.key.environment.value }, { it.key.storedIdentity() }))
+    val ordered = remember(visibleByKey) {
+        visibleByKey.values.sortedWith(compareBy({ it.displayName }, { it.key.environment.value }, { it.key.storedIdentity() }))
+    }
     val targets = ordered.map { row ->
         val exact = row.key
         val env = exact.environment
@@ -81,6 +87,8 @@ internal fun CombinedSelectedFileSearch(
         val registration = row.qbittorrentRegistration
         val registered = profile?.takeIf { env in protocolAllowed }?.let { RegisteredClientFiles.of(it, protocolListings[env], exact) }
         val currentSource = sources[env]?.canClaimCompleteLiveInventory == true
+        val verifiedServer = currentSource && env == serverId && serverAllowed && remote != null &&
+            exact.identity.v2 == null && authenticatedExactRemovalRow(exact, server, serverId) != null
         val ownerCheck: () -> Boolean = when {
             env == EnvironmentSnapshots.LOCAL -> {
                 { localNow.value && localEngine != null && LocalEngineHolder.current() === localEngine }
@@ -121,8 +129,7 @@ internal fun CombinedSelectedFileSearch(
                     }
                 }
                 exact.identity.v2 != null -> null
-                env == serverId && serverAllowed && remote != null &&
-                    authenticatedExactRemovalRow(exact, server, serverId) != null -> {
+                verifiedServer && remote != null -> {
                     { withContext(Dispatchers.IO) {
                         RTorrentClientAdapter(remote).searchFiles(exact.infoHash, SelectedFileSearch.MAX_FILES_PER_TRANSFER)
                     } }
@@ -135,9 +142,11 @@ internal fun CombinedSelectedFileSearch(
                 }
                 else -> null
             }
-        val changeOperations = registered?.operations ?: priorityOperations(env, exact, app, remote, profile,
-            verifiedServer = env == serverId && authenticatedExactRemovalRow(exact, server, serverId) != null,
-            reported = registration != null && registration.identity == exact.identity)
+        val changeOperations = if (selectedSearch && read != null) {
+            registered?.operations ?: priorityOperations(env, exact, app, remote, profile,
+                verifiedServer = verifiedServer, reported = registration != null && registration.identity == exact.identity)
+        } else null
+        val routeRow = row.takeIf { selectedSearch && ordered.size == 1 }
         SelectedFileSearch.Target(
             key = exact,
             clientLabel = labels[env] ?: "Client",
@@ -145,8 +154,8 @@ internal fun CombinedSelectedFileSearch(
             metadataPending = row.metadataPending,
             read = read,
             requiresDefinition = registration != null,
-            routeRow = row.takeIf { ordered.size == 1 },
-            routeLabels = if (ordered.size != 1) emptyMap() else labels.entries
+            routeRow = routeRow,
+            routeLabels = if (routeRow == null) emptyMap() else labels.entries
                 .filter { sources[it.key]?.canClaimCompleteLiveInventory == true }
                 .associate { it.key.value to it.value },
             writer = if (read == null || changeOperations == null) null else SelectedFilePriority.Writer(
