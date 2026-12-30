@@ -36,9 +36,9 @@ class LocalTorrentEngineTest {
 
     @After fun stop() { engines.forEach { it.close() } }
 
-    private fun engine(minReconnectSeconds: Int? = null): LocalTorrentEngine = LocalTorrentEngine(LocalEngineConfig(
+    private fun engine(minReconnectSeconds: Int? = null, stateDirectory: File? = null): LocalTorrentEngine = LocalTorrentEngine(LocalEngineConfig(
         listenInterfaces = "127.0.0.1:0", allowMultipleConnectionsPerIp = true,
-        minReconnectSeconds = minReconnectSeconds
+        minReconnectSeconds = minReconnectSeconds, stateDirectory = stateDirectory
     )).also { it.start(); engines += it }
 
     private class Fixture(val root: File, val torrent: ByteArray, val files: Map<String, ByteArray>)
@@ -2410,8 +2410,9 @@ class LocalTorrentEngineTest {
         waitFor { seeder.status(seed.infoHash)?.state == LocalTransferState.SEEDING }
 
         val destination = temp.newFolder("selective")
-        val leecher = engine()
-        val leech = added(leecher.addStopped(fixture.torrent, destination,
+        val leecher = engine(stateDirectory = temp.newFolder("selective-state"))
+        val identity = TorrentMetainfoReader.inspectV2(fixture.torrent).identity
+        val leech = added(leecher.addStoppedChecked(fixture.torrent, destination, identity,
             listOf(InetSocketAddress("127.0.0.1", seeder.listenPort()))))
         val files = requireNotNull(leecher.files(leech.infoHash))
         assertEquals(2, files.size)

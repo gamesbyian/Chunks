@@ -188,7 +188,8 @@ class LocalLargeV2ResumeTest {
         val state = temp.newFolder()
         val destination = temp.newFolder()
         val leecher = engine(state)
-        val key = added(leecher.addStopped(fixture.torrent, destination, peer))
+        val identity = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.inspectV2(fixture.torrent).identity
+        val key = added(leecher.addStoppedChecked(fixture.torrent, destination, identity, peer))
         // Only a.bin first: a partially verified job with leaf hashes for one file.
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.setFileWanted(key, leecher.reviewFile(key, 1), false))
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(key).outcome)
