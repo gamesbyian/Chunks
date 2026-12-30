@@ -88,11 +88,11 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
             val values = read()
             if (!values.enabled) return@synchronized null
             val rule = if (registrations[key] == nativeToken) null else {
-                if (nativeToken.isBlank() || key in exclusions()) return@synchronized null
+                if (nativeToken.isBlank() || excluded(key)) return@synchronized null
                 coveringRule(savePath, recordIdentity) ?: return@synchronized null
             }
             val generation = activeApprovals[key] ?: Any().also { activeApprovals = activeApprovals + (key to it) }
-            Approval(values, key, generation, rule) { rule == null || covers(rule, savePath, recordIdentity) }
+            Approval(values, key, generation, rule) { rule == null || covers(rule, key, savePath, recordIdentity) }
         }
     }
 
@@ -100,7 +100,7 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
                 recordIdentity: String?): Consent {
         val key = approvalKey(infoHash, savePath, full) ?: return Consent(false, null, false)
         return synchronized(writes) {
-            Consent(registrations[key] == nativeToken, coveringRule(savePath, recordIdentity), key in exclusions())
+            Consent(registrations[key] == nativeToken, coveringRule(savePath, recordIdentity), excluded(key))
         }
     }
 
@@ -114,22 +114,25 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         return synchronized(writes) {
             if (reviewedEpoch !== epoch.value) return@synchronized false
             val covered = coveringRule(savePath, recordIdentity) != null
-            val excluded = exclusions()
             if (allowed) {
-                if (key in excluded && !store(EXCLUSIONS, excluded - key)) return@synchronized false
+                val excluded = exclusions() ?: return@synchronized false
+                if (key in excluded && !storeExclusions(excluded, excluded - key)) return@synchronized false
                 covered || setApproved(infoHash, savePath, nativeToken, true, full, reviewedEpoch)
             } else {
                 if (!setApproved(infoHash, savePath, nativeToken, false, full, reviewedEpoch)) return@synchronized false
                 activeApprovals = activeApprovals - key
-                !covered || key in excluded ||
-                    (excluded.size < MAX_EXCLUSIONS && store(EXCLUSIONS, excluded + key))
+                if (!covered) return@synchronized true
+                val excluded = exclusions() ?: return@synchronized false
+                if (key in excluded && heldExclusions == null) return@synchronized true
+                val next = excluded + key
+                next.size <= MAX_EXCLUSIONS && storeExclusions(excluded, next)
             }
         }
     }
 
     /** Saved rules in a stable order. An unreadable or unconfirmed list grants nothing. */
     fun rules(): List<LocalArchiveRule> = synchronized(writes) {
-        val stored = stringSet(RULES)
+        val stored = stringSet(RULES) ?: return@synchronized emptyList()
         if (rulesUnconfirmed || stored.size > MAX_RULES) return@synchronized emptyList()
         val decoded = stored.map(LocalArchiveRule::decode)
         if (decoded.any { it == null }) emptyList() else decoded.filterNotNull().sortedBy { it.encoded }
@@ -153,23 +156,43 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
     private fun coveringRule(savePath: String, recordIdentity: String?): LocalArchiveRule? =
         if (recordIdentity == null) null else rules().firstOrNull { matches(it, savePath, recordIdentity) }
 
-    private fun covers(rule: LocalArchiveRule, savePath: String, recordIdentity: String?): Boolean =
-        recordIdentity != null && synchronized(writes) { rule in rules() } && matches(rule, savePath, recordIdentity)
+    private fun covers(rule: LocalArchiveRule, key: String, savePath: String, recordIdentity: String?): Boolean =
+        recordIdentity != null && synchronized(writes) { !excluded(key) && rule in rules() } && matches(rule, savePath, recordIdentity)
 
     private fun matches(rule: LocalArchiveRule, savePath: String, recordIdentity: String): Boolean =
         rule.covers(app, savePath, recordIdentity)
 
-    private fun exclusions(): Set<String> = stringSet(EXCLUSIONS)
+    private fun excluded(key: String): Boolean = stringSet(EXCLUSIONS)?.let {
+        it.size > MAX_EXCLUSIONS || key in it || heldExclusions?.contains(key) == true
+    } ?: true
 
-    private fun stringSet(name: String): Set<String> =
-        try { store.getStringSet(name, null)?.toSet().orEmpty() } catch (_: ClassCastException) { emptySet() }
+    private fun exclusions(): Set<String>? = stringSet(EXCLUSIONS)?.takeIf { it.size <= MAX_EXCLUSIONS }?.let {
+        heldExclusions?.plus(it) ?: it
+    }
+
+    /** On a failed commit, keep both sets of refusals until an explicit edit is durably confirmed. */
+    private fun storeExclusions(previous: Set<String>, next: Set<String>): Boolean {
+        val saved = store(EXCLUSIONS, next)
+        heldExclusions = if (saved) null else previous + next
+        return saved
+    }
+
+    private fun stringSet(name: String): Set<String>? =
+        try { store.getStringSet(name, null).orEmpty() } catch (_: ClassCastException) { null }
 
     private fun store(name: String, values: Set<String>): Boolean = try {
         store.edit().putStringSet(name, values).commit() && stringSet(name) == values
     } catch (_: RuntimeException) { false }
 
     /** A retired approval cannot regain authority when the same setting is enabled again. */
-    fun stillApproved(approval: Approval): Boolean = activeApprovals[approval.key] === approval.generation && approval.covered()
+    fun stillApproved(approval: Approval): Boolean {
+        if (activeApprovals[approval.key] !== approval.generation) return false
+        if (approval.covered()) return activeApprovals[approval.key] === approval.generation
+        synchronized(writes) {
+            if (activeApprovals[approval.key] === approval.generation) activeApprovals = activeApprovals - approval.key
+        }
+        return false
+    }
 
     fun read(): Values = synchronized(writes) {
         if (timingUnconfirmed) return@synchronized Values()
@@ -232,8 +255,7 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
             savePath.length > 4096 || '\u0000' in savePath) return null
         if (full != null && (full.v2 == null || full.legacyLocator() != infoHash)) return null
         val bytes = "${full?.encode() ?: infoHash}\u0000$savePath".toByteArray(Charsets.UTF_8)
-        return MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        return MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
     }
 
     private companion object {
@@ -250,6 +272,7 @@ internal class LocalArchiveAutomaticSettings(context: Context) {
         val epoch = androidx.compose.runtime.mutableStateOf(Any())
         var timingUnconfirmed = false
         var rulesUnconfirmed = false
+        var heldExclusions: Set<String>? = null
         // The legacy disk key identifies only the hash and path. It grants no authority here.
         val registrations = mutableMapOf<String, String>()
         @Volatile var activeApprovals: Map<String, Any> = emptyMap()

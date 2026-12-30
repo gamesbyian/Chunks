@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.TorrentIdentity
@@ -100,6 +102,59 @@ class LocalArchiveAutomaticSettingsTest {
             assertTrue(context.getSharedPreferences("local-archive-automatic", Context.MODE_PRIVATE).edit()
                 .putStringSet("standing-rules", setOf("collection:Comics", "place:app-storage:relative")).commit())
             assertNull(settings.automaticApproval(member, place, token, recordIdentity = member))
+        } finally { assertTrue(settings.revokeAll()) }
+    }
+
+    @Test fun anUnconfirmedExclusionRemovalDoesNotReenableTheStandingRule() {
+        val prefs = context.getSharedPreferences("local-archive-automatic", Context.MODE_PRIVATE)
+        val refusing = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                object : SharedPreferences by prefs {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = prefs.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun putStringSet(key: String, values: MutableSet<String>?) = apply {
+                                editor.putStringSet(key, values)
+                            }
+
+                            override fun commit(): Boolean {
+                                editor.commit()
+                                return false
+                            }
+                        }
+                    }
+                }
+        }
+        assertTrue(settings.save(enabled))
+        assertTrue(settings.setRule(LocalArchiveRule.Place(LocalPlaceKind.APP_STORAGE, place), true))
+        assertTrue(settings.setConsent(hash, place, token, false, null, hash, settings.revocation))
+        val unconfirmed = LocalArchiveAutomaticSettings(refusing)
+        try {
+            assertFalse(unconfirmed.setConsent(hash, place, token, true, null, hash, settings.revocation))
+            assertTrue(prefs.getStringSet("standing-rule-exclusions", null).orEmpty().isEmpty())
+            assertTrue(settings.consent(hash, place, token, null, hash).excluded)
+            assertNull(settings.automaticApproval(hash, place, token, recordIdentity = hash))
+            val sibling = "b".repeat(40)
+            assertNotNull(settings.automaticApproval(sibling, place, token, recordIdentity = sibling))
+            assertTrue(settings.setConsent(hash, place, token, true, null, hash, settings.revocation))
+            assertNotNull(settings.automaticApproval(hash, place, token, recordIdentity = hash))
+        } finally { assertTrue(settings.revokeAll()) }
+    }
+
+    @Test fun unreadableExclusionsRetireRuleGrantsAndKeepExactDirectConsentSeparate() {
+        val prefs = context.getSharedPreferences("local-archive-automatic", Context.MODE_PRIVATE)
+        assertTrue(settings.save(enabled))
+        assertTrue(settings.setRule(LocalArchiveRule.Place(LocalPlaceKind.APP_STORAGE, place), true))
+        try {
+            val grant = requireNotNull(settings.automaticApproval(hash, place, token, recordIdentity = hash))
+            assertTrue(prefs.edit().putString("standing-rule-exclusions", "damaged").commit())
+            assertFalse(settings.stillApproved(grant))
+            assertNull(settings.automaticApproval(hash, place, token, recordIdentity = hash))
+            assertTrue(settings.setApproved(hash, place, token, true))
+            assertNotNull(settings.automaticApproval(hash, place, token, recordIdentity = hash))
+            assertTrue(prefs.edit().remove("standing-rule-exclusions").commit())
+            assertFalse(settings.stillApproved(grant))
         } finally { assertTrue(settings.revokeAll()) }
     }
 
