@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -38,6 +39,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
 class CreateTorrentScreenTest {
     @get:Rule val rule = createComposeRule()
+    @get:Rule val temp = TemporaryFolder()
 
     private fun source(name: String) = CreateTorrentSource(name, (1..7).map { n ->
         val bytes = ByteArray(20_000 + n) { (it * n).toByte() }
@@ -341,7 +343,7 @@ class CreateTorrentScreenTest {
     }
 
     @Test fun aPeerCertificateRequirementIsChosenReviewedAndRemovedDeliberately() {
-        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+        val provider = CertificateDocumentsFixture(ApplicationProvider.getApplicationContext<Context>(), temp.newFolder())
         var request = -1
         val registry = object : androidx.activity.result.ActivityResultRegistryOwner {
             override val activityResultRegistry = object : androidx.activity.result.ActivityResultRegistry() {
@@ -356,8 +358,7 @@ class CreateTorrentScreenTest {
             }
         }
         fun pick(label: String, name: String, pem: String) {
-            val uri = android.net.Uri.parse("content://fixture/$name")
-            org.robolectric.Shadows.shadowOf(resolver).registerInputStream(uri, pem.byteInputStream())
+            val uri = provider.document(name, pem.encodeToByteArray())
             rule.onNodeWithText(label).performScrollTo().performClick()
             rule.runOnIdle {
                 registry.activityResultRegistry.dispatchResult(request, android.app.Activity.RESULT_OK,
