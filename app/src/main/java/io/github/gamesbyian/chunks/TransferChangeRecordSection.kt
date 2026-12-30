@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,8 +28,12 @@ import io.github.gamesbyian.chunks.model.TransferChangeRecord
 import io.github.gamesbyian.chunks.model.TransferChangeRecords
 import io.github.gamesbyian.chunks.model.TransferDetailReadState
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetail
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -53,41 +58,60 @@ internal fun TransferChangeRecordSection(
     ownerScope: String? = null,
     copyOwner: DetailCopyOwner? = null
 ) {
-    val context = LocalContext.current
+    val context = LocalContext.current.applicationContext
     val store = remember(context) { TransferObservationHistoryStore(context) }
     val coroutineScope = rememberCoroutineScope()
     val infoHash = detail.key.storedIdentity()
+    val owner = detail.key to ownerScope
+    val visibleOwner by rememberUpdatedState(owner)
+    val policy = TransferPrivacyPolicyStore.revision
+    val visibility = TransferPrivacyRuntime.visibilityRevision
+    fun authorized() = ownerScope != null && visibleOwner == owner &&
+        policy == TransferPrivacyPolicyStore.revision && visibility == TransferPrivacyRuntime.visibilityRevision
     var revision by remember(detail.key, ownerScope) { mutableIntStateOf(0) }
-    var history by remember(detail.key, ownerScope) { mutableStateOf<TransferObservationHistoryStore.History?>(null) }
-    var loaded by remember(detail.key, ownerScope) { mutableStateOf(false) }
-    var writing by remember(detail.key, ownerScope) { mutableStateOf(false) }
-    var notice by remember(detail.key, ownerScope) { mutableStateOf<String?>(null) }
-    var prompt by remember(detail.key, ownerScope) { mutableStateOf<HistoryPrompt?>(null) }
-    LaunchedEffect(detail.key, ownerScope, detail.observedAtEpochMillis, detail.readState, writing) {
+    var history by remember(owner, policy, visibility) { mutableStateOf<TransferObservationHistoryStore.History?>(null) }
+    var loaded by remember(owner, policy, visibility) { mutableStateOf(false) }
+    var writing by remember(owner, policy, visibility) { mutableStateOf(false) }
+    var notice by remember(owner, policy, visibility) { mutableStateOf<String?>(null) }
+    var prompt by remember(owner, policy, visibility) { mutableStateOf<HistoryPrompt?>(null) }
+    LaunchedEffect(owner, policy, visibility, detail.observedAtEpochMillis, detail.readState, writing) {
         if (TransferChangeRecords.record(detail, ownerScope)) revision++
-        if (ownerScope == null || writing) return@LaunchedEffect
+        if (ownerScope == null || writing || !authorized()) return@LaunchedEffect
         val snapshot = TransferChangeRecords.of(detail.key, ownerScope).snapshot()
         try {
             val at = detail.observedAtEpochMillis.takeIf { detail.readState == TransferDetailReadState.CURRENT }
-            history = withContext(Dispatchers.IO) { store.observe(ownerScope, infoHash, at, snapshot.changes) }
-            loaded = true
+            val observed = withContext(Dispatchers.IO) {
+                val task = currentCoroutineContext()
+                store.observe(ownerScope, infoHash, at, snapshot.changes) { task.isActive && authorized() }
+            }
+            if (authorized()) {
+                history = observed
+                loaded = true
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            history = null
-            loaded = false
-            notice = "Saved observations could not be read."
+            if (authorized()) {
+                history = null
+                loaded = false
+                notice = "Saved observations could not be read."
+            }
         }
     }
     fun edit(action: TransferObservationHistoryStore.Edit, expected: String?) {
         val scope = ownerScope ?: return
-        if (!loaded || writing) return
+        if (!loaded || writing || !authorized()) return
         writing = true
         prompt = null
         notice = null
         coroutineScope.launch {
             try {
-                history = withContext(Dispatchers.IO) { store.edit(scope, infoHash, expected, action) }
+                val updated = withContext(Dispatchers.IO) {
+                    val task = currentCoroutineContext()
+                    store.edit(scope, infoHash, expected, action) { task.isActive && authorized() }
+                }
+                if (!authorized()) return@launch
+                history = updated
                 notice = when (action) {
                     TransferObservationHistoryStore.Edit.ENABLE -> "New observations will be saved on this device."
                     TransferObservationHistoryStore.Edit.CLEAR -> "Saved observations cleared."
@@ -96,18 +120,20 @@ internal fun TransferChangeRecordSection(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = "The saved history change could not be confirmed."
+                if (authorized()) notice = "The saved history change could not be confirmed."
             } finally {
                 writing = false
             }
         }
     }
     val snapshot = remember(detail.key, ownerScope, revision) { TransferChangeRecords.of(detail.key, ownerScope).snapshot() }
-    val saved = history
-    val lines = when {
-        saved == null -> changeRecordLines(snapshot)
-        saved.changes.isEmpty() -> listOf("No saved observations yet.")
-        else -> saved.changes.asReversed().map { "${outcomeTime(it.atEpochMillis)}: ${it.text}." }
+    val saved = history.takeIf { authorized() }
+    val lines = remember(snapshot, saved) {
+        when {
+            saved == null -> changeRecordLines(snapshot)
+            saved.changes.isEmpty() -> listOf("No saved observations yet.")
+            else -> saved.changes.asReversed().map { "${outcomeTime(it.atEpochMillis)}: ${it.text}." }
+        }
     }
     val recordCopy = copyOwner?.takeIf { detail.readState == TransferDetailReadState.CURRENT &&
         !writing && prompt == null }?.let { owner ->
@@ -145,7 +171,7 @@ internal fun TransferChangeRecordSection(
             if ((saved?.changes ?: snapshot.changes).isNotEmpty()) {
                 CopyDetailValue(recordCopy, "Copy displayed changes", lines.joinToString("\n"))
             }
-            if (loaded && ownerScope != null) {
+            if (loaded && authorized()) {
                 if (saved == null) {
                     OutlinedButton(onClick = { edit(TransferObservationHistoryStore.Edit.ENABLE, null) },
                         enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {

@@ -254,6 +254,25 @@ class TransferChangeRecordTest {
         assertEquals(cleared.copy(changes = listOf(fresh)), store.observe(owner, key.infoHash, null, emptyList()))
     }
 
+    @Test fun aRetiredDetailsOwnerCannotSaveAnObservationOrApplyItsReviewedEdit() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var now = 5000L
+        val store = TransferObservationHistoryStore(context) { now }
+        val scope = "retired-history-owner"
+        val hash = key.infoHash
+        val initial = requireNotNull(store.edit(scope, hash, null, TransferObservationHistoryStore.Edit.ENABLE))
+        val stopped = ObservedChange(++now, "Stopped")
+        var checks = 0
+        assertNull(store.observe(scope, hash, now, listOf(stopped)) { ++checks == 1 })
+        assertEquals(initial, store.observe(scope, hash, null, emptyList()))
+
+        checks = 0
+        assertTrue(runCatching {
+            store.edit(scope, hash, initial.generation, TransferObservationHistoryStore.Edit.DISABLE) { ++checks == 1 }
+        }.isFailure)
+        assertEquals(initial, store.observe(scope, hash, null, emptyList()))
+    }
+
     @Test fun detailsCanSaveAndStopSavingHistoryForItsExactAccount() {
         val scope = "details-history-test"
         val current = mutableStateOf(detail(System.currentTimeMillis() - 10_000, true))
