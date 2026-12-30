@@ -2514,7 +2514,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // events. Serialize initial Add, late saves and Remove using the
         // established native-handle fence; never overwrite a prior entry.
         if (config.stateDirectory != null) {
-            val resumeBytes = AddTorrentParams.writeResumeDataBuf(params)
+            val resumeBytes = requireNotNull(params.nativeResumeBytes())
             check(LocalResumeWriteFence.writeIfCurrent(handles, hash, handle) {
                 writeResume(hash, resumeBytes)
             }) { "Initial resume write lost its native handle" }
@@ -9565,46 +9565,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     internal fun persistableResume(params: AddTorrentParams): ByteArray? {
         val limit = config.resumeSnapshotLimitBytes
-        val full = AddTorrentParams.writeResumeDataBuf(params)
-        if (full.size <= limit) return full
-        val info = params.torrentInfo?.takeIf { it.isValid } ?: return null
-        val swig = params.swig()
-        val trees = swig.get_merkle_trees()
-        if (trees.isEmpty()) return null
-        val masks = swig.get_merkle_tree_mask()
-        val verified = swig.get_verified_leaf_hashes()
-        val have = swig.get_have_pieces()
-        val files = info.files()
-        val pieceLength = info.pieceLength().toLong()
-        if (trees.size != files.numFiles() || pieceLength <= 0) return null
-        val outTrees = org.libtorrent4j.swig.sha256_hash_vector_vector()
-        val outMasks = org.libtorrent4j.swig.bitfield_vector()
-        val outVerified = org.libtorrent4j.swig.bitfield_vector()
-        var dropped = 0
-        for (file in 0 until files.numFiles()) {
-            val size = files.fileSize(file)
-            val first = (files.fileOffset(file) / pieceLength).toInt()
-            val last = ((files.fileOffset(file) + size - 1) / pieceLength).toInt()
-            val complete = size > 0 && last < have.size() && (first..last).all { have.get_bit(it) }
-            if (complete && trees.get(file).size > 0) {
-                outTrees.add(org.libtorrent4j.swig.sha256_hash_vector())
-                outMasks.add(org.libtorrent4j.swig.bitfield())
-                outVerified.add(org.libtorrent4j.swig.bitfield())
-                dropped++
-            } else {
-                outTrees.add(trees.get(file))
-                outMasks.add(if (file < masks.size) masks.get(file) else org.libtorrent4j.swig.bitfield())
-                outVerified.add(if (file < verified.size) verified.get(file) else org.libtorrent4j.swig.bitfield())
-            }
-        }
-        if (dropped == 0) return null
-        swig.set_merkle_trees(outTrees)
-        swig.set_merkle_tree_mask(outMasks)
-        swig.set_verified_leaf_hashes(outVerified)
-        val trimmed = AddTorrentParams.writeResumeDataBuf(params)
-        if (trimmed.size > limit) return null
-        trimmedResumeSaves.incrementAndGet()
-        return trimmed
+        params.nativeResumeBytes(limit)?.let { return it }
+        if (!params.trimVerifiedResumeTrees()) return null
+        return params.nativeResumeBytes(limit)?.also { trimmedResumeSaves.incrementAndGet() }
     }
 
     private fun writeResume(key: String, bytes: ByteArray) {
