@@ -34,7 +34,27 @@ internal inline fun <T> TorrentHandle.withTrackers(read: (List<AnnounceEntry>) -
     return try {
         read(native.map { AnnounceEntry(it) })
     } finally {
-        java.lang.ref.Reference.reachabilityFence(native)
+        native.delete()
+    }
+}
+
+/** The decoder owns its JNI input, error and output. Copy what is needed before the read ends. */
+internal inline fun <T> readNativeResume(bytes: ByteArray, read: (add_torrent_params) -> T?): T? {
+    val vector = Vectors.bytes2byte_vector(bytes)
+    try {
+        val error = error_code()
+        try {
+            val raw = libtorrent.read_resume_data_ex(vector, error) ?: return null
+            try {
+                return if (error.value() == 0) read(raw) else null
+            } finally {
+                raw.delete()
+            }
+        } finally {
+            error.delete()
+        }
+    } finally {
+        vector.delete()
     }
 }
 
@@ -110,22 +130,14 @@ internal object LocalResumeIdentity {
     fun verifyInitialV2Snapshot(snapshot: ByteArray, metainfo: ByteArray, reviewedPlace: File): TorrentIdentity? {
         if (!reviewedPlace.isAbsolute) return null
         return try {
-            val vector = Vectors.bytes2byte_vector(snapshot)
-            val error = error_code()
-            try {
-                val raw = libtorrent.read_resume_data_ex(vector, error) ?: return null
-                try {
-                    if (error.value() != 0 || !isColdRegistration(raw, reviewedPlace)) return null
-                    val params = AddTorrentParams(raw)
-                    val info = params.torrentInfo ?: return null
-                    val identity = verifyV2Definition(metainfo, info)?.identity ?: return null
-                    // The native parser can retain the embedded hybrid info even
-                    // when only one of its two resume-header digests is present.
-                    identity.takeIf { read(params.infoHashes) == identity }
-                } finally { raw.delete() }
-            } finally {
-                error.delete()
-                vector.delete()
+            readNativeResume(snapshot) { raw ->
+                if (!isColdRegistration(raw, reviewedPlace)) return null
+                val params = AddTorrentParams(raw)
+                val info = params.torrentInfo ?: return null
+                val identity = verifyV2Definition(metainfo, info)?.identity ?: return null
+                // The native parser can retain the embedded hybrid info even
+                // when only one of its two resume-header digests is present.
+                identity.takeIf { read(params.infoHashes) == identity }
             }
         } catch (_: Exception) { null }
     }

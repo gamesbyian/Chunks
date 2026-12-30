@@ -13,9 +13,18 @@ internal object LocalNativePieceEvidence {
             // libtorrent may free its picker when a job stops or seeds.
             if (native.state() != TorrentStatus.State.DOWNLOADING ||
                 native.flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()) null
-            else handle.getDownloadQueue().map { row ->
-                LocalVerifiedPieceMap.BlockState(row.pieceIndex(), row.blocksInPiece(), row.writing(),
-                    row.finished(), row.requested())
+            else {
+                // The Java facade returns borrowed rows without retaining their native vector.
+                val queue = handle.swig().get_download_queue()
+                try {
+                    List(queue.size) { index ->
+                        val row = queue[index]
+                        LocalVerifiedPieceMap.BlockState(row.getPiece_index(), row.getBlocks_in_piece(),
+                            row.getWriting(), row.getFinished(), row.getRequested())
+                    }
+                } finally {
+                    queue.delete()
+                }
             }
         } catch (_: Exception) { null }
 
