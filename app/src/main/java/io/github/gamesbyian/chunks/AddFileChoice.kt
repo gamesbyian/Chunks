@@ -23,11 +23,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
-import io.github.gamesbyian.chunks.engine.LocalPayloadCollisionSurvey
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.engine.mapNativePayload
+import io.github.gamesbyian.chunks.engine.readNativePayload
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.LocalAddStoragePreflight
-import org.libtorrent4j.TorrentInfo
 
 /** One declared (non-pad) payload file, by libtorrent's own native index. */
 internal data class DeclaredAddFile(val index: Int, val path: String, val sizeBytes: Long,
@@ -93,16 +93,12 @@ internal object AddFileChoices {
     const val MAX_LISTED = 300
 
     /** libtorrent's own view of the reviewed bytes (same as the engine's Add survey); null if unreadable. */
-    fun declared(torrentBytes: ByteArray): List<DeclaredAddFile>? = try {
-        val info = TorrentInfo.bdecode(torrentBytes)
-        if (!info.isValid) null else {
-            val files = info.files()
-            val count = files.numFiles()
-            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) null
-            else (0 until count).filterNot { files.padFileAt(it) }
-                .map { DeclaredAddFile(it, files.filePath(it), files.fileSize(it), files.fileOffset(it), files.pieceLength().toLong()) }
+    fun declared(torrentBytes: ByteArray): List<DeclaredAddFile>? = readNativePayload(torrentBytes) { files ->
+        val pieceLength = files.pieceLength().toLong()
+        files.mapNativePayload { index ->
+            DeclaredAddFile(index, files.filePath(index), files.fileSize(index), files.fileOffset(index), pieceLength)
         }
-    } catch (_: Exception) { null }
+    }
 
     /**
      * Pure-Kotlin layout for a remote (rTorrent) Add: no native engine is needed

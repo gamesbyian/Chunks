@@ -44,7 +44,8 @@ class ForeignPartialRecoveryEngineTest {
         File(dest, "Fixture").mkdirs()
         File(dest, "Fixture/movie.bin.!qB").writeBytes(data.copyOf(keptPieces * pieceSize))
 
-        val found = ForeignPartialRecovery.scan(torrent, dest) as ForeignPartialLayoutScanner.Result.Found
+        val paths = requireNotNull(readNativePayload(torrent) { it.nativePayloadPaths() })
+        val found = ForeignPartialLayoutScanner.scan(dest, paths) as ForeignPartialLayoutScanner.Result.Found
         val candidate = found.candidates.single()
         assertEquals(ForeignPartialLayoutScanner.Kind.QBITTORRENT, candidate.kind)
         assertEquals("Fixture/movie.bin", candidate.declaredPath)

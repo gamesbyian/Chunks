@@ -49,7 +49,7 @@ internal object ForeignPartialAddPlan {
     fun offer(torrentBytes: ByteArray, folder: File, suffix: String? = null): Offer? {
         val identity = try { TorrentMetainfoReader.reviewLocalFile(torrentBytes).identity }
             catch (_: Exception) { return null }
-        return ForeignPartialRecovery.declaredPaths(torrentBytes)?.let {
+        return readNativePayload(torrentBytes) { it.nativePayloadPaths() }?.let {
             val parts = hasPartFile(identity, folder)
             (offerForPaths(it, folder, suffix) ?: if (!parts) null else canonical(folder)?.let { root ->
                 Offer(root, emptyList(), ambiguousFiles = 0, untouchedAuxiliary = 0, truncated = false, suffix = suffix) })
@@ -90,7 +90,7 @@ internal object ForeignPartialAddPlan {
             catch (_: Exception) { null }
         if (identity == null || identity != reviewed.definition || reviewed.registration != null)
             return Adoption.Refused("The reviewed torrent definition changed")
-        val paths = ForeignPartialRecovery.declaredPaths(torrentBytes)
+        val paths = readNativePayload(torrentBytes) { it.nativePayloadPaths() }
             ?: return Adoption.Refused("Torrent file paths could not be inspected")
         return adoptReviewedPaths(paths, folder, reviewed)
     }
