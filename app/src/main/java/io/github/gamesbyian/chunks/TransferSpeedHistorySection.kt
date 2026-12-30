@@ -49,6 +49,8 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -87,13 +89,16 @@ internal fun TransferSpeedHistorySection(
     owner: DetailCopyOwner? = null
 ) {
     val context = LocalContext.current.applicationContext
+    val store = remember(context) { TransferSpeedHistoryStore(context) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     val generation = owner?.generation
     val currentOwner by rememberUpdatedState(owner)
+    val reviewedScope = detail.key to ownerScope
+    val currentScope by rememberUpdatedState(reviewedScope)
     var interval by remember(detail.key, ownerScope, generation) { mutableStateOf(UUID.randomUUID()) }
     var active by remember(lifecycle) { mutableStateOf(lifecycle.currentState == Lifecycle.State.RESUMED) }
-    var revision by remember(detail.key) { mutableIntStateOf(0) }
+    var revision by remember(detail.key, ownerScope) { mutableIntStateOf(0) }
     var durable by remember(detail.key, ownerScope, generation) { mutableStateOf<TransferSpeedHistoryStore.History?>(null) }
     var loaded by remember(detail.key, ownerScope, generation) { mutableStateOf(false) }
     var writing by remember(detail.key, ownerScope, generation) { mutableStateOf(false) }
@@ -102,7 +107,8 @@ internal fun TransferSpeedHistorySection(
     }
     var notice by remember(detail.key, ownerScope, generation) { mutableStateOf<String?>(null) }
     fun authorized(): Boolean = lifecycle.currentState == Lifecycle.State.RESUMED &&
-        generation != null && currentOwner?.generation == generation && currentOwner?.current?.invoke() == true
+        generation != null && currentScope == reviewedScope &&
+        currentOwner?.generation == generation && currentOwner?.current?.invoke() == true
 
     DisposableEffect(lifecycle, detail.key, ownerScope, generation) {
         val observer = LifecycleEventObserver { _, event ->
@@ -120,7 +126,7 @@ internal fun TransferSpeedHistorySection(
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(detail.key, ownerScope, generation, detail.observedAtEpochMillis, detail.readState, active, writing) {
-        if (TransferSpeedHistories.record(detail)) revision++
+        if (TransferSpeedHistories.record(detail, ownerScope)) revision++
         if (ownerScope == null || writing || !active || !authorized()) return@LaunchedEffect
         val observation = detail.observation
         val time = detail.observedAtEpochMillis
@@ -130,7 +136,8 @@ internal fun TransferSpeedHistorySection(
         val currentInterval = interval
         try {
             val observed = withContext(Dispatchers.IO) {
-                TransferSpeedHistoryStore(context).observe(ownerScope, detail.key.storedIdentity(), sample, currentInterval, ::authorized)
+                val task = currentCoroutineContext()
+                store.observe(ownerScope, detail.key.storedIdentity(), sample, currentInterval) { task.isActive && authorized() }
             }
             if (authorized()) {
                 durable = observed
@@ -153,7 +160,8 @@ internal fun TransferSpeedHistorySection(
         scope.launch {
             try {
                 val updated = withContext(Dispatchers.IO) {
-                    TransferSpeedHistoryStore(context).edit(exact, detail.key.storedIdentity(), expected, action, ::authorized)
+                    val task = currentCoroutineContext()
+                    store.edit(exact, detail.key.storedIdentity(), expected, action) { task.isActive && authorized() }
                 }
                 if (authorized()) {
                     durable = updated
@@ -174,8 +182,9 @@ internal fun TransferSpeedHistorySection(
     }
 
     val saved = durable.takeIf { active && authorized() }
-    val liveSamples = remember(detail.key, revision) { TransferSpeedHistories.of(detail.key).snapshot() }
-    val samples = saved?.samples ?: liveSamples
+    val samples = saved?.samples ?: remember(detail.key, ownerScope, revision) {
+        TransferSpeedHistories.of(detail.key, ownerScope).snapshot()
+    }
     val presentation = remember(samples) { TransferSpeedHistory.project(samples) }
     val summary = presentation.summary
     val lines = remember(summary) { speedHistoryLines(summary) }
@@ -190,9 +199,11 @@ internal fun TransferSpeedHistorySection(
                 val down = ColourRole.RATE_DOWN.or(ChunksColors.PurpleLight)
                 val up = ColourRole.RATE_UP.or(ChunksColors.Green)
                 val gap = MaterialTheme.colorScheme.surfaceVariant
+                val dashed = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) }
+                val peak = maxOf(summary.downloadPeak ?: 0, summary.uploadPeak ?: 0, 1)
                 Canvas(Modifier.fillMaxWidth().height(96.dp).testTag("transfer-speed-history-chart")
                     .semantics { contentDescription = "Speed history chart. " + lines.joinToString(" ") }) {
-                    drawSpeedHistory(samples, presentation.gapStarts, down, up, gap)
+                    drawSpeedHistory(samples, presentation.gapStarts, peak, down, up, gap, dashed)
                 }
                 Text("Solid line: download. Dashed line: upload. Shaded: gap.", style = MaterialTheme.typography.bodySmall)
             }
@@ -282,18 +293,17 @@ private fun ReviewedSpeedSamples(samples: List<SpeedSample>, authorized: () -> B
 }
 
 private fun DrawScope.drawSpeedHistory(
-    samples: List<SpeedSample>, gaps: Set<Int>, down: Color, up: Color, gapColor: Color
+    samples: List<SpeedSample>, gaps: Set<Int>, peak: Long, down: Color, up: Color, gapColor: Color,
+    dashed: PathEffect
 ) {
     val start = samples.first().atEpochMillis
     val span = (samples.last().atEpochMillis - start).coerceAtLeast(1)
-    val peak = samples.maxOf { maxOf(it.downloadBytesPerSecond ?: 0, it.uploadBytesPerSecond ?: 0) }.coerceAtLeast(1)
     fun x(sample: SpeedSample) = (sample.atEpochMillis - start).toFloat() / span * size.width
     fun y(value: Long) = size.height - value.toFloat() / peak * (size.height - 4f) - 2f
     gaps.forEach { i ->
         val left = x(samples[i - 1])
         drawRect(gapColor, Offset(left, 0f), Size(x(samples[i]) - left, size.height))
     }
-    val dashed = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
     for (i in 1 until samples.size) {
         if (i in gaps) continue
         val a = samples[i - 1]

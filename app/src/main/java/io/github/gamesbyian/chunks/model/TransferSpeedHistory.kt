@@ -83,28 +83,48 @@ class TransferSpeedHistory(
             }
         }
 
-        private fun average(values: List<Long>): Long? {
-            val count = values.size
-            // Quotients and remainders keep the exact integer average without overflowing a sum.
-            return if (count == 0) null else values.sumOf { it / count } + values.sumOf { it % count } / count
+        private data class RateSummary(val count: Int, val peak: Long?, val average: Long?)
+
+        private inline fun summarizeRates(samples: List<SpeedSample>, rate: (SpeedSample) -> Long?): RateSummary {
+            var count = 0
+            var peak = 0L
+            var total = 0L
+            var overflow = false
+            for (sample in samples) {
+                val value = rate(sample) ?: continue
+                count++
+                peak = maxOf(peak, value)
+                if (value <= Long.MAX_VALUE - total) total += value else overflow = true
+            }
+            if (count == 0) return RateSummary(0, null, null)
+            if (!overflow) return RateSummary(count, peak, total / count)
+            // Divide before accumulating when a remote rate would overflow a raw sum.
+            var quotients = 0L
+            var remainders = 0L
+            for (sample in samples) {
+                val value = rate(sample) ?: continue
+                quotients += value / count
+                remainders += value % count
+            }
+            return RateSummary(count, peak, quotients + remainders / count)
         }
 
         internal fun project(samples: List<SpeedSample>): SpeedHistoryProjection {
             val interval = typicalInterval(samples)
             val gaps = gapStarts(samples, interval)
-            val down = samples.mapNotNull { it.downloadBytesPerSecond }
-            val up = samples.mapNotNull { it.uploadBytesPerSecond }
+            val down = summarizeRates(samples) { it.downloadBytesPerSecond }
+            val up = summarizeRates(samples) { it.uploadBytesPerSecond }
             val summary = SpeedSummary(
                 samples = samples.size,
                 spanMillis = if (samples.isEmpty()) 0 else samples.last().atEpochMillis - samples.first().atEpochMillis,
                 typicalIntervalMillis = interval,
                 gaps = gaps.size,
-                downloadAverage = average(down),
-                downloadPeak = down.maxOrNull(),
-                uploadAverage = average(up),
-                uploadPeak = up.maxOrNull(),
-                unreportedDownload = samples.size - down.size,
-                unreportedUpload = samples.size - up.size)
+                downloadAverage = down.average,
+                downloadPeak = down.peak,
+                uploadAverage = up.average,
+                uploadPeak = up.peak,
+                unreportedDownload = samples.size - down.count,
+                unreportedUpload = samples.size - up.count)
             return SpeedHistoryProjection(summary, gaps)
         }
     }
@@ -113,20 +133,20 @@ class TransferSpeedHistory(
 /** Process-only registry of bounded histories by exact transfer identity; least recently recorded is evicted. */
 object TransferSpeedHistories {
     const val MAX_TRANSFERS = 32
-    private val histories = LinkedHashMap<UnifiedTransferKey, TransferSpeedHistory>(16, 0.75f, true)
+    private val histories = LinkedHashMap<TransferObservationOwner, TransferSpeedHistory>(16, 0.75f, true)
 
-    @Synchronized fun of(key: UnifiedTransferKey): TransferSpeedHistory {
-        val history = histories.getOrPut(key) { TransferSpeedHistory() }
+    @Synchronized fun of(key: UnifiedTransferKey, ownerScope: String?): TransferSpeedHistory {
+        val history = histories.getOrPut(TransferObservationOwner(key, ownerScope)) { TransferSpeedHistory() }
         while (histories.size > MAX_TRANSFERS) histories.remove(histories.keys.first())
         return history
     }
 
     /** Only a CURRENT read with its own observation time becomes a sample. */
-    fun record(detail: UnifiedTransferDetail): Boolean {
+    fun record(detail: UnifiedTransferDetail, ownerScope: String?): Boolean {
         val observation = detail.observation ?: return false
         val at = detail.observedAtEpochMillis ?: return false
         if (detail.readState != TransferDetailReadState.CURRENT || at < 0) return false
-        return of(detail.key).record(SpeedSample(at, observation.downloadBytesPerSecond, observation.uploadBytesPerSecond))
+        return of(detail.key, ownerScope).record(SpeedSample(at, observation.downloadBytesPerSecond, observation.uploadBytesPerSecond))
     }
 
     @Synchronized internal fun clearForTest() = histories.clear()
