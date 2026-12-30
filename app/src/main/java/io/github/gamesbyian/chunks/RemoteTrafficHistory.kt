@@ -32,23 +32,41 @@ internal object RemoteTrafficHistory {
     )
 
     /** What happened between samples that both fall inside the last [periodMillis] before [now]. */
-    fun report(samples: List<Sample>, now: Long, periodMillis: Long): Report {
+    fun report(samples: List<Sample>, now: Long, periodMillis: Long): Report =
+        reports(samples, now, listOf(periodMillis)).single()
+
+    fun reports(samples: List<Sample>, now: Long, periodsMillis: List<Long>): List<Report> {
+        // Values written by this store arrive in time order. Preserve the existing
+        // ordering of legacy or manually edited records with a stable sort.
+        val ordered = if ((1 until samples.size).any { samples[it - 1].atMillis > samples[it].atMillis })
+            samples.sortedBy { it.atMillis } else samples
+        val latest = samples.lastOrNull()
+        return periodsMillis.map { summarize(ordered, latest, now, it) }
+    }
+
+    private fun summarize(samples: List<Sample>, latest: Sample?, now: Long, periodMillis: Long): Report {
         val from = now - periodMillis
         var down = 0L
         var up = 0L
         var covered = 0L
         var resets = 0
-        samples.filter { it.atMillis in from..now }.sortedBy { it.atMillis }.zipWithNext().forEach { (a, b) ->
-            if (b.atMillis <= a.atMillis) return@forEach
+        for (index in samples.lastIndex downTo 1) {
+            val a = samples[index - 1]
+            val b = samples[index]
+            if (a.atMillis < from) break
+            if (b.atMillis > now || b.atMillis == a.atMillis) continue
             val received = if (a.downloaded == null || b.downloaded == null) null else b.downloaded - a.downloaded
             if (a.scope != b.scope || a.run != b.run || (a.downloaded == null) != (b.downloaded == null) ||
-                received != null && received < 0 || b.uploaded < a.uploaded) { resets++; return@forEach }
+                received != null && received < 0 || b.uploaded < a.uploaded) {
+                resets++
+                continue
+            }
             down += received ?: 0
             up += b.uploaded - a.uploaded
             covered += b.atMillis - a.atMillis
         }
-        val last = samples.lastOrNull()
-        return Report(down.takeUnless { last != null && last.downloaded == null }, up, covered, periodMillis, resets, last?.scope)
+        return Report(down.takeUnless { latest != null && latest.downloaded == null },
+            up, covered, periodMillis, resets, latest?.scope)
     }
 
     fun describe(label: String, r: Report): String {
@@ -80,10 +98,11 @@ internal object RemoteTrafficHistory {
 
     class Store(context: Context) {
         private val prefs = context.applicationContext.getSharedPreferences("chunks_remote_traffic_history_v1", Context.MODE_PRIVATE)
+        private data class History(val samples: List<Sample>, val jobs: ClientJobTraffic?)
 
         /** Samples for this exact client, or empty. A different binding's samples are never returned. */
         fun samples(profileId: String, binding: String): List<Sample> = synchronized(LOCK) {
-            read(profileId)?.takeIf { it.first == binding }?.second.orEmpty()
+            read(profileId, binding)?.samples.orEmpty()
         }
 
         /**
@@ -91,10 +110,9 @@ internal object RemoteTrafficHistory {
          * one (the device clock moved back) is skipped, keeping the history.
          */
         fun add(profileId: String, binding: String, sample: Sample): Boolean = synchronized(LOCK) {
-            val stored = read(profileId)?.takeIf { it.first == binding }?.second.orEmpty()
+            val stored = read(profileId, binding)?.samples.orEmpty()
             if (stored.isNotEmpty() && sample.atMillis <= stored.last().atMillis) return@synchronized false
-            val kept = stored.filter { it.atMillis >= sample.atMillis - KEEP_MS }
-            write(profileId, binding, (kept + sample).takeLast(MAX_SAMPLES))
+            append(profileId, binding, stored, sample)
         }
 
         /**
@@ -103,10 +121,11 @@ internal object RemoteTrafficHistory {
          * its starting point: it can include earlier runs. Another run starts at zero.
          */
         fun addJobs(profileId: String, binding: String, atMillis: Long, read: ClientJobTraffic): Boolean = synchronized(LOCK) {
-            val stored = read(profileId)?.takeIf { it.first == binding }?.second.orEmpty()
+            val history = read(profileId, binding, includeJobs = true)
+            val stored = history?.samples.orEmpty()
             val last = stored.lastOrNull()
             if (last != null && atMillis <= last.atMillis) return@synchronized false
-            val before = if (last == null) null else jobs(profileId)?.takeIf { it.run == read.run }
+            val before = history?.jobs?.takeIf { it.run == read.run }
             val sent = before?.let { old -> read.uploaded.entries.sumOf { (id, now) ->
                 val start = old.uploaded[id]
                 if (now == null || start == null) 0L else (now - start).coerceAtLeast(0)
@@ -115,12 +134,11 @@ internal object RemoteTrafficHistory {
                 else Sample(atMillis, null, 0, ClientTrafficTotals.Scope.SESSION, if (last == null) 0 else last.run + 1)
             // A paused job keeps its last count, so it goes on from there when it runs again.
             val counts = read.copy(uploaded = read.uploaded.mapValues { (id, now) -> now ?: before?.uploaded?.get(id) })
-            val kept = stored.filter { it.atMillis >= atMillis - KEEP_MS }
-            write(profileId, binding, (kept + sample).takeLast(MAX_SAMPLES), counts)
+            append(profileId, binding, stored, sample, counts)
         }
 
-        private fun jobs(profileId: String): ClientJobTraffic? = try {
-            prefs.getString(profileId, null)?.let { JSONObject(it) }?.optJSONObject("u")?.let { o ->
+        private fun jobs(record: JSONObject): ClientJobTraffic? = try {
+            record.optJSONObject("u")?.let { o ->
                 val rows = o.getJSONObject("t")
                 ClientJobTraffic(o.getString("r"), rows.keys().asSequence().associateWith { rows.getLong(it) })
             }
@@ -139,19 +157,23 @@ internal object RemoteTrafficHistory {
             } catch (_: RuntimeException) { false }
         }
 
-        private fun read(profileId: String): Pair<String, List<Sample>>? = try {
+        private fun read(profileId: String, binding: String, includeJobs: Boolean = false): History? = try {
             // "j" marks an older per-job history, which counted progress as downloaded bytes. It is not shown or continued.
-            prefs.getString(profileId, null)?.let { JSONObject(it) }?.takeUnless { it.has("j") }?.let { o ->
-                val rows = o.getJSONArray("s")
-                o.getString("b") to (0 until rows.length()).map { i ->
+            prefs.getString(profileId, null)?.let { JSONObject(it) }
+                ?.takeIf { !it.has("j") && it.getString("b") == binding }?.let { record ->
+                val rows = record.getJSONArray("s")
+                val samples = List(rows.length()) { i ->
                     val row = rows.getJSONArray(i)
                     Sample(row.getLong(0), if (row.isNull(1)) null else row.getLong(1), row.getLong(2),
                         ClientTrafficTotals.Scope.valueOf(row.getString(3)), row.optInt(4))
                 }
+                History(samples, if (includeJobs && samples.isNotEmpty()) jobs(record) else null)
             }
         } catch (_: Exception) { null }
 
-        private fun write(profileId: String, binding: String, samples: List<Sample>, jobs: ClientJobTraffic? = null): Boolean = try {
+        private fun append(profileId: String, binding: String, before: List<Sample>, sample: Sample,
+                           jobs: ClientJobTraffic? = null): Boolean = try {
+            val samples = (before.filter { it.atMillis >= sample.atMillis - KEEP_MS } + sample).takeLast(MAX_SAMPLES)
             val rows = JSONArray().apply {
                 samples.forEach { put(JSONArray().put(it.atMillis).put(it.downloaded ?: JSONObject.NULL).put(it.uploaded)
                     .put(it.scope.name).put(it.run)) }
