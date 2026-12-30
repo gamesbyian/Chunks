@@ -52,7 +52,7 @@ class TransmissionHttpWireTest {
                 withTimeout(5_000) { entered.await() })
             withTimeout(5_000) { call.cancelAndJoin() }
             assertTrue(call.isCancelled)
-            assertEquals(0, ClientJsonPost.inFlight)
+            assertEquals(0, ClientRpcHttp.inFlight)
             assertEquals(1, seen.get())
         } finally {
             release.countDown()

@@ -1,11 +1,10 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
+import okhttp3.MediaType.Companion.toMediaType
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -271,60 +270,28 @@ internal class QBittorrentReadOnlyRpc(
     internal open class HttpWire(private val account: String) : Wire {
         companion object : HttpWire("")
 
-        override suspend fun exchange(request: Request): Response {
-            val connection = ClientTrusts.open(request.url.toURL(), account)
-            connection.connectTimeout = 8_000
-            connection.readTimeout = clientReplyTimeoutMs(request.body?.size ?: 0)
-            connection.instanceFollowRedirects = false
-            connection.requestMethod = request.method
-            // Like other native API clients, send no Origin/Referer: behind a
-            // reverse proxy the WebUI's cross-site check compares them with
-            // the proxied Host and rejects the login with 401.
-            request.cookie?.let { connection.setRequestProperty("Cookie", it) }
-            request.body?.let { body ->
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", request.contentType)
-                connection.setFixedLengthStreamingMode(body.size)
+        override suspend fun exchange(request: Request): Response = try {
+            // Keep the exact SID and omit Origin/Referer, including on login through a reverse proxy.
+            ClientRpcHttp.exchange(request.url, account, request.method, request.body,
+                request.body?.let { request.contentType.toMediaType() }, mapOf("Cookie" to request.cookie)) { response ->
+                val bytes = if (response.isSuccessful) {
+                    val limit = request.maxResponseBytes ?: if (request.searchBounded) MAX_BODY else CLIENT_REPLY_MAX
+                    response.body.byteStream().readAtMost(limit + 1).also {
+                        if (it.size > limit) when {
+                            request.maxResponseBytes != null -> throw IOException("qBittorrent response exceeded its expected size")
+                            request.searchBounded -> throw FileSearchLimitReached()
+                            else -> throw IOException("qBittorrent reply too large")
+                        }
+                    }
+                } else ByteArray(0)
+                val cookies = response.headers("Set-Cookie")
+                val headers = if (cookies.isEmpty()) emptyMap() else mapOf("Set-Cookie" to cookies)
+                Response(response.code, String(bytes, Charsets.UTF_8), headers, bytes)
             }
-            try {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                request.body?.let { body -> connection.outputStream.use { it.write(body) } }
-                val status = connection.responseCode
-                val headers = connection.headerFields.entries
-                    .filter { it.key?.equals("Set-Cookie", true) == true }
-                    .associate { it.key!! to it.value.orEmpty() }
-                val bytes = if (status !in 200..299) ByteArray(0) else connection.inputStream.use { input ->
-                    request.maxResponseBytes?.let { limit ->
-                        val bounded = input.readAtMost(limit + 1)
-                        if (bounded.size > limit) throw IOException("qBittorrent response exceeded its expected size")
-                        return@use bounded
-                    }
-                    if (request.searchBounded) {
-                        val bounded = input.readAtMost(MAX_BODY + 1)
-                        if (bounded.size > MAX_BODY) throw FileSearchLimitReached()
-                        return@use bounded
-                    }
-                    val out = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count == -1) break
-                        out.write(buffer, 0, count)
-                        if (out.size() > CLIENT_REPLY_MAX) throw IOException("qBittorrent reply too large")
-                    }
-                    out.toByteArray()
-                }
-                val body = String(bytes, Charsets.UTF_8)
-                return Response(status, body, headers, bytes)
-            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                throw cancel
-            } catch (limit: FileSearchLimitReached) {
-                throw limit
-            } catch (failure: IOException) {
-                throw TransportFailure.wrap("qBittorrent connection or response failed", failure)
-            } finally {
-                connection.disconnect()
-            }
+        } catch (limit: FileSearchLimitReached) {
+            throw limit
+        } catch (failure: IOException) {
+            throw TransportFailure.wrap("qBittorrent connection or response failed", failure)
         }
     }
 }

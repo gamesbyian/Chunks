@@ -314,7 +314,7 @@ internal class DelugeReadOnlyRpc(
     }
 
     internal object HttpWire : Wire {
-        val inFlight: Int get() = ClientJsonPost.inFlight
+        val inFlight: Int get() = ClientRpcHttp.inFlight
 
         override suspend fun exchange(request: Request): Response {
             val reply = ClientJsonPost.exchange(request.endpoint, "", request.body, request.searchBounded,

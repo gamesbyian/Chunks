@@ -328,9 +328,9 @@
   "reason": "A preceding catch (cancel: CancellationException) { interrupted(...); throw cancel } handles cancellation from executor.execute before this broad catch."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientJsonPost.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientRpcHttp.kt",
   "kind": "runCatching",
-  "fingerprint": "4238e0b5b1c61a130d3979f1",
+  "fingerprint": "227fbfc60a64726b10664454",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "The dispatched worker has no suspension points. It forwards its result or exception through the continuation and records worker retirement in finally. Cancellation closes the call socket and the routing bracket awaits retirement before rethrowing cancellation."
