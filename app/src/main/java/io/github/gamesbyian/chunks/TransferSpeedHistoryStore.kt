@@ -42,12 +42,12 @@ internal class TransferSpeedHistoryStore(
         check(authorize()) { "Speed history owner is unavailable" }
         val key = transferObservationHistoryKey(scope, hash)
         val now = clock()
-        prune(now)
+        val slotsUsed = prune(now)
         val before = read(key)
         check(before?.generation == expected) { "Speed history changed after review" }
         val next = when (action) {
             Edit.ENABLE -> {
-                check(before == null && prefs.all.size < MAX_HISTORIES) { "Speed history slots are full" }
+                check(before == null && slotsUsed < MAX_HISTORIES) { "Speed history slots are full" }
                 History(UUID.randomUUID(), now, null, emptyList())
             }
             Edit.CLEAR -> History(UUID.randomUUID(), maxOf(now, requireNotNull(before).enabledAfter), null, emptyList())
@@ -58,28 +58,24 @@ internal class TransferSpeedHistoryStore(
         return next
     }
 
-    fun pruneExpired() = synchronized(lock) { prune(clock()) }
-
-    private fun prune(now: Long) {
-        val values = prefs.all
-        check(values.size <= MAX_HISTORIES)
-        val updates = mutableMapOf<String, History?>()
-        values.forEach { (key, packed) ->
-            if (!key.matches(keyPattern) || key in unconfirmed || packed !is String) return@forEach
-            val current = try { decode(packed) } catch (_: IllegalStateException) { null }
-                catch (_: org.json.JSONException) { null } catch (_: IllegalArgumentException) { null }
-                ?: return@forEach
-            val next = if (expired(current, now)) null else fresh(current, now)
-            if (next != current) updates[key] = next
-        }
-        prefs.commitTransferHistory(updates, unconfirmed, ::encode, ::decode)
+    fun pruneExpired() {
+        synchronized(lock) { prune(clock()) }
     }
+
+    private fun prune(now: Long): Int =
+        prefs.pruneTransferHistories(MAX_HISTORIES, unconfirmed, ::encode, ::decode) { history ->
+            if (expired(history, now)) null else fresh(history, now)
+        }
 
     private fun expired(history: History, now: Long): Boolean =
         (history.samples.lastOrNull()?.atEpochMillis ?: history.enabledAfter) < now - WINDOW_MILLIS
 
-    private fun fresh(history: History, now: Long) =
-        history.copy(samples = history.samples.filter { it.atEpochMillis in now - WINDOW_MILLIS..now })
+    private fun fresh(history: History, now: Long): History {
+        val oldest = history.samples.firstOrNull() ?: return history
+        val window = now - WINDOW_MILLIS..now
+        if (oldest.atEpochMillis in window && history.samples.last().atEpochMillis in window) return history
+        return history.copy(samples = history.samples.filter { it.atEpochMillis in window })
+    }
 
     private fun read(key: String): History? {
         check(key !in unconfirmed) { "A previous speed history write is unconfirmed" }
@@ -139,7 +135,6 @@ internal class TransferSpeedHistoryStore(
         const val MAX_SAMPLES = 120
         const val MIN_INTERVAL_MILLIS = 15_000L
         const val WINDOW_MILLIS = 24L * 60 * 60_000L
-        private val keyPattern = Regex("[0-9a-f]{64}")
         private val jsonNull = org.json.JSONObject.NULL
         private val lock = Any()
         private val unconfirmed = mutableSetOf<String>()
