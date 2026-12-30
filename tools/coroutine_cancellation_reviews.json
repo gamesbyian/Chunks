@@ -368,22 +368,6 @@
   "reason": "onVerifiedAlias is declared (String, String) -> Boolean, not suspend, so no cancellation point is inside runCatching."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/ChunksMedia.kt",
-  "kind": "runCatching",
-  "fingerprint": "6d6431e51a18a9997769a648",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "TransferMediaController.confirmedAssignments is a plain fun (store.all().filter)."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/media/ChunksMedia.kt",
-  "kind": "runCatching",
-  "fingerprint": "e243ca5ccd379f251330ae8d",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "TransferMediaController.searchableTitles is a plain fun (store.all().mapNotNull)."
- },
- {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/media/TransferMediaController.kt",
   "kind": "runCatching",
   "fingerprint": "f18f234de7986643e0c60bb6",

@@ -8,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -23,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 /**
@@ -276,8 +279,7 @@ fun ProvideMediaInventoryHost(
 fun rememberTransferMedia(key: MediaTransferKey, name: String, files: List<MediaFileHint> = emptyList(),
                           controller: TransferMediaController? = LocalTransferMediaController.current): State<TransferMediaUiState> {
     if (controller == null) {
-        val static = remember(key, name, files) { TransferMediaUiState(key, MediaRecognizer.recognize(name, files)) }
-        return remember(static) { kotlinx.coroutines.flow.MutableStateFlow(static) }.collectAsState()
+        return remember(key, name, files) { mutableStateOf(TransferMediaUiState(key, MediaRecognizer.recognize(name, files))) }
     }
     val authorized = remember(controller, key) { java.util.concurrent.atomic.AtomicBoolean(false) }
     val isAuthorized = remember(authorized) { { authorized.get() } }
@@ -292,53 +294,28 @@ fun rememberTransferMedia(key: MediaTransferKey, name: String, files: List<Media
 
 /** Confirmed, non-adult assignments by exact transfer, refreshed off the main thread on change. */
 @Composable
-fun rememberConfirmedMediaAssignments(): State<Map<MediaTransferKey, TransferMediaAssignment>> {
-    val controller = LocalTransferMediaController.current
-        ?: return remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, TransferMediaAssignment>()) }.collectAsState()
-    val revision = controller.assignmentRevision.collectAsState().value
-    return androidx.compose.runtime.produceState(emptyMap(), controller, revision) {
-        value = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { controller.confirmedAssignments() }.getOrDefault(emptyMap()) }
-    }
-}
+fun rememberConfirmedMediaAssignments(): State<Map<MediaTransferKey, TransferMediaAssignment>> =
+    rememberMediaProjection(LocalTransferMediaController.current?.confirmedAssignmentView)
 
 /** Chosen or confirmed categories by exact transfer, refreshed off the main thread on change. */
 @Composable
-fun rememberChosenMediaKinds(): State<Map<MediaTransferKey, MediaKind>> {
-    val controller = LocalTransferMediaController.current
-        ?: return remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, MediaKind>()) }.collectAsState()
-    val revision = controller.assignmentRevision.collectAsState().value
-    return androidx.compose.runtime.produceState(emptyMap(), controller, revision) {
-        value = try {
-            kotlinx.coroutines.withContext(Dispatchers.IO) { controller.chosenKinds() }
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            emptyMap()
-        }
-    }
-}
+fun rememberChosenMediaKinds(): State<Map<MediaTransferKey, MediaKind>> =
+    rememberMediaProjection(LocalTransferMediaController.current?.chosenKindView)
 
 /** Kinds recognized from transfers' own file lists (with the name each was made for), refreshed as evidence arrives. */
 @Composable
-fun rememberFileInformedKinds(): State<Map<MediaTransferKey, Pair<String, MediaKind>>> {
-    val controller = LocalTransferMediaController.current
-        ?: return remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, Pair<String, MediaKind>>()) }.collectAsState()
-    val revision = controller.fileEvidenceRevision.collectAsState().value
-    return androidx.compose.runtime.produceState(emptyMap(), controller, revision) {
-        value = kotlinx.coroutines.withContext(Dispatchers.Default) { controller.fileInformedKinds() }
-    }
-}
+fun rememberFileInformedKinds(): State<Map<MediaTransferKey, Pair<String, MediaKind>>> =
+    rememberMediaProjection(LocalTransferMediaController.current?.fileKindView)
 
 /**
  * Confirmed match titles for list search, refreshed off the main thread whenever an assignment
  * changes. Empty without a controller (tests, previews) — search then matches names only.
  */
 @Composable
-fun rememberMediaSearchTitles(): State<Map<MediaTransferKey, String>> {
-    val controller = LocalTransferMediaController.current
-        ?: return remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<MediaTransferKey, String>()) }.collectAsState()
-    val revision = controller.assignmentRevision.collectAsState().value
-    return androidx.compose.runtime.produceState(emptyMap(), controller, revision) {
-        value = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { controller.searchableTitles() }.getOrDefault(emptyMap()) }
-    }
-}
+fun rememberMediaSearchTitles(): State<Map<MediaTransferKey, String>> =
+    rememberMediaProjection(LocalTransferMediaController.current?.searchTitleView)
+
+@Composable
+private fun <T> rememberMediaProjection(view: StateFlow<Map<MediaTransferKey, T>>?): State<Map<MediaTransferKey, T>> =
+    if (view == null) remember { mutableStateOf(emptyMap()) }
+    else key(view) { view.collectAsState() }
