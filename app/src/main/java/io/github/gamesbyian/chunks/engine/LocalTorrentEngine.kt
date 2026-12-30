@@ -1630,23 +1630,33 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         restoreProblems = problems
     }
 
+    // Guarded by the engine monitor. A new DHT command, proxy change or retirement ends the old readback.
+    private var dhtReadbackGeneration = 0L
+
     /**
      * Opt-in DHT (and local peer discovery stays off): lets trackerless magnets
      * find peers, at the cost of announcing this device's address to the DHT.
-     * Applied to the running session; returns whether libtorrent reports DHT on.
+     * Returns the state observed on this command's running session.
      */
-    @Synchronized
     fun setDhtEnabled(enabled: Boolean, readbackTimeoutMs: Long = 5_000): Boolean {
-        check(started) { "Engine not started" }
-        // F13.01: DHT is not sent through the peer proxy, so it stays off while one is set.
-        if (enabled && appliedPeerProxy != null) return session.isDhtRunning
-        peerReview.invalidate()
-        val pack = SettingsPack()
-        pack.setEnableDht(enabled)
-        session.applySettings(pack)
+        val generation = synchronized(this) {
+            check(started) { "Engine not started" }
+            // F13.01: DHT is never sent through the peer proxy.
+            if (enabled && appliedPeerProxy != null) return session.isDhtRunning
+            val ticket = ++dhtReadbackGeneration
+            peerReview.invalidate()
+            session.applySettings(SettingsPack().apply { setEnableDht(enabled) })
+            ticket
+        }
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000
-        while (session.isDhtRunning != enabled && System.nanoTime() < deadline) Thread.sleep(25)
-        return session.isDhtRunning
+        while (true) {
+            synchronized(this) {
+                check(started && generation == dhtReadbackGeneration) { "DHT readback was superseded" }
+                val running = session.isDhtRunning
+                if (running == enabled || System.nanoTime() >= deadline) return running
+            }
+            Thread.sleep(25)
+        }
     }
 
     fun isDhtEnabled(): Boolean = started && session.isDhtRunning
@@ -1835,6 +1845,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // O108: WebRTC does not use the proxy; a later Start must not resume browser signaling.
         if (proxy != null && !endAllBrowserSharing()) return false
         peerReview.invalidate()
+        dhtReadbackGeneration++
         session.applySettings(proxyPack(SettingsPack(), proxy))
         if (proxy == null) {
             val settings = session.settings()
@@ -8943,6 +8954,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     override fun close() {
         if (!started) return
+        dhtReadbackGeneration++
         peerReview.invalidate()
         val previousStatistics = sessionStatistics
         sessionStatistics = null
