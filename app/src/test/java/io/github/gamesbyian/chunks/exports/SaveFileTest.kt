@@ -159,7 +159,8 @@ class SaveFileTest {
             shadowOf(rule.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(uri(file)))
         }
         try {
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("Save should reach the provider after the picker answers", entered.await(5, TimeUnit.SECONDS))
             rule.runOnUiThread { SaveFile.start(rule.activity, "second.bin", "text/plain", byteArrayOf(9)) }
             assertNull(shadowOf(rule.activity).nextStartedActivityForResult)
             assertEquals("second.bin", SaveFile.outcome?.name)
