@@ -41,7 +41,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 @Composable
-internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
+internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visible: Boolean = true) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var saved by remember(context) { mutableStateOf<LocalTransferConditions?>(null) }
@@ -50,7 +50,8 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier) {
     var proposed by remember(context) { mutableStateOf<LocalTransferConditions?>(null) }
     var message by remember(context) { mutableStateOf<String?>(null) }
     var saving by remember(context) { mutableStateOf(false) }
-    LaunchedEffect(context) {
+    LaunchedEffect(context, visible) {
+        if (!visible) return@LaunchedEffect
         saved = withContext(Dispatchers.IO) {
             try {
                 LocalTransferConditionStore(context).read()

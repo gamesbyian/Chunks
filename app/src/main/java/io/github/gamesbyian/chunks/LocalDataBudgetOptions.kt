@@ -119,6 +119,7 @@ internal object LocalDataBudgetText {
 @Composable
 internal fun LocalDataBudgetOptions(
     storeFactory: (android.content.Context) -> LocalDataBudgetStore = ::LocalDataBudgetStore,
+    visible: Boolean = true,
     reviewVisible: () -> Boolean = { true }
 ) {
     val context = LocalContext.current
@@ -133,7 +134,8 @@ internal fun LocalDataBudgetOptions(
     // One lock for the periodic reread and every save: a reread that began before a save can never replace the
     // saved state afterwards, and each save changes the freshly stored settings, never a stale copy of them.
     val lock = remember { Mutex() }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
         val s = withContext(Dispatchers.IO) { storeFactory(context) }
         store = s
         // The service counts on its own lane; reread while this panel is shown.
@@ -275,22 +277,22 @@ internal fun LocalDataBudgetOptions(
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review exact data usage") }
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        RollingWarningOptions(reportClock)
+        RollingWarningOptions(reportClock, visible)
     }
 }
 
 private const val TAG = "chunks.options.data_budget"
 
 @Composable
-private fun RollingWarningOptions(now: Long) {
+private fun RollingWarningOptions(now: Long, visible: Boolean) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<Pair<LocalRollingBudget.Settings, LocalRollingBudget.History?>?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     val changed by DevicePreferences.revision.collectAsState()
-    LaunchedEffect(now, saving, changed) {
-        if (!saving) {
+    LaunchedEffect(now, saving, changed, visible) {
+        if (visible && !saving) {
             snapshot = withContext(Dispatchers.IO) {
                 try { LocalRollingBudget.read(context) }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }

@@ -3699,7 +3699,8 @@ SettingsCard {
         } // exports anchor
         }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
+        val showingDownloadSettings = optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()
+        OptionsSettingsGroup(showingDownloadSettings) {
         SettingsCard {
         CollectionNameManager(
             scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
@@ -3720,17 +3721,17 @@ SettingsCard {
         }
         Box(Modifier.bringIntoViewRequester(scrollTargets.storageLimitsRequester)) {
 SettingsCard {
-            LocalSpaceGuardOptions(reviewVisible = { localOptionsSearch.isBlank() })
+            LocalSpaceGuardOptions(visible = showingDownloadSettings, reviewVisible = { localOptionsSearch.isBlank() })
 }
         }
-        SettingsCard { LocalDataBudgetOptions(reviewVisible = { localOptionsSearch.isBlank() }) }
+        SettingsCard { LocalDataBudgetOptions(visible = showingDownloadSettings, reviewVisible = { localOptionsSearch.isBlank() }) }
         if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
             SettingsCard { LocalStoppedSwarmOption(Modifier.bringIntoViewRequester(scrollTargets.swarmRequester)) }
         }
 SettingsCard {
         LocalTransferConditionOptions(Modifier.fillMaxWidth()
-            .bringIntoViewRequester(scrollTargets.transferConditionsRequester))
+            .bringIntoViewRequester(scrollTargets.transferConditionsRequester), visible = showingDownloadSettings)
 }
         if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
             LocalWatchedFolderPanel(
@@ -3772,8 +3773,9 @@ SettingsCard {
         if (optionsCategory == OptionsCategory.AUTOMATION && localOptionsSearch.isBlank()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalCompletionAutomationOptions(onCombined, onConnections) }
         }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.NOTIFICATIONS && localOptionsSearch.isBlank()) {
-            AppNotificationOptions(resumeTick, onDiscover)
+        val showingNotificationSettings = optionsCategory == OptionsCategory.NOTIFICATIONS && localOptionsSearch.isBlank()
+        OptionsSettingsGroup(showingNotificationSettings) {
+            AppNotificationOptions(resumeTick, onDiscover, visible = showingNotificationSettings)
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE && localOptionsSearch.isBlank()) {
             SettingsCard { AppThemeOptions() }

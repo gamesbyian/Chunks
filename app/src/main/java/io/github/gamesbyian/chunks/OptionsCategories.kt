@@ -24,11 +24,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentWithReceiverOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -145,9 +147,12 @@ internal fun boldLeaf(path: String, suffix: String = "") = androidx.compose.ui.t
     append(suffix)
 }
 
-/** Keep long-lived reviews composed while another category/search hides their presentation. */
+/** Mount a category when first requested and keep its review state while hidden. */
 @Composable
 internal fun OptionsSettingsGroup(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    var visited by remember { mutableStateOf(false) }
+    if (!visible && !visited) return
+    if (!visited) SideEffect { visited = true }
     val current by rememberUpdatedState(content)
     // Showing or hiding a group must not reset what it remembers.
     val stable = remember { movableContentWithReceiverOf<ColumnScope> { current() } }

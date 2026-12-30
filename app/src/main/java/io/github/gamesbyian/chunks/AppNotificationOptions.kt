@@ -65,14 +65,15 @@ private fun notificationStatus(context: Context): AppNotificationStatus {
 }
 
 @Composable
-internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?) {
+internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?, visible: Boolean = true) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember(context) { mutableStateOf<AppNotificationStatus?>(null) }
     var saving by remember { mutableStateOf(false) }
     var editRevision by remember { mutableStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(context, resumeTick) {
+    LaunchedEffect(context, resumeTick, visible) {
+        if (!visible) return@LaunchedEffect
         val beforeRead = editRevision
         val observed = withContext(Dispatchers.IO) { notificationStatus(context) }
         if (!saving && editRevision == beforeRead) status = observed
