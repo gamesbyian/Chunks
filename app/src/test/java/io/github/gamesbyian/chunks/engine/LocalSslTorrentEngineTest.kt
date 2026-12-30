@@ -143,9 +143,9 @@ class LocalSslTorrentEngineTest {
         assertTrue(waitFor(3_000) { open.sslListenPort() > 0 })
         assertNotNull(open.listenPort().takeIf { it > 0 })
         // Turning on a proxy or a held route later closes the SSL listener too.
-        assertTrue(open.setPeerProxy(LocalPeerProxy("127.0.0.1", 9)))
+        assertEquals(LocalPeerProxyChange.VERIFIED, open.setPeerProxy(LocalPeerProxy("127.0.0.1", 9)))
         assertEquals(0, open.sslListenPort())
-        assertTrue(open.setPeerProxy(null))
+        assertEquals(LocalPeerProxyChange.VERIFIED, open.setPeerProxy(null))
         assertTrue(waitFor(3_000) { open.sslListenPort() > 0 })
         assertTrue(open.setRequiredRoute(LocalRequiredRoute.HELD))
         assertEquals(0, open.sslListenPort())

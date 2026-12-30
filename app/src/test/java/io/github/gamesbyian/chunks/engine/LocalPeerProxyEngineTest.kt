@@ -44,10 +44,10 @@ class LocalPeerProxyEngineTest {
         live.start()
         val original = LocalTransportStatus(saved, false, saved)
         assertEquals(original, live.transportStatus())
-        assertTrue(live.setPeerProxy(LocalPeerProxy("127.0.0.5", 1080)))
+        assertEquals(LocalPeerProxyChange.VERIFIED, live.setPeerProxy(LocalPeerProxy("127.0.0.5", 1080)))
         assertEquals(LocalTransportStatus(saved, true, LocalPeerTransports(false, false, false, false)),
             live.transportStatus())
-        assertTrue(live.setPeerProxy(null))
+        assertEquals(LocalPeerProxyChange.VERIFIED, live.setPeerProxy(null))
         assertEquals(original, live.transportStatus())
     }
 
@@ -110,10 +110,10 @@ class LocalPeerProxyEngineTest {
         val running = (direct.addStopped(torrent, temp.newFolder("direct"), listOf(peer)) as LocalAddResult.AddedStopped)
             .status.infoHash
         direct.resume(running)
-        assertFalse("refused while a transfer is running", direct.setPeerProxy(proxy))
+        assertEquals("refused while a transfer is running", LocalPeerProxyChange.ACTIVE_TRANSFERS, direct.setPeerProxy(proxy))
         assertNull(direct.peerProxy())
         device.pause(hash)
-        assertTrue(device.setPeerProxy(null))
+        assertEquals(LocalPeerProxyChange.VERIFIED, device.setPeerProxy(null))
         assertNull(device.peerProxy())
         wait(10_000, { "listen=${device.listenPort()}" }) { device.listenPort() > 0 }
         println("CHUNKS_LOCAL_PEER_PROXY: verified_through_proxy=$verified relay_connects=${relay.connects.size} " +

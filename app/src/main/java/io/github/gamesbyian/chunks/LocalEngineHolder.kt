@@ -585,8 +585,10 @@ internal object LocalEngineHolder {
         if (result is LocalVpnRequiredSettings.Result.Applied) TransferActionResult.VERIFIED else TransferActionResult.UNCERTAIN
 
     private fun requireVpnNow(context: Context): LocalVpnRequiredSettings.Result {
-        val result = LocalVpnRequiredSettings.require(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context),
-            proxySaved = peerProxySaved(context), observed = LocalVpnRouteSource.read(context.applicationContext))
+        val live = engine
+        val result = LocalVpnRequiredSettings.require(live?.requiredRouteAccess(), LocalVpnRequiredStore(context),
+            proxySaved = live?.peerProxy() != null || peerProxySaved(context),
+            observed = LocalVpnRouteSource.read(context.applicationContext))
         if (engine != null) startRouteMonitor(context)
         return result
     }
