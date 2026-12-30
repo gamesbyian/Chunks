@@ -110,6 +110,10 @@ INSTALLED_GROUPS = {
         PKG + "OwnedDiagnosticExportProviderInstrumentedTest#positiveNewOwnedSnapshotAndReportCanBeSharedReadOnly",
         PKG + "OwnedDiagnosticExportProviderInstrumentedTest#maximumAcceptedNameAlwaysReturnsReadableUniqueContentUri",
         PKG + "OwnedDiagnosticExportProviderInstrumentedTest#actualFifoSymlinkAndHardlinkNamesNeverBlockOrExposeForeignExports",
+        PKG + "SnapshotSaveFileInstrumentedTest#refusesBeforeChangingAnExistingProviderDocument",
+        PKG + "SnapshotSaveFileInstrumentedTest#writesAndReadsBackAnEmptySelectedDocumentThenRefusesReplacement",
+        PKG + "LocalZipArchiveReviewInstrumentedTest#inspectingAnArchiveDoesNotTouchOlderNamedReviewFiles",
+        PKG + "LocalZipArchiveReviewInstrumentedTest#anUnusableArchiveDoesNotTouchAFutureDatedReviewFile",
     ),
     "owned-platform-fixture-cohort": tuple(CASES["installed"][alias] for alias in
                                            ("watched-picker-add-review", "watched-picker-revocation", "clipboard-uri-fixture")),

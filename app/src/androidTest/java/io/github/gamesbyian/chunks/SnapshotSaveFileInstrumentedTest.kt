@@ -4,11 +4,11 @@ import android.provider.DocumentsContract
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
-import io.github.gamesbyian.chunks.snapshots.SnapshotDocumentWriterV1
+import io.github.gamesbyian.chunks.exports.SaveFile
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
  * DocumentsProvider. Does not touch torrent backing bytes or remote sessions.
  */
 @RunWith(AndroidJUnit4::class)
-class SnapshotDocumentWriterV1InstrumentedTest {
+class SnapshotSaveFileInstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val base get() = FixtureDocumentsProvider.baseDir(context)
 
@@ -31,7 +31,7 @@ class SnapshotDocumentWriterV1InstrumentedTest {
         base.deleteRecursively()
     }
 
-    @Test fun directWriterRefusesBeforeChangingAnExistingProviderDocument() {
+    @Test fun refusesBeforeChangingAnExistingProviderDocument() {
         val resolver = context.contentResolver
         val tree = FixtureDocumentsProvider.treeUri(context)
         val parent = DocumentsContract.buildDocumentUriUsingTree(
@@ -43,15 +43,11 @@ class SnapshotDocumentWriterV1InstrumentedTest {
         val foreign = base.resolve("chunks-inventory.chunksnap")
         val original = "foreign existing snapshot bytes".toByteArray()
         foreign.writeBytes(original)
-        try {
-            SnapshotDocumentWriterV1.writeAndVerify(resolver, file,
-                "replacement contents".toByteArray())
-            throw AssertionError("Unproven document URI must be refused")
-        } catch (_: java.io.IOException) { }
+        assertNotNull(SaveFile.write(resolver, file, "replacement contents".toByteArray()))
         assertArrayEquals(original, foreign.readBytes())
     }
 
-    @Test fun refusesEmptyAndOversizedContentBeforeCreatingOrWritingAnything() {
+    @Test fun writesAndReadsBackAnEmptySelectedDocumentThenRefusesReplacement() {
         val resolver = context.contentResolver
         val tree = FixtureDocumentsProvider.treeUri(context)
         val parent = DocumentsContract.buildDocumentUriUsingTree(
@@ -60,15 +56,9 @@ class SnapshotDocumentWriterV1InstrumentedTest {
         val file = requireNotNull(DocumentsContract.createDocument(
             resolver, parent, "application/octet-stream", "empty.chunksnap"
         ))
-        try {
-            SnapshotDocumentWriterV1.writeAndVerify(resolver, file, byteArrayOf())
-            throw AssertionError("Empty snapshots must be refused")
-        } catch (_: IllegalArgumentException) { }
-        assertFalse(base.resolve("empty.chunksnap").length() > 0L)
-        try {
-            SnapshotDocumentWriterV1.writeAndVerify(resolver, file, ByteArray(64 * 1024 * 1024 + 1))
-            throw AssertionError("Oversized snapshots must be refused")
-        } catch (_: IllegalArgumentException) { }
-        assertFalse(base.resolve("empty.chunksnap").length() > 0L)
+        val snapshot = "exact selected snapshot fixture".toByteArray()
+        assertNull(SaveFile.write(resolver, file, snapshot))
+        assertNotNull(SaveFile.write(resolver, file, "overwrite".toByteArray()))
+        assertArrayEquals(snapshot, requireNotNull(resolver.openInputStream(file)).use { it.readBytes() })
     }
 }

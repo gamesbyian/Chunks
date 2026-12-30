@@ -7,7 +7,8 @@ import io.github.gamesbyian.chunks.create.CreatedTorrentProvider
 import io.github.gamesbyian.chunks.debug.FixtureDocumentsProvider
 import io.github.gamesbyian.chunks.exports.publishOwnedExportFixture
 import io.github.gamesbyian.chunks.model.ZipPayloadStatus
-import io.github.gamesbyian.chunks.snapshots.SnapshotDocumentWriterV1
+import io.github.gamesbyian.chunks.exports.SaveFile
+import org.junit.Assert.assertNotNull
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.UUID
@@ -112,11 +113,8 @@ class IntegratedOwnedStorageBoundariesInstrumentedTest {
                 legacy.openNewOutput(document)
                 throw AssertionError("SAF legacy adapter admitted an unproven output")
             } catch (_: IOException) { }
-            try {
-                SnapshotDocumentWriterV1.writeAndVerify(resolver, document,
-                    "replacement bytes".toByteArray())
-                throw AssertionError("Legacy picker-document writer admitted truncation")
-            } catch (_: IOException) { }
+            assertNotNull("Save file must refuse the nonempty provider document",
+                SaveFile.write(resolver, document, "replacement bytes".toByteArray()))
             assertArrayEquals(original,
                 requireNotNull(resolver.openInputStream(document)).use {
                     it.readBytes()
