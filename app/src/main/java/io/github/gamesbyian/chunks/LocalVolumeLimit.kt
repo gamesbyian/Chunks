@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.model.StorageWarning
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -72,9 +73,9 @@ private fun separateStorage(context: Context): List<Pair<String, File>> = listOf
     context.externalCacheDir?.let { "Temporary shared-volume files" to it }
 )
 
-private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
+private fun readVolumeLimit(context: Context, selected: File, checkCurrent: () -> Unit): VolumeReading? {
     val folders = LocalVolumeFolders.read(context, selected) ?: return null
-    val measured = LocalAllocatedFolderProbe.measureRoots(folders.roots)
+    val measured = LocalAllocatedFolderProbe.measureRoots(folders.roots, checkCurrent = checkCurrent)
     val free = LocalVolumeSpace.read(selected)?.available
     if (folders != LocalVolumeFolders.read(context, selected)) return null
     val store = LocalCapPreferenceStore(context)
@@ -82,6 +83,7 @@ private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
     val percent = store.volumePercent(folders.id)
     val used = measured.allocatedBytes.takeIf { measured.complete }
     val assessment = StorageBudgetAdvisor.assess(StorageBudget(folders.id.toString(), cap, used, free))
+    checkCurrent()
     val notice = used?.let { store.observeVolume(folders.id, cap, it, free) }
     val report = buildList {
         add("Download folders on this volume")
@@ -106,7 +108,7 @@ private fun readVolumeLimit(context: Context, selected: File): VolumeReading? {
         if (notice != null) add("New warning level reached")
         add("Outside this limit")
         separateStorage(context).forEach { (label, root) ->
-            val reading = LocalAllocatedFolderProbe.measureRoots(listOf(root))
+            val reading = LocalAllocatedFolderProbe.measureRoots(listOf(root), checkCurrent = checkCurrent)
             add("$label · " + (reading.allocatedBytes?.takeIf { reading.complete }?.let { "$it bytes" }
                 ?: if (root.isDirectory) "unknown" else "none found"))
         }
@@ -131,7 +133,7 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
     var loading by remember(request) { mutableStateOf(true) }
     LaunchedEffect(request) {
         result = withContext(Dispatchers.IO) {
-            try { readVolumeLimit(context, selected) } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
+            try { readVolumeLimit(context, selected) { ensureActive() } } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
         }
         loading = false
     }

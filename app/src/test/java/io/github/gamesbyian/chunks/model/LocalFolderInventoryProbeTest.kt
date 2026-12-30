@@ -5,9 +5,27 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class LocalFolderInventoryProbeTest {
+    @Test fun withdrawingTheReviewStopsTheWalkAndPublishesNoPartialInventory() {
+        val root = Files.createTempDirectory("chunks-revoked-inventory").toFile()
+        try {
+            repeat(32) { root.resolve("member-$it").writeText("kept") }
+            var checks = 0
+            assertThrows(java.util.concurrent.CancellationException::class.java) {
+                LocalFolderInventoryProbe.measure(root) {
+                    if (++checks == 4) throw java.util.concurrent.CancellationException()
+                }
+            }
+            assertEquals(4, checks)
+            assertEquals(32, root.listFiles()?.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun countsNestedFilesWithoutTouchingTheirBytes() {
         val root = Files.createTempDirectory("chunks-inventory").toFile()
         try {

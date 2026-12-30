@@ -55,7 +55,9 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** No permissions, background scans, invented torrent usage or filesystem writes. */
@@ -191,7 +193,9 @@ private fun LocalStorageReadings(
     var allocationUsage by remember(context, readAllocated) { mutableStateOf<LocalAllocatedInventory?>(null) }
     suspend fun surveyAllocation() = withContext(Dispatchers.IO) {
         try {
-            readAllocated?.invoke(context) ?: LocalAllocatedFolderProbe.measure(downloadRoot)
+            readAllocated?.invoke(context) ?: LocalAllocatedFolderProbe.measure(downloadRoot) { ensureActive() }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (_: Exception) {
             LocalAllocatedInventory(null, null, 0, 0, false, false)
         }
@@ -199,7 +203,9 @@ private fun LocalStorageReadings(
     suspend fun surveyFolder() = withContext(Dispatchers.IO) {
         try {
             readFolder?.invoke(context)
-                ?: LocalFolderInventoryProbe.measure(downloadRoot)
+                ?: LocalFolderInventoryProbe.measure(downloadRoot) { ensureActive() }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (_: Exception) {
             LocalFolderInventory(null, 0, false)
         }
