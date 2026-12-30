@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.model
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.security.MessageDigest
+import java.util.Locale
 
 /**
  * Builds read-only [EnvironmentTransferSnapshot]s from the observations the
@@ -48,7 +49,7 @@ object EnvironmentSnapshots {
     ): EnvironmentTransferSnapshot {
         if (locked) return EnvironmentTransferSnapshot(LOCAL, EnvironmentAvailability.LOCKED,
             inventoryComplete = false, observedAtEpochMillis = null, transfers = emptyList())
-        val (rows, clean) = accept(frame.entries.map { it.infoHash to it }) {
+        val (rows, clean) = accept(frame.entries, LocalTransferStatus::infoHash) {
             UnifiedTransferObservations.fromLocal(LOCAL, it)
         }
         return EnvironmentTransferSnapshot(LOCAL,
@@ -76,7 +77,7 @@ object EnvironmentSnapshots {
         if (locked || !connected) return EnvironmentTransferSnapshot(environment,
             if (locked) EnvironmentAvailability.LOCKED else EnvironmentAvailability.OFFLINE,
             inventoryComplete = false, observedAtEpochMillis = null, transfers = emptyList())
-        val (rows, clean) = accept(transfers.map { it.hash to it }) {
+        val (rows, clean) = accept(transfers, RemoteTransfer::hash) {
             UnifiedTransferObservations.fromRTorrent(environment, it)
         }
         return EnvironmentTransferSnapshot(environment,
@@ -90,17 +91,25 @@ object EnvironmentSnapshots {
      * Rows with an invalid hash, or a hash reported twice by one source, are
      * dropped rather than guessed at, and the inventory is marked incomplete.
      */
-    private fun <T> accept(items: List<Pair<String, T>>, convert: (T) -> UnifiedTransferObservation):
-        Pair<List<UnifiedTransferObservation>, Boolean> {
-        // Even distinct full keys may share a native locator. Never expose
-        // either row to a command adapter that would address both by that locator.
-        val counts = items.groupingBy { it.first.lowercase(java.util.Locale.ROOT) }.eachCount()
-        val converted = items.mapNotNull { (locator, item) ->
-            if (counts[locator.lowercase(java.util.Locale.ROOT)] != 1) null
-            else runCatching { convert(item) }.getOrNull()
+    private fun <T> accept(
+        items: List<T>, locator: (T) -> String, convert: (T) -> UnifiedTransferObservation
+    ): Pair<List<UnifiedTransferObservation>, Boolean> {
+        // Distinct full keys can share a native locator. Neither can be sent
+        // to a command adapter that would address both by the same locator.
+        val locators = HashSet<String>()
+        val duplicateLocators = HashSet<String>()
+        val normalized = items.map { item ->
+            locator(item).lowercase(Locale.ROOT).also { if (!locators.add(it)) duplicateLocators.add(it) }
         }
-        val keys = converted.groupingBy { it.key }.eachCount()
-        val unique = converted.filter { keys[it.key] == 1 }
-        return unique to (unique.size == items.size)
+        val keys = HashSet<UnifiedTransferKey>()
+        val duplicateKeys = HashSet<UnifiedTransferKey>()
+        val accepted = ArrayList<UnifiedTransferObservation>(items.size)
+        items.forEachIndexed { index, item ->
+            if (normalized[index] in duplicateLocators) return@forEachIndexed
+            val row = runCatching { convert(item) }.getOrNull() ?: return@forEachIndexed
+            if (keys.add(row.key)) accepted.add(row) else duplicateKeys.add(row.key)
+        }
+        if (duplicateKeys.isNotEmpty()) accepted.removeAll { it.key in duplicateKeys }
+        return accepted to (accepted.size == items.size)
     }
 }
