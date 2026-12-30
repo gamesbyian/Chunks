@@ -92,11 +92,9 @@ internal class SafZipExtractionTarget(
     fun displayName(): String = describe(root)?.name?.take(120) ?: "Selected folder"
 }
 
-/** Coordinates staging, persisted tree access, journals and post-crash reconciliation. */
+/** Read-only reporting for journals written by earlier generic SAF file operations. */
 internal object LocalZipExtraction {
     private val journalName = Regex("^[a-f0-9]{32}\\.log$")
-    /** Operations running in this process; their journals are live, not abandoned. */
-    private val active: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     // SAF does not provide a general exclusive-create or ownership-bound
     // deletion guarantee. Refuse before taking grants, staging or touching a
@@ -134,8 +132,7 @@ internal object LocalZipExtraction {
         // ours. Do not infer publication or delete files, journals or grants.
         return listOf("zip-extractions" to false, "library-copies" to true).flatMap { (name, copy) ->
             File(context.filesDir, name).listFiles().orEmpty().mapNotNull { log ->
-                if (!journalName.matches(log.name) || !log.isFile ||
-                    log.name.removeSuffix(".log") in active) return@mapNotNull null
+                if (!journalName.matches(log.name) || !log.isFile) return@mapNotNull null
                 Reconciled(ZipExtractionResult(ZipExtractionStatus.NEEDS_ATTENTION,
                     log.name.removeSuffix(".log"), null, 0, 0,
                     "An interrupted operation needs review; its destination and journal were left unchanged"), copy)
