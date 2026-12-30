@@ -359,7 +359,9 @@ class TransferNotesTest {
         val baseline = requireNotNull(folder.list()).toSet()
         val bytes = "Reviewed change report".toByteArray()
         var checked = false
-        assertFalse(shareReviewedPrivateDocument(context, "transfer-changes.txt", { bytes },
+        var encoded = 0
+        assertFalse(shareReviewedPrivateDocument(context, "transfer-changes.txt", { encoded++; bytes },
+            reviewStillCurrent = { true },
             mayHandoff = {
                 assertEquals(1, requireNotNull(folder.list()).toSet().minus(baseline).size)
                 checked = true
@@ -367,6 +369,7 @@ class TransferNotesTest {
             }
         ) { fail("A retired review entered the Android chooser") })
         assertTrue(checked)
+        assertEquals(1, encoded)
         assertEquals(baseline, requireNotNull(folder.list()).toSet())
         assertArrayEquals(byteArrayOf(1, 2), File(folder, requireNotNull(canary.lastPathSegment)).readBytes())
     }

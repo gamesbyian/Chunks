@@ -88,9 +88,9 @@ internal fun ReviewedTransferChangeReport(
                 notice = null
                 scope.launch {
                     try {
-                        val bytes by lazy(LazyThreadSafetyMode.NONE) { report.toByteArray(Charsets.UTF_8) }
                         shareReviewedPrivateDocument(
-                            context, "transfer-changes.txt", { bytes },
+                            context, "transfer-changes.txt", { report.toByteArray(Charsets.UTF_8) },
+                            reviewStillCurrent = { true },
                             mayHandoff = { reviewing && reviewVersion == reviewedVersion && allowed() }
                         ) { uri -> OwnedDiagnosticShare.openChooser(context, uri, "text/plain", "observed changes") }
                     } catch (cancel: CancellationException) {

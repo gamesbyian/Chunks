@@ -189,7 +189,8 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                             scope.launch {
                                 try {
                                     val handedOff = shareReviewedPrivateDocument(context, format.fileName,
-                                        { store.reviewedBytes(snapshot, ids, format) }) { uri ->
+                                        { store.reviewedBytes(snapshot, ids, format) },
+                                        reviewStillCurrent = { store.reviewStillCurrent(snapshot) }) { uri ->
                                         check(latestCurrent() && expanded && observed === snapshot &&
                                             mode == ShareCollectionMode.EXPORT && selected == ids && store.current(snapshot))
                                         OwnedDiagnosticShare.openChooser(context, uri, format.mime, format.label)

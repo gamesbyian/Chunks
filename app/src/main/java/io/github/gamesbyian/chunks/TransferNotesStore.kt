@@ -113,7 +113,7 @@ internal class TransferNotesStore(context: Context) {
     }
 
     /** Store proof is gathered off the UI thread. A new note or permission write revokes it before committing. */
-    fun reviewedClipboardRevision(scope: String, hash: String, reviewed: String): Long? = synchronized(lock) {
+    fun reviewedNoteExportRevision(scope: String, hash: String, reviewed: String): Long? = synchronized(lock) {
         exportEpoch.value.takeIf { matchesReviewedExport(scope, hash, reviewed) }
     }
 
@@ -142,11 +142,21 @@ internal class TransferNotesStore(context: Context) {
 
     fun reviewedAnnotations(scope: String, hash: String, reviewed: List<TransferAnnotation>): Pair<String, Long>? =
         synchronized(lock) {
-            if (reviewed.isEmpty() || !annotationExportAllowed(scope)) return@synchronized null
-            val saved = readAnnotations(scope, hash)
-            if (saved.writeUnverified || saved.values != reviewed) return@synchronized null
-            TransferAnnotation.export(saved.values) to exportEpoch.value
+            if (!matchesReviewedAnnotations(scope, hash, reviewed)) return@synchronized null
+            TransferAnnotation.export(reviewed) to exportEpoch.value
         }
+
+    fun annotationReviewStillCurrent(
+        scope: String, hash: String, reviewed: List<TransferAnnotation>, revision: Long
+    ): Boolean = synchronized(lock) {
+        exportEpoch.value == revision && matchesReviewedAnnotations(scope, hash, reviewed)
+    }
+
+    private fun matchesReviewedAnnotations(scope: String, hash: String, reviewed: List<TransferAnnotation>): Boolean {
+        if (reviewed.isEmpty() || !annotationExportAllowed(scope)) return false
+        val saved = readAnnotations(scope, hash)
+        return !saved.writeUnverified && saved.values == reviewed
+    }
 
     private fun saveCompared(key: String, expected: String, proposed: String): SaveResult =
         synchronized(lock) {
