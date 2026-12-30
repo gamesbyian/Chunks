@@ -1,9 +1,7 @@
 package io.github.gamesbyian.chunks.storage
 
 import android.database.Cursor
-import android.database.MatrixCursor
 import android.os.ParcelFileDescriptor
-import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -20,16 +18,7 @@ internal class PinnedReadOnlyShare private constructor(
     override fun close() = descriptor.close()
 
     fun query(projection: Array<out String>?): Cursor = use {
-        val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-        MatrixCursor(columns).apply {
-            addRow(columns.map { column ->
-                when (column) {
-                    OpenableColumns.DISPLAY_NAME -> name
-                    OpenableColumns.SIZE -> size
-                    else -> null
-                }
-            }.toTypedArray())
-        }
+        openableDocumentCursor(projection, name, size)
     }
 
     companion object {
