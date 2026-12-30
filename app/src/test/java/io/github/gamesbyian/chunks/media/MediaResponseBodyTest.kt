@@ -27,22 +27,31 @@ class MediaResponseBodyTest {
         for (firstRead in listOf(1, -1)) {
             var allowed = true
             var calls = 0
+            var now = 0L
             val input = object : InputStream() {
                 override fun read(): Int = error("Unexpected single-byte read")
                 override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
                     calls++
                     allowed = false
+                    now += 500_000_000L
                     return firstRead
                 }
             }
             val failure = assertThrows(MediaHttpException::class.java) {
-                readMediaBody(input, -1, 10) {
+                readMediaBody(input, -1, 10, nowNanos = { now }) {
                     if (!allowed) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Revoked")
                 }
             }
             assertEquals(MediaHttpFailure.BLOCKED_HOST, failure.failure)
             assertEquals(1, calls)
         }
+    }
+
+    @Test fun fastChunksShareARequestAuthorityCheckUntilEof() {
+        var checks = 0
+        val bytes = ByteArray(100_000)
+        assertArrayEquals(bytes, readMediaBody(bytes.inputStream(), -1, bytes.size, nowNanos = { 0L }) { checks++ })
+        assertEquals(2, checks)
     }
 
     @Test fun aStalledInputFailsInsteadOfKeepingTheConnectionBusy() {

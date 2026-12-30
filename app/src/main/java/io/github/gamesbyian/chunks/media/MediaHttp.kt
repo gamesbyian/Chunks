@@ -126,7 +126,7 @@ class UrlConnectionMediaHttp(
                         }
                         val length = it.contentLength
                         checkMediaBodyLength(length, maxBytes)
-                        val data = readMediaBody(it.body(), length, maxBytes, ::checkRequestCurrent)
+                        val data = readMediaBody(it.body(), length, maxBytes, checkCurrent = ::checkRequestCurrent)
                         val fields = listOf("content-type", "retry-after").mapNotNull { name ->
                             it.header(name)?.let { value -> name to value }
                         }.toMap()
@@ -172,7 +172,7 @@ class UrlConnectionMediaHttp(
                 val length = conn.contentLengthLong
                 checkMediaBodyLength(length, maxBytes)
                 val stream = if (status >= 400) conn.errorStream else conn.inputStream
-                val body = stream?.use { readMediaBody(it, length, maxBytes, ::checkRequestCurrent) } ?: ByteArray(0)
+                val body = stream?.use { readMediaBody(it, length, maxBytes, checkCurrent = ::checkRequestCurrent) } ?: ByteArray(0)
                 checkRequestCurrent()
                 val hdrs = conn.headerFields.filterKeys { it != null }.mapKeys { it.key.lowercase(Locale.ROOT) }
                     .mapValues { it.value.firstOrNull() ?: "" }
@@ -193,12 +193,21 @@ internal fun checkMediaBodyLength(length: Long, maxBytes: Int) {
 
 /** Reads one transport-owned body, including responses without a Content-Length. */
 internal fun readMediaBody(
-    input: InputStream, length: Long, maxBytes: Int, checkCurrent: () -> Unit = {}
+    input: InputStream, length: Long, maxBytes: Int, nowNanos: () -> Long = System::nanoTime,
+    checkCurrent: () -> Unit = {}
 ): ByteArray {
     val output = ByteArrayOutputStream(length.coerceIn(32L, 64 * 1024L).toInt())
     val buffer = ByteArray(maxBytes.coerceIn(0, 16 * 1024 - 1) + 1)
+    checkCurrent()
+    var lastCheck = nowNanos()
     while (true) {
-        checkCurrent()
+        val observedAt = nowNanos()
+        // Some owners consult Android connectivity on each check. Sample active streams at
+        // a bounded cadence and always recheck before returning the response.
+        if (observedAt - lastCheck >= 250_000_000L) {
+            checkCurrent()
+            lastCheck = observedAt
+        }
         val count = input.read(buffer)
         if (count < 0) {
             checkCurrent()
