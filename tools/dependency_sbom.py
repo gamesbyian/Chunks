@@ -84,21 +84,28 @@ def read_lock(path: Path = LOCK) -> dict[str, str]:
 def native_libraries(apk: Path, lock: dict[str, str]) -> list[dict]:
     components = []
     with ZipFile(apk) as archive:
-        names = sorted(n for n in archive.namelist() if n.startswith("lib/") and n.endswith(".so"))
-        if not names:
+        entries = sorted((entry for entry in archive.infolist()
+                          if entry.filename.startswith("lib/") and entry.filename.endswith(".so")),
+                         key=lambda entry: entry.filename)
+        if not entries:
             raise ValueError("APK contains no native libraries")
-        for name in names:
+        names = [entry.filename for entry in entries]
+        engines = [name for name in names if name.endswith("/libtorrent4j.so")]
+        expected = sorted(f"lib/{abi}/libtorrent4j.so" for abi in NATIVE_PINS)
+        if engines != expected:
+            raise ValueError(f"APK must contain exactly {expected} once each; found {engines}")
+        if len(set(names)) != len(names):
+            raise ValueError("APK contains duplicate native libraries")
+        for entry in entries:
+            name = entry.filename
             abi = name.split("/")[1]
-            digest = hashlib.sha256(archive.read(name)).hexdigest()
+            with archive.open(entry) as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
             if name.endswith("/libtorrent4j.so"):
                 pinned = lock.get(NATIVE_PINS.get(abi, ""), "")
                 if digest != pinned:
                     raise ValueError(f"{name} sha256 {digest} is not the pinned {pinned or 'value (unknown ABI)'}")
             components.append((name, abi, digest))
-    engines = [name for name, _, _ in components if name.endswith("/libtorrent4j.so")]
-    expected = sorted(f"lib/{abi}/libtorrent4j.so" for abi in NATIVE_PINS)
-    if sorted(engines) != expected:
-        raise ValueError(f"APK must contain exactly {expected} once each; found {sorted(engines)}")
     out = []
     for name, abi, digest in components:
         entry = {"type": "file", "bom-ref": f"apk:{name}", "name": name,
@@ -131,7 +138,8 @@ def sbom(tree_text: str, apk: Path, source_sha: str, lock: dict[str, str] | None
         raise ValueError("source sha must be a full commit id")
     maven = [{"type": "library", "bom-ref": f"pkg:maven/{g}/{n}@{v}", "group": g, "name": n, "version": v,
               "purl": f"pkg:maven/{g}/{n}@{v}"} for g, n, v in resolved_maven(tree_text)]
-    apk_digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+    with apk.open("rb") as stream:
+        apk_digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return {
         "bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
         "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, source_sha + apk_digest)}",

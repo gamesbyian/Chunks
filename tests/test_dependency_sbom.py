@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -112,6 +113,16 @@ class DependencySbomTest(unittest.TestCase):
                         [("lib/x86_64/libtorrent4j.so", X86), ("lib/arm64-v8a/libother.so", b"other")]):
             with self.subTest(entries=[n for n, _ in entries]), self.assertRaisesRegex(ValueError, "exactly"):
                 tool.sbom(TREE, apk(self.dir / "e.apk", entries=entries), SHA, LOCK)
+
+    def test_duplicate_native_name_cannot_share_one_inventory_identity(self):
+        native = "lib/x86_64/libworker.so"
+        entries = [("lib/arm64-v8a/libtorrent4j.so", ARM), ("lib/x86_64/libtorrent4j.so", X86),
+                   (native, b"first"), (native, b"different")]
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Duplicate name:")
+            archive = apk(self.dir / "duplicate.apk", entries=entries)
+        with self.assertRaisesRegex(ValueError, "duplicate native libraries"):
+            tool.sbom(TREE, archive, SHA, LOCK)
 
     def test_an_empty_maven_scan_is_refused_without_querying_osv(self):
         document = tool.sbom(TREE, apk(self.dir / "f.apk"), SHA, LOCK)
