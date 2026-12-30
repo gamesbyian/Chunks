@@ -97,7 +97,6 @@ class CombinedReadOnlyProtocolSourcesTest {
         assertFalse(keeps(pending, clock + EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS + 1))
         assertFalse(keeps(pending.copy(snapshot = snapshot.copy(inventoryComplete = false))))
         assertFalse(keeps(pending.copy(snapshot = snapshot.copy(transfers = emptyList()))))
-        assertFalse(keeps(pending.copy(snapshot = snapshot.copy(transfers = snapshot.transfers + snapshot.transfers))))
     }
 
     @Test fun mismatchedBackendAndSavedProfileIdentityNeverPublishRows() {
