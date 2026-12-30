@@ -11,7 +11,7 @@ class RemoteAddedCombinedKeyTest {
     private val two = "https://box.example/rutorrent2/RPC2\u0000reader"
     private val three = "https://box.example/rutorrent3/RPC2\u0000reader"
     private val hash = "AB".repeat(20)
-    private val record = RemoteAddedRecord(two, hash, RemoteAddedRecord.viewKey("", "ALL"))
+    private val record = RemoteAddedRecord(two, hash, addedTransferViewKey("", "ALL"))
 
     @Test fun currentAccountGetsItsExactLowercaseKey() {
         assertEquals(UnifiedTransferKey.of(EnvironmentSnapshots.serverIdOfAliasScope(two)!!, hash.lowercase()),

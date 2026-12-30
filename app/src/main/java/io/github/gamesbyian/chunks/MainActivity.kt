@@ -1795,7 +1795,7 @@ internal fun ChunksApp(
                 onVerifiedAdd = { hash ->
                     if (server === connectedRemote) {
                         retainedAddOwner.postAdd.rememberRemote(connectedRemote, RemoteAddedRecord(
-                            aliasScope, hash, RemoteAddedRecord.viewKey(query, filter.name)))
+                            aliasScope, hash, addedTransferViewKey(query, filter.name)))
                     }
                 },
                 onViewVerifiedTransfer = { hash ->

@@ -331,7 +331,7 @@ internal fun LocalEngineScreen(
         lastAddedMayCopyLater = mayCopyLater
         val key = hash?.let { localAddedKey(it, identity) }
         lastAdded = notice.takeIf { key != null }
-        lastAddedView = key?.let { listSettings.query + "\u0000" + listSettings.filter.name }
+        lastAddedView = key?.let { addedTransferViewKey(listSettings.query, listSettings.filter.name) }
         addedOutcome = outcome
         key?.let(onAcknowledgedAdd)
     }
@@ -2545,13 +2545,13 @@ internal fun LocalEngineScreen(
         )
         }
         } // !firstRunVisible: end transfer search, batch, filter and sort tools
-        val addedHidden = remember(observedAdd, lastAddedView, transfers, displayedTransfers,
+        val addedHidden = !searchPending && remember(observedAdd, lastAdded, lastAddedView, displayedTransfers,
             listSettings.query, listSettings.filter) {
-            lastAddedView == listSettings.query + "\u0000" + listSettings.filter.name &&
-                LocalAddedVisibility.hiddenByView(observedAdd?.storedIdentity(), localHashes,
-                    displayedTransfers.map { it.localRecordIdentity() })
+            observedAdd != null &&
+                lastAddedView == addedTransferViewKey(listSettings.query, listSettings.filter.name) &&
+                lastAdded?.observed(displayedTransfers) == null
         }
-        if (!searchPending && addedHidden) {
+        if (addedHidden) {
             LocalAddedHiddenNotice(onShowAll = {
                 listSettings.query = ""
                 listSettings.chooseFilter(LocalQueueFilter.ALL)

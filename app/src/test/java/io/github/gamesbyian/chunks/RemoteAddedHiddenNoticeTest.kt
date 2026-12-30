@@ -21,20 +21,20 @@ class RemoteAddedHiddenNoticeTest {
     private val scope = "https://seed.example/rutorrent/RPC2\u0000alice"
     private val other = "https://seed.example/rutorrent2/RPC2\u0000alice"
     private val hash = "A".repeat(40)
-    private val view = RemoteAddedRecord.viewKey("debian", "SEEDING")
+    private val view = addedTransferViewKey("debian", "SEEDING")
     private val record = RemoteAddedRecord(scope, hash, view)
 
     @Test fun onlyAnObservedVerifiedHashHiddenByTheSameViewOnTheSameAccount() {
         val inventory = listOf(hash.lowercase(), "b".repeat(40))
-        assertTrue(record.hiddenIn(scope, view, inventory, listOf("b".repeat(40))))
+        assertTrue(record.hiddenIn(scope, view, inventory, listOf("b".repeat(40))) { it })
         assertFalse("shown rows need no notice",
-            record.hiddenIn(scope, view, inventory, inventory))
+            record.hiddenIn(scope, view, inventory, inventory) { it })
         assertFalse("an unobserved hash cannot be claimed as added",
-            record.hiddenIn(scope, view, listOf("b".repeat(40)), emptyList()))
+            record.hiddenIn(scope, view, listOf("b".repeat(40)), emptyList()) { it })
         assertFalse("another numbered instance never inherits the notice",
-            record.hiddenIn(other, view, inventory, emptyList()))
+            record.hiddenIn(other, view, inventory, emptyList()) { it })
         assertFalse("changing search or filter retires the notice",
-            record.hiddenIn(scope, RemoteAddedRecord.viewKey("", "SEEDING"), inventory, emptyList()))
+            record.hiddenIn(scope, addedTransferViewKey("", "SEEDING"), inventory, emptyList()) { it })
     }
 
     @Test fun noticeNamesTheExactServerAndShowAllOnlyClearsTheView() {
