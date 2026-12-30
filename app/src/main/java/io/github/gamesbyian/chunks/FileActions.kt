@@ -55,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -294,7 +295,9 @@ internal fun FileActionsHost(source: FileSource?, owner: Any, enabled: Boolean =
         if (pending.use == FileUse.PROPERTIES) { properties = pending.file; return }
         launch(pending) {
             val from = latest ?: return@launch
-            when (val read = from.read(pending.file)) {
+            val read = from.read(pending.file)
+            currentCoroutineContext().ensureActive()
+            when (read) {
                 is FileReading.Ready -> use(pending, read.file)
                 is FileReading.Refused -> notice = pending to read.why
                 is FileReading.Setup -> if (from.setup == null) notice = pending to (read.why ?: "Chunks cannot read files on ${from.place} yet.") else needsSetup = pending to read.why
