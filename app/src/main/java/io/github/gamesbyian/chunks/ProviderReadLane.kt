@@ -1,6 +1,10 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ContentResolver
+import android.content.res.AssetFileDescriptor
+import android.net.Uri
 import android.os.CancellationSignal
+import java.io.InputStream
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
 import kotlin.coroutines.EmptyCoroutineContext
@@ -64,5 +68,43 @@ internal class ProviderReadLane(capacity: Int) {
                 caller.resume(null)
             }
         }
+    }
+}
+
+/** One read-only descriptor lifetime for small documents explicitly chosen for review. */
+internal object ProviderDocumentRead {
+    private val reads = ProviderReadLane(2)
+
+    suspend fun <T> read(
+        resolver: ContentResolver, uri: Uri, unavailable: () -> T, busy: () -> T,
+        exactRaw: Boolean = false, inspect: (InputStream, ProviderReadLane.Read) -> T
+    ): T {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) return unavailable()
+        val result = reads.execute { read ->
+            val signal = read.documentSignal()
+            fun inspectAsset(asset: AssetFileDescriptor?): T {
+                if (asset == null) return unavailable()
+                return asset.use { descriptor ->
+                    descriptor.createInputStream().use { input -> inspect(input, read) }
+                }
+            }
+            val value = try {
+                if (exactRaw) {
+                    val provider = resolver.acquireUnstableContentProviderClient(uri)
+                        ?: return@execute Result.success(unavailable())
+                    provider.use { inspectAsset(it.openAssetFile(uri, "r", signal)) }
+                } else {
+                    // Preserve the resolver’s ordinary document representation, including a
+                    // provider that serves read-only content through openTypedAssetFile.
+                    inspectAsset(resolver.openAssetFileDescriptor(uri, "r", signal))
+                }
+            } catch (_: java.io.IOException) { unavailable() }
+            catch (_: android.os.RemoteException) { unavailable() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: RuntimeException) { unavailable() }
+            // A completed nullable inspection must not look like a rejected worker slot.
+            Result.success(value)
+        }
+        return if (result == null) busy() else result.getOrThrow()
     }
 }

@@ -47,8 +47,6 @@ import io.github.gamesbyian.chunks.seeding.SeedingRuleStore
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -279,11 +277,10 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
     }
     val picker = rememberLauncherForActivityResult(remember { androidx.activity.result.contract.ActivityResultContracts.OpenDocument() }) { uri ->
         if (uri != null) work {
-            review(withContext(Dispatchers.IO) {
-                if (uri.scheme != "content") return@withContext null
-                val operation = currentCoroutineContext()
-                context.contentResolver.openInputStream(uri)?.let { PortableSettingsFile.readText(it, operation::ensureActive) }
-            })
+            val text = ProviderDocumentRead.read<String?>(context.contentResolver, uri, { null }, { null }) { input, read ->
+                PortableSettingsFile.readText(input, read.checkActive)
+            }
+            review(text)
         }
     }
 
