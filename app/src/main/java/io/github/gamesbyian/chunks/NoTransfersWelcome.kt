@@ -113,30 +113,34 @@ internal fun showLocalFirstRunWelcome(
     !hasRemoteEnvironment && search.isBlank() && !addOpen && filterIsDefault &&
     restoreHealthy && noIncomingSource
 
+internal enum class FirstRunWelcome { WELCOME, CHECKING_DEVICE }
+
 /**
- * Fresh-install welcome requires positive *absence* evidence. A process with
- * no running native engine cannot call its unobserved empty list "confirmed":
- * durable resume discovery must first prove that there are no jobs to restore.
- * Conversely, a currently observed empty engine is sufficient when fresh.
+ * A confirmed live empty inventory or durable absence of resume work permits
+ * Welcome. While an untouched inventory awaits that evidence, show its check
+ * under the same remote, privacy, filter and pending-source conditions.
  */
-internal fun showCanonicalFirstRunWelcome(
+internal fun canonicalFirstRunWelcome(
     noPersistedJobs: Boolean?,
     nativeRunning: Boolean,
     nativeConfirmed: Boolean,
     nativeStale: Boolean,
     nativeCount: Int,
+    inventoryUntouched: Boolean,
     hasRemoteProfile: Boolean,
     restrictedView: Boolean,
     privacyAllowed: Boolean,
     pendingExternalSource: Boolean
-): Boolean {
-    // Even after the engine exits, a previously observed nonempty frame must
-    // never be covered by first-install chrome during a restore transition.
-    // A current empty engine poll cannot erase known durable resume work.
-    // Unknown disk state may be bypassed only by a confirmed live inventory.
-    val genuinelyEmpty = nativeCount == 0 && !nativeStale &&
-        noPersistedJobs != false &&
+): FirstRunWelcome? {
+    if (hasRemoteProfile || restrictedView || !privacyAllowed || pendingExternalSource) return null
+
+    // An early empty poll or a stopped engine must not mask known resume work
+    // or a previously observed nonempty native inventory.
+    val genuinelyEmpty = nativeCount == 0 && !nativeStale && noPersistedJobs != false &&
         (if (nativeRunning) nativeConfirmed else noPersistedJobs == true)
-    return genuinelyEmpty && !hasRemoteProfile && !restrictedView &&
-        privacyAllowed && !pendingExternalSource
+    return when {
+        genuinelyEmpty -> FirstRunWelcome.WELCOME
+        inventoryUntouched && noPersistedJobs == null -> FirstRunWelcome.CHECKING_DEVICE
+        else -> null
+    }
 }

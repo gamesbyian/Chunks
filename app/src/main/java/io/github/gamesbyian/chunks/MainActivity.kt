@@ -418,6 +418,8 @@ internal fun ChunksApp(
     var explicitDisconnectSuppressed by rememberSaveable { mutableStateOf(savedConnections.signedOut) }
     val reconnect = remoteSession.reconnect
     var savedLoginPresent by savedConnections.hasSaved
+    val hasSavedRemoteForWelcome = savedLoginPresent || remembered != null ||
+        savedProfiles.isNotEmpty() || savedProtocolProfiles.isNotEmpty()
     // A2611-02: the authenticated session, its inventory, fences and readback
     // gate are retained together through recreation (RemoteSessionOwner).
     var server by remoteSession.server
@@ -1710,7 +1712,9 @@ internal fun ChunksApp(
                     catalogUi.showAllEnvironmentsRevision++
                     section = Section.COMBINED
                 },
-                showFirstRunWelcome = savedProfiles.isEmpty() && server == null,
+                showFirstRunWelcome = !configuredRemoteForWelcome(
+                    server != null, combinedProtocolProfiles.isNotEmpty(), hasSavedRemoteForWelcome
+                ),
                 onConnections = { openTool(Section.SERVER, section) },
                 onRemoteClientSettings = {
                     catalogUi.clientSettingsRequested = NativeClientSettingsTarget.capture(verifiedReadOnlyProfileId, server, !stale && error == null)
@@ -2060,7 +2064,7 @@ internal fun ChunksApp(
                 // A legacy saved vault login may precede roster migration. Its
                 // existence alone forbids a misleading fresh-install Welcome.
                 // Do not hand credentials to the catalog or trigger a new RPC.
-                hasRememberedRemoteLogin = remembered != null || savedProtocolProfiles.isNotEmpty(),
+                hasRememberedRemoteLogin = hasSavedRemoteForWelcome,
                 // The existing Add destination remains the sole admission
                 // coordinator until source-first Universal Add is integrated.
                 onWelcomeAdd = { section = Section.ADD_CHOOSE },
