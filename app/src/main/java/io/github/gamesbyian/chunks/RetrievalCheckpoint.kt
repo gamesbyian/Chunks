@@ -58,7 +58,9 @@ internal class RetrievalCheckpoint private constructor(
         }
     }
 
-    fun review(current: () -> Boolean) = synchronized(owner) { read(current) }
+    /** A descriptor-pinned preview can run beside retrieval. The path must still hold the sampled object. */
+    fun review(current: () -> Boolean): Review? =
+        read(current)?.takeIf { valid() && namedMatches(it.physical) && current() }
     fun discard(expected: Review, current: () -> Boolean): Boolean = synchronized(owner) {
         if (expected.checkpoint !== this) return@synchronized false
         val fresh = read(current) ?: return@synchronized false
