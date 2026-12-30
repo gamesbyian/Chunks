@@ -10,10 +10,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import struct
 import sys
 
 from check_native_atlas_contract import required_images
+from png_header import png_dimensions
 
 REPO = Path(__file__).resolve().parent.parent
 # Authoritative accepted JUnit run 41367486529: 334 cases, 306 executed,
@@ -247,11 +247,10 @@ def verify(root, count, sha, screenshot_manifest=None):
         for index in range(count):
             path = root / f"chunks-native-add-atlas-shard-{index}" / name
             if path.is_file():
-                raw = path.read_bytes()
-                if (raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR"
-                        or len(raw) < 24):
-                    raise NativeShardRejection("screenshot_format", f"invalid PNG: {name}")
-                w, h = struct.unpack(">II", raw[16:24])
+                try:
+                    w, h = png_dimensions(path)
+                except ValueError as error:
+                    raise NativeShardRejection("screenshot_format", f"invalid PNG: {name}") from error
                 if w < 300 or h < 500:
                     raise NativeShardRejection("screenshot_size", f"invalid screenshot dimensions: {name}")
                 candidates.append(index)

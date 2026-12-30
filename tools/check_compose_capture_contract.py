@@ -8,10 +8,11 @@ from pathlib import Path
 import re
 import sys
 
+from png_header import png_dimensions
+
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCER = ROOT / "app/src/androidTest/java/io/github/gamesbyian/chunks/SystemFontScaleComposeInstrumentedTest.kt"
 PREFIX = "chunks-compose-200pct-"
-PNG = b"\x89PNG\r\n\x1a\n"
 
 
 class ContractError(ValueError):
@@ -41,9 +42,10 @@ def verify_dir(folder: Path, names: tuple[str, ...]) -> None:
     if wanted != found:
         raise ContractError(f"Artifact names mismatch: missing={sorted(wanted-found)} extra={sorted(found-wanted)}")
     for name in sorted(wanted):
-        data = (folder / name).read_bytes()[:24]
-        if len(data) < 24 or data[:8] != PNG or data[12:16] != b"IHDR":
-            raise ContractError(f"Bad PNG header: {name}")
+        try:
+            png_dimensions(folder / name)
+        except ValueError as error:
+            raise ContractError(f"Bad PNG header: {name}") from error
 
 
 def verify_wiring(source: str, runner: str) -> None:
