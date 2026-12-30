@@ -149,7 +149,8 @@ private fun FilledRows(gap: Dp, content: @Composable () -> Unit) = Layout(conten
 }
 
 @Composable
-internal fun TransferShortcutsModal(resolve: (UnifiedTransferKey) -> UnifiedTransferObservation?, label: (EnvironmentId) -> String,
+internal fun TransferShortcutsModal(resolve: (Collection<UnifiedTransferKey>) -> Map<UnifiedTransferKey, UnifiedTransferObservation>,
+                                    label: (EnvironmentId) -> String,
                                     onDismiss: () -> Unit, onOpen: (UnifiedTransferKey) -> Unit) =
     ChunksModal("Pinned and recent transfers", onDismiss, tall = false, footer = {
         OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Close") }

@@ -108,15 +108,29 @@ internal class TransferShortcuts(context: Context) {
 
         /** Only an exact, fresh owner observation supplies a label or a navigation target. */
         fun resolve(
-            key: UnifiedTransferKey,
+            keys: Collection<UnifiedTransferKey>,
             sources: List<EnvironmentTransferSnapshot>,
             now: Long
-        ): UnifiedTransferObservation? {
-            val source = sources.singleOrNull { it.environment == key.environment } ?: return null
-            if (!source.canClaimCompleteLiveInventory || source.observedAtEpochMillis?.let {
-                    it < 0L || it > now || now - it > EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS
-                } != false) return null
-            return source.transfers.singleOrNull { it.privateRecordKey == key && it.metadataPending != true }
+        ): Map<UnifiedTransferKey, UnifiedTransferObservation> {
+            if (keys.isEmpty()) return emptyMap()
+            val wanted = keys.toSet()
+            val byEnvironment = sources.groupBy { it.environment }
+            return buildMap {
+                val ambiguous = mutableSetOf<UnifiedTransferKey>()
+                for (environment in wanted.mapTo(mutableSetOf()) { it.environment }) {
+                    val source = byEnvironment[environment]?.singleOrNull() ?: continue
+                    if (!source.canClaimCompleteLiveInventory || source.observedAtEpochMillis?.let {
+                            it < 0L || it > now || now - it > EnvironmentSnapshots.SERVER_INVENTORY_FRESH_MS
+                        } != false) continue
+                    for (row in source.transfers) {
+                        val key = row.privateRecordKey ?: continue
+                        if (key in wanted && row.metadataPending != true) {
+                            if (put(key, row) != null) ambiguous += key
+                        }
+                    }
+                }
+                for (key in ambiguous) remove(key)
+            }
         }
     }
 }
