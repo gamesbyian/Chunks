@@ -1195,6 +1195,9 @@ internal fun CombinedTransfersScreen(
         authorized = server?.stale == false && serverPrivacy?.mayShow == true,
         privacyEpoch = "$privacyRevision/$policyRevision"
     )
+    DisposableEffect(detailProbes, probeBinding) {
+        onDispose { probeBinding?.let(detailProbes::retire) }
+    }
 
     // One Remove for a list row and for Details. The choice is offered for one transfer at a time and
     // never survives leaving the app or a lock; the removal itself outlives both surfaces.

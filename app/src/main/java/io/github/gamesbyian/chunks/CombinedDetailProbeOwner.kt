@@ -12,7 +12,9 @@ import io.github.gamesbyian.chunks.rpc.RemoteStallEvidence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,50 +55,59 @@ internal class CombinedDetailProbeOwner(
         if (valid && previous != null && previous.session === session &&
             previous.environment == environment && previous.focus == focus &&
             previous.privacyEpoch == privacyEpoch) return previous
-        if (previous != null || valid) {
-            capability.gate.invalidate()
-            stall.gate.invalidate()
-        }
         val next = if (valid) Binding(requireNotNull(session), requireNotNull(environment),
             requireNotNull(focus), privacyEpoch) else null
         binding = next
-        capability.gate.bind(next?.session, next?.environment, next?.focus)
-        stall.gate.bind(next?.session, next?.environment, next?.focus)
         return next
     }
 
+    private class Request(val binding: Binding)
+
     private class Probe<T> {
-        val gate = RemoteCapabilityProbeSessionGate()
-        var pending by mutableStateOf<RemoteCapabilityProbeSessionGate.Ticket?>(null)
-        var evidence by mutableStateOf<Pair<RemoteCapabilityProbeSessionGate.Ticket, T>?>(null)
-        var failure by mutableStateOf<Pair<RemoteCapabilityProbeSessionGate.Ticket, String>?>(null)
+        var job: Job? = null
+        var pending by mutableStateOf<Request?>(null)
+        var evidence by mutableStateOf<Pair<Binding, T>?>(null)
+        var failure by mutableStateOf<Pair<Binding, String>?>(null)
+
+        fun retire(binding: Binding) {
+            if (pending?.binding === binding) {
+                pending = null
+                val old = job
+                job = null
+                old?.cancel()
+            }
+            if (evidence?.first === binding) evidence = null
+            if (failure?.first === binding) failure = null
+        }
     }
 
-    private fun <T> current(probe: Probe<T>, ticket: RemoteCapabilityProbeSessionGate.Ticket?): Boolean {
-        val active = binding ?: return false
-        return ticket != null && probe.gate.current(ticket, active.session, active.environment, active.focus)
+    /** Called by the composition when this binding leaves, even if the same account returns later. */
+    fun retire(rendered: Binding) {
+        if (binding === rendered) binding = null
+        capability.retire(rendered)
+        stall.retire(rendered)
     }
 
-    val capabilitySnapshot get() = capability.evidence?.takeIf { current(capability, it.first) }?.second
-    val capabilityInProgress get() = current(capability, capability.pending)
-    val capabilityError get() = capability.failure?.takeIf { current(capability, it.first) }?.second
-    val stallReport get() = stall.evidence?.takeIf { current(stall, it.first) }?.second
-    val stallInProgress get() = current(stall, stall.pending)
-    val stallError get() = stall.failure?.takeIf { current(stall, it.first) }?.second
+    val capabilitySnapshot get() = capability.evidence?.takeIf { it.first === binding }?.second
+    val capabilityInProgress get() = capability.pending?.let { it.binding === binding } == true
+    val capabilityError get() = capability.failure?.takeIf { it.first === binding }?.second
+    val stallReport get() = stall.evidence?.takeIf { it.first === binding }?.second
+    val stallInProgress get() = stall.pending?.let { it.binding === binding } == true
+    val stallError get() = stall.failure?.takeIf { it.first === binding }?.second
 
     fun requestCapabilities(rendered: Binding?, probe: suspend () -> RemoteProbe) {
         request(rendered, capability,
             "The client capability check timed out; no methods were verified.",
-            "The signed-in remote client did not complete the read-only check.") { ticket ->
-            EnvironmentCapabilities.fromProbe(ticket.environment, probe(), System.currentTimeMillis())
+            "The signed-in remote client did not complete the read-only check.") { key ->
+            EnvironmentCapabilities.fromProbe(key.environment, probe(), System.currentTimeMillis())
         }
     }
 
     fun requestStall(rendered: Binding?, inspect: suspend (String) -> RemoteStallEvidence) {
         request(rendered, stall,
             "The exact transfer check timed out. Its current state is unknown.",
-            "The signed-in remote client could not finish the exact transfer check.") { ticket ->
-            inspect(ticket.focus.infoHash)
+            "The signed-in remote client could not finish the exact transfer check.") { key ->
+            inspect(key.focus.infoHash)
         }
     }
 
@@ -105,33 +116,40 @@ internal class CombinedDetailProbeOwner(
         state: Probe<T>,
         timeoutMessage: String,
         failureMessage: String,
-        read: suspend (RemoteCapabilityProbeSessionGate.Ticket) -> T
+        read: suspend (Binding) -> T
     ) {
         // Reject an old callback BEFORE beginning a request: it must not
         // supersede an already pending request on the newly bound client.
         if (rendered == null || rendered !== binding) return
-        val ticket = state.gate.begin() ?: return
-        if (!current(state, ticket)) return
-        state.pending = ticket
+        val request = Request(rendered)
+        val previous = state.job
+        state.pending = request
         state.evidence = null
         state.failure = null
-        scope.launch {
+        fun current() = binding === rendered && state.pending === request
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                if (!current(state, ticket)) return@launch
+                if (!current()) return@launch
                 val observed = withContext(io) {
-                    withTimeout(15_000L) { read(ticket) }
+                    withTimeout(15_000L) { read(rendered) }
                 }
-                if (current(state, ticket)) state.evidence = ticket to observed
+                if (current()) state.evidence = rendered to observed
             } catch (cancel: CancellationException) {
                 if (cancel !is TimeoutCancellationException) throw cancel
-                if (current(state, ticket)) state.failure = ticket to timeoutMessage
+                if (current()) state.failure = rendered to timeoutMessage
             } catch (_: Exception) {
                 // Fixed copy only: RPC errors may contain private paths,
                 // tracker URLs or credentials.
-                if (current(state, ticket)) state.failure = ticket to failureMessage
+                if (current()) state.failure = rendered to failureMessage
             } finally {
-                if (state.pending === ticket) state.pending = null
+                if (state.pending === request) {
+                    state.pending = null
+                    state.job = null
+                }
             }
         }
+        state.job = job
+        previous?.cancel()
+        job.start()
     }
 }
