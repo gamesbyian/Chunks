@@ -186,13 +186,17 @@ class ArtworkRepository(
      * Explicit user "Use image URL": bounded download under [UserImageUrlPolicy] (public HTTPS hosts
      * only, every redirect hop rechecked), then the same validation as a device import.
      */
-    fun importFromUrl(url: String, hostPolicy: MediaHostPolicy = UserImageUrlPolicy.hostPolicy()): Pair<ArtworkCandidate?, String?> {
+    fun importFromUrl(
+        url: String, hostPolicy: MediaHostPolicy = UserImageUrlPolicy.hostPolicy(), requestAllowed: () -> Boolean = { true }
+    ): Pair<ArtworkCandidate?, String?> {
+        if (!requestAllowed()) return null to "Image link is no longer authorized"
         val checked = when (val c = UserImageUrlPolicy.check(url)) {
             is UserImageUrlPolicy.Check.Refused -> return null to c.reason
             is UserImageUrlPolicy.Check.Ok -> c.url
         }
         val resp = try {
-            http.get(checked, hostPolicy, mapOf("Accept" to "image/jpeg,image/png,image/webp"), ArtworkBytesPolicy.MAX_BYTES)
+            http.get(checked, hostPolicy.whileAllowed(requestAllowed),
+                mapOf("Accept" to "image/jpeg,image/png,image/webp"), ArtworkBytesPolicy.MAX_BYTES)
         } catch (e: MediaHttpException) {
             return null to when (e.failure) {
                 MediaHttpFailure.BLOCKED_HOST -> "Local or private addresses are not allowed"
@@ -202,6 +206,7 @@ class ArtworkRepository(
                 else -> "Download failed"
             }
         }
+        if (!requestAllowed()) return null to "Image link is no longer authorized"
         if (resp.status != 200) return null to "Image link returned ${resp.status}"
         val check = ArtworkBytesPolicy.check(resp.body, resp.header("Content-Type"))
         if (check is ArtworkBytesCheck.Rejected) return null to check.reason

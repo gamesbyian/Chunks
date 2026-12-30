@@ -23,6 +23,28 @@ class MediaResponseBodyTest {
         assertEquals(declared.failure, streamed.failure)
     }
 
+    @Test fun revocationDuringAReadPreventsFurtherReadsAndSettledResults() {
+        for (firstRead in listOf(1, -1)) {
+            var allowed = true
+            var calls = 0
+            val input = object : InputStream() {
+                override fun read(): Int = error("Unexpected single-byte read")
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    calls++
+                    allowed = false
+                    return firstRead
+                }
+            }
+            val failure = assertThrows(MediaHttpException::class.java) {
+                readMediaBody(input, -1, 10) {
+                    if (!allowed) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Revoked")
+                }
+            }
+            assertEquals(MediaHttpFailure.BLOCKED_HOST, failure.failure)
+            assertEquals(1, calls)
+        }
+    }
+
     @Test fun aStalledInputFailsInsteadOfKeepingTheConnectionBusy() {
         val stalled = object : InputStream() {
             override fun read(): Int = error("Unexpected single-byte read")

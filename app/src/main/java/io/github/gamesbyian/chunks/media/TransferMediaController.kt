@@ -1753,7 +1753,10 @@ class TransferMediaController(
         if (bytes == null) null to "Image could not be read" else artwork.importLocal(bytes)
     }
 
-    fun addLinkToPicker(picker: ArtworkPicker, url: String) = addToPicker(picker, "Image link") { artwork.importFromUrl(url) }
+    fun addLinkToPicker(picker: ArtworkPicker, url: String) = addToPicker(picker, "Image link") {
+        val context = kotlinx.coroutines.currentCoroutineContext()
+        artwork.importFromUrl(url, requestAllowed = { context.isActive && !picker.closed })
+    }
 
     /** Applies the picker's own selection once. False, with the reason in its state, when nothing was changed. */
     suspend fun applyPicker(picker: ArtworkPicker): Boolean {
