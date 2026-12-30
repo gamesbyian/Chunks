@@ -152,13 +152,13 @@ internal class LocalResumeDatabase private constructor(
                         throw IOException("Durable resume synchronization is unavailable")
                 }
                 if (originalVersion == 0) {
-                    val migrated = LocalResumeEventStore.open(root, inventory).snapshots()
+                    val legacy = LocalResumeEventStore.open(root, inventory)
                     database.beginTransaction()
                     try {
                         database.execSQL("CREATE TABLE resumes (" +
                             "hash TEXT PRIMARY KEY NOT NULL, phase TEXT NOT NULL, payload BLOB, " +
                             "digest TEXT, source TEXT NOT NULL, problem TEXT, revision INTEGER NOT NULL, identity TEXT)")
-                        for (record in migrated) {
+                        legacy.forEachSnapshot { record ->
                             val checksum = record.payload?.let(::digest)
                             val state = State(record.key, record.phase, checksum, record.sourceName,
                                 record.problem, record.revision, record.identity)
