@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat
 import io.github.gamesbyian.chunks.media.inspection.MatroskaAttachmentReader
+import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -69,6 +70,24 @@ class MatroskaAttachmentReaderTest {
     @Test fun inlineAttachmentsAndLandscapeFallback() {
         val bytes = mkv(null, listOf(file("cover_land.jpg", "image/jpeg", jpeg)), false)
         assertArrayEquals(jpeg, MatroskaAttachmentReader.read(ByteArrayMediaByteSource(bytes))!!.picture)
+    }
+
+    @Test fun firstPreferredCoverStopsReadingLaterAttachmentMetadata() {
+        val landscape = jpeg.copyOf().also { it[10] = 10 }
+        val preferred = jpeg.copyOf().also { it[10] = 11 }
+        val late = file("cover.jpeg", "image/jpeg", jpeg)
+        val bytes = mkv("Title", listOf(file("cover_land.jpg", "image/jpeg", landscape),
+            file("cover.jpg", "image/jpeg", preferred), late), true)
+        val lateStart = bytes.size - late.size
+        val readable = ByteArrayMediaByteSource(bytes)
+        val source = object : MediaByteSource {
+            override val size = readable.size
+            override fun read(offset: Long, length: Int): ByteArray {
+                check(offset < lateStart) { "The chosen cover should end attachment discovery" }
+                return readable.read(offset, length)
+            }
+        }
+        assertArrayEquals(preferred, MatroskaAttachmentReader.read(source)?.picture)
     }
 
     @Test fun fontsOtherImagesBadBytesAndTruncationYieldNoCover() {

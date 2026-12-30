@@ -218,33 +218,18 @@ object EmbeddedTagReader {
 
     // ---------------- MP4 / M4A / M4B ----------------
     private fun mp4(src: MediaByteSource): EmbeddedMediaTags? {
-        var atoms = 0
-        fun children(start: Long, end: Long, f: (type: String, bodyStart: Long, bodyEnd: Long) -> Unit) {
-            var off = start
-            while (off >= 0 && off <= end && end - off >= 8 && atoms++ < MAX_ATOMS) {
-                val h = src.read(off, minOf(16L, end - off).toInt())
-                if (h.size < 8) return
-                var size = be32(h, 0)
-                val type = String(h, 4, 4, Charsets.ISO_8859_1)
-                var header = 8
-                if (size == 1L) { if (h.size < 16) return; size = (be32(h, 8) shl 32) or be32(h, 12); header = 16 }
-                if (size == 0L) size = end - off
-                if (size < header || size > end - off) return
-                f(type, off + header, off + size)
-                off += size
-            }
-        }
+        val cursor = IsoMediaBoxes(src, MAX_ATOMS)
         val items = mutableMapOf<String, ByteArray>()
-        children(0, src.size) { t, s, e ->
+        cursor.children(0, src.size) { t, s, e ->
             if (t != "moov") return@children
-            children(s, e) { t2, s2, e2 ->
+            cursor.children(s, e) { t2, s2, e2 ->
                 if (t2 != "udta") return@children
-                children(s2, e2) { t3, s3, e3 ->
+                cursor.children(s2, e2) { t3, s3, e3 ->
                     // 'meta' is a full box: 4 bytes of version/flags before its children.
                     if (t3 != "meta") return@children
-                    children(s3 + 4, e3) { t4, s4, e4 ->
+                    cursor.children(s3 + 4, e3) { t4, s4, e4 ->
                         if (t4 != "ilst") return@children
-                        children(s4, e4) { key, s5, e5 ->
+                        cursor.children(s4, e4) { key, s5, e5 ->
                             // Only fields actually consumed below can justify
                             // reading their bodies. Unknown keys are skipped.
                             val limit = when (key) {
@@ -254,10 +239,10 @@ object EmbeddedTagReader {
                                 else -> return@children
                             }
                             if (key in items) return@children
-                            children(s5, e5) { d, s6, e6 ->
+                            cursor.children(s5, e5) { d, s6, e6 ->
                                 val len = e6 - s6 - 8
                                 if (d == "data" && len in 1..limit.toLong() && key !in items) {
-                                    val body = src.read(s6 + 8, len.toInt())
+                                    val body = cursor.read(s6 + 8, len.toInt())
                                     if (body.size == len.toInt()) items[key] = body
                                 }
                             }
