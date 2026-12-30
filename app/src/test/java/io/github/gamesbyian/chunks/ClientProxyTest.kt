@@ -211,8 +211,11 @@ class ClientProxyTest {
     /** O082: each step on the way to a client is told apart, through the same proxy and certificate rules, without a login. */
     @Test fun theStepThatStopsAConnectionIsNamed() {
         val source = ClientTrusts.source; val routes = ClientTrusts.routes
-        fun steps(address: String, live: () -> Boolean = { true }) = mutableListOf<ClientConnectionSteps.Result>().also { found ->
-            ClientConnectionSteps.run(requireNotNull(ClientConnectionSteps.target(address)), "user", live = live) { found += it } }
+        fun steps(address: String) = kotlinx.coroutines.runBlocking {
+            buildList {
+                ClientConnectionSteps.run(requireNotNull(ClientConnectionSteps.target(address)), "user") { add(it) }
+            }
+        }
         fun List<ClientConnectionSteps.Result>.outcomes() = joinToString("") { it.outcome.name.first().toString() + it.outcome.name.last() }
         try {
             ClientTrusts.source = ClientTrustSource { ClientTrustLookup.Saved(trust) }
@@ -246,7 +249,6 @@ class ClientProxyTest {
                 ClientTrusts.routes = ClientRouteSource { ClientRouteLookup.Unreadable }
                 assertEquals("FDNDNDND", steps("127.0.0.1:$port").outcomes())
                 ClientTrusts.routes = routes
-                assertTrue("stopped", steps("127.0.0.1:$port") { false }.isEmpty())
             }
             for ((status, words) in listOf("404 Not Found" to "nothing at this path", "301 Moved" to "another address", "502 Bad Gateway" to "client behind it"))
                 serving(status) { port -> steps("127.0.0.1:$port").last().let {
@@ -256,7 +258,10 @@ class ClientProxyTest {
             assertEquals("PDFDNDND", refused.outcomes())
             assertTrue(refused[1].detail.contains("did not accept the connection on that port"))
             val lost = mutableListOf<ClientConnectionSteps.Result>()
-            ClientConnectionSteps.run(requireNotNull(ClientConnectionSteps.target("box.test")), "", { throw java.net.UnknownHostException() }) { lost += it }
+            kotlinx.coroutines.runBlocking {
+                ClientConnectionSteps.run(requireNotNull(ClientConnectionSteps.target("box.test")), "",
+                    { throw java.net.UnknownHostException() }) { lost += it }
+            }
             assertEquals("FDNDNDND", lost.outcomes())
         } finally {
             ClientTrusts.source = source
@@ -269,18 +274,24 @@ class ClientProxyTest {
     }
 
     @Test fun theFormListsEachStepAndCanStop() {
-        val gate = java.util.concurrent.CountDownLatch(1)
-        rule.setContent { ConnectionStepsSection("box.test", "", true) { _, _, live, report ->
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val retired = java.util.concurrent.atomic.AtomicBoolean()
+        rule.setContent { ConnectionStepsSection("box.test", "", true) { _, _, report ->
             report(ClientConnectionSteps.Result(ClientConnectionSteps.Step.NAME, ClientConnectionSteps.Outcome.PASSED, "Found it.", 12))
-            gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
-            if (live()) report(ClientConnectionSteps.Result(ClientConnectionSteps.Step.PORT, ClientConnectionSteps.Outcome.FAILED, "No."))
+            try {
+                gate.await()
+                report(ClientConnectionSteps.Result(ClientConnectionSteps.Step.PORT, ClientConnectionSteps.Outcome.FAILED, "No."))
+            } finally {
+                retired.set(true)
+            }
         } }
         fun shown(text: String) = rule.waitUntil(10_000) { rule.onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("$CONNECTION_STEPS_TAG.start").performClick()
         shown("Find the address: OK · 12 ms")
         rule.onNodeWithTag("$CONNECTION_STEPS_TAG.stop").performClick()
-        gate.countDown()
         shown("No login was sent. Connect checks the login.")
+        rule.runOnIdle { assertTrue("Stop retires the held query before it gets a reply", retired.get()) }
+        gate.complete(Unit)
         rule.onNodeWithTag("$CONNECTION_STEPS_TAG.start").performClick()
         shown("Reach the port: Failed")
     }

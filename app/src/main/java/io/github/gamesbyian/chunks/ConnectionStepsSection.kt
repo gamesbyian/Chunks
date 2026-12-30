@@ -2,12 +2,11 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,51 +22,62 @@ import io.github.gamesbyian.chunks.rpc.ClientConnectionSteps
 import io.github.gamesbyian.chunks.rpc.ClientConnectionSteps.Outcome
 import java.net.URI
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal const val CONNECTION_STEPS_TAG = "chunks.connection.steps"
 
 /** In the connection form: finds the step at which reaching this address stops. */
 @Composable
 internal fun ConnectionStepsSection(address: String, name: String, enabled: Boolean,
-                                    check: (URI, String, () -> Boolean, (ClientConnectionSteps.Result) -> Unit) -> Unit = { target, account, live, report ->
-                                        ClientConnectionSteps.run(target, account, live = live, report = report) }) {
+                                    check: suspend (URI, String, (ClientConnectionSteps.Result) -> Unit) -> Unit = { target, account, report ->
+                                        ClientConnectionSteps.run(target, account, report = report) }) {
     val scope = rememberCoroutineScope()
     val target = remember(address) { ClientConnectionSteps.target(address) }
     var results by remember(target, name) { mutableStateOf<List<ClientConnectionSteps.Result>>(emptyList()) }
-    var running by remember(target, name) { mutableStateOf<Job?>(null) }
+    var request by remember(target, name) { mutableStateOf<Job?>(null) }
     var failed by remember(target, name) { mutableStateOf(false) }
-    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    fun stop() {
+        val pending = request
+        request = null
+        pending?.cancel()
+    }
+    DisposableEffect(target, name, enabled) { onDispose { stop() } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ResponsiveActionGroup(maxColumns = 2) { place ->
             TextButton({
+                if (target == null || !enabled || request != null) return@TextButton
                 results = emptyList()
                 failed = false
-                running = scope.launch {
-                    val own = this
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    coroutineContext.ensureActive()
+                    val owner = coroutineContext.job
+                    request = owner
                     try {
-                        withContext(Dispatchers.IO) {
-                            check(requireNotNull(target), name, { own.isActive }) { step -> own.launch { results = results + step } }
+                        check(target, name) { step ->
+                            coroutineContext.ensureActive()
+                            if (request === owner) results = results + step
                         }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        failed = true
-                    } finally { if (running === own.coroutineContext[Job]) running = null }
+                        if (request === owner) failed = true
+                    } finally {
+                        if (request === owner) request = null
+                    }
                 }
-            }, place.testTag("$CONNECTION_STEPS_TAG.start"), enabled = enabled && target != null && running == null) {
-                Text(if (running == null) "Check the way to this address" else "Checking each step…")
+            }, place.testTag("$CONNECTION_STEPS_TAG.start"), enabled = enabled && target != null && request == null) {
+                Text(if (request == null) "Check the way to this address" else "Checking each step…")
             }
-            if (running != null) OutlinedButton({ running?.cancel(); running = null }, place.testTag("$CONNECTION_STEPS_TAG.stop")) { Text("Stop checking") }
+            if (request != null) OutlinedButton(::stop, place.testTag("$CONNECTION_STEPS_TAG.stop")) { Text("Stop checking") }
         }
         if (results.isNotEmpty()) Column(Modifier.testTag("$CONNECTION_STEPS_TAG.results").semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (result in results) ConnectionStep(result)
-            if (running == null) Text("No login was sent. Connect checks the login.", style = MaterialTheme.typography.bodySmall)
+            if (request == null) Text("No login was sent. Connect checks the login.", style = MaterialTheme.typography.bodySmall)
         }
         if (failed) Text("The check could not be completed.", color = MaterialTheme.colorScheme.error)
     }

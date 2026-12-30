@@ -7,8 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** One direct connection for an explicitly requested peer observation. The deadline covers connect and read. */
-internal suspend fun <T : Any> withDirectPeerSocket(
+/** One direct connection for an explicitly requested network observation. The deadline covers connect and read. */
+internal suspend fun <T : Any> withDirectSocket(
     address: InetAddress, port: Int, timeoutMillis: Int, observe: (SocketChannel) -> T
 ): T? = withTimeoutOrNull(timeoutMillis.toLong()) {
     runInterruptible(Dispatchers.IO) {
