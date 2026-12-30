@@ -162,13 +162,9 @@ internal object PrivateCertificate {
             ?: ("Accepts only " + found.trust.pins.joinToString(" or ") { it.chunked(2).take(8).joinToString(":") + "…" } + " (SHA-256).")
     }
 
-    fun readFile(context: Context, uri: Uri): ClientTrust {
-        val bytes = (context.contentResolver.openInputStream(uri) ?: throw IOException("No file")).use { input ->
-            val out = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (out.size() <= ClientTrust.MAX_FILE) { val n = input.read(buffer); if (n < 0) break; out.write(buffer, 0, n) }
-            out.toByteArray()
-        }
+    suspend fun readFile(context: Context, uri: Uri): ClientTrust {
+        val bytes = CertificateFile.readDocument(context.contentResolver, uri, ClientTrust.MAX_FILE)
+            ?: throw IOException("No file")
         return ClientTrust.authorityFile(bytes)
     }
 }
@@ -212,7 +208,7 @@ internal fun PrivateCertificateForm(account: ClientAccount?, enabled: Boolean,
             busy = false
         }
     }
-    fun review(wanted: () -> ClientTrust) {
+    fun review(wanted: suspend () -> ClientTrust) {
         val target = account ?: return
         reviewed = null
         run {

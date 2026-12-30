@@ -526,12 +526,13 @@ internal fun LocalDetailsOperations(
             if (LocalDetailsRuns.running[outcomeKey] != true) LocalDetailsRuns.outcomes.remove(outcomeKey)
         }
     }
-    fun change(block: (LocalDetailsPort) -> String?) {
+    fun changeSuspending(block: suspend (LocalDetailsPort) -> String?) {
         LocalDetailsRuns.run(infoHash, outcomeKey) {
             val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
             block(port)
         }
     }
+    fun change(block: (LocalDetailsPort) -> String?) = changeSuspending { block(it) }
     DetailsColumn(Modifier.fillMaxWidth()) {
         if (current && reviewedRegistration != null) {
             if (!locked) InSection(DetailsSection.PEERS) { VerifiedLocalPeers(reviewedRegistration) }
@@ -550,7 +551,7 @@ internal fun LocalDetailsOperations(
             }
         }
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {
-            LocalV2DetailsOperations(infoHash, reviewedRegistration, locked, stale, engine, ::change, copyOwner, removeHosted)
+            LocalV2DetailsOperations(infoHash, reviewedRegistration, locked, stale, engine, ::change, ::changeSuspending, copyOwner, removeHosted)
             if (!locked && copyOwner != null) {
                 InSection(DetailsSection.DIAGNOSTICS) { LocalVerifiedInfohashReview(infoHash, copyOwner, engine, reviewedRegistration) }
                 InSection(DetailsSection.COPY) { LocalStoppedSwarmPanel(reviewedRegistration, copyOwner, swarmSource) }
@@ -587,7 +588,7 @@ internal fun LocalDetailsOperations(
                         LocalDetailsTrackers(infoHash, locked, engine, ::change, reviewedRegistration, copyOwner)
                         LocalDetailsWebSeeds(infoHash, locked, engine, ::change, reviewedRegistration)
                         LocalDetailsBrowserSharing(infoHash, locked, engine, ::change, reviewedRegistration)
-                        LocalDetailsSslCertificate(infoHash, locked, engine, ::change, reviewedRegistration)
+                        LocalDetailsSslCertificate(infoHash, locked, engine, ::changeSuspending, reviewedRegistration)
                     }
                 }
                 InSection(DetailsSection.DIAGNOSTICS) {
@@ -626,7 +627,8 @@ internal fun LocalDetailsOperations(
 @Composable
 private fun LocalV2DetailsOperations(
     infoHash: String, registration: UnifiedTransferObservation, locked: Boolean, stale: Boolean,
-    engine: () -> LocalDetailsPort?, change: ((LocalDetailsPort) -> String?) -> Unit, copyOwner: DetailCopyOwner?, removeHosted: Boolean
+    engine: () -> LocalDetailsPort?, change: ((LocalDetailsPort) -> String?) -> Unit,
+    changeSuspending: (suspend (LocalDetailsPort) -> String?) -> Unit, copyOwner: DetailCopyOwner?, removeHosted: Boolean
 ) = androidx.compose.runtime.key(registration.key, registration.localRegistration, registration.reportedSaveFolder) {
     val locator = registration.key.identity.legacyLocator()
     InSection(DetailsSection.SPEED) {
@@ -658,7 +660,7 @@ private fun LocalV2DetailsOperations(
         VerifiedDiscoveryControl(registration, locked, engine, change)
         LocalDetailsTrackers(locator, locked, engine, change, registration, copyOwner)
         LocalDetailsWebSeeds(locator, locked, engine, change, registration)
-        LocalDetailsSslCertificate(locator, locked, engine, change, registration)
+        LocalDetailsSslCertificate(locator, locked, engine, changeSuspending, registration)
     }
     InSection(DetailsSection.STORAGE) {
         if (!locked) LocalV2FileDelivery(registration)

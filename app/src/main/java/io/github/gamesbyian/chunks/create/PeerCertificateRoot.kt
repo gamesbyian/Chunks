@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
+import io.github.gamesbyian.chunks.CertificateFile
 import io.github.gamesbyian.chunks.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,7 +46,7 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
                 "This file holds a private key. Choose the issuer’s certificate alone; its key must stay with the issuer."
             }
             val all = try {
-                io.github.gamesbyian.chunks.CertificateFile.read(file)
+                CertificateFile.read(file)
             } catch (_: Exception) { emptyList() }
             require(all.isNotEmpty()) { "This is not a PEM or DER certificate." }
             val root = requireNotNull(all.singleOrNull()) { "Choose a file with exactly one certificate." }
@@ -66,16 +67,9 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
                 root.notAfter)
         }
 
-        fun read(context: Context, uri: Uri): PeerCertificateRoot {
-            val bytes = requireNotNull(context.contentResolver.openInputStream(uri)) { "This file could not be read." }.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                while (out.size() <= MAX_FILE) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    out.write(buffer, 0, count)
-                }
-                out.toByteArray()
+        internal suspend fun readDocument(context: Context, uri: Uri): PeerCertificateRoot {
+            val bytes = requireNotNull(CertificateFile.readDocument(context.contentResolver, uri, MAX_FILE)) {
+                "This file could not be read."
             }
             return read(bytes)
         }
@@ -93,7 +87,7 @@ internal fun PeerCertificateRootSection(root: PeerCertificateRoot?, enabled: Boo
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             problem = null
-            try { change(withContext(Dispatchers.IO) { PeerCertificateRoot.read(context, uri) }) }
+            try { change(withContext(Dispatchers.IO) { PeerCertificateRoot.readDocument(context, uri) }) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (refused: IllegalArgumentException) { problem = refused.message }
             catch (_: Exception) { problem = "This file could not be read." }

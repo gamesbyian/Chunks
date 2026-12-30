@@ -1,5 +1,12 @@
 package io.github.gamesbyian.chunks.create
 
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.CertificateFile
 import io.github.gamesbyian.chunks.engine.DesktopLibtorrent
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
@@ -12,6 +19,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.Date
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -21,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
+import org.robolectric.shadows.ShadowContentResolver
 
 /** O223 creation: the published root is one checked public certificate, and it really decides who receives the files. */
 @RunWith(RobolectricTestRunner::class)
@@ -53,6 +62,30 @@ class PeerCertificateRootTest {
             .read(noted.toByteArray()).single().encoded).pem)
         assertTrue(refusal(ByteArray(PeerCertificateRoot.MAX_FILE + 1)).contains("64 KB"))
         assertTrue(refusal(SslTorrentFixture.ROOT.toByteArray(), Date(0)).contains("not yet valid"))
+    }
+
+    @Test fun selectedCertificateDocumentUsesTheBoundedProviderRead() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = temp.newFile("issuer.pem").apply { writeText(SslTorrentFixture.ROOT) }
+        val uri = Uri.parse("content://chunks.fixture.certificate/issuer")
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                assertEquals("r", mode)
+                return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            override fun getType(uri: Uri) = "application/x-x509-ca-cert"
+            override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
+            override fun insert(uri: Uri, values: ContentValues?) = null
+            override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
+            override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<out String>?) = 0
+        }
+        provider.attachInfo(context, android.content.pm.ProviderInfo().apply { authority = uri.authority })
+        ShadowContentResolver.registerProviderInternal(requireNotNull(uri.authority), provider)
+        assertEquals(SslTorrentFixture.ROOT, PeerCertificateRoot.readDocument(context, uri).pem)
+        file.writeBytes(ByteArray(PeerCertificateRoot.MAX_FILE + 8192))
+        assertEquals(PeerCertificateRoot.MAX_FILE + 1,
+            CertificateFile.readDocument(context.contentResolver, uri, PeerCertificateRoot.MAX_FILE)?.size)
     }
 
     @Test fun theRequirementChangesTheHashAndLeavesNoWayAroundIt() {

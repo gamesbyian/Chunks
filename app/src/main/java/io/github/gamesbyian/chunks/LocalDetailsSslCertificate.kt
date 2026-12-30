@@ -41,7 +41,7 @@ internal fun LocalDetailsSslCertificate(
     infoHash: String,
     locked: Boolean,
     engine: () -> LocalDetailsPort?,
-    change: (block: (LocalDetailsPort) -> String?) -> Unit,
+    change: (block: suspend (LocalDetailsPort) -> String?) -> Unit,
     expected: UnifiedTransferObservation? = null
 ) {
     val app = LocalContext.current.applicationContext
@@ -63,7 +63,7 @@ internal fun LocalDetailsSslCertificate(
 @Composable
 private fun SslCertificatePanel(
     infoHash: String, locked: Boolean, status: LocalSslStatus, stored: Boolean,
-    change: (block: (LocalDetailsPort) -> String?) -> Unit, expected: UnifiedTransferObservation?,
+    change: (block: suspend (LocalDetailsPort) -> String?) -> Unit, expected: UnifiedTransferObservation?,
     refresh: () -> Unit
 ) {
     val app = LocalContext.current.applicationContext
@@ -111,23 +111,17 @@ private fun SslCertificatePanel(
     }
 }
 
-private fun installFrom(app: android.content.Context, port: LocalDetailsPort, infoHash: String, uri: Uri,
+private suspend fun installFrom(app: android.content.Context, port: LocalDetailsPort, infoHash: String, uri: Uri,
                         password: CharArray, expected: UnifiedTransferObservation?): String {
     val status = port.sslStatus(infoHash) ?: return "Not changed. This is no longer an SSL torrent in the local engine."
     val name = port.status(infoHash)?.name ?: return "Not changed. This transfer is no longer in the local engine."
-    val bytes = try {
-        app.contentResolver.openInputStream(uri)?.use { input ->
-            val limit = LocalSslCredentialImport.MAX_BYTES
-            val out = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (out.size() <= limit) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                out.write(buffer, 0, n)
-            }
-            out.toByteArray().takeIf { it.size <= limit }
-        }
-    } catch (_: Exception) { null } ?: return "Not changed. The file could not be read or is larger than 64 KB."
+    val limit = LocalSslCredentialImport.MAX_BYTES
+    val bytes = CertificateFile.readDocument(app.contentResolver, uri, limit)
+        ?: return "Not changed. The file could not be read or is larger than 64 KB."
+    if (bytes.size > limit) {
+        bytes.fill(0)
+        return "Not changed. The file could not be read or is larger than 64 KB."
+    }
     val accepted = try {
         when (val result = LocalSslCredentialImport.read(bytes, password, status.rootPem, name)) {
             is LocalSslCredentialImport.Result.Refused -> return "Not changed. ${result.reason}"
