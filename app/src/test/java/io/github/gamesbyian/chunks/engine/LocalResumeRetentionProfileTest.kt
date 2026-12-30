@@ -84,7 +84,7 @@ class LocalResumeRetentionProfileTest {
                 }
                 val inventory = LocalResumeDirectoryInventory.prepare(state)
                 val reopened = LocalResumeEventStore.open(state, inventory)
-                assertTrue(reopened.restorable().isEmpty())
+                assertTrue(reopened.restorableKeys().isEmpty())
                 assertTrue(reopened.canRegister(hash))
                 assertTrue(reopened.problems().isEmpty())
                 val events = inventory.filter { it.name.contains(".resume-event.") }

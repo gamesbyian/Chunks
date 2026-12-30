@@ -259,9 +259,9 @@ internal class LocalResumeDatabase private constructor(
             .map { it.key }.sorted().toList()
     }
 
-    @Synchronized override fun restorable(): List<Pair<String, ByteArray>> {
+    @Synchronized override fun restorableKeys(): List<String> {
         healthy()
-        return states.values.mapNotNull { record -> record.payload?.let { record.key to it.copyOf() } }
+        return states.values.mapNotNull { record -> record.key.takeIf { record.payload != null } }
     }
 
     @Synchronized override fun problems(): List<String> { healthy(); return states.values.mapNotNull { it.problem } }

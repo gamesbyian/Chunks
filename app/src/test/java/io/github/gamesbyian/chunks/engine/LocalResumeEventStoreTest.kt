@@ -29,8 +29,12 @@ class LocalResumeEventStoreTest {
         val restored = open(dir)
         assertFalse(restored.canRegister(hash))
         assertEquals(emptyList<String>(), restored.problems())
-        assertArrayEquals(last, restored.restorable().single().second)
-        assertArrayEquals(last, restored.current(hash))
+        val listed = restored.restorableKeys().single()
+        assertEquals(hash, listed)
+        val bytes = requireNotNull(restored.current(listed))
+        assertArrayEquals(last, bytes)
+        bytes.fill(0)
+        assertArrayEquals(last, restored.current(listed))
         assertEquals(2L, Files.list(dir).use { stream ->
             stream.filter { it.fileName.toString().contains(".resume-event.") }.count()
         })
@@ -62,7 +66,7 @@ class LocalResumeEventStoreTest {
         store.save(hash, "resume".toByteArray())
         store.removeIntent(hash)
         val afterKill = open(dir)
-        assertTrue(afterKill.restorable().isEmpty())
+        assertTrue(afterKill.restorableKeys().isEmpty())
         assertFalse(afterKill.canRegister(hash))
         assertEquals(emptyList<String>(), afterKill.problems())
     }
@@ -76,7 +80,7 @@ class LocalResumeEventStoreTest {
         assertTrue(open(dir).canRegister(hash))
         store.save(hash, "new transfer".toByteArray())
         val restarted = open(dir)
-        assertArrayEquals("new transfer".toByteArray(), restarted.restorable().single().second)
+        assertArrayEquals("new transfer".toByteArray(), restarted.current(restarted.restorableKeys().single()))
         assertFalse(restarted.canRegister(hash))
     }
 
@@ -124,7 +128,7 @@ class LocalResumeEventStoreTest {
         Files.write(dir.resolve("$hash.resume-event.000000000002"),
             "incomplete due to process death".toByteArray())
         val restored = open(dir)
-        assertTrue(restored.restorable().isEmpty())
+        assertTrue(restored.restorableKeys().isEmpty())
         assertFalse(restored.canRegister(hash))
         assertTrue(restored.problems().single().contains("unsafe/incomplete"))
     }
@@ -138,7 +142,7 @@ class LocalResumeEventStoreTest {
         // Simulate external replacement/compromised state, only in disposable fixtures.
         Files.write(first, "forged".toByteArray())
         val restored = open(dir)
-        assertTrue(restored.restorable().isEmpty())
+        assertTrue(restored.restorableKeys().isEmpty())
         assertFalse(restored.canRegister(hash))
         assertTrue(restored.problems().isNotEmpty())
     }
@@ -149,11 +153,12 @@ class LocalResumeEventStoreTest {
         val older = "legacy resume byte array".toByteArray()
         Files.write(legacy, older)
         val store = open(dir)
-        assertArrayEquals(older, store.restorable().single().second)
+        assertArrayEquals(older, store.current(store.restorableKeys().single()))
         store.save(hash, "new immutably saved resume".toByteArray())
         assertArrayEquals(older, Files.readAllBytes(legacy))
+        val migrated = open(dir)
         assertArrayEquals("new immutably saved resume".toByteArray(),
-            open(dir).restorable().single().second)
+            migrated.current(migrated.restorableKeys().single()))
     }
     @Test fun magnetWithoutMetadataCanRetireWithoutForgingResumePayload() {
         val dir = root()
@@ -164,14 +169,14 @@ class LocalResumeEventStoreTest {
         assertFalse("An interrupted native Remove must not permit resurrection",
             open(dir).canRegister(hash))
         assertTrue("Pending Remove carries no resume bytes",
-            open(dir).restorable().isEmpty())
+            open(dir).restorableKeys().isEmpty())
         assertTrue("A valid empty-magnet retirement is not a corrupt journal",
             open(dir).problems().isEmpty())
         store.removeCommit(hash)
         val afterRestart = open(dir)
         assertTrue("Committed removal permits explicit clean same-hash Add",
             afterRestart.canRegister(hash))
-        assertTrue(afterRestart.restorable().isEmpty())
+        assertTrue(afterRestart.restorableKeys().isEmpty())
         assertTrue(afterRestart.problems().isEmpty())
     }
 

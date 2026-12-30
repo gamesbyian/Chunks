@@ -9,7 +9,8 @@ internal interface LocalResumeStore : AutoCloseable {
     fun canRegister(key: String): Boolean
     /** Valid fsynced intents awaiting confirmation from a *new* empty native session. */
     fun pendingRemovals(): List<String>
-    fun restorable(): List<Pair<String, ByteArray>>
+    /** Registration order for a cold restore. Retrieve independently owned bytes one key at a time. */
+    fun restorableKeys(): List<String>
     fun problems(): List<String>
     fun current(key: String): ByteArray?
     fun savedSourceName(key: String): String
