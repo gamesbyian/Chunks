@@ -51,7 +51,7 @@ jobs:
           fi
       - name: Compile app and instrumented tests
         if: ${{ !inputs.same_run_apks }}
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash tools/build_installed_debug_apks.sh
       - name: Freeze exact APK pair for both Android versions
         if: ${{ !inputs.same_run_apks }}
         run: |
