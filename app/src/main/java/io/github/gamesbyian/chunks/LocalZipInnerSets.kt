@@ -97,10 +97,10 @@ internal object LocalZipInnerSets {
             } finally { secret?.fill(0) }
         }
 
-        private fun <T : Any> lend(volumes: List<Copy>, use: (List<LocalArchiveDiskStage.ReadOnlyVolume>) -> T?): T? {
-            val opened = mutableListOf<LocalArchiveDiskStage.ReadOnlyVolume>()
+        private fun <T : Any> lend(volumes: List<Copy>, use: (List<ArchiveReadOnlyVolume>) -> T?): T? {
+            val opened = mutableListOf<ArchiveReadOnlyVolume>()
             try {
-                for (volume in volumes) opened += LocalArchiveDiskStage.ReadOnlyVolume(
+                for (volume in volumes) opened += ArchiveReadOnlyVolume(
                     ParcelFileDescriptor.open(volume.file, ParcelFileDescriptor.MODE_READ_ONLY), volume.size, volume.sha256)
                 return use(opened.toList())
             } finally { opened.asReversed().forEach { runCatching { it.descriptor.close() } } }

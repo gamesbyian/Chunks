@@ -6,19 +6,10 @@ import android.system.OsConstants
 import io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
-import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.Semaphore
-
-/** Exact ordered read-only archive inputs lent to one synchronous decoder. */
-internal interface LocalArchiveInputStage : Closeable {
-    val sha256: List<String>
-    fun <T> withReadOnlyVolumes(consume: (List<LocalArchiveDiskStage.ReadOnlyVolume>) -> T): T?
-    /** The physical inputs are still the files whose bytes were verified. */
-    fun intact(): Boolean = true
-}
 
 /**
  * Large completed volumes, pinned in place instead of copied. Each file is opened once
@@ -31,52 +22,26 @@ internal interface LocalArchiveInputStage : Closeable {
  */
 internal class LocalArchivePinnedStage private constructor(
     private val volumes: List<Pinned>, override val sha256: List<String>
-) : LocalArchiveInputStage {
+) : LocalArchiveInputStage() {
     private class Pinned(val descriptor: ParcelFileDescriptor, val path: File,
                          val identity: LocalPinnedReadIdentity, val links: Long, val times: List<Long>)
 
-    private val lifecycle = Any()
-    private var closed = false
-    private var lending = false
-
-    override fun close() {
-        synchronized(lifecycle) {
-            if (closed) return
-            closed = true
-            if (!lending) closeStage()
-        }
-    }
-
     override fun intact(): Boolean = try {
-        synchronized(lifecycle) { !closed } && volumes.all { unchanged(it) }
+        isOpen() && volumes.all { unchanged(it) }
     } catch (_: Exception) { false }
 
-    override fun <T> withReadOnlyVolumes(consume: (List<LocalArchiveDiskStage.ReadOnlyVolume>) -> T): T? {
-        synchronized(lifecycle) {
-            if (closed || lending || Thread.currentThread().isInterrupted) return null
-            lending = true
-        }
-        val borrowed = mutableListOf<ParcelFileDescriptor>()
-        try {
-            val views = volumes.mapIndexed { index, volume ->
-                if (Thread.currentThread().isInterrupted || !unchanged(volume)) return null
-                val view = reopen(volume) ?: return null
-                borrowed += view
-                LocalArchiveDiskStage.ReadOnlyVolume(view, volume.identity.size, sha256[index])
-            }
-            return consume(views)
-        } catch (_: Exception) {
-            return null
-        } finally {
-            borrowed.forEach { runCatching { it.close() } }
-            synchronized(lifecycle) {
-                lending = false
-                if (closed) closeStage()
-            }
-        }
+    override fun <T> withReadOnlyVolumes(consume: (List<ArchiveReadOnlyVolume>) -> T): T? = try {
+        super.withReadOnlyVolumes(consume)
+    } catch (_: Exception) { null }
+
+    override fun openVolume(index: Int): ArchiveReadOnlyVolume? {
+        val volume = volumes[index]
+        if (!unchanged(volume)) return null
+        val descriptor = reopen(volume) ?: return null
+        return ArchiveReadOnlyVolume(descriptor, volume.identity.size, sha256[index])
     }
 
-    private fun closeStage() {
+    override fun release() {
         volumes.forEach { runCatching { it.descriptor.close() } }
         active.release()
     }
@@ -129,7 +94,12 @@ internal class LocalArchivePinnedStage private constructor(
                     if (path.canonicalFile.path != path.path) return null
                     val raw = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(path)
                     val descriptor = try { ParcelFileDescriptor.dup(raw) } finally { Os.close(raw) }
-                    val stat = Os.fstat(descriptor.fileDescriptor)
+                    val stat = try {
+                        Os.fstat(descriptor.fileDescriptor)
+                    } catch (failure: Exception) {
+                        runCatching { descriptor.close() }
+                        throw failure
+                    }
                     val volume = Pinned(descriptor, path, LocalPinnedReadIdentity.from(stat), stat.st_nlink, times(stat))
                     pinned += volume
                     if (stat.st_nlink != 1L || stat.st_size != file.sizeBytes || !unchanged(volume)) return null

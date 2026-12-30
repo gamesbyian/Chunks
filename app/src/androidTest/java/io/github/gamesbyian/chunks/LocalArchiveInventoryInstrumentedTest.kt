@@ -1690,7 +1690,7 @@ class LocalArchiveInventoryInstrumentedTest {
         }
     }
 
-    private fun verifyIsolatedRoster(volumes: List<LocalArchiveDiskStage.ReadOnlyVolume>, expected: List<ByteArray>) {
+    private fun verifyIsolatedRoster(volumes: List<ArchiveReadOnlyVolume>, expected: List<ByteArray>) {
         val instruments = InstrumentationRegistry.getInstrumentation().context
         val ready = ArrayBlockingQueue<IBinder>(1)
         val connection = object : ServiceConnection {
