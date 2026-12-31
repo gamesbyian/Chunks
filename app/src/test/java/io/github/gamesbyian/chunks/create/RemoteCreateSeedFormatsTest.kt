@@ -78,7 +78,7 @@ class RemoteCreateSeedFormatsTest {
     /** Writes straight to the client's disk; the transports have their own tests. */
     private class DiskUpload(val folder: File, val damage: Boolean) : SeedUpload {
         override fun send(parts: List<SeedUpload.Part>, progress: (Long) -> Unit) = parts.forEach { part ->
-            val bytes = part.open().use { it.readBytes() }
+            val bytes = requireNotNull(part.readExact { it.readBytes() })
             if (damage) bytes[7]++
             File(folder, part.path.joinToString("/")).apply { parentFile!!.mkdirs(); writeBytes(bytes) }
         }
