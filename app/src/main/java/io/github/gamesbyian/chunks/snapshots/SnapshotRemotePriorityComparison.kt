@@ -16,8 +16,8 @@ internal class SnapshotRemotePriorityComparison private constructor(
         val current: SnapshotFilePriorities.Level
     )
 
-    val changeCount: Int get() = rows.count { it.saved != it.current }
-    val unsupportedCount: Int get() = rows.count { it.saved.rTorrent == null }
+    val changeCount: Int = rows.count { it.saved != it.current }
+    val unsupportedCount: Int = rows.count { it.saved.rTorrent == null }
 
     companion object {
         fun plan(
@@ -32,25 +32,16 @@ internal class SnapshotRemotePriorityComparison private constructor(
                 entry.fileMappings.size !in 1..SnapshotFilePriorities.MAX_FILES ||
                 files.size != entry.fileMappings.size) return null
             val mappings = entry.fileMappings
-            if (mappings.map { it.file.index }.distinct().size != mappings.size ||
-                mappings.any { it.file.index < 0 || it.file.sizeBytes < 0 }) return null
+            val indices = HashSet<Int>()
+            if (mappings.any { it.file.index < 0 || it.file.sizeBytes < 0 || !indices.add(it.file.index) }) return null
 
             // rTorrent's f.path is relative to the torrent's root on common
             // builds. Require one whole-list convention, not per-row guesses.
-            val exact = mappings.zip(files).all { (saved, current) ->
-                saved.file.path == current.path && saved.file.sizeBytes == current.sizeBytes
-            }
-            val relative = mappings.zip(files).all { (saved, current) ->
-                val relativePath = SnapshotFilePriorities.relativeToTorrentRoot(
-                    saved.file, entry.originalName)
-                relativePath != null && relativePath == current.path &&
-                    saved.file.sizeBytes == current.sizeBytes
-            }
-            if (!exact && !relative) return null
-            val rows = mappings.zip(files).map { (saved, current) ->
-                val level = SnapshotFilePriorities.Level.entries.singleOrNull {
-                    it.rTorrent != null && it.rTorrent == current.priority
-                } ?: return null
+            if (!SnapshotFilePriorities.matchesRTorrentLayout(mappings.size, entry.originalName, { mappings[it].file },
+                    { files[it].path }, { files[it].sizeBytes })) return null
+            val rows = List(mappings.size) { index ->
+                val saved = mappings[index]
+                val level = SnapshotFilePriorities.rTorrentLevel(files[index].priority) ?: return null
                 Row(saved.file, saved.level, level)
             }
             return SnapshotRemotePriorityComparison(rows)
