@@ -24,13 +24,15 @@ static unsigned reviewedRuntimeSeconds(uint64_t inputBytes, uint64_t outputBytes
 
 
 struct DecodeCallbacks {
+    DecodeCallbacks(WriteDecoded sink, void *context, size_t maxBytes)
+        : limit(maxBytes), output(sink), outputContext(context) {}
+
     std::vector<std::string> next;
     std::vector<std::wstring> nextWide;
-    std::vector<unsigned char> bytes;
     size_t limit;
     size_t written = 0;
-    WriteDecoded output = nullptr;
-    void *outputContext = nullptr;
+    WriteDecoded const output;
+    void *const outputContext;
     sha256_context *memberDigest = nullptr;
     const signed char *password = nullptr;
     size_t passwordLength = 0;
@@ -50,11 +52,7 @@ static int CALLBACK receive(UINT message, LPARAM user, LPARAM p1, LPARAM p2) {
         try {
             const auto *data = reinterpret_cast<const unsigned char *>(p1);
             const auto count = static_cast<size_t>(p2);
-            if (w.output) {
-                if (!w.output(w.outputContext, data, count)) return refuse();
-            } else {
-                w.bytes.insert(w.bytes.end(), data, data + count);
-            }
+            if (!w.output(w.outputContext, data, count)) return refuse();
             if (w.memberDigest) sha256_process(w.memberDigest, data, count);
             w.written += count;
         } catch (...) { return refuse(); }
@@ -106,12 +104,9 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
     manifest.clear();
     if (names.empty() || names.size() > reviewedMaxVolumes || limit == 0 ||
         limit > reviewedMaxOutput || !output || runtime == 0) return 3;
-    DecodeCallbacks w;
-    w.limit = limit;
+    DecodeCallbacks w(output, context, limit);
     w.password = password;
     w.passwordLength = length;
-    w.output = output;
-    w.outputContext = context;
     for (size_t i = 1; i < names.size(); ++i) {
         w.next.push_back(names[i]);
         w.nextWide.emplace_back(names[i].begin(), names[i].end());
