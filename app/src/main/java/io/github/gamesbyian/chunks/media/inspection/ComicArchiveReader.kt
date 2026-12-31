@@ -18,10 +18,11 @@ object ComicArchiveReader {
 
     fun read(source: MediaByteSource): EmbeddedMediaTags? = mediaObservation {
         val archive = BoundedMediaZip(source)
+        val directory = archive.directory() ?: return@mediaObservation null
         var metadata: BoundedMediaZip.Entry? = null
         var cover: BoundedMediaZip.Entry? = null
         var bestName = ""
-        val complete = archive.visit { entry ->
+        directory.visit { entry ->
             val name = entry.name
             if (metadata == null && name.substringAfterLast('/').equals("ComicInfo.xml", ignoreCase = true))
                 metadata = entry
@@ -33,7 +34,6 @@ object ComicArchiveReader {
                 }
             }
         }
-        if (!complete) return@mediaObservation null
         val info = metadata?.let { archive.read(it, MAX_INFO_BYTES) }?.toString(Charsets.UTF_8)
         val picture = cover?.let { archive.read(it, MAX_COVER_BYTES) }
         val mime = cover?.name?.substringAfterLast('.')?.lowercase()?.let { if (it == "jpg") "image/jpeg" else "image/$it" }

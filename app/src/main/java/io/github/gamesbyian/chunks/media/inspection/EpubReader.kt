@@ -26,13 +26,11 @@ object EpubReader {
 
     fun read(source: MediaByteSource): EmbeddedMediaTags? = mediaObservation {
         val archive = BoundedMediaZip(source)
-        val entries = mutableListOf<BoundedMediaZip.Entry>()
-        if (!archive.visit { entries.add(it) }) return@mediaObservation null
-        fun entry(path: String) = entries.firstOrNull { it.name == path } ?: entries.firstOrNull { it.name.equals(path, ignoreCase = true) }
-        val container = entry("META-INF/container.xml")?.let { archive.read(it, MAX_XML_BYTES) }
+        val directory = archive.directory() ?: return@mediaObservation null
+        val container = directory.find("META-INF/container.xml")?.let { archive.read(it, MAX_XML_BYTES) }
             ?.toString(Charsets.UTF_8) ?: return@mediaObservation null
         val opfPath = rootPath.find(container)?.groupValues?.get(1) ?: return@mediaObservation null
-        val opf = entry(opfPath)?.let { archive.read(it, MAX_XML_BYTES) }?.toString(Charsets.UTF_8)
+        val opf = directory.find(opfPath)?.let { archive.read(it, MAX_XML_BYTES) }?.toString(Charsets.UTF_8)
             ?: return@mediaObservation null
         val title = element(opf, titleField)
         val creator = element(opf, creatorField)
@@ -40,7 +38,7 @@ object EpubReader {
         val href = coverHref(opf)
         val base = opfPath.substringBeforeLast('/', "")
         val coverPath = href?.let { resolve(base, it) }
-        val cover = coverPath?.let { entry(it) }
+        val cover = coverPath?.let(directory::find)
         val ext = cover?.name?.substringAfterLast('.', "")?.lowercase()
         val picture = cover?.takeIf { ext in coverExtensions }?.let { archive.read(it, MAX_COVER_BYTES) }
         if (title == null && picture == null) return@mediaObservation null
