@@ -91,7 +91,8 @@ class TransferDetailsRenderTest {
                 startStop = { _, cell -> ActionTile("Start", ChunksColors.Green, {}, cell, icon = R.drawable.chunks_glyph_play, compact = true) },
                 removal = { _, cell -> ActionTile("Remove", ChunksColors.Red, {}, cell, icon = R.drawable.chunks_glyph_remove, compact = true) },
                 localOperations = {
-                    LocalStoppedRecheckControl("render") { null }
+                    LocalStoppedRecheckControl(io.github.gamesbyian.chunks.engine.LocalFolderOwner(
+                        io.github.gamesbyian.chunks.model.TorrentIdentity("a".repeat(40), null), "render", "/fixture")) { null }
                     LocalDetailsOperations(status.infoHash, current = true, stale = false, engine = { port },
                         removeHosted = true, copyOwner = DetailCopyOwner(Unit) { true }, reviewedRegistration = observed)
                 })

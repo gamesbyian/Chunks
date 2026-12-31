@@ -212,7 +212,7 @@ class TransferCardInteractionTest {
         assertEquals(RowRecheck.Busy, rowRecheck(remoteRow, true, running = false, busy = true))
         assertEquals(RowRecheck.Running, rowRecheck(remoteRow, true, running = true, busy = true))
         assertTrue(rowRecheck(remoteRow.copy(metadataPending = true), true, running = false, busy = false) is RowRecheck.Blocked)
-        assertNull("an unidentified local job is never checked", localRecheckId(local(true).copy(localRegistration = null)))
+        assertNull("an unidentified local job is never checked", localRecheckOwner(local(true).copy(localRegistration = null)))
     }
 
     @Test fun aRemoteRecheckIsOneRequestToTheExactClientOnly() = kotlinx.coroutines.runBlocking {

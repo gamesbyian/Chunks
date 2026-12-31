@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalCommandResult
 import java.util.concurrent.CountDownLatch
@@ -43,10 +45,12 @@ class LocalStoppedRecheckControlTest {
         fence.acceptObservation(fence.snapshot(), emptyList<Any>())
     }
 
+    private fun owner(digest: String) = LocalFolderOwner(TorrentIdentity(digest, null), "original", "/fixture")
+
     @Test fun oneTapRunsOneCheckAndIsDisabledWhileChecking() {
         val calls = AtomicInteger()
         val release = CountDownLatch(1)
-        rule.setContent { ChunksTheme { LocalStoppedRecheckControl("a1".repeat(20)) {
+        rule.setContent { ChunksTheme { LocalStoppedRecheckControl(owner("a1".repeat(20))) {
             calls.incrementAndGet(); release.await(10, TimeUnit.SECONDS)
             LocalCommandResult(LocalCommandOutcome.VERIFIED, null)
         } } }
@@ -65,25 +69,27 @@ class LocalStoppedRecheckControlTest {
     @Test fun outcomeSurvivesDetailsHidingTheControlDuringTheCheck() {
         // Details shows local operations only while stopped; libtorrent
         // unpauses the job for the check, so the control leaves composition.
-        val hash = "b2".repeat(20)
+        val checked = owner("b2".repeat(20))
         val calls = AtomicInteger()
         val release = CountDownLatch(1)
         var shown by mutableStateOf(true)
-        val engine: (String) -> LocalCommandResult? = {
+        val engine: () -> LocalCommandResult? = {
             calls.incrementAndGet(); release.await(10, TimeUnit.SECONDS)
             LocalCommandResult(LocalCommandOutcome.VERIFIED, null)
         }
-        rule.setContent { ChunksTheme { if (shown) LocalStoppedRecheckControl(hash, engine) } }
+        rule.setContent { ChunksTheme { if (shown) LocalStoppedRecheckControl(checked, engine) } }
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_RECHECK).performClick()
         rule.waitUntil(5_000) { calls.get() == 1 }
         shown = false
         rule.waitForIdle()
         release.countDown()
-        rule.waitUntil(5_000) { LocalRecheckRuns.running[hash] != true }
+        rule.waitUntil(5_000) { !LocalDetailsRuns.checking(checked) }
         shown = true
         rule.onNodeWithText("Check finished", substring = true).assertExists()
         rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_RECHECK).assertIsEnabled()
         assertEquals("one run, not restarted by remounting", 1, calls.get())
+        assertEquals(null, LocalDetailsRuns.checkFeedback(checked.copy(token = "replacement")))
+        assertEquals(null, LocalDetailsRuns.checkFeedback(checked.copy(place = "/other")))
     }
 
     @Test fun outcomesAreTruthful() {

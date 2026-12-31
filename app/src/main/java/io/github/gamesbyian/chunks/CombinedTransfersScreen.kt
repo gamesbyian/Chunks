@@ -1682,8 +1682,8 @@ internal fun CombinedTransfersScreen(
                         val token = row.localRegistration
                         val place = row.reportedSaveFolder
                         if (!token.isNullOrBlank() && !place.isNullOrBlank() && row.key == focusedKey) {
-                            if (!row.localIdentityUnresolved && row.metadataPending == false) {
-                                LocalStoppedRecheckControl(focusedKey.storedIdentity() + "/" + token + "/" + place) {
+                            localRecheckOwner(row)?.let { recheckOwner ->
+                                LocalStoppedRecheckControl(recheckOwner) {
                                     if (LocalEngineHolder.current() !== localSource) null else localSource.recheckDetail(row)
                                 }
                             }
@@ -3003,8 +3003,8 @@ private fun startRowRecheck(
     if (controls.quickRunning != null || controls.batchRunning || !current()) return
     if (row.key.environment == EnvironmentSnapshots.LOCAL) {
         val engine = LocalEngineHolder.current() ?: return
-        localRecheckId(row)?.let { id ->
-            LocalRecheckRuns.start(id) { if (LocalEngineHolder.current() !== engine) null else engine.recheckDetail(row) }
+        localRecheckOwner(row)?.let { owner ->
+            LocalDetailsRuns.recheck(owner) { if (LocalEngineHolder.current() !== engine) null else engine.recheckDetail(row) }
         }
         return
     }
