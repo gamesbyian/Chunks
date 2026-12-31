@@ -115,6 +115,7 @@ class InstalledAria2QueueTest {
             return rule.onNode(shown).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
         }
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
+        LazyComposeActions.activateOnce(rule, hasTestTag(ConnectionTool.OTHER_CLIENTS.tag) and hasClickAction())
         press("Review aria2 queue")
         LazyComposeActions.replaceText(rule, hasText("HTTPS RPC address"), "http://127.0.0.1:19097/jsonrpc")
         LazyComposeActions.replaceText(rule, hasText("RPC secret token"), credential)
