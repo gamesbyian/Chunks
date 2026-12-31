@@ -49,6 +49,16 @@ internal object LocalPayloadCollisionSurvey {
         return null
     }
 
+    /** A file roster cannot also use a file as the directory of another member. */
+    internal fun hasFileAncestor(path: String, files: Set<String>): Boolean {
+        var separator = path.indexOf('/')
+        while (separator > 0) {
+            if (path.substring(0, separator) in files) return true
+            separator = path.indexOf('/', separator + 1)
+        }
+        return false
+    }
+
     /** Compare the namespace of already surveyed paths across native jobs.
      *  Resolve OS-managed root aliases and conservatively fold case/Unicode.
      *  Null is unknown, never evidence of disjoint ownership.

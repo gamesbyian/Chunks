@@ -83,26 +83,20 @@ internal object LocalRetainedFileMap {
                 return "Two files would share one backing path"
         }
         val folder = torrentFolder(declared)
+        val mappedPaths = if (folder == null) emptySet() else map.values.toHashSet()
         for ((index, path) in map) {
             val first = path.substringBefore('/')
             if (folder != null && first != folder && first.equals(folder, ignoreCase = true))
                 return "A mapped folder differs from the torrent folder only by letter case"
-            if (folder != null && path.startsWith("$folder/") && path.removePrefix("$folder/") in map.values)
+            if (folder != null && path.startsWith("$folder/") && path.removePrefix("$folder/") in mappedPaths)
                 return "Two mapped files would share one native layout record"
             val entry = declared.getOrNull(index) ?: return "A mapped file index is not in the torrent"
             if (entry.padding) return "A padding entry cannot be mapped"
             if (entry.symlink) return "A symbolic-link entry cannot be mapped"
             if ((path == entry.path) != (index in returned)) return "Declared and returned file names disagree"
         }
-        // Prefix collisions: one effective file may not be a folder of another.
-        val keys = effective.keys
-        for (key in keys) {
-            var slash = key.indexOf('/')
-            while (slash > 0) {
-                if (key.substring(0, slash) in keys) return "A backing file would contain another file"
-                slash = key.indexOf('/', slash + 1)
-            }
-        }
+        if (effective.keys.any { LocalPayloadCollisionSurvey.hasFileAncestor(it, effective.keys) })
+            return "A backing file would contain another file"
         return null
     }
 

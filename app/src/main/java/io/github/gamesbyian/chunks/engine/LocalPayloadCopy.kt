@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.checkedByteTotal
 import java.security.MessageDigest
 import java.io.File
 import java.io.IOException
@@ -163,11 +164,13 @@ internal object LocalPayloadCopy {
     ): Result {
         val outputs = targetLengths ?: lengths
         require(paths.size == lengths.size && outputs.size == targets.size && paths.isNotEmpty() && targets.isNotEmpty())
-        if (outputs.any { it < 0 } || outputs.sum() != lengths.sum())
+        val total = lengths.checkedByteTotal { it }
+        if (total == null || outputs.checkedByteTotal { it } != total)
             return Result.Refused("The reviewed files do not add up to this transfer's size")
-        if ((paths + targets).any { LocalPayloadCollisionSurvey.relativePathProblem(it) != null } ||
-            targets.toSet().size != targets.size ||
-            targets.any { a -> targets.any { b -> b.startsWith("$a/") } })
+        val names = targets.toHashSet()
+        if (paths.any { LocalPayloadCollisionSurvey.relativePathProblem(it) != null } ||
+            targets.any { LocalPayloadCollisionSurvey.relativePathProblem(it) != null } ||
+            names.size != targets.size || names.any { LocalPayloadCollisionSurvey.hasFileAncestor(it, names) })
             return Result.Refused("This transfer's file paths cannot be copied safely")
         val from = real(original) ?: return Result.Refused("The transfer's folder cannot be read")
         val to = real(destination) ?: return Result.Refused("The destination folder is not available")
@@ -180,11 +183,10 @@ internal object LocalPayloadCopy {
             if (!LocalExclusiveRename.absent(to.resolve(name)))
                 return Result.Refused("\"$name\" already exists in that folder; nothing was copied")
         }
-        val total = lengths.sum()
-        if (usableSpace(to.toFile()) < total + SPACE_MARGIN_BYTES)
+        if (total > Long.MAX_VALUE - SPACE_MARGIN_BYTES || usableSpace(to.toFile()) < total + SPACE_MARGIN_BYTES)
             return Result.Refused("Not enough free space in that folder; nothing was copied")
         // Every source must be the expected regular single-link file before anything is created.
-        if (!paths.containsAll(reviewedBacking.keys))
+        if (reviewedBacking.isNotEmpty() && !paths.toHashSet().containsAll(reviewedBacking.keys))
             return Result.Refused("The original file list changed")
         val originals = ArrayList<Original>()
         for ((index, path) in paths.withIndex()) {
@@ -198,6 +200,7 @@ internal object LocalPayloadCopy {
             originals += Original(path, seen.identity, chain)
         }
         val created = ArrayList<Created>()
+        val createdFolders = HashMap<String, Created>()
         val buffer = ByteBuffer.allocate(BUFFER_BYTES)
         val digest = MessageDigest.getInstance("SHA-256")
         var copied = 0L
@@ -217,7 +220,7 @@ internal object LocalPayloadCopy {
                     if (cancelled()) return stop("Copy stopped")
                     if (!source.ready() || LocalExclusiveRename.folder(to) != targetRoot)
                         return stop("A folder or file changed before copying")
-                    val chain = folders(to, named, created, targetRoot)
+                    val chain = folders(to, named, created, createdFolders, targetRoot)
                         ?: return stop("A destination folder changed or could not be created")
                     if (parents(to, named) != chain || !source.ready())
                         return stop("A folder or file changed before copying")
@@ -273,8 +276,10 @@ internal object LocalPayloadCopy {
     }
 
     /** Creates each missing folder on the way to [relative], recording only those it created. */
-    private fun folders(root: Path, relative: String, created: MutableList<Created>,
-                        targetRoot: LocalExclusiveRename.Folder): List<LocalExclusiveRename.Folder>? {
+    private fun folders(
+        root: Path, relative: String, created: MutableList<Created>, createdFolders: MutableMap<String, Created>,
+        targetRoot: LocalExclusiveRename.Folder
+    ): List<LocalExclusiveRename.Folder>? {
         var current = root
         val chain = mutableListOf(targetRoot)
         for (part in relative.split('/').dropLast(1)) {
@@ -284,14 +289,16 @@ internal object LocalPayloadCopy {
             val previous = LocalExclusiveRename.folder(current)
             if (previous != null) {
                 // Never adopt a folder another writer created at the same path.
-                if (created.none { it.folder && it.path == name && it.device == previous.device &&
-                    it.inode == previous.inode && it.parents == chain }) return null
+                val owned = createdFolders[name] ?: return null
+                if (owned.device != previous.device || owned.inode != previous.inode || owned.parents != chain) return null
                 chain += previous
                 continue
             }
             try { Files.createDirectory(current) } catch (_: Exception) { return null }
             val folder = LocalExclusiveRename.folder(current) ?: return null
-            created += Created(name, folder.device, folder.inode, folder = true, parents = chain.toList())
+            val owned = Created(name, folder.device, folder.inode, folder = true, parents = chain.toList())
+            created += owned
+            createdFolders[name] = owned
             chain += folder
         }
         return chain
