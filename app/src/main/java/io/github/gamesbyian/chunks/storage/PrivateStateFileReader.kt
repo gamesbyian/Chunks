@@ -38,33 +38,24 @@ internal object PrivateStateFileReader {
      * linked FD and exact byte length after the bounded read. Byte evidence
      * still requires the caller to validate its format and intended owner.
      */
-    private fun readPinnedAndroid(file: File, range: LongRange): ByteArray? {
-        val fd = try {
-            Os.open(file.absolutePath, OsConstants.O_RDONLY or
-                OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK or
-                OsConstants.O_CLOEXEC, 0)
-        } catch (_: Exception) { return null }
-        try {
-            val before = Os.fstat(fd)
-            if (!OsConstants.S_ISREG(before.st_mode) ||
-                before.st_nlink != 1L || before.st_size !in range) return null
+    private fun readPinnedAndroid(file: File, range: LongRange): ByteArray? = try {
+        PinnedRegularFile.inspect(file) { fd, before ->
+            if (before.st_nlink != 1L || before.st_size !in range) return@inspect null
             val bytes = ByteArray(before.st_size.toInt())
             var offset = 0
             while (offset < bytes.size) {
-                val count = Os.pread(fd, bytes, offset, bytes.size - offset,
-                    offset.toLong())
-                if (count <= 0) return null
+                val count = Os.pread(fd, bytes, offset, bytes.size - offset, offset.toLong())
+                if (count <= 0) return@inspect null
                 offset += count
             }
             val after = Os.fstat(fd)
-            if (!OsConstants.S_ISREG(after.st_mode) ||
-                after.st_nlink != 1L ||
-                after.st_size != before.st_size ||
-                after.st_dev != before.st_dev ||
-                after.st_ino != before.st_ino) return null
-            return bytes
-        } catch (_: Exception) { return null }
-        finally { runCatching { Os.close(fd) } }
+            bytes.takeIf {
+                OsConstants.S_ISREG(after.st_mode) && after.st_nlink == 1L &&
+                    after.st_size == before.st_size && after.st_dev == before.st_dev && after.st_ino == before.st_ino
+            }
+        }
+    } catch (_: Exception) {
+        null
     }
 
     fun read(

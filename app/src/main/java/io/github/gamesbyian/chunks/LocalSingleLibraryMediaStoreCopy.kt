@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -166,33 +167,6 @@ internal object LocalSingleLibraryMediaStoreCopy {
             publication ?: blocked("The original file changed or could not be read safely. No destination was created.")
         }
     }
-
-    /**
-     * Open only a regular read-only source without waiting on a substituted
-     * FIFO. The earlier pathname survey is point-in-time; an attacker can
-     * swap a regular file for a FIFO between the survey and this open.
-     * O_NOFOLLOW rejects a leaf symlink, O_NONBLOCK prevents FIFO-open hangs,
-     * and fstat refuses every non-regular descriptor before any reads.
-     *
-     * Caller must close the returned pinned descriptor and independently
-     * verify expected source inode, size and digest. This does not confer
-     * provider write/delete authority or solve arbitrary parent-path races.
-     */
-    internal fun openPinnedRegularSource(file: File): java.io.FileDescriptor {
-        val flags = android.system.OsConstants.O_RDONLY or
-            android.system.OsConstants.O_CLOEXEC or
-            android.system.OsConstants.O_NOFOLLOW or
-            android.system.OsConstants.O_NONBLOCK
-        val fd = android.system.Os.open(file.absolutePath, flags, 0)
-        try {
-            if (!android.system.OsConstants.S_ISREG(android.system.Os.fstat(fd).st_mode))
-                throw IOException("Library source is not a regular file")
-            return fd
-        } catch (failure: Exception) {
-            android.system.Os.close(fd)
-            throw failure
-        }
-    }
 }
 
 /**
@@ -297,7 +271,7 @@ internal object LocalPinnedPayloadRead {
         val path = file.toPath()
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
             !path.toRealPath().startsWith(root.toPath().toRealPath())) throw IOException("Untrusted source path")
-        val fd = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(file)
+        val fd = PinnedRegularFile.open(file)
         try {
             if (android.system.Os.fstat(fd).st_size != expectedLength) throw IOException("Source file did not have expected size")
             val block = ByteArray(minOf(64L * 1024, count).toInt())
@@ -368,7 +342,7 @@ internal object LocalPinnedPayloadRead {
             !path.toRealPath().startsWith(root.toRealPath()))
             throw IOException("Untrusted source path")
 
-        val fd = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(file)
+        val fd = PinnedRegularFile.open(file)
         try {
             val before = android.system.Os.fstat(fd)
             val namedBefore = android.system.Os.lstat(file.absolutePath)

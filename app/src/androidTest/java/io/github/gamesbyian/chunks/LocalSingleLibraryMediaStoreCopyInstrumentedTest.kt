@@ -16,6 +16,7 @@ import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import java.io.DataInputStream
 import java.io.File
 import java.io.InputStream
@@ -57,7 +58,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
             // daemon so the assertion can fail instead of blocking CI cleanup.
             Thread {
                 try {
-                    val fd = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(source)
+                    val fd = PinnedRegularFile.open(source)
                     android.system.Os.close(fd)
                     outcome.set(AssertionError("A FIFO must never become a library copy source"))
                 } catch (failure: Throwable) {
@@ -81,7 +82,7 @@ class LocalSingleLibraryMediaStoreCopyInstrumentedTest {
             android.system.Os.symlink(foreign.absolutePath, link.absolutePath)
             assertNotNull("O_NOFOLLOW must also refuse symlinked sources",
                 runCatching {
-                    val descriptor = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(link)
+                    val descriptor = PinnedRegularFile.open(link)
                     android.system.Os.close(descriptor)
                 }.exceptionOrNull())
             assertArrayEquals("Read-only refusal must not change the foreign canary",
