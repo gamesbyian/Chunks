@@ -6,7 +6,7 @@ import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.fullDispatchHistories
 import io.github.gamesbyian.chunks.ExactPreferenceRecord
-import io.github.gamesbyian.chunks.decodeDispatchIds
+import io.github.gamesbyian.chunks.DispatchHistory
 import io.github.gamesbyian.chunks.encodeDispatchIds
 import io.github.gamesbyian.chunks.retainDispatches
 
@@ -270,7 +270,7 @@ internal object CompletionHandoff {
             (0 until json.length()).map { decodeRecord(json.getJSONObject(it)) }
         }
         private val savedDispatches = ExactPreferenceRecord(prefs, K_SENT, "{}") { source ->
-            decodeDispatchIds(source, ::validRecordId)
+            DispatchHistory.decode(source, ::validRecordId)
         }
 
         fun rulesOrNull(): List<Rule>? = synchronized(LOCK) { savedRules.read() }
@@ -279,7 +279,7 @@ internal object CompletionHandoff {
         fun journalOrNull(): List<Record>? = synchronized(LOCK) { savedJournal.read() }
         fun journal(): List<Record> = journalOrNull().orEmpty()
 
-        private fun sentOrNull(): Map<String, List<String>>? = savedDispatches.read()
+        private fun sentOrNull(): DispatchHistory? = savedDispatches.read()
 
         fun readable(): Boolean = synchronized(LOCK) {
             rulesOrNull() != null && dispatchHistoryReadable()
@@ -359,10 +359,15 @@ internal object CompletionHandoff {
             write { putString(K_RULES, encodeRules(all.map { if (it == expected) next else it })) }
         }
 
-        fun sent(ruleId: String, hash: String): Boolean = synchronized(LOCK) {
+        fun sent(ruleId: String, hash: String, legacyHash: String = hash): Boolean = synchronized(LOCK) {
             val sent = sentOrNull() ?: return@synchronized true
             val journal = journalOrNull() ?: return@synchronized true
-            sent[ruleId].orEmpty().contains(hash) || journal.any { it.key == recordKey(ruleId, hash) }
+            if (sent.contains(ruleId, hash) || (legacyHash != hash && sent.contains(ruleId, legacyHash)))
+                return@synchronized true
+            if (journal.isEmpty()) return@synchronized false
+            val key = recordKey(ruleId, hash)
+            val legacyKey = if (legacyHash == hash) key else recordKey(ruleId, legacyHash)
+            journal.any { it.key == key || it.key == legacyKey }
         }
 
         /** Commit the record and the sent hash before anything leaves the device. Open records are never trimmed. */
@@ -405,7 +410,7 @@ internal object CompletionHandoff {
         /** Nothing was sent: forget the record so a later check can try again. */
         fun withdraw(record: Record): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
-            val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
+            val sent = sentOrNull()?.ordered?.toMutableMap() ?: return@synchronized false
             sent[record.ruleId] = sent[record.ruleId].orEmpty().filter { it != record.hash }
             write { putString(K_JOURNAL, encodeJournal(current.filter { it.key != record.key })).putString(K_SENT, encodeDispatchIds(sent)) }
         }
@@ -490,7 +495,7 @@ internal object CompletionHandoff {
             if (o.has("error")) o.get("error") as Boolean else false)
 
         private fun retained(records: List<Record>) = sentOrNull()?.let { sent ->
-            retainDispatches(sent, records.map { it.ruleId to it.hash })
+            retainDispatches(sent.ordered, records.map { it.ruleId to it.hash })
         }
 
         /** Called after stale attempts settle, so the worker sees the current retained receipts. */
@@ -508,9 +513,9 @@ internal object CompletionHandoff {
                 capacity(journal, sent))
         }
 
-        private fun capacity(journal: List<Record>?, sent: Map<String, List<String>>?): Set<String> =
+        private fun capacity(journal: List<Record>?, sent: DispatchHistory?): Set<String> =
             if (journal == null || sent == null) emptySet()
-            else fullDispatchHistories(sent, journal.map { it.ruleId to it.hash })
+            else fullDispatchHistories(sent.ordered, journal.map { it.ruleId to it.hash })
 
         internal companion object {
             /** Persisted alias; changing it strands every saved manager key. */
@@ -603,8 +608,7 @@ internal object CompletionHandoff {
                 var issue: String? = null
                 for (row in completeNow) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
-                    if (row.recordedIn(knownSet) || store.sent(rule.id, row.recordId) ||
-                        row.recordId != row.hash && store.sent(rule.id, row.hash)) continue
+                    if (row.recordedIn(knownSet) || store.sent(rule.id, row.recordId, row.hash)) continue
                     val matched: Boolean?
                     val t = try {
                         val found = if (rule.clientRoot.isEmpty()) row else placed(rule, row, torrentClient) ?: continue
@@ -779,7 +783,7 @@ internal object CompletionHandoff {
                 var issue: String? = null
                 for (row in finished) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
-                    if (listOf(row.identity, row.hash).any { it in known || store.sent(rule.id, it) }) continue
+                    if (row.identity in known || row.hash in known || store.sent(rule.id, row.identity, row.hash)) continue
                     if (rule.match?.name(row.name) == false) { known += row.identity; continue }
                     if (!verified(row)) continue
                     val at = clock()

@@ -34,11 +34,24 @@ internal fun fullDispatchHistories(
     }
 }
 
-internal fun decodeDispatchIds(source: String, valid: (String) -> Boolean): Map<String, List<String>> {
-    val json = JSONObject(source)
-    return json.keys().asSequence().associateWith { owner ->
-        val ids = json.getJSONArray(owner)
-        List(ids.length()) { index -> ids.getString(index).also { require(valid(it)) } }
+/** Ordered persisted IDs, with a lookup built per owner on the first membership check. */
+internal class DispatchHistory private constructor(val ordered: Map<String, List<String>>) {
+    private val indexed = mutableMapOf<String, Set<String>>()
+
+    @Synchronized
+    fun contains(owner: String, id: String): Boolean {
+        val entries = ordered[owner] ?: return false
+        return id in indexed.getOrPut(owner) { entries.toHashSet() }
+    }
+
+    companion object {
+        fun decode(source: String, valid: (String) -> Boolean): DispatchHistory {
+            val json = JSONObject(source)
+            return DispatchHistory(json.keys().asSequence().associateWith { owner ->
+                val ids = json.getJSONArray(owner)
+                List(ids.length()) { index -> ids.getString(index).also { require(valid(it)) } }
+            })
+        }
     }
 }
 

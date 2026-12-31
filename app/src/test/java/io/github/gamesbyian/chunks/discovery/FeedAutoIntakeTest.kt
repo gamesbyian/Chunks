@@ -361,10 +361,15 @@ class FeedAutoIntakeTest {
         fun record(n: Int) = FeedAutoIntake.Record(FeedAutoIntake.recordKey(owner, hash(n)), owner, "client-1",
             hash(n), State.UNCERTAIN, now, false)
         assertTrue(store.begin(record(6000)))
+        assertTrue(store.has(owner, hash(6000)))
+        assertFalse(store.has(owner, hash(1)))
         // Emulate the old rolling window: the receipt survived but the sent list lost its ID.
         val hashes = org.json.JSONArray((1..5000).map { hash(it) })
         val prefs = context.getSharedPreferences("chunks_feed_auto_intake_v1", 0)
         assertTrue(prefs.edit().putString("sent", org.json.JSONObject().put(owner, hashes).toString()).commit())
+        assertTrue(store.has(owner, hash(1)))
+        assertTrue(store.has(owner, hash(6000)))
+        assertFalse(store.has("other-owner", hash(6000)))
         assertEquals(setOf(owner), store.overview().full)
         assertFalse(store.begin(record(6001)))
         assertTrue(store.clear(includeUnconfirmed = true))
