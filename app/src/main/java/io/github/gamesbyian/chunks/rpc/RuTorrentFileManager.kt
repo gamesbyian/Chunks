@@ -1,13 +1,13 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONObject
 
 /**
@@ -76,6 +76,7 @@ internal fun folderPresence(
 
 internal object RuTorrentFileManager {
     private const val MAX_RESPONSE_BYTES = 64_000
+    private val formType = "application/x-www-form-urlencoded; charset=utf-8".toMediaType()
     private data class Reply(val code: Int, val body: String, val challenges: List<String>)
     private data class Verified(
         val parentPath: String, val authorization: String?, val challenges: List<String>
@@ -105,39 +106,25 @@ internal object RuTorrentFileManager {
         return canonicalPath.removePrefix(canonicalRoot).trimStart('/')
     }
 
-    private fun post(uri: URI, account: String, json: JSONObject, authorization: String?): Reply {
-        val encoded = "action=" +
-            URLEncoder.encode(json.toString(), Charsets.UTF_8.name())
-        val bytes = encoded.toByteArray(Charsets.UTF_8)
-        val connection = ClientTrusts.open(uri.toURL(), account)
-        connection.connectTimeout = 7_000
-        connection.readTimeout = 7_000
-        connection.instanceFollowRedirects = false
-        connection.requestMethod = "POST"
-        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
-        connection.setRequestProperty("Accept", "application/json")
-        if (authorization != null) connection.setRequestProperty("Authorization", authorization)
-        connection.doOutput = true
-        connection.setFixedLengthStreamingMode(bytes.size)
-        try {
-            connection.outputStream.use { it.write(bytes) }
-            val status = connection.responseCode
-            val challenges = connection.headerFields.entries.filter {
-                it.key?.equals("WWW-Authenticate", true) == true
-            }.flatMap { it.value }.take(8).filter { it.length <= 8192 }
+    private suspend fun post(uri: URI, account: String, json: JSONObject, authorization: String?): Reply {
+        val encoded = "action=" + URLEncoder.encode(json.toString(), Charsets.UTF_8.name())
+        return ClientRpcHttp.exchange(uri, account, "POST", encoded.toByteArray(Charsets.UTF_8), formType,
+            mapOf("Accept" to "application/json", "Authorization" to authorization), timeoutMs = 7_000) { response ->
+            val status = response.code
+            val challenges = if (status == 401)
+                response.headers("WWW-Authenticate").take(8).filter { it.length <= 8192 }
+            else emptyList()
             val body = if (status == 200) {
-                val result = connection.inputStream.use { it.readAtMost(MAX_RESPONSE_BYTES + 1) }
+                val result = response.body.byteStream().readAtMost(MAX_RESPONSE_BYTES + 1)
                 if (result.size > MAX_RESPONSE_BYTES) throw IOException("Oversized File Manager response")
                 result.toString(Charsets.UTF_8)
             } else ""
-            return Reply(status, body, challenges)
-        } finally {
-            connection.disconnect()
+            Reply(status, body, challenges)
         }
     }
 
     /** Read-only typed API calls can retry once after HTTP authentication; writes cannot. */
-    private fun read(
+    private suspend fun read(
         endpoint: URI, credentials: RemoteCredentials, json: JSONObject
     ): Triple<Reply, String?, List<String>> {
         val first = post(endpoint, credentials.username, json, null)
@@ -149,12 +136,12 @@ internal object RuTorrentFileManager {
         return Triple(post(endpoint, credentials.username, json, authorization), authorization, first.challenges)
     }
 
-    private fun readDirectory(endpoint: URI, credentials: RemoteCredentials, path: String): Reply =
+    private suspend fun readDirectory(endpoint: URI, credentials: RemoteCredentials, path: String): Reply =
         read(endpoint, credentials, JSONObject().put("method", "listDirectory")
             .put("dir", path.ifEmpty { "/" })).first
 
     /** Resolve and prove the typed path to the selected parent once from the File Manager homedir. */
-    private fun verifyParent(
+    private suspend fun verifyParent(
         endpoint: URI, credentials: RemoteCredentials, browserRoot: String, parent: String
     ): Configuration {
         val (result, authorization, challenges) = read(endpoint, credentials,
