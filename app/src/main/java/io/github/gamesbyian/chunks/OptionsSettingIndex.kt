@@ -7,32 +7,6 @@ internal fun optionsWordsMatch(title: String, words: String, rawQuery: String): 
     return !query.isBlank && query.cost(title, words) != null
 }
 
-/** Keep existing index order for equal relevance and return each scoped route once. */
-private fun <T> rankedOptions(
-    entries: List<T>,
-    rawQuery: String,
-    title: (T) -> String,
-    aliases: (T) -> String,
-    description: (T) -> String
-): List<T> {
-    val query = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.OPTIONS)
-    if (query.isBlank) return emptyList()
-    return entries.mapNotNull { entry ->
-        val label = title(entry)
-        val words = aliases(entry)
-        val byTitle = query.cost(label)
-        val rank = when {
-            byTitle == 0 -> 0
-            byTitle == 1 -> 1
-            query.matchesAlias(words) -> 2
-            byTitle == 2 -> 3
-            else -> query.cost(label, words)?.let { 4 + it }
-                ?: query.cost(label, words, description(entry))?.let { 1_024 + it }
-        }
-        rank?.let { entry to it }
-    }.sortedBy { it.second }.map { it.first }
-}
-
 /**
  * The same index for Local options: each entry names a panel or tool that already exists on the
  * local screen. A result opens that tool or scrolls to that panel; it never changes a value, starts
@@ -139,6 +113,22 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
     TRANSFER_NAMES("Transfer names", "Review list names for transfers on this device · in Appearance",
         "transfer alias aliases name names rename title clean cleanup tidy display list label identified");
 
+    private val titleText by lazy { LocalSearchQuery.OptionsText(title) }
+    private val aliasesText by lazy { LocalSearchQuery.OptionsText(words) }
+    private val locationText by lazy { LocalSearchQuery.OptionsText(where) }
+
+    private fun rank(query: LocalSearchQuery): Int? {
+        val titleCost = query.cost(titleText)
+        return when {
+            titleCost == 0 -> 0
+            titleCost == 1 -> 1
+            query.matchesAlias(aliasesText) -> 2
+            titleCost == 2 -> 3
+            else -> query.cost(titleText, aliasesText)?.let { 4 + it }
+                ?: query.cost(titleText, aliasesText, locationText)?.let { 1_024 + it }
+        }
+    }
+
     companion object {
         private val deviceNames by lazy { SettingsNameIndex(SettingsRegistry.descriptors) { it } }
 
@@ -147,8 +137,9 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
             val key = rawQuery.trim()
             if (key.isEmpty()) return emptyList()
             val deviceSettings = deviceNames.find(key).groupBy { it.shortcut }
-            val ranked = (rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where }) +
-                deviceSettings.keys).distinct()
+            val query = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.OPTIONS)
+            val ranked = (entries.mapNotNull { entry -> entry.rank(query)?.let { entry to it } }
+                .sortedBy { it.second }.map { it.first } + deviceSettings.keys).distinct()
             val clientSettings = ClientSettings.find(key)
             val withClient = when {
                 NativeSettingSearch.knows(key) -> listOf(REMOTE_CLIENT_SETTINGS) + (ranked - REMOTE_CLIENT_SETTINGS)
