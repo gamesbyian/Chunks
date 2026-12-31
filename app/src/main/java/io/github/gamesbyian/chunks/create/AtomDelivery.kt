@@ -15,20 +15,34 @@ internal class AtomDelivery private constructor(
     val url = destination.place.objectUri(name).toASCIIString()
     val count get() = revision.count
 
-    /** A bounded payload and its source, with no destination or credentials. */
-    class ReviewedRevision internal constructor(
+    /** A frozen selection and its canonical bytes, independent from the WebDAV destination or credentials. */
+    class ReviewedRevision private constructor(
         private val store: PublicShareCollectionStore,
         private val snapshot: PublicShareCollectionStore.Snapshot,
-        private val bytes: ByteArray,
-        val count: Int
+        entries: List<PublicShareManifest>
     ) {
-        val digest = sha256(bytes)
-        val name = "chunks-$digest.atom"
+        class Payload(val bytes: ByteArray) {
+            val digest = sha256(bytes)
+            val name = "chunks-$digest.atom"
+        }
+
+        private val payload by lazy { Payload(PublicShareManifest.collectionBytes(entries, PublicShareExportFormat.ATOM)) }
+        val count = entries.size
+        val name get() = payload.name
 
         fun current() = store.current(snapshot)
 
         /** Reopen the exact source before using the bytes selected during review. */
-        fun currentBytes(): ByteArray? = if (store.reviewStillCurrent(snapshot)) bytes else null
+        fun currentPayload(): Payload? = if (store.reviewStillCurrent(snapshot)) payload else null
+
+        companion object {
+            fun select(store: PublicShareCollectionStore, snapshot: PublicShareCollectionStore.Snapshot,
+                       selected: Set<String>): ReviewedRevision? {
+                if (selected.isEmpty() || selected.size > PublicShareManifest.MAX_ENTRIES) return null
+                val entries = snapshot.entries.filter { it.shareId in selected }
+                return if (entries.size == selected.size) ReviewedRevision(store, snapshot, entries) else null
+            }
+        }
     }
 
     enum class Result { MATCH, UNCONFIRMED, STALE }
@@ -36,9 +50,10 @@ internal class AtomDelivery private constructor(
     fun run(directory: Path, upload: Boolean, current: () -> Boolean): Result {
         fun active() = current() && revision.current()
         if (!active()) return Result.STALE
-        val bytes = revision.currentBytes() ?: return Result.STALE
+        val content = revision.currentPayload() ?: return Result.STALE
         if (!active()) return Result.STALE
-        val digest = revision.digest
+        val bytes = content.bytes
+        val digest = content.digest
         val dav = destination.owner
         fun checkRemote(tag: String?): Result =
             if (dav.verify(destination, name, bytes.size.toLong(), digest, tag, current = ::active)) Result.MATCH
@@ -59,11 +74,9 @@ internal class AtomDelivery private constructor(
     }
 
     companion object {
-        fun review(store: PublicShareCollectionStore, snapshot: PublicShareCollectionStore.Snapshot,
-                   selected: Set<String>, place: WebDavDelivery.ReviewedPlace): AtomDelivery? {
-            val ids = selected.toSet()
-            val bytes = store.reviewedBytes(snapshot, ids, PublicShareExportFormat.ATOM) ?: return null
-            return AtomDelivery(ReviewedRevision(store, snapshot, bytes, ids.size), place)
+        fun review(revision: ReviewedRevision, place: WebDavDelivery.ReviewedPlace): AtomDelivery? {
+            revision.currentPayload() ?: return null
+            return AtomDelivery(revision, place)
         }
     }
 }

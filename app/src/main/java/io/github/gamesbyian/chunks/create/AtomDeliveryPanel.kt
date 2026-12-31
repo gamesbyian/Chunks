@@ -28,10 +28,9 @@ import io.github.gamesbyian.chunks.storage.WebDavPlace
 import kotlinx.coroutines.*
 
 @Composable
-internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: PublicShareCollectionStore.Snapshot,
-                              selected: Set<String>, enabled: Boolean, current: () -> Boolean) {
+internal fun AtomDeliveryPanel(selection: AtomDelivery.ReviewedRevision, enabled: Boolean, current: () -> Boolean) {
     val revision = TransferPrivacyPolicyStore.revision
-    var open by remember(snapshot, selected, revision) { mutableStateOf(false) }
+    var open by remember(selection, revision) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("Deliver Atom snapshot to WebDAV")
     }
@@ -66,13 +65,13 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
         scope.launch {
             try {
                 val job = currentCoroutineContext()
-                fun active() = job.isActive && route.current() && open && authorized() && store.current(snapshot) &&
+                fun active() = job.isActive && route.current() && open && authorized() && selection.current() &&
                     lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     TransferPrivacyPolicyStore.revision == revision
                 if (plan == null) {
                     review = withContext(Dispatchers.IO) {
                         val inspected = WebDavDelivery(WebTraffic.DAV_ATOM).inspect(requireNotNull(place), ::active)
-                        AtomDelivery.review(store, snapshot, selected, inspected)
+                        AtomDelivery.review(selection, inspected)
                     }
                     message = if (review == null) "Reload and review the saved entries again." else null
                 } else {
@@ -115,7 +114,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                     OutlinedButton(onClick = { clipboard.copy(filename) }, modifier = button) {
                         Text("Copy snapshot filename")
                     }
-                    HostedAtomPanel(enabled && !busy, delivered::currentBytes, filename) {
+                    HostedAtomPanel(enabled && !busy, delivered, filename) {
                         open && verified === delivered && authorized() && delivered.current() &&
                             TransferPrivacyPolicyStore.revision == revision
                     }
@@ -132,7 +131,7 @@ internal fun AtomDeliveryPanel(store: PublicShareCollectionStore, snapshot: Publ
                     Text(plan.destination.place.principal)
                     Text(plan.url)
                     val clipboard = rememberInformationClipboard(plan, sensitive = true) {
-                        open && authorized() && store.current(snapshot) && TransferPrivacyPolicyStore.revision == revision
+                        open && authorized() && selection.current() && TransferPrivacyPolicyStore.revision == revision
                     }
                     OutlinedButton(onClick = { clipboard.copy(plan.name) }, modifier = button) {
                         Text("Copy snapshot filename")

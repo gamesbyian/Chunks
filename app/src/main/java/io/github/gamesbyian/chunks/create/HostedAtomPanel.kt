@@ -25,13 +25,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snapshotName: String? = null, current: () -> Boolean) {
+internal fun HostedAtomPanel(enabled: Boolean, revision: AtomDelivery.ReviewedRevision,
+                             snapshotName: String? = null, current: () -> Boolean) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val authorized by rememberUpdatedState(current)
     var address by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
-    var matched by remember { mutableStateOf<Triple<String, Check, String?>?>(null) }
+    var matched by remember(revision) { mutableStateOf<Triple<String, Check, String?>?>(null) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     val input = address
     val candidate = if (snapshotName == null) input else publicSnapshotAddress(input, snapshotName)
@@ -53,9 +54,9 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                         authorized() && address == input
-                    val bytes = expected() ?: return@withContext Triple(target, Check.Unconfirmed, null)
-                    val check = HostedAtom().inspect(target, bytes, ::active)
-                    Triple(target, check, if (check == Check.Exact) io.github.gamesbyian.chunks.storage.sha256(bytes) else null)
+                    val expected = revision.currentPayload() ?: return@withContext Triple(target, Check.Unconfirmed, null)
+                    val check = HostedAtom().inspect(target, expected.bytes, ::active)
+                    Triple(target, check, expected.digest.takeIf { check == Check.Exact })
                 }
                 if (address == input && authorized() && lifecycle.currentState == Lifecycle.State.RESUMED)
                     matched = result
@@ -69,9 +70,11 @@ internal fun HostedAtomPanel(enabled: Boolean, expected: () -> ByteArray?, snaps
         Text(if (checking) "Checking hosted feed…" else "Check hosted Atom feed")
     }
     val observed = remember(matched) { matched?.third?.let { it to java.time.Instant.now() } }
-    if (candidate != null) AtomMatchControls(candidate, expected, enabled && !checking,
-        observed?.takeIf { matched?.first == candidate }) {
-        authorized() && address == input && lifecycle.currentState == Lifecycle.State.RESUMED
+    if (candidate != null) key(revision) {
+        AtomMatchControls(candidate, { revision.currentPayload()?.digest }, enabled && !checking,
+            observed?.takeIf { matched?.first == candidate }) {
+            authorized() && address == input && lifecycle.currentState == Lifecycle.State.RESUMED
+        }
     }
     matched?.takeIf { it.first == candidate }?.let { outcome ->
         val (verified, check, digest) = outcome
