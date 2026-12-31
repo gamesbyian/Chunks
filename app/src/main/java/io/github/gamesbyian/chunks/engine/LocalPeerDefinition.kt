@@ -50,7 +50,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
     override fun toString() = "Local peer metadata request"
 
     companion object {
-        private const val MAX_NAMED_PEERS = 8
+        internal const val MAX_NAMED_PEERS = 8
 
         // Existing btmh-only link routing must never take over a pending hybrid Add.
         fun parse(text: String): LocalPeerDefinition? = forLocalReview(text)?.takeIf { it.requiredV1 == null }
