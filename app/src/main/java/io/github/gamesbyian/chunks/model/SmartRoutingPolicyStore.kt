@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.gamesbyian.chunks.ConfirmedPreferenceEdits
 import io.github.gamesbyian.chunks.ExactPreferenceRecord
 import io.github.gamesbyian.chunks.routing.RoutingCondition
 import io.github.gamesbyian.chunks.routing.RoutingFallback
@@ -13,8 +14,7 @@ import org.json.JSONObject
  *
  * Rules select candidate exact environment IDs only. No method in this store
  * can Add, Start, Move, authenticate, inspect a network, or override the
- * Universal Add ticket. This is deliberately safe to use before the future
- * Options rule editor and client-specific Add UI are connected.
+ * Universal Add ticket. Options and Add read the last confirmed revision.
  *
  * Persistence contains no tracker URL, account name, authentication principal,
  * magnet, infohash, raw source filename or server URL. Server target IDs must
@@ -62,8 +62,7 @@ internal class SmartRoutingPolicyStore(context: Context) {
         private const val MAX_RULES = 500
         private const val MAX_STORED_CHARS = 250_000
         private val safeRuleId = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
-        /** Serializes revisions even when callers create separate store instances. */
-        private val writeLock = Any()
+        private val persistence = ConfirmedPreferenceEdits<Read.Ready>()
 
         private fun valid(policy: Policy): Boolean =
             policy.rules.size <= MAX_RULES &&
@@ -91,7 +90,7 @@ internal class SmartRoutingPolicyStore(context: Context) {
     }
 
     /** A malformed saved policy is not an invitation to invent defaults. */
-    fun read(): Read = observedPolicy.read() ?: Read.Unavailable
+    fun read(): Read = persistence.read(prefs) { observedPolicy.read() as? Read.Ready } ?: Read.Unavailable
 
     private fun decode(raw: String): Read {
         if (raw.length > MAX_STORED_CHARS) return Read.Unavailable
@@ -157,7 +156,7 @@ internal class SmartRoutingPolicyStore(context: Context) {
      */
     fun save(expectedRevision: Long, next: Policy): Save {
         if (expectedRevision < 0 || !valid(next)) return Save.INVALID
-        return synchronized(writeLock) {
+        return synchronized(persistence) {
             val existing = read() as? Read.Ready ?: return@synchronized Save.UNAVAILABLE
             if (existing.revision != expectedRevision) return@synchronized Save.STALE_REVISION
             if (existing.revision == Long.MAX_VALUE) return@synchronized Save.INVALID
@@ -185,10 +184,12 @@ internal class SmartRoutingPolicyStore(context: Context) {
                     }))
             }
             json.put("rules", entries)
-            try {
-                if (prefs.edit().putString(KEY, json.toString()).commit()) Save.SAVED
-                else Save.STORAGE_FAILED
-            } catch (_: RuntimeException) { Save.STORAGE_FAILED }
+            val encoded = json.toString()
+            if (encoded.length > MAX_STORED_CHARS) return@synchronized Save.INVALID
+            val edit = persistence.edit(prefs, { existing }, { Read.Ready(existing.revision + 1, next) }) { _, _ ->
+                putString(KEY, encoded)
+            }
+            if (edit.saved) Save.SAVED else Save.STORAGE_FAILED
         }
     }
 

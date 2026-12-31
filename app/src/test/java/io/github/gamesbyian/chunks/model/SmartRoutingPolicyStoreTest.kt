@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.model
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import io.github.gamesbyian.chunks.routing.RoutingCondition
 import io.github.gamesbyian.chunks.routing.RoutingEvidenceField
 import io.github.gamesbyian.chunks.routing.RoutingFallback
@@ -34,6 +36,44 @@ class SmartRoutingPolicyStoreTest {
 
     @Before fun clearOnlyRoutingPolicyFixture() {
         assertTrue(preferences.edit().clear().commit())
+    }
+
+    @Test fun aFailedCommitCannotActivateATentativeRoutingRevision() {
+        val backing = preferences
+        var confirmed = false
+        val tentative = object : SharedPreferences by backing {
+            override fun edit(): SharedPreferences.Editor {
+                val editor = backing.edit()
+                return object : SharedPreferences.Editor by editor {
+                    override fun commit(): Boolean = editor.commit() && confirmed
+                }
+            }
+        }
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = tentative
+        }
+        val proposed = SmartRoutingPolicyStore.Policy(enabled = true, rules = listOf(rule("one", aliceId)))
+        val store = SmartRoutingPolicyStore(context)
+        val initial = store.read()
+        assertEquals(SmartRoutingPolicyStore.Save.STORAGE_FAILED, store.save(0, proposed))
+        assertTrue(backing.all.values.single().toString().contains("\"revision\":1"))
+        val reopened = SmartRoutingPolicyStore(context)
+        assertEquals(initial, reopened.read())
+        assertEquals(SmartRoutingPolicyStore.Save.STALE_REVISION, reopened.save(1, proposed))
+        confirmed = true
+        assertEquals(SmartRoutingPolicyStore.Save.SAVED, reopened.save(0, proposed))
+        assertEquals(SmartRoutingPolicyStore.Read.Ready(1, proposed), store.read())
+    }
+
+    @Test fun savesCannotExceedTheReadablePolicySize() {
+        val store = SmartRoutingPolicyStore(app)
+        val conditions = List(16) { RoutingCondition.NameContains("a".repeat(256)) }
+        val oversized = SmartRoutingPolicyStore.Policy(enabled = true,
+            rules = List(80) { rule("large-$it", aliceId).copy(conditions = conditions) })
+        assertEquals(SmartRoutingPolicyStore.Save.INVALID, store.save(0, oversized))
+        assertTrue(preferences.all.isEmpty())
+        assertEquals(SmartRoutingPolicyStore.Read.Ready(0, SmartRoutingPolicyStore.Policy()), store.read())
     }
 
     @Test fun leaveExistingJobsAloneSurvivesRestartWithoutDisablingAdd() {
