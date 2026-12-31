@@ -10,9 +10,8 @@ import org.junit.Test
 
 class IndependentReadbackWitnessTest {
     @Test fun exactFreshByteStreamHashesIndependently() {
-        val result = IndependentReadbackWitness.read(3, { ByteArrayInputStream("abc".toByteArray()) })
-        assertEquals(3L, result?.size)
-        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", result?.sha256)
+        val result = IndependentReadbackWitness.sha256ByIdentity(3, { ByteArrayInputStream("abc".toByteArray()) })
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", result)
     }
 
     @Test fun hashingARetainedPrefixLeavesTheStreamAtTheFirstRemainingByte() {
@@ -24,10 +23,10 @@ class IndependentReadbackWitnessTest {
     }
 
     @Test fun absenceShortReadGrowthAndCancellationCannotWitness() {
-        assertNull(IndependentReadbackWitness.read(1, { null }))
-        assertNull(IndependentReadbackWitness.read(4, { ByteArrayInputStream("abc".toByteArray()) }))
-        assertNull(IndependentReadbackWitness.read(2, { ByteArrayInputStream("abc".toByteArray()) }))
-        assertNull(IndependentReadbackWitness.read(3, { ByteArrayInputStream("abc".toByteArray()) }, { true }))
+        assertNull(IndependentReadbackWitness.sha256ByIdentity(1, { null }))
+        assertNull(IndependentReadbackWitness.sha256ByIdentity(4, { ByteArrayInputStream("abc".toByteArray()) }))
+        assertNull(IndependentReadbackWitness.sha256ByIdentity(2, { ByteArrayInputStream("abc".toByteArray()) }))
+        assertNull(IndependentReadbackWitness.sha256ByIdentity(3, { ByteArrayInputStream("abc".toByteArray()) }, { true }))
     }
 
     @Test fun stalledStreamNeverBecomesVerified() {
@@ -35,7 +34,7 @@ class IndependentReadbackWitnessTest {
             override fun read() = 0
             override fun read(b: ByteArray, off: Int, len: Int): Int = 0
         }
-        assertNull(IndependentReadbackWitness.read(1, { stalled }))
+        assertNull(IndependentReadbackWitness.sha256ByIdentity(1, { stalled }))
     }
     @Test fun revocationDuringEofCannotSettleACompleteRead() {
         var cancelled = false
@@ -45,6 +44,6 @@ class IndependentReadbackWitnessTest {
                 return super.read()
             }
         }
-        assertNull(IndependentReadbackWitness.read(1, { input }) { cancelled })
+        assertNull(IndependentReadbackWitness.sha256ByIdentity(1, { input }) { cancelled })
     }
 }

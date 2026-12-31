@@ -11,11 +11,11 @@ internal object IndependentReadbackWitness {
      * This helper neither opens a pathname nor infers identity from its contents.
      * Returns null on absent, interrupted, stalled, oversized or truncated streams.
      */
-    fun read(size: Long, openByIdentity: () -> InputStream?,
-             cancelled: () -> Boolean = { false }): OwnedPublicationRecovery.Digest? {
+    fun sha256ByIdentity(size: Long, openByIdentity: () -> InputStream?,
+             cancelled: () -> Boolean = { false }): String? {
         if (size < 0 || stopped(cancelled)) return null
         return try {
-            openByIdentity()?.use { input -> checkedDigest(input, size, cancelled) }
+            openByIdentity()?.use { input -> sha256OfExactStream(input, size, cancelled) }
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {
@@ -24,13 +24,13 @@ internal object IndependentReadbackWitness {
     }
 
     /** Read exactly [size] bytes and EOF from a borrowed, already identified stream. */
-    fun checkedDigest(
+    fun sha256OfExactStream(
         input: InputStream, size: Long, cancelled: () -> Boolean
-    ): OwnedPublicationRecovery.Digest? {
+    ): String? {
         val digest = MessageDigest.getInstance("SHA-256")
         if (!digest.updatePrefix(input, size) { !stopped(cancelled) }) return null
         if (input.read() != -1 || stopped(cancelled)) return null
-        return OwnedPublicationRecovery.Digest(size, digest.digest().toHexString())
+        return digest.digest().toHexString()
     }
 
     /** Compare expected bytes and exact EOF without materializing a second copy. */

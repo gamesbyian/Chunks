@@ -182,10 +182,10 @@ internal object SftpRetrieval {
             }
         } ?: return null
         val received = stage.inputStream().use {
-            IndependentReadbackWitness.checkedDigest(it, record.size) { !current() }
+            IndependentReadbackWitness.sha256OfExactStream(it, record.size) { !current() }
         }
         if (!current() || Thread.currentThread().isInterrupted) return null
-        if (received?.sha256 != record.digest) {
+        if (received != record.digest) {
             if (large) stage.delete()
             return null
         }
