@@ -61,7 +61,13 @@ class LocalCompletionHandoffTest {
         installCompletionRecipient(context, "protected", permission = "some.permission")
         installCompletionRecipient(context, "media", type = "image/png")
         val valid = installCompletionRecipient(context, "valid")
-        assertEquals(listOf(valid), completionRecipients(context).map { it.component })
+        val alsoValid = installCompletionRecipient(context, "other")
+        val reviewed = completionRecipients(context)
+        assertEquals(setOf(valid, alsoValid), reviewed.map { it.component }.toSet())
+        assertEquals(reviewed.filter { it.component == valid }, completionRecipients(context, valid))
+        assertTrue(completionRecipients(context, ComponentName(valid.packageName, "MissingActivity")).isEmpty())
+        installCompletionRecipient(context, "valid", signed = false)
+        assertTrue(completionRecipients(context, valid).isEmpty())
     }
 
     @Test fun exactExplicitRedactedTextAfterReservationOnlyOnce() = runBlocking {
