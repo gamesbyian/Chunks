@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,13 +24,14 @@ class LocalPlaceShortcutStoreTest {
                 File("/storage/local-$index/Downloads"), "SD card", "Test removable location"), null)
         }
         val keys = places.map { LocalPlaceShortcuts.key(it.place) }
-        assertTrue(store.pin(places.first()))
-        places.forEach { assertTrue(store.rememberChoice(it)) }
-        assertTrue(store.rememberChoice(places[4]))
+        assertEquals(LocalPlaceShortcuts(keys.first()), store.pin(places.first()))
+        places.forEach { assertNotNull(store.rememberChoice(it)) }
+        val updated = store.rememberChoice(places[4])
 
         val restored = LocalPlaceShortcutStore(context)
         val expected = LocalPlaceShortcuts(keys.first(), listOf(keys[4]) +
             keys.asReversed().filter { it != keys[4] }.take(7))
+        assertEquals(expected, updated)
         val read = restored.read()
         assertEquals(expected, read)
         val missing = read.rows(listOf(places[1], places.first().copy(failure = "removed")))
@@ -37,10 +40,10 @@ class LocalPlaceShortcutStoreTest {
         val rows = read.rows(places)
         assertEquals(places.first(), rows.single { it.pinned && it.choice.verified }.choice)
         assertEquals(listOf(keys.first()) + expected.recent + keys[1], rows.map { LocalPlaceShortcuts.key(it.choice.place) })
-        assertFalse(restored.pin(places.last().copy(failure = "not writable")))
-        assertTrue(restored.clearRecent())
+        assertNull(restored.pin(places.last().copy(failure = "not writable")))
+        assertEquals(LocalPlaceShortcuts(keys.first()), restored.clearRecent())
         assertEquals(LocalPlaceShortcuts(keys.first()), restored.read())
-        assertTrue(restored.pin(null))
+        assertEquals(LocalPlaceShortcuts(), restored.pin(null))
         assertEquals(LocalPlaceShortcuts(), restored.read())
     }
 }
