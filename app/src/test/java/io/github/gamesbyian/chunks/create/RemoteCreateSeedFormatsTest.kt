@@ -126,6 +126,8 @@ class RemoteCreateSeedFormatsTest {
     private inner class WebUi(val film: ByteArray, val version: String = "v5.1.0", val queueing: Boolean = false, val checksOnAdd: Boolean = false,
                               var checkingReads: Int = 0) {
         val writes = mutableListOf<String>()
+        var rosterReadsAfterStart = 0
+            private set
         private var definition: ByteArray? = null
         private var folder = ""
         private var state = "stoppedDL"
@@ -141,6 +143,7 @@ class RemoteCreateSeedFormatsTest {
             val claims = "\"infohash_v1\":\"${id?.v1.orEmpty()}\",\"infohash_v2\":\"${id?.v2}\""
             val pieces = (film.size + 32767) / 32768
             if (path == "torrents/info" && state == "checkingUP" && --checkingReads <= 0) check()
+            if (path == "torrents/info" && writes.lastOrNull() == "torrents/start") rosterReadsAfterStart++
             when (path) {
                 "auth/login" -> QBittorrentReadOnlyRpc.Response(200, "Ok.", mapOf("Set-Cookie" to listOf("SID=fixture-session-123456789")))
                 "app/version" -> ok(version)
@@ -210,6 +213,7 @@ class RemoteCreateSeedFormatsTest {
             val (started, folder) = seed(web, made)
             assertEquals(RemoteCreateSeed.Outcome.Started(folder.path, true), started)
             assertEquals(listOf("torrents/add", "torrents/recheck", "torrents/start"), web.writes)
+            assertEquals("one observation confirms Start and supplies the completed row", 1, web.rosterReadsAfterStart)
             assertEquals("a registered torrent is not added again", RemoteCreateSeed.Outcome.Refused("This torrent is already in that client."),
                 seed(web, made).first)
             assertEquals(3, web.writes.size)
