@@ -416,6 +416,15 @@ data class LocalTransferFile(
     internal val registration: LocalFolderOwner? = null
 )
 
+/** Priority review compares the ordered native plan. Verified progress may advance between reads. */
+internal fun List<LocalTransferFile>.samePriorityRoster(other: List<LocalTransferFile>): Boolean =
+    size == other.size && indices.all { index ->
+        val row = this[index]
+        val compared = other[index]
+        row.index == compared.index && row.path == compared.path && row.sizeBytes == compared.sizeBytes &&
+            row.wanted == compared.wanted && row.priority == compared.priority && row.registration == compared.registration
+    }
+
 /** Exact native observation in file-index order. Each doneBytes value counts only verified pieces. */
 internal data class LocalVerifiedFileInventory(
     val status: LocalTransferStatus,
@@ -6781,8 +6790,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (added != null && (!registrationStillStopped(added) ||
                 owner.token != added.nativeReviewToken || owner.place != added.savePath)) return stale
             val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES) ?: return stale
-            if (current.files != reviewed.map { it.copy(doneBytes = 0L) } ||
-                !current.files.map { it.index }.toSet().containsAll(changes.keys) ||
+            if (!current.files.samePriorityRoster(reviewed) ||
+                changes.keys.any { index -> current.files.binarySearchBy(index, selector = LocalTransferFile::index) < 0 } ||
                 checkedPayloadReservations.isRebinding(key)) return stale
             if (changes.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
             if (shareModeHeld(key, handle)) return stale
@@ -6927,7 +6936,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 deferredStartNotices[key]?.selection == true) return false
             handle = handles[key] ?: return false
             val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES) ?: return false
-            if (current.files != observed.map { it.copy(doneBytes = 0L) }) return false
+            if (!current.files.samePriorityRoster(observed)) return false
             priorities = current.values
         }
         return confirmManualPriorities(key, handle, owner, priorities, true) == LocalFileBatchOutcome.VERIFIED
