@@ -74,6 +74,22 @@ class FtpsFolderDeliveryTest {
         }
     }
 
+    @Test fun aReviewRetiredWhileRecordingTheFolderIntentCannotSendTheCreate() {
+        val root = temp.newFolder("retired-review")
+        val disk = File(root, "disk").apply { mkdir() }
+        LocalFtps(temp.root, root).use { server ->
+            var current = true
+            val writer = FtpsFolderDelivery({ server.client(owner = { current }) }, "/disk", "Film", { current }) {
+                if (it.folder == FolderDelivery.Folder.INTENDED) current = false
+            }
+            assertEquals("Delivery paused", assertThrows(IOException::class.java) {
+                writer.run(members, State()) {}
+            }.message)
+            assertFalse(server.commands.any { it.startsWith("MKD ") })
+            assertFalse(File(disk, "Film").exists())
+        }
+    }
+
     @Test fun aChangedRouteStopsNewCommandsOnAnAlreadyOpenConnection() {
         WebTraffic.initialize(RuntimeEnvironment.getApplication())
         val traffic = WebTraffic.DELIVERY

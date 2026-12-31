@@ -4,7 +4,6 @@ import io.github.gamesbyian.chunks.HomeServices
 import io.github.gamesbyian.chunks.PinnedTorrentSocketFactory
 import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.defaultTorrentLinkResolver
-import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -55,6 +54,7 @@ internal class FtpsClient(
     private val place: FtpsPlace,
     resolve: ((String) -> List<InetAddress>)? = null,
     private val sockets: ((InetAddress, Int) -> Socket)? = null,
+    private val owner: () -> Boolean = { true },
     tls: () -> SSLSocketFactory = { SSLSocketFactory.getDefault() as SSLSocketFactory }
 ) : Closeable {
     enum class Kind { FILE, FOLDER }
@@ -76,18 +76,20 @@ internal class FtpsClient(
     private var control: ControlChannel? = null
     private var supportsMlst = false
     private var protocol = "TLSv1.2"
+    private var replyLine = ByteArray(256)
 
-    private fun requireCurrentRoute() {
+    private fun requireCurrent() {
+        if (!owner()) throw IOException("Delivery paused")
         if (!lease.current()) throw IOException("Route changed")
     }
 
     private fun socket(ip: InetAddress, port: Int): Socket {
-        requireCurrentRoute()
+        requireCurrent()
         val made = sockets?.invoke(ip, port) ?: PinnedTorrentSocketFactory(setOf(ip), port, lease.route()?.forHost(place.host),
             permitted, namedPort = place.port).createSocket()
         try {
             made.keepAlive = true
-            requireCurrentRoute()
+            requireCurrent()
             made.connect(InetSocketAddress(ip, port), CONNECT_MS)
             made.soTimeout = REPLY_MS
         } catch (failure: Exception) {
@@ -103,7 +105,7 @@ internal class FtpsClient(
      * be resumed only once and an upload never receives another, so 1.3 is used only where the server refuses 1.2.
      */
     private fun secure(raw: Socket): SSLSocket {
-        requireCurrentRoute()
+        requireCurrent()
         val made = tlsFactory.createSocket(raw, place.host, place.port, true) as SSLSocket
         made.sslParameters = made.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
         made.enabledProtocols = arrayOf(protocol)
@@ -118,9 +120,10 @@ internal class FtpsClient(
 
     /** Signs in once. Everything else needs it first. */
     fun open(): FtpsClient {
-        requireCurrentRoute()
+        requireCurrent()
         if (control != null) return this
         val pinned = resolve(place.host)
+        requireCurrent()
         if (pinned.isEmpty() || !HomeServices.admits(place.uri, pinned, HomeServices.Use.WEBDAV)) throw IOException("The FTPS server is unavailable")
         val ip = pinned.first().also { address = it }
         try {
@@ -143,7 +146,7 @@ internal class FtpsClient(
         val raw = socket(ip, place.port).also { plain = it }
         if (place.port != IMPLICIT) {
             expect(reply(raw.getInputStream()), 220)
-            requireCurrentRoute()
+            requireCurrent()
             raw.getOutputStream().write("AUTH TLS\r\n".toByteArray())
             if (reply(raw.getInputStream()).code != 234)
                 throw FolderDelivery.Conflict("${place.host} does not offer encryption on port ${place.port}. Nothing was sent.")
@@ -173,15 +176,18 @@ internal class FtpsClient(
         val text = StringBuilder()
         var first: String? = null
         while (true) {
-            val line = ByteArrayOutputStream()
+            var length = 0
             while (true) {
                 val byte = input.read()
                 if (byte < 0) throw IOException("The FTPS server ended the connection")
                 if (byte == '\n'.code) break
-                if (line.size() >= 8192) throw IOException("The FTPS reply is too long")
-                line.write(byte)
+                if (length == replyLine.size) {
+                    if (length == MAX_REPLY_LINE_BYTES) throw IOException("The FTPS reply is too long")
+                    replyLine = replyLine.copyOf(minOf(length * 2, MAX_REPLY_LINE_BYTES))
+                }
+                replyLine[length++] = byte.toByte()
             }
-            val value = line.toString("UTF-8").trimEnd('\r')
+            val value = replyLine.decodeToString(endIndex = length).trimEnd('\r')
             if (text.length + value.length > 65_536) throw IOException("The FTPS reply is too long")
             text.append(value).append('\n')
             val code = value.take(3)
@@ -202,7 +208,7 @@ internal class FtpsClient(
         require(command.none { it == '\r' || it == '\n' || it == '\u0000' })
         val output = (control ?: throw IOException("Not connected")).socket.outputStream
         // Replies already requested still settle on this channel after a route change.
-        requireCurrentRoute()
+        requireCurrent()
         output.write((command + "\r\n").toByteArray())
         output.flush()
         return reply(input())
@@ -292,6 +298,7 @@ internal class FtpsClient(
 
     private companion object {
         val REPLY_START = Regex("[1-5][0-9]{2}( .*|-.*|)")
+        const val MAX_REPLY_LINE_BYTES = 8192
         val MLST_FEATURE = Regex("(?m)^ ?MLST\\b")
         const val IMPLICIT = 990
         const val CONNECT_MS = 15_000
