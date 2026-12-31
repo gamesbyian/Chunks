@@ -632,15 +632,23 @@ object TorrentMetainfoReader {
         requireNotNull(shareAddresses(trackers, seeds))
     } catch (_: Exception) { null }
 
-    private fun plausibleTrackerUrl(value: String): Boolean {
-        if (value.length !in 1..2048 || value.any { it.code < 32 || it.code == 127 }) return false
-        val uri = try { java.net.URI(value) } catch (_: java.net.URISyntaxException) { return false }
-        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT) ?: return false
+    private fun trackerUri(value: String): java.net.URI? {
+        if (value.length !in 1..2048 || value.any { it.code < 32 || it.code == 127 }) return null
+        val uri = try { java.net.URI(value) } catch (_: java.net.URISyntaxException) { return null }
+        return uri.takeIf { !it.isOpaque && !it.host.isNullOrBlank() }
+    }
+
+    private fun nativeTracker(uri: java.net.URI): Boolean {
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
         if (scheme != "http" && scheme != "https" && scheme != "udp") return false
-        if (uri.isOpaque || uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
-            uri.rawFragment != null || uri.port > 65535 || uri.port == 0) return false
+        if (uri.rawUserInfo != null || uri.rawFragment != null || uri.port > 65535 || uri.port == 0) return false
         return scheme != "udp" || uri.port in 1..65535
     }
+
+    private fun browserTracker(uri: java.net.URI): Boolean =
+        uri.scheme.equals("ws", ignoreCase = true) || uri.scheme.equals("wss", ignoreCase = true)
+
+    private fun plausibleTrackerUrl(value: String): Boolean = trackerUri(value)?.let(::nativeTracker) == true
 
     /** Every tracker and web-seed address the document declares, or null if any entry cannot be read. */
     internal fun declaredAddresses(bytes: ByteArray): List<String>? = try {
@@ -668,7 +676,7 @@ object TorrentMetainfoReader {
         val hosts = LinkedHashSet<String>()
         fun add(value: Any?) {
             val text = (value as? ByteArray)?.toString(Charsets.UTF_8)?.trim() ?: return
-            if (plausibleTrackerUrl(text)) java.net.URI(text).host?.lowercase(java.util.Locale.ROOT)?.trimEnd('.')?.let(hosts::add)
+            trackerUri(text)?.takeIf(::nativeTracker)?.host?.lowercase(java.util.Locale.ROOT)?.trimEnd('.')?.let(hosts::add)
         }
         add(root["announce"])
         (root["announce-list"] as? List<*>)?.forEach { tier -> (tier as? List<*>)?.forEach(::add) }
@@ -686,48 +694,56 @@ object TorrentMetainfoReader {
         return urls.size
     }
 
-    /**
-     * Only well-formed, usable tracker URLs count toward the magnet preview.
-     * A malformed percent escape is ignored rather than throwing from Compose.
-     */
-    fun magnetTrackerCount(magnet: String): Int = magnetTrackers(magnet, ::plausibleTrackerUrl)
+    /** Only well-formed native tracker URLs count toward the ordinary tracker warning. */
+    fun magnetTrackerCount(magnet: String): Int {
+        val native = HashSet<String>()
+        visitMagnetTrackers(magnetTrackerParameters(magnet)) { value, uri ->
+            if (nativeTracker(uri)) native += value.lowercase(java.util.Locale.ROOT)
+        }
+        return native.size
+    }
 
-    /** O212: distinct ws/wss (WebTorrent) trackers in a magnet; the native engine never uses them. */
-    fun magnetBrowserTrackerCount(magnet: String): Int = magnetTrackers(magnet, ::browserTrackerUrl)
+    internal data class MagnetTrackerCounts(val native: Int, val browser: Int)
 
-    private fun browserTrackerUrl(value: String): Boolean {
-        if (value.length !in 1..2048 || value.any { it.code < 32 || it.code == 127 }) return false
-        val uri = try { java.net.URI(value) } catch (_: java.net.URISyntaxException) { return false }
-        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT) ?: return false
-        return (scheme == "ws" || scheme == "wss") && !uri.isOpaque && !uri.host.isNullOrBlank()
+    /** The Add draft already has the raw query fields. Review each tracker once, keeping its protocol distinct. */
+    internal fun magnetTrackerCounts(fields: List<String>): MagnetTrackerCounts {
+        val native = HashSet<String>()
+        val browser = HashSet<String>()
+        visitMagnetTrackers(fields.asSequence()) { value, uri ->
+            when {
+                nativeTracker(uri) -> native += value.lowercase(java.util.Locale.ROOT)
+                browserTracker(uri) -> browser += value.lowercase(java.util.Locale.ROOT)
+                else -> Unit
+            }
+        }
+        return MagnetTrackerCounts(native.size, browser.size)
     }
 
     /** Routing receives hostnames only. Never retain the original tracker path or query. */
     fun magnetTrackerHosts(magnet: String): List<String> {
         val hosts = linkedSetOf<String>()
-        magnetTrackers(magnet) { url ->
-            if (plausibleTrackerUrl(url)) {
-                hosts += java.net.URI(url).host.lowercase(java.util.Locale.ROOT).trimEnd('.')
-            }
-            false
+        visitMagnetTrackers(magnetTrackerParameters(magnet)) { _, uri ->
+            if (nativeTracker(uri)) hosts += uri.host.lowercase(java.util.Locale.ROOT).trimEnd('.')
         }
         return hosts.toList()
     }
 
-    private fun magnetTrackers(magnet: String, accept: (String) -> Boolean): Int {
-        if (magnet.length > 8192 || !magnet.startsWith("magnet:?", ignoreCase = true)) return 0
-        val trackers = HashSet<String>()
-        magnet.substringAfter('?').split('&').forEach { part ->
-            val pair = part.split('=', limit = 2)
-            if (pair.size != 2 || !pair[0].equals("tr", ignoreCase = true)) return@forEach
+    private fun browserTrackerUrl(value: String): Boolean = trackerUri(value)?.let(::browserTracker) == true
+
+    private fun magnetTrackerParameters(magnet: String): Sequence<String> =
+        if (magnet.length <= 8192 && magnet.startsWith("magnet:?", ignoreCase = true))
+            magnet.substring(8).splitToSequence('&') else emptySequence()
+
+    private inline fun visitMagnetTrackers(fields: Sequence<String>, visit: (String, java.net.URI) -> Unit) {
+        for (field in fields) {
+            val separator = field.indexOf('=')
+            if (separator != 2 || !field.regionMatches(0, "tr", 0, 2, ignoreCase = true)) continue
             val value = try {
-                java.net.URLDecoder.decode(pair[1], "UTF-8")
-            } catch (_: IllegalArgumentException) {
-                return@forEach
-            }
-            if (accept(value)) trackers += value.lowercase(java.util.Locale.ROOT)
+                java.net.URLDecoder.decode(field.substring(separator + 1), "UTF-8")
+            } catch (_: IllegalArgumentException) { continue }
+            val uri = trackerUri(value) ?: continue
+            visit(value, uri)
         }
-        return trackers.size
     }
 
     private fun positive(value: Any?): Long {
