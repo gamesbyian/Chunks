@@ -133,6 +133,22 @@ class LocalBrowserSharingEngineTest {
         assertNull(requireNotNull(engine.browserSharing(first.infoHash)).stun)
     }
 
+    @Test fun removingASharedRegistrationReleasesItsStunChoice() {
+        val engine = engine()
+        assertTrue(engine.setAnnouncePolicy(LocalAnnouncePolicy(allTiers = true)))
+        val (first, _) = seeding(engine, seed = 1)
+        val (second, _) = seeding(engine, seed = 2)
+        val signaling = "wss://127.0.0.1:9/announce"
+        assertEquals(LocalBrowserShareOutcome.STARTED, engine.startBrowserSharing(first, signaling, "127.0.0.1:9"))
+        assertEquals(LocalBrowserShareOutcome.OTHER_STUN, engine.startBrowserSharing(second, signaling))
+        assertTrue(engine.removeKeepingData(first.infoHash))
+        assertEquals(LocalBrowserShareOutcome.STARTED, engine.startBrowserSharing(second, signaling))
+        val observed = requireNotNull(engine.browserSharing(second.infoHash))
+        assertTrue(observed.requestedHere)
+        assertNull(observed.stun)
+        assertEquals(0, observed.browserConnections)
+    }
+
     @Test fun aRestartNeverResumesBrowserSharing() {
         val state = temp.newFolder("state")
         val first = engine(state)

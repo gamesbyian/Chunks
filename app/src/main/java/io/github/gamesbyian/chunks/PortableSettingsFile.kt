@@ -510,20 +510,12 @@ private fun TemplatePart(rules: List<LocalCompletionWatches.Rule>) {
 }
 
 private fun addTemplates(context: Context, rules: List<LocalCompletionWatches.Rule>): String {
-    var saved = LocalCompletionTemplates.read(context) ?: return "The saved templates could not be read, so nothing was added."
-    val wanted = rules.distinct().filter { rule -> saved.none { it.selection == null && it.rule == rule } }
-    var added = 0
-    for (rule in wanted) {
-        // Saving refuses a rule already kept for one file selection; the copy for any selection is a separate template.
-        val bound = saved.firstOrNull { it.rule == rule }
-        saved = (if (bound == null) LocalCompletionTemplates.save(context, saved, rule)
-            else LocalCompletionTemplates.copyForAnySelection(context, saved, bound)) ?: break
-        added++
-    }
+    val (requested, added) = LocalCompletionTemplates.addPortable(context, rules)
+        ?: return "The saved templates could not be read, so nothing was added."
     return when {
-        wanted.isEmpty() -> "These templates are already saved."
-        added == wanted.size -> "Added $added download templates."
-        else -> "Added $added of ${wanted.size} download templates. The others could not be saved, or the list is full."
+        requested == 0 -> "These templates are already saved."
+        added == requested -> "Added $added download templates."
+        else -> "Added $added of $requested download templates. The others could not be saved, or the list is full."
     }
 }
 

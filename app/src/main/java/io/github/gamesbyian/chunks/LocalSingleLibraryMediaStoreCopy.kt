@@ -9,7 +9,6 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
 import io.github.gamesbyian.chunks.model.LibraryCopyFile
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -382,7 +381,7 @@ internal object LocalPinnedPayloadRead {
                 throw IOException("Source file was substituted or did not have expected size")
             val buffer = ByteArray(64 * 1024)
             val captureBytes = minOf(captureLimit.toLong(), expectedLength).toInt()
-            val output = ByteArrayOutputStream(captureBytes)
+            val captured = ByteArray(captureBytes)
             val digestFirst = MessageDigest.getInstance("SHA-256")
             val digestSecond = MessageDigest.getInstance("SHA-256")
             // Legacy results are opt-in and derive from the first pass, whose
@@ -403,9 +402,11 @@ internal object LocalPinnedPayloadRead {
                         sha1?.update(buffer, 0, count)
                         md5?.update(buffer, 0, count)
                         crc?.update(buffer, 0, count)
+                        if (offset < captureBytes) {
+                            val start = offset.toInt()
+                            buffer.copyInto(captured, start, endIndex = minOf(count, captureBytes - start))
+                        }
                     }
-                    if (capture && output.size() < captureBytes)
-                        output.write(buffer, 0, minOf(count, captureBytes - output.size()))
                     offset += count
                     if (offset - lastProgress >= 4L * 1024 * 1024 || offset == expectedLength) {
                         lastProgress = offset
@@ -428,7 +429,7 @@ internal object LocalPinnedPayloadRead {
                 LocalChecksumComparison.Algorithm.MD5 to requireNotNull(md5).digest().toHexString(),
                 LocalChecksumComparison.Algorithm.CRC32 to requireNotNull(crc).value.toString(16).padStart(8, '0')
             ) else emptyMap()
-            return consume(fd, Result(first.toHexString(), output.toByteArray(), legacy))
+            return consume(fd, Result(first.toHexString(), captured, legacy))
         } finally {
             android.system.Os.close(fd)
         }

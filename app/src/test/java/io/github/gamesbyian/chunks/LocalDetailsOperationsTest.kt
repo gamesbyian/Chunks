@@ -727,6 +727,31 @@ class LocalDetailsOperationsTest {
         settleFence()
     }
 
+    @Test fun remountingSeedingControlsKeepsTheirDisclosureAndReadsTheNativeFlagAgain() {
+        val port = FakePort(status)
+        val visible = androidx.compose.runtime.mutableStateOf(true)
+        val disclosures = LocalSeedDisclosures()
+        rule.setContent {
+            ChunksTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalSeedDisclosureState provides disclosures) {
+                    if (visible.value) Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LocalDetailsOperations(hash, current = true, stale = false, engine = { port })
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING).performClick()
+        waitText("Super-seeding is off for this transfer.")
+        rule.runOnIdle { visible.value = false }
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING).assertDoesNotExist()
+        rule.runOnIdle {
+            port.superSeed = true
+            visible.value = true
+        }
+        waitText("Super-seeding is on for this transfer.")
+        assertTrue(port.calls.isEmpty())
+    }
+
     @Test fun superSeedingCannotBeTurnedOnForAnIncompleteTransfer() {
         val port = FakePort(status.copy(state = LocalTransferState.DOWNLOADING, progressPpm = 500_000))
         show(port)

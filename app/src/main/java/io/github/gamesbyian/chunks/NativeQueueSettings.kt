@@ -84,12 +84,12 @@ internal fun NativeQueueSettings(label: String, kind: String, editor: ClientQueu
                 Text("Editing needs a running session and up to 20 identifiable automatic transfers without errors. Refresh after checking their status.")
             } else if (field == null) {
                 NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.QUEUE)?.let { client ->
-                    PortableNativeSettingsControls(client, editor, PortableQueueSettings.capture(current),
+                    PortableNativeSettingsControls(client, editor, PortableQueueSettings.capture(client, current),
                         transferLabel = "Transfer queue limits",
                         comparison = comparisonReport,
-                        reviewable = { key, value -> PortableQueueSettings.review(current, key, value) != null },
+                        reviewable = { key, value -> PortableQueueSettings.review(client, current, key, value) != null },
                         onReview = { draft ->
-                            PortableQueueSettings.review(current, draft.key, draft.value)?.let { (choice, target) ->
+                            PortableQueueSettings.review(client, current, draft.key, draft.value)?.let { (choice, target) ->
                                 result = null
                                 imported = target
                                 editing = choice

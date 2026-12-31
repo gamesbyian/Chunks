@@ -125,9 +125,9 @@ internal fun NativeNetworkSettings(
                     PortableNativeSettingsControls(client, editor, PortableNetworkSettings.capture(client, current),
                         transferLabel = "Transfer peer limits",
                         comparison = comparisonReport,
-                        reviewable = { key, value -> PortableNetworkSettings.review(current, key, value) != null },
+                        reviewable = { key, value -> PortableNetworkSettings.review(client, current, key, value) != null },
                         onReview = { draft ->
-                            PortableNetworkSettings.review(current, draft.key, draft.value)?.let { (choice, target) ->
+                            PortableNetworkSettings.review(client, current, draft.key, draft.value)?.let { (choice, target) ->
                                 result = null
                                 imported = target
                                 editing = choice

@@ -56,9 +56,13 @@ internal object LocalChecksumManifest {
     }
 
     fun parse(content: String, algorithm: LocalChecksumComparison.Algorithm,
+        inventory: List<LocalTransferFile>, cancelled: () -> Boolean = { false }): ReviewResult =
+        parseLines(content.removePrefix("\uFEFF").lineSequence(), algorithm, inventory, cancelled)
+
+    fun parseLines(lines: Sequence<String>, algorithm: LocalChecksumComparison.Algorithm,
         inventory: List<LocalTransferFile>, cancelled: () -> Boolean = { false }): ReviewResult {
         val rows = linkedMapOf<String, LocalChecksumComparison.Row>()
-        for ((index, line) in content.removePrefix("\uFEFF").lineSequence().withIndex()) {
+        for ((index, line) in lines.withIndex()) {
             if (cancelled()) return ReviewResult.Refused("Manifest review was cancelled.")
             if (!LocalChecksumComparison.validLine(line)) return invalid(index)
             if (line.isBlank() || (algorithm == LocalChecksumComparison.Algorithm.CRC32 && line.startsWith(';')))

@@ -160,19 +160,18 @@ internal object PortableNativeSettings {
             "peer-limit-per-torrent" to Field("Reported peers per transfer (read-only)", { it >= 0 }, Long::toString)
         )
         Client.TRANSMISSION_NETWORK, Client.RTORRENT_NETWORK, Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK ->
-            PortableNetworkSettings.fields(client).associate { field ->
+            PortableNetworkSettings.fields(client).mapValues { (_, field) ->
                 val inherit = field.canInherit
                 val unlimited = client == Client.QBITTORRENT_NETWORK || client == Client.DELUGE_NETWORK
-                field.name.lowercase() to Field(networkFieldName(field),
+                Field(networkFieldName(field),
                     { if (field == io.github.gamesbyian.chunks.rpc.NetworkField.ATTEMPTS_PER_SECOND) it in 1L..100L
                       else if (field.slotMinimum || field.globalCeiling) it in 0..65_535L else it in 1..Int.MAX_VALUE.toLong() || ((unlimited || inherit) && it == -1L) },
                     { if (it != -1L) it.toString() else if (field == io.github.gamesbyian.chunks.rpc.NetworkField.SEED_MINIMUM)
                         "Normal minimum" else if (inherit) "Normal limit" else "Unlimited" })
             }
         Client.TRANSMISSION_QUEUE, Client.QBITTORRENT_QUEUE, Client.DELUGE_QUEUE, Client.LOCAL_QUEUE ->
-            PortableQueueSettings.fields(client).associate { field ->
-                val key = field.name.lowercase()
-                key to if (field.thresholdKey != null)
+            PortableQueueSettings.fields(client).mapValues { (key, field) ->
+                if (field.thresholdKey != null)
                     Field(queueFieldName(field), { it in 0..Int.MAX_VALUE.toLong() }, { "$it ${field.thresholdUnit}" })
                 else if (field == QueueField.STALLED_MINUTES)
                     Field(queueFieldName(field), { it in 1L..Int.MAX_VALUE.toLong() }, { "$it minutes" })
@@ -180,10 +179,10 @@ internal object PortableNativeSettings {
                     Field(if (key == "queueing") "Queueing" else queueFieldName(field), { it in 0L..1L }, { if (it == 1L) "On" else "Off" })
                 else Field(queueFieldName(field), { it in -1L..Int.MAX_VALUE.toLong() },
                     { if (it == -1L) "Unlimited" else "$it slots" })
-            } + if (client == Client.TRANSMISSION_QUEUE) mapOf(
-                "saved_downloads" to Field("Saved slots while downloads are unlimited", { it in 1..Int.MAX_VALUE.toLong() }, Long::toString),
-                "saved_seeds" to Field("Saved slots while seeds are unlimited", { it in 1..Int.MAX_VALUE.toLong() }, Long::toString)
-            ) else emptyMap()
+            } + PortableQueueSettings.storedFields(client).mapValues { (_, field) ->
+                val label = if (field == QueueField.DOWNLOADS) "downloads" else "seeds"
+                Field("Saved slots while $label are unlimited", { it in 1..Int.MAX_VALUE.toLong() }, Long::toString)
+            }
         Client.RTORRENT_BANDWIDTH, Client.TRANSMISSION_BANDWIDTH, Client.QBITTORRENT_BANDWIDTH,
         Client.DELUGE_BANDWIDTH -> bandwidthFields
         Client.TRANSMISSION_ADVANCED, Client.QBITTORRENT_ADVANCED, Client.DELUGE_ADVANCED, Client.RTORRENT_ADVANCED ->

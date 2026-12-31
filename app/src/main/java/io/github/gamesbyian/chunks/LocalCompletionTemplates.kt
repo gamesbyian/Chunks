@@ -96,9 +96,27 @@ internal object LocalCompletionTemplates {
     fun remove(context: Context, expected: List<Template>, row: Template): List<Template>? =
         if (row in expected) replace(context, expected, expected - row) else null
 
+    data class ImportResult(val requested: Int, val added: Int)
+
+    @Synchronized
+    fun addPortable(context: Context, rules: List<Rule>): ImportResult? = guarded(context) {
+        val file = file(context)
+        val saved = readFile(file)
+        val availableRules = saved.asSequence().filter { it.selection == null }.map { it.rule }.toSet()
+        val wanted = rules.map { it.copy(name = Rule.SUGGESTED_NAME) }.distinct().filterNot { it in availableRules }
+        val additions = wanted.take(LIMIT - saved.size).map { Template(UUID.randomUUID(), it) }
+        val added = if (additions.isNotEmpty() &&
+            guarded(context) { write(context, file, saved + additions) } != null) additions.size else 0
+        ImportResult(wanted.size, added)
+    }
+
     private fun replace(context: Context, expected: List<Template>, next: List<Template>) = guarded(context) {
         val file = file(context)
-        if (readFile(file) != expected || !LocalCompletionNotices.activityVisible(context)) return@guarded null
+        if (readFile(file) == expected) write(context, file, next) else null
+    }
+
+    private fun write(context: Context, file: AtomicFile, next: List<Template>): List<Template>? {
+        if (!LocalCompletionNotices.activityVisible(context)) return null
         var started = false
         try {
             file.writeDurableRecord { out ->
@@ -147,10 +165,10 @@ internal object LocalCompletionTemplates {
         } finally {
             if (started) revision.value++
         }
-        readFile(file).takeIf { it == next }
+        return readFile(file).takeIf { it == next }
     }
 
-    private inline fun guarded(context: Context, block: () -> List<Template>?): List<Template>? = try {
+    private inline fun <T> guarded(context: Context, block: () -> T?): T? = try {
         if (LocalCompletionNotices.activityVisible(context)) block() else null
     } catch (_: IOException) {
         null

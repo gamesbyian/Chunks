@@ -40,6 +40,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -172,6 +173,7 @@ internal fun SnapshotRestorePreviewPanel(
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
+    var preparingRow by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<SnapshotRestorePreviewV1.Preview?>(null) }
     // The verified source stays in process memory only while the exact target
     // inventory/revision that was compared remains current.
@@ -215,7 +217,7 @@ internal fun SnapshotRestorePreviewPanel(
     // Local status counters and peers may update each second. Identity changes
     // are the relevant source boundary. A stale/unverified frame remains
     // unavailable even if its old hash list appears unchanged.
-    val observedHashes = targetHashes.map { it.lowercase(Locale.ROOT) }
+    val observedHashes = remember(targetHashes) { targetHashes.map { it.lowercase(Locale.ROOT) } }
     val targetReady = inventoryConfirmed && !inventoryStale && !busyEngine
     val latestLocal by rememberUpdatedState(localObservations)
     val latestHashes by rememberUpdatedState(observedHashes)
@@ -236,6 +238,39 @@ internal fun SnapshotRestorePreviewPanel(
         // series already separately confirmed and executing on its own lease.
         if (!remoteBatchBusy) remoteBatchDraft = null
         if (!targetReady) error = "A fresh, complete ${target.noun} transfer list is required before comparison."
+    }
+
+    fun <T> prepareComparedRow(
+        entry: SnapshotRestorePreviewV1.Entry,
+        failurePrefix: String,
+        prepare: (SnapshotManifestV1.Verified, SnapshotRestorePreviewV1.Entry, List<String>, Long) -> T,
+        use: (SnapshotManifestV1.Verified, T, List<String>, Long) -> String
+    ) {
+        val source = verifiedSource ?: return
+        val hashes = comparedHashes ?: return
+        val generation = comparedGeneration
+        val local = comparedLocal
+        val selection = Triple(search, chosenDecision, pageIndex)
+        fun current() = verifiedSource === source && latestReady &&
+            latestGeneration == generation && latestHashes == hashes && latestLocal == local &&
+            Triple(search, chosenDecision, pageIndex) == selection
+        if (reading || preparingRow || !current()) return
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            coroutineContext.ensureActive()
+            preparingRow = true
+            manualNotice = null
+            error = null
+            try {
+                val prepared = withContext(Dispatchers.Default) { prepare(source, entry, hashes, generation) }
+                if (current()) manualNotice = use(source, prepared, hashes, generation)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failed: Exception) {
+                if (current()) error = failurePrefix + (failed.message ?: "Refresh and compare the archive again.")
+            } finally {
+                preparingRow = false
+            }
+        }
     }
 
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1108,61 +1143,37 @@ internal fun SnapshotRestorePreviewPanel(
                             onPrepareAdd != null) {
                             OutlinedButton(
                                 onClick = {
-                                    try {
-                                        val source = requireNotNull(verifiedSource) {
-                                            "Verified snapshot has expired"
-                                        }
-                                        val original = SnapshotManualAddReviewV1.prepareDocument(
-                                            verified = source,
-                                            reviewedEntry = entry,
-                                            frozenTargetHashes = requireNotNull(comparedHashes),
-                                            currentTargetHashes = latestHashes,
-                                            frozenGeneration = comparedGeneration,
-                                            currentGeneration = latestGeneration,
-                                            completeFreshTarget = latestReady
-                                        )
-                                        onPrepareAdd(original.copyVerifiedBytes())
-                                        manualNotice = "Original torrent prepared for ${target.noun} Add review. " +
-                                            "Choose its Place and confirm Add separately. No restore occurred."
-                                        error = null
-                                    } catch (failure: Exception) {
-                                        manualNotice = null
-                                        error = "Cannot prepare this torrent: " +
-                                            (failure.message ?: "Snapshot or ${target.noun} inventory changed")
-                                    }
+                                    prepareComparedRow(entry, "Cannot prepare this torrent: ",
+                                        prepare = { source, row, hashes, generation ->
+                                            SnapshotManualAddReviewV1.prepareDocument(
+                                                source, row, hashes, hashes, generation, generation, true
+                                            ).copyVerifiedBytes()
+                                        },
+                                        use = { _, bytes, _, _ ->
+                                            onPrepareAdd(bytes)
+                                            "Original torrent prepared for ${target.noun} Add review. " +
+                                                "Choose its Place and confirm Add separately. No restore occurred."
+                                        })
                                 },
-                                enabled = targetReady && !reading,
+                                enabled = targetReady && !reading && !preparingRow,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) { Text(target.addLabel) }
                         }
-                        if (entry.decision ==
-                            SnapshotRestorePreviewV1.Decision.METADATA_NEEDS_REVIEW &&
+                        if (entry.decision == SnapshotRestorePreviewV1.Decision.METADATA_NEEDS_REVIEW &&
                             onReviewOneRestore != null) {
                             OutlinedButton(
                                 onClick = {
-                                    try {
-                                        val source = requireNotNull(verifiedSource)
-                                        val original = SnapshotManualAddReviewV1.prepareDocument(
-                                            verified = source, reviewedEntry = entry,
-                                            frozenTargetHashes = requireNotNull(comparedHashes),
-                                            currentTargetHashes = latestHashes,
-                                            frozenGeneration = comparedGeneration,
-                                            currentGeneration = latestGeneration,
-                                            completeFreshTarget = latestReady
-                                        )
-                                        onReviewOneRestore(source, original,
-                                            requireNotNull(comparedHashes).toList(),
-                                            comparedGeneration)
-                                        manualNotice = "Stopped restore is awaiting a separate " +
-                                            "destination and action review. Nothing was added."
-                                        error = null
-                                    } catch (_: Exception) {
-                                        manualNotice = null
-                                        error = "Restore preparation failed: reopen this snapshot " +
-                                            "after refreshing the complete target inventory."
-                                    }
+                                    prepareComparedRow(entry, "Restore preparation failed: ",
+                                        prepare = { source, row, hashes, generation ->
+                                            SnapshotManualAddReviewV1.prepareDocument(
+                                                source, row, hashes, hashes, generation, generation, true)
+                                        },
+                                        use = { source, original, hashes, generation ->
+                                            onReviewOneRestore(source, original, hashes.toList(), generation)
+                                            "Stopped restore is awaiting a separate destination and action review. Nothing was added."
+                                        })
                                 },
-                                enabled = targetReady && !reading,
+                                enabled = targetReady && !reading && !preparingRow,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) { Text("Review journalled stopped restore") }
                         }
@@ -1170,29 +1181,17 @@ internal fun SnapshotRestorePreviewPanel(
                             onPrepareMagnet != null) {
                             OutlinedButton(
                                 onClick = {
-                                    try {
-                                        val link = SnapshotManualAddReviewV1.prepareMagnet(
-                                            verified = requireNotNull(verifiedSource) {
-                                                "Verified snapshot has expired"
-                                            },
-                                            reviewedEntry = entry,
-                                            frozenTargetHashes = requireNotNull(comparedHashes),
-                                            currentTargetHashes = latestHashes,
-                                            frozenGeneration = comparedGeneration,
-                                            currentGeneration = latestGeneration,
-                                            completeFreshTarget = latestReady
-                                        )
-                                        onPrepareMagnet(link)
-                                        manualNotice = "Magnet prepared for ${target.noun} Add review. " +
-                                            "Confirm Add separately. No restore occurred."
-                                        error = null
-                                    } catch (failure: Exception) {
-                                        manualNotice = null
-                                        error = "Cannot prepare this magnet: " +
-                                            (failure.message ?: "Snapshot or ${target.noun} inventory changed")
-                                    }
+                                    prepareComparedRow(entry, "Cannot prepare this magnet: ",
+                                        prepare = { source, row, hashes, generation ->
+                                            SnapshotManualAddReviewV1.prepareMagnet(
+                                                source, row, hashes, hashes, generation, generation, true)
+                                        },
+                                        use = { _, link, _, _ ->
+                                            onPrepareMagnet(link)
+                                            "Magnet prepared for ${target.noun} Add review. Confirm Add separately. No restore occurred."
+                                        })
                                 },
-                                enabled = targetReady && !reading,
+                                enabled = targetReady && !reading && !preparingRow,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) { Text("Review magnet in ${target.noun} Add") }
                         }

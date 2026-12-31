@@ -47,7 +47,9 @@ internal fun LocalDetailsShareMode(
     change: (block: (LocalDetailsPort) -> String?) -> Unit,
     expected: UnifiedTransferObservation? = null
 ) {
-    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    val disclosures = LocalSeedDisclosureState.current
+    val standaloneExpanded = if (disclosures == null) rememberSaveable(infoHash) { mutableStateOf(false) } else null
+    val expanded = disclosures?.shareMode ?: requireNotNull(standaloneExpanded).value
     var view by remember(infoHash, expected?.key, expected?.localRegistration, expected?.reportedSaveFolder, expected?.started) {
         mutableStateOf<Pair<LocalTransferStatus, LocalShareModeStatus>?>(null)
     }
@@ -62,7 +64,10 @@ internal fun LocalDetailsShareMode(
             catch (_: Exception) { null }
         }
     }
-    OutlinedButton(onClick = { expanded = !expanded },
+    OutlinedButton(onClick = {
+        if (disclosures == null) requireNotNull(standaloneExpanded).value = !expanded
+        else disclosures.shareMode = !expanded
+    },
         modifier = Modifier.pairInDetails().fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE)
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {

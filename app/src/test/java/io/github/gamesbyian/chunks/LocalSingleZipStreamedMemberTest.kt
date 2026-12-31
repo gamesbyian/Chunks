@@ -56,6 +56,15 @@ class LocalSingleZipStreamedMemberTest {
         }
     }
 
+    @Test fun boundedNestedMemberReadReturnsTheExactBytesIncludingAnEmptyMember() {
+        for (bytes in listOf(ByteArray(0), Random(56).nextBytes(65_537))) {
+            val file = stored("clip.mp4", bytes)
+            ZipFile(file).use { zip ->
+                assertArrayEquals(bytes, LocalSingleZipMediaStoreExport.readChecked(zip, zip.getEntry("clip.mp4")) { false })
+            }
+        }
+    }
+
     @Test fun filesInFoldersAreFoundByTheirReviewedPath() {
         val file = temp.newFile()
         ZipOutputStream(file.outputStream()).use { zip ->
@@ -88,6 +97,9 @@ class LocalSingleZipStreamedMemberTest {
         }
         ZipFile(file).use { zip ->
             val entry = zip.getEntry("notes.bin")
+            assertThrows(IOException::class.java) {
+                LocalSingleZipMediaStoreExport.readChecked(zip, entry) { false }
+            }
             val limit = LocalSingleZipMediaStoreExport.MAX_STREAMED_BYTES
             assertThrows(IOException::class.java) {
                 LocalSingleZipMediaStoreExport.sha256Checked(LocalSingleZipMediaStoreExport.checkedStream(zip, entry, limit) { false })

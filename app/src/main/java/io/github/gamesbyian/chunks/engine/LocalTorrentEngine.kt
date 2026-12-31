@@ -897,11 +897,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 sslNeedsCertificate.add(key)
                 return
             }
-            val key = synchronized(handles) { handles.entries.firstOrNull { it.value == handle }?.key } ?: return
-            if (browserPeer != 0) {
-                browserPeers.merge(key, browserPeer) { a, b -> (a + b).coerceAtLeast(0) }
-                if (browserPeer > 0) browserConnections.merge(key, 1) { a, _ -> (a + 1).coerceAtMost(1_000_000) }
-                return
+            val key = synchronized(handles) {
+                val registered = handles.entries.firstOrNull { it.value == handle } ?: return
+                if (browserPeer != 0) {
+                    browserSession(registered.key, registered.value).apply {
+                        peers = (peers + browserPeer).coerceIn(0, 1_000_000)
+                        if (browserPeer > 0) connections = (connections + 1).coerceAtMost(1_000_000)
+                    }
+                    return
+                }
+                registered.key
             }
             if (alert is org.libtorrent4j.alerts.UrlSeedAlert) {
                 // Never retain or log the URL, redirect, HTTP response or native error message.
@@ -2804,7 +2809,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingRequestWitnesses.remove(key)
                 old
             }
-            if (!removeAndAwaitNativeRetirement(prior, 5_000L)) return unknown
+            if (!removeAndAwaitNativeRetirement(key, prior, 5_000L)) return unknown
             val saved = replacement.resume
             if (!pendingMagnets.current(key, digest, place, review.identity) || !store.canRegister(key)) return unknown
             if (review.identity.v2 != null) {
@@ -4341,7 +4346,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             checkedStartProblems.remove(key)
             storageFileErrors.remove(key)
             // Keep the engine monitor: no Add, Start or Remove may observe the gap.
-            if (!removeAndAwaitNativeRetirement(handle, drainTimeoutMs))
+            if (!removeAndAwaitNativeRetirement(key, handle, drainTimeoutMs))
                 return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
             // The owner's claim becomes both layouts; neither is released here.
             if (!checkedPayloadReservations.confirmRebind(key, root, pendingClaim))
@@ -4430,7 +4435,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             checkedStartProblems.remove(key)
             storageFileErrors.remove(key)
             val restart = "The previous layout is saved; restart the app's engine to finish restoring it"
-            if (!removeAndAwaitNativeRetirement(handle, drainTimeoutMs)) return LocalFileRelink.Uncertain(restart)
+            if (!removeAndAwaitNativeRetirement(key, handle, drainTimeoutMs)) return LocalFileRelink.Uncertain(restart)
             // Release the abandoned layout's claim only now, keeping the prior one.
             if (!checkedPayloadReservations.narrowTo(key, root, priorPaths)) return LocalFileRelink.Uncertain(restart)
             admitStoredRecord(store, key, prior)?.let {
@@ -4467,7 +4472,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         checkedStartProblems.remove(key)
         storageFileErrors.remove(key)
         // No native handle may hold or write the file while its name changes.
-        if (!removeAndAwaitNativeRetirement(handle, drainTimeoutMs)) return null to LocalFileRelink.Uncertain(restart)
+        if (!removeAndAwaitNativeRetirement(key, handle, drainTimeoutMs)) return null to LocalFileRelink.Uncertain(restart)
         // Native drain can outlive the initial survey. Recheck the entire old map,
         // including every source, before the first filesystem mutation.
         val intact = fileRenamePlaceProblem(root.path) == null && (prior == null || mappedFilesIntact(root, prior))
@@ -5547,12 +5552,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return digest.digest().toHexString(0, 12)
     }
 
-    /** O108: transfers this session announces to a browser signaling service; never restored at start. */
-    private val browserShares = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Browser sharing observations live with the exact native handle. Guarded by [handles]. */
+    private class BrowserSession(val handle: TorrentHandle) {
+        var address: String? = null
+        var peers = 0
+        var connections = 0
+    }
 
-    /** O108: connected WebRTC peers per transfer, from native connect and disconnect alerts. */
-    private val browserPeers = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    private val browserConnections = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val browserSessions = mutableMapOf<String, BrowserSession>()
+
+    private fun browserSession(key: String, handle: TorrentHandle): BrowserSession =
+        browserSessions[key]?.takeIf { it.handle == handle }
+            ?: BrowserSession(handle).also { browserSessions[key] = it }
+
+    private fun hasBrowserShare(exclude: String? = null): Boolean = synchronized(handles) {
+        browserSessions.any { (key, state) ->
+            key != exclude && state.address != null && handles[key] == state.handle
+        }
+    }
 
     /**
      * O108: a WebTorrent signaling address a person may choose: wss with a host, no user info,
@@ -5582,12 +5599,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** The STUN server belongs to the shares that asked for it and goes with the last of them. */
     @Synchronized
     private fun endBrowserShare(key: String) {
-        browserShares.remove(key)
+        synchronized(handles) { browserSessions[key]?.address = null }
         clearUnusedBrowserStun()
     }
 
     private fun clearUnusedBrowserStun() {
-        if (browserShares.isEmpty() && started) runCatching { useBrowserStun(null) }
+        if (started && !hasBrowserShare()) runCatching { useBrowserStun(null) }
     }
 
     /**
@@ -5619,12 +5636,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val info = handle.torrentFile()?.takeIf { it.isValid } ?: return LocalBrowserShareOutcome.NOT_RUNNING
                 if (info.isPrivate) return LocalBrowserShareOutcome.PRIVATE
                 if (LocalResumeIdentity.read(info).v1 != key) return LocalBrowserShareOutcome.NO_V1
-                if (browserShares.keys.any { it != key } && browserStun() != stunServer)
+                if (hasBrowserShare(exclude = key) && browserStun() != stunServer)
                     return LocalBrowserShareOutcome.OTHER_STUN
                 val current = handle.trackerRoster()
                 if (current.any { it.first == address }) {
                     useBrowserStun(stunServer)
-                    browserShares[key] = address
+                    synchronized(handles) { browserSession(key, handle).address = address }
                     return LocalBrowserShareOutcome.STARTED
                 }
                 if (current.any { !nativeTrackerUrlAdmitted(it.first) } || current.size >= 50)
@@ -5633,8 +5650,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // Required even with no trackers yet, so a tracker added later is never starved either.
                 if (announcePolicy()?.allTiers != true)
                     return LocalBrowserShareOutcome.NEEDS_ALL_TIERS
-                browserPeers.remove(key)
-                browserConnections.remove(key)
+                synchronized(handles) {
+                    browserSession(key, handle).apply {
+                        peers = 0
+                        connections = 0
+                    }
+                }
                 useBrowserStun(stunServer)
                 val tier = (current.maxOfOrNull { it.second } ?: -1) + 1
                 handle.addTracker(AnnounceEntry(address).also { it.tier(tier.toShort()) })
@@ -5647,7 +5668,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     if (handles[key] !== handle || !handle.isValid) return LocalBrowserShareOutcome.CHANGED
                     val index = handle.trackerRoster().indexOfFirst { it.first == address }
                     if (index >= 0) {
-                        browserShares[key] = address
+                        synchronized(handles) { browserSession(key, handle).address = address }
                         try { handle.forceReannounce(0, index) } catch (_: Exception) { }
                         return LocalBrowserShareOutcome.STARTED
                     }
@@ -5715,7 +5736,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try {
             for (key in keys) {
                 val handle = removeBrowserTrackers(key)
-                if (handle == null) browserShares.remove(key) else pending[key] = handle
+                if (handle == null) synchronized(handles) { browserSessions[key]?.address = null }
+                else pending[key] = handle
             }
         } catch (_: Exception) { return null }
         return pending
@@ -5729,7 +5751,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!started || !current()) return false
             pending.entries.removeAll { (key, handle) ->
                 val cleared = try { browserTrackersCleared(key, handle) } catch (_: Exception) { false }
-                if (cleared) browserShares.remove(key)
+                if (cleared) synchronized(handles) { browserSessions[key]?.address = null }
                 cleared
             }
             if (pending.isEmpty()) {
@@ -5745,13 +5767,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(this) {
             val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
             handle.withTrackers { trackers ->
-            val entry = trackers.firstOrNull { !nativeTrackerUrlAdmitted(it.url()) } ?: return null
-            val infos = entry.endpoints().filter { it.enabled() }.map { it.infohashV1().swig() }
-            val message = entry.endpoints().map { it.infohashV1().swig() }
-                .firstNotNullOfOrNull { it.message?.filterNot(Char::isISOControl)?.takeIf(String::isNotBlank) }
-            val host = try { java.net.URI(entry.url()).host.orEmpty() } catch (_: Exception) { "" }
-            LocalBrowserShareStatus(host, trackerState(infos), infos.maxOfOrNull { it.fails.toInt() } ?: 0,
-                browserPeers[key] ?: 0, browserConnections[key] ?: 0, message?.take(200), browserShares[key] == entry.url(), browserStun())
+                val entry = trackers.firstOrNull { !nativeTrackerUrlAdmitted(it.url()) } ?: return null
+                val address = entry.url()
+                val endpoints = entry.endpoints()
+                val infos = endpoints.filter { it.enabled() }.map { it.infohashV1().swig() }
+                val message = endpoints.firstNotNullOfOrNull {
+                    it.infohashV1().swig().message?.filterNot(Char::isISOControl)?.takeIf(String::isNotBlank)
+                }
+                val host = try { java.net.URI(address).host.orEmpty() } catch (_: Exception) { "" }
+                val state = trackerState(infos)
+                val failures = infos.maxOfOrNull { it.fails.toInt() } ?: 0
+                val stun = browserStun()
+                synchronized(handles) {
+                    val observed = browserSessions[key]?.takeIf { it.handle == handle }
+                    LocalBrowserShareStatus(host, state, failures, observed?.peers ?: 0,
+                        observed?.connections ?: 0, message?.take(200), observed?.address == address, stun)
+                }
             }
         }
     } catch (_: Exception) { null }
@@ -7677,7 +7708,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try { !handle.isValid } catch (_: Exception) { false }
 
     /** Drain the exact handle during a monitored, journaled native replacement. */
-    private fun removeAndAwaitNativeRetirement(handle: TorrentHandle, timeoutMs: Long): Boolean {
+    private fun removeAndAwaitNativeRetirement(key: String, handle: TorrentHandle, timeoutMs: Long): Boolean {
         try { session.remove(handle) } catch (_: Exception) { return false }
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (!retirementDrained(handle)) {
@@ -7688,6 +7719,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 Thread.currentThread().interrupt()
                 return false
             }
+        }
+        synchronized(this) {
+            val removed = synchronized(handles) {
+                browserSessions[key]?.takeIf { it.handle == handle }?.let { browserSessions.remove(key) }
+            }
+            if (removed?.address != null) clearUnusedBrowserStun()
         }
         return true
     }
@@ -8055,7 +8092,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { return LocalDeleteDataDispatch.UNCERTAIN }
         retiredThisSession += key
         retiredNativeHandles[key] = handle
-        synchronized(handles) { handles.remove(key) }
+        val browser = synchronized(handles) {
+            handles.remove(key)
+            browserSessions.remove(key)
+        }
+        if (browser?.address != null) clearUnusedBrowserStun()
         forgetSsl(key)
         nativeReviewTokens.remove(key)
         if (awaitingMetadata.remove(key)) keepMetadataPeers()
@@ -9249,7 +9290,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         completionResaveWanted.clear()
         pendingFlushes.cancelAll()
         storageFileErrors.clear()
-        handles.clear()
+        synchronized(handles) {
+            handles.clear()
+            browserSessions.clear()
+        }
         awaitingMetadata.clear()
         unopenedMagnets.clear()
         pendingRequestWitnesses.clear()

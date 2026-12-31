@@ -11,33 +11,38 @@ internal object PortableNetworkSettings {
     private val peers = listOf(NetworkField.PEERS_GLOBAL, NetworkField.PEERS_PER_TORRENT)
     private val limits = peers + listOf(NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT,
         NetworkField.ATTEMPTS_PER_SECOND)
-    fun fields(client: Client) = when (client) {
-        Client.RTORRENT_NETWORK -> listOf(NetworkField.PEERS_PER_TORRENT, NetworkField.NORMAL_MINIMUM,
-            NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT, NetworkField.SEED_PEERS, NetworkField.SEED_MINIMUM,
-            NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS,
-            NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.GLOBAL_DOWNLOAD_CEILING)
-        Client.TRANSMISSION_NETWORK -> peers
-        Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK -> limits
-        else -> emptyList()
+    private val fieldsByClient = Client.entries.associateWith { client ->
+        (when (client) {
+            Client.RTORRENT_NETWORK -> listOf(
+                NetworkField.PEERS_PER_TORRENT, NetworkField.NORMAL_MINIMUM,
+                NetworkField.UPLOAD_SLOTS_PER_TORRENT, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT,
+                NetworkField.SEED_PEERS, NetworkField.SEED_MINIMUM, NetworkField.MIN_UPLOAD_SLOTS,
+                NetworkField.MIN_DOWNLOAD_SLOTS, NetworkField.GLOBAL_UPLOAD_CEILING,
+                NetworkField.GLOBAL_DOWNLOAD_CEILING
+            )
+            Client.TRANSMISSION_NETWORK -> peers
+            Client.QBITTORRENT_NETWORK, Client.DELUGE_NETWORK -> limits
+            else -> emptyList()
+        }).associateBy { it.name.lowercase() }
     }
+
+    fun fields(client: Client) = fieldsByClient.getValue(client)
 
     fun capture(client: Client, network: NativeNetwork): Map<String, Long> = buildMap {
-        if (client == Client.RTORRENT_NETWORK) {
-            network.seedPeerLimit?.let { put("seed_peers", it) }
-            if (ClientNetworkEditor.present(network, NetworkField.SEED_MINIMUM)) {
-                val value = requireNotNull(network.seedPeerMinimum)
-                if (network.seedInheritsMinimum) put("seed_minimum", -1L)
-                else if (value > 0L) put("seed_minimum", value)
+        for ((key, field) in fields(client)) {
+            val value = when (field) {
+                NetworkField.SEED_PEERS -> network.seedPeerLimit
+                NetworkField.SEED_MINIMUM -> if (!ClientNetworkEditor.present(network, field)) null
+                    else if (network.seedInheritsMinimum) -1L
+                    else network.seedPeerMinimum?.takeIf { it > 0L }
+                else -> ClientNetworkEditor.limitOf(network, field)?.let { if (it.limited) it.count else -1L }
             }
-        }
-        for (field in fields(client)) {
-            val limit = ClientNetworkEditor.limitOf(network, field) ?: continue
-            put(field.name.lowercase(), if (limit.limited) limit.count else -1L)
+            if (value != null) put(key, value)
         }
     }
 
-    fun review(network: NativeNetwork, key: String, value: Long): Pair<NetworkField, NetworkTarget>? {
-        val field = (limits + fields(Client.RTORRENT_NETWORK)).distinct().singleOrNull { it.name.lowercase() == key } ?: return null
+    fun review(client: Client, network: NativeNetwork, key: String, value: Long): Pair<NetworkField, NetworkTarget>? {
+        val field = fields(client)[key] ?: return null
         val target = when {
             value != -1L -> NetworkTarget.Count(value)
             field.canInherit -> NetworkTarget.Inherit

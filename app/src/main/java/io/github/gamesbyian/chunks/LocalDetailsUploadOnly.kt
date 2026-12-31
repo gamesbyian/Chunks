@@ -54,7 +54,9 @@ internal fun LocalDetailsUploadOnly(
     change: (block: (LocalDetailsPort) -> String?) -> Unit,
     expected: UnifiedTransferObservation?
 ) {
-    var expanded by rememberSaveable(infoHash) { mutableStateOf(false) }
+    val disclosures = LocalSeedDisclosureState.current
+    val standaloneExpanded = if (disclosures == null) rememberSaveable(infoHash) { mutableStateOf(false) } else null
+    val expanded = disclosures?.uploadOnly ?: requireNotNull(standaloneExpanded).value
     var view by remember(infoHash) { mutableStateOf<LocalUploadOnlyView?>(null) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
     LaunchedEffect(infoHash, expanded, revision) {
@@ -66,7 +68,10 @@ internal fun LocalDetailsUploadOnly(
             catch (_: Exception) { null }
         }
     }
-    OutlinedButton(onClick = { expanded = !expanded },
+    OutlinedButton(onClick = {
+        if (disclosures == null) requireNotNull(standaloneExpanded).value = !expanded
+        else disclosures.uploadOnly = !expanded
+    },
         modifier = Modifier.pairInDetails().fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY)
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
