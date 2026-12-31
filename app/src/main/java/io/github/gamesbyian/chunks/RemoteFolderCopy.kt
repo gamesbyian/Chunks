@@ -33,10 +33,8 @@ import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.storage.FolderDelivery
 import io.github.gamesbyian.chunks.storage.SafFolderDelivery
 import io.github.gamesbyian.chunks.storage.SafRoute
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
 import io.github.gamesbyian.chunks.storage.SftpReadPlace
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
-import io.github.gamesbyian.chunks.storage.ServerPlace
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
 import io.github.gamesbyian.chunks.model.TransferActionKind
@@ -79,11 +77,7 @@ internal object RemoteFolderCopies {
         fun track(copy: Job) { copies += copy }
         suspend fun awaitSettled() = copies.joinAll()
     }
-    /** An open sign-in to the server a copy goes to, by owner. */
-    private class SignIn(val route: String, val sftp: SftpSession?, val dav: ServerPlace?) {
-        fun live() = sftp?.live() != false
-    }
-    private val signIns = HashMap<String, SignIn>()
+    private val signIns = HashMap<String, FolderServerSignIn>()
     private var writing: String? = null
     private var stopping: String? = null
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "remote-folder-copy").apply { isDaemon = true } }
@@ -124,17 +118,15 @@ internal object RemoteFolderCopies {
         return true
     }
 
-    private fun signOut(owner: String) { signIns.remove(owner)?.sftp?.close() }
+    private fun signOut(owner: String) { signIns.remove(owner)?.close() }
 
     /** Whether the server at [route] was already signed in to for this copy. */
     @Synchronized fun signedIn(owner: String, route: String) = signIns[owner]?.let { it.route == route && it.live() } == true
 
     private fun signIn(owner: String, route: String, password: String): Boolean {
         if (password.length !in 1..512) return false
-        val place = SftpReadRoutes.place(route)
-        val dav = if (place == null) LocalFolderDeliveries.DavRoute.of(route)?.place(password) ?: return false else null
-        signOut(owner)
-        signIns[owner] = SignIn(route, place?.let { LocalFolderDeliveries.open(it, password) }, dav)
+        val signIn = FolderServerSignIn.open(route, password) ?: return false
+        signIns.put(owner, signIn)?.close()
         return true
     }
 
@@ -213,21 +205,15 @@ internal object RemoteFolderCopies {
         route?.let { LocalFolderDeliveries.releaseTree(app, it) }
     }
 
-    /** The delivery engine of the copy's folder or server. */
-    private class Writer(val run: (List<FolderDelivery.Member>, FolderDelivery.State, (Long) -> Unit) -> FolderDelivery.State,
-                         val discard: (FolderDelivery.State) -> Unit)
-
     private fun writer(app: Context, rule: LocalFolderDeliveries.Rule, current: () -> Boolean,
-                       record: (FolderDelivery.State) -> Unit): Writer {
+                       record: (FolderDelivery.State) -> Unit): FolderDeliveryWriter {
         SafRoute.of(rule.route)?.let { route ->
-            return SafFolderDelivery(app.contentResolver, Uri.parse(route.tree), rule.folder, current, record).let { Writer(it::run, it::discard) }
+            val writer = SafFolderDelivery(app.contentResolver, Uri.parse(route.tree), rule.folder, current, record)
+            return FolderDeliveryWriter(writer::run, writer::discard)
         }
-        val signIn = synchronized(this) { signIns[rule.owner]?.takeIf { it.route == rule.route } } ?: throw IOException("Not signed in")
-        val live = { signIn.live() && current() }
-        val place = SftpReadRoutes.place(rule.route)
-        return if (place != null && signIn.sftp != null)
-            SftpFolderDelivery({ signIn.sftp.connect(live) }, place.root, rule.folder, live, record).let { Writer(it::run, it::discard) }
-        else LocalFolderDeliveries.writer(requireNotNull(signIn.dav), rule.folder, live, record).let { Writer(it.run, it.discard) }
+        val signIn = synchronized(this) { signIns[rule.owner]?.takeIf { it.route == rule.route } }
+            ?: throw IOException("Not signed in")
+        return signIn.writer(rule.folder, current, record)
     }
 
     private fun run(app: Context, begun: LocalFolderDeliveries.Rule, pending: Run, items: List<Item>, wholeFrom: String?,
