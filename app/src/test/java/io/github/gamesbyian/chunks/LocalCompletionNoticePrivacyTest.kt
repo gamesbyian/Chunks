@@ -21,7 +21,7 @@ class LocalCompletionNoticePrivacyTest {
     @Test fun lockingAfterOptInSuppressesTheNoticeAndPermittedDeliveryUsesGenericText() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+        manager.createNotificationChannel(NotificationChannel(AppNoticeChannel.STATUS.id,
             "Local transfers", NotificationManager.IMPORTANCE_LOW))
         val privacy = TransferPrivacyPolicyStore(context)
         val local = TransferCollectionStore.LOCAL_ENGINE_SCOPE
@@ -54,7 +54,7 @@ class LocalCompletionNoticePrivacyTest {
         assertEquals("The selected files finished downloading.",
             notification.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertFalse(notification.extras.toString().contains(row.name))
-        manager.notify(741, Notification.Builder(context, LocalEngineService.CHANNEL_ID)
+        manager.notify(741, Notification.Builder(context, AppNoticeChannel.STATUS.id)
             .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle("Other").build())
         assertTrue(privacy.setMode(local, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = true))
         assertEquals(741, manager.activeNotifications.single().id)
@@ -93,7 +93,7 @@ class LocalCompletionNoticePrivacyTest {
         // Other Robolectric completion cases can leave receipts in the process-wide owner.
         assertTrue("Start this collection journey with an empty receipt history", owner.clearHistory(context))
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+        manager.createNotificationChannel(NotificationChannel(AppNoticeChannel.STATUS.id,
             "Local transfers", NotificationManager.IMPORTANCE_LOW))
         val local = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         val row = LocalTransferStatus(

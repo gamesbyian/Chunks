@@ -182,7 +182,7 @@ class LocalCompletionAutomationTest {
     @Test fun templateRoundTripIsInertAndStillRequiresExactSelectionAtEnable() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(LocalEngineService.CHANNEL_ID, "Device transfers", NotificationManager.IMPORTANCE_LOW))
+            NotificationChannel(AppNoticeChannel.STATUS.id, "Device transfers", NotificationManager.IMPORTANCE_LOW))
         val status = row("template")
         val key = LocalCompletionWatches.key(status)
         val selection = AtomicReference(listOf(0))
@@ -256,7 +256,7 @@ class LocalCompletionAutomationTest {
     @Test fun previewIsReadOnlyAndEnableRejectsAnEqualSizeSelectionChange() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+        manager.createNotificationChannel(NotificationChannel(AppNoticeChannel.STATUS.id,
             "Device transfers", NotificationManager.IMPORTANCE_LOW))
         assertTrue(LocalCompletionNotices.allowed(context))
         val status = row("preview")
@@ -607,7 +607,7 @@ class LocalCompletionAutomationTest {
     @Test fun reviewedCollectionStaysOnOneWatchAndRequiresASecondNativeReadAfterNotice() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+        manager.createNotificationChannel(NotificationChannel(AppNoticeChannel.STATUS.id,
             "Device transfers", NotificationManager.IMPORTANCE_LOW))
         val running = row("collection preview")
         val files = listOf(0)
@@ -651,7 +651,7 @@ class LocalCompletionAutomationTest {
     @Test fun previewingAnErrorRuleCannotNotifyUntilTheExactRuleIsEnabled() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+        manager.createNotificationChannel(NotificationChannel(AppNoticeChannel.STATUS.id,
             "Device transfers", NotificationManager.IMPORTANCE_LOW))
         val status = row("engine error preview")
         val key = LocalCompletionWatches.key(status)
@@ -697,7 +697,7 @@ class LocalCompletionAutomationTest {
     @Test fun savedSelectionRestoresOnlyAnExactNewPreviewAndNeverReplaysAfterCompletion() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID,
+        manager.createNotificationChannel(NotificationChannel(AppNoticeChannel.STATUS.id,
             "Device transfers", NotificationManager.IMPORTANCE_LOW))
         val running = row("after restart")
         val old = LocalCompletionWatches.key(row("previous session"))

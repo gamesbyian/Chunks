@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -31,7 +30,6 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
  */
 class LocalEngineService : Service() {
     companion object {
-        const val CHANNEL_ID = "local-engine"
         const val NOTIFICATION_ID = 4101
         const val ACTION_STOP_ALL = "io.github.gamesbyian.chunks.action.STOP_LOCAL_TRANSFERS"
         private const val TICK_MS = 2_000L
@@ -66,7 +64,7 @@ class LocalEngineService : Service() {
             } catch (_: Exception) { false }
             if (!active) return
                 try {
-                manager.notify(NOTIFICATION_ID, Notification.Builder(context, CHANNEL_ID)
+                manager.notify(NOTIFICATION_ID, Notification.Builder(context, AppNoticeChannel.STATUS.id)
                     .setSmallIcon(android.R.drawable.stat_sys_download)
                     .setContentTitle("Chunks on this device")
                     .setContentText("Transfer activity hidden by Chunks privacy lock.")
@@ -194,11 +192,8 @@ class LocalEngineService : Service() {
     override fun onCreate() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Downloads on this device", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Shown while Chunks is downloading or sharing on this device"
-            })
-        LocalNoticeChannel.ensure(manager)
+        AppNoticeChannel.STATUS.register(manager)
+        AppNoticeChannel.ensureLocalEvents(manager)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -482,7 +477,7 @@ class LocalEngineService : Service() {
         val text = LocalServiceTimeoutNotice.text(summary, policy)
         try {
             getSystemService(NotificationManager::class.java).notify(LocalServiceTimeoutNotice.NOTIFICATION_ID,
-                Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
+                Notification.Builder(this, AppNoticeChannel.PROBLEMS.id)
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle(LocalServiceTimeoutNotice.TITLE)
                     .setContentText(text)
@@ -502,7 +497,7 @@ class LocalEngineService : Service() {
         val text = LocalSpaceGuardText.notice(result.newlyHeld, result.freeBytes, result.limitHeld)
         try {
             getSystemService(NotificationManager::class.java).notify(LocalSpaceGuardText.NOTIFICATION_ID,
-                Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
+                Notification.Builder(this, AppNoticeChannel.PROBLEMS.id)
                     .setSmallIcon(android.R.drawable.stat_sys_warning)
                     .setContentTitle(LocalSpaceGuardText.TITLE)
                     .setContentText(text)
@@ -520,7 +515,7 @@ class LocalEngineService : Service() {
         val text = LocalDataBudgetText.notice(result.newlyHeld, result.usage?.usedBytes, result.limitBytes)
         try {
             getSystemService(NotificationManager::class.java).notify(LocalDataBudgetText.NOTIFICATION_ID,
-                Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
+                Notification.Builder(this, AppNoticeChannel.PROBLEMS.id)
                     .setSmallIcon(android.R.drawable.stat_sys_warning)
                     .setContentTitle(LocalDataBudgetText.TITLE)
                     .setContentText(text)
@@ -542,7 +537,7 @@ class LocalEngineService : Service() {
             else -> "Transfer conditions paused activity. Check Transfers to resume when ready."
         }
         getSystemService(NotificationManager::class.java).notify(CONDITIONS_NOTICE_ID,
-            Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder(this, AppNoticeChannel.STATUS.id)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setContentTitle("Local transfer conditions")
                 .setContentText(text)
@@ -556,8 +551,8 @@ class LocalEngineService : Service() {
     private fun postWatchdogNotice() {
         val manager = getSystemService(NotificationManager::class.java)
         if (stopping || privacyMode() != TransferLockMode.NEVER || !manager.areNotificationsEnabled() ||
-            !LocalNoticeChannel.canPost(manager, LocalNoticeChannel.PROBLEMS)) return
-        manager.notify(WATCHDOG_NOTICE_ID, Notification.Builder(this, LocalNoticeChannel.PROBLEMS.id)
+            !AppNoticeChannel.canPostLocalEvent(manager, AppNoticeChannel.PROBLEMS)) return
+        manager.notify(WATCHDOG_NOTICE_ID, Notification.Builder(this, AppNoticeChannel.PROBLEMS.id)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Chunks stopped retrying")
             .setContentText("Open Transfers on this device for the reason.")
@@ -576,7 +571,7 @@ class LocalEngineService : Service() {
 
     private fun notification(text: String): Notification {
         val policy = privacyMode()
-        val builder = Notification.Builder(this, CHANNEL_ID)
+        val builder = Notification.Builder(this, AppNoticeChannel.STATUS.id)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Chunks on this device")
             .setContentText(LocalServicePrivacyPolicy.notificationText(policy, text))

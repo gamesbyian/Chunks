@@ -333,7 +333,7 @@ internal fun LocalCompletionNoticePanel(
         OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = {
             val channel = runCatching {
                 val manager = host.getSystemService(NotificationManager::class.java)
-                LocalNoticeChannel.of(onError).takeIf { manager.areNotificationsEnabled() && !LocalNoticeChannel.canPost(manager, it) }?.id
+                AppNoticeChannel.localEvent(onError).takeIf { manager.areNotificationsEnabled() && !AppNoticeChannel.canPostLocalEvent(manager, it) }?.id
             }.getOrNull()
             notice = openNotificationSettings(host, channel) ?: "Review this download again after checking Android settings."
         }) { Text("Open completion notification settings") }

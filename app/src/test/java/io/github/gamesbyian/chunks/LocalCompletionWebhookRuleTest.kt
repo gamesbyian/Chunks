@@ -58,7 +58,7 @@ class LocalCompletionWebhookRuleTest {
 
     private fun context(): Context = ApplicationProvider.getApplicationContext<Context>().also {
         it.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(LocalEngineService.CHANNEL_ID, "Local transfers", NotificationManager.IMPORTANCE_LOW))
+            NotificationChannel(AppNoticeChannel.STATUS.id, "Local transfers", NotificationManager.IMPORTANCE_LOW))
     }
 
     private fun action(receiver: Receiver, omitTime: Boolean = false): LocalCompletionWatches.WebhookAction {

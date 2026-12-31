@@ -4,6 +4,7 @@ import android.app.job.JobScheduler
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.AppNoticeChannel
 import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
@@ -586,7 +587,7 @@ class DiscoveryWatchTest {
             body = rss("New release $step")
             assertEquals(1, pass(step * hour))
             assertTrue(DiscoveryWatch.NOTIFICATION_ID in ids())
-            if (step == 1) manager.notify(991, android.app.Notification.Builder(context, DiscoveryWatch.CHANNEL_ID)
+            if (step == 1) manager.notify(991, android.app.Notification.Builder(context, AppNoticeChannel.DISCOVERY.id)
                 .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle("Other notice").build())
             when (step) {
                 1 -> assertTrue(store.setNotifications(false))

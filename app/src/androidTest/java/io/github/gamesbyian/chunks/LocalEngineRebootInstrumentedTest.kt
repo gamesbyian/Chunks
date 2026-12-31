@@ -64,7 +64,7 @@ class LocalEngineRebootInstrumentedTest {
     private fun logPostBootNotificationFailure(engine: LocalTorrentEngine, hash: String, requested: Boolean) {
         val grant = Build.VERSION.SDK_INT < 33 ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        val channel = when (notifications.getNotificationChannel(LocalEngineService.CHANNEL_ID)?.importance) {
+        val channel = when (notifications.getNotificationChannel(AppNoticeChannel.STATUS.id)?.importance) {
             null -> "missing"
             NotificationManager.IMPORTANCE_NONE -> "blocked"
             else -> "enabled"

@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.job.JobInfo
@@ -11,6 +10,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import io.github.gamesbyian.chunks.AppNoticeChannel
 import io.github.gamesbyian.chunks.ScheduledJobRun
 import org.json.JSONArray
 import org.json.JSONObject
@@ -473,7 +473,6 @@ internal class DiscoveryWatchStore(context: Context) {
 internal object DiscoveryWatch {
     const val JOB_ID = 4110
     const val NOTIFICATION_ID = 4111
-    const val CHANNEL_ID = "chunks_discovery"
     const val TITLE = "New items in your feeds"
 
     fun notice(count: Int): String = (if (count == 1) "1 new feed item" else "$count new feed items") +
@@ -614,12 +613,11 @@ internal object DiscoveryWatch {
         try {
             val manager = context.getSystemService(NotificationManager::class.java)
             val includesSearches = DiscoveryWatchStore(context).settings().searches.isNotEmpty()
-            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Discovery",
-                NotificationManager.IMPORTANCE_DEFAULT).apply { description = "New items in sources you chose to check" })
+            AppNoticeChannel.DISCOVERY.register(manager)
             val open = PendingIntent.getActivity(context, 0,
                 Intent(context, io.github.gamesbyian.chunks.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            manager.notify(NOTIFICATION_ID, Notification.Builder(context, CHANNEL_ID)
+            manager.notify(NOTIFICATION_ID, Notification.Builder(context, AppNoticeChannel.DISCOVERY.id)
                 .setSmallIcon(android.R.drawable.stat_notify_more)
                 .setContentTitle(if (includesSearches) "New items in Discover" else TITLE)
                 .setContentText(if (includesSearches) "$count new ${if (count == 1) "item" else "items"} to review in Discover. Nothing was added."

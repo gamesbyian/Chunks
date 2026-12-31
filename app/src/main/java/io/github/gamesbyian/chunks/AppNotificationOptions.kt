@@ -27,40 +27,24 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.discovery.DiscoveryRuntime
-import io.github.gamesbyian.chunks.discovery.DiscoveryWatch
 import io.github.gamesbyian.chunks.discovery.DiscoveryWatchStore
-import io.github.gamesbyian.chunks.discovery.FeedIntakeNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Every notification category Chunks has, apart from Discovery's, which also has a switch of its own here. */
-internal enum class NoticeCategory(val channel: String, val label: String, val about: String) {
-    STATUS(LocalEngineService.CHANNEL_ID, "Downloads on this device", "The status shown while Chunks downloads or shares."),
-    FINISHED(LocalNoticeChannel.FINISHED.id, LocalNoticeChannel.FINISHED.label, "Downloads you chose to be told about in Automation."),
-    PROBLEMS(LocalNoticeChannel.PROBLEMS.id, LocalNoticeChannel.PROBLEMS.label,
-        "Errors you chose to be told about, and downloads paused for space, a data limit or Android's time limit."),
-    REMOTE(RemoteBackgroundMonitor.CHANNEL_ID, "Remote client monitoring", "Background checks you turned on for a saved client."),
-    WATCHED(WatchedFolderNotice.CHANNEL, "Watched folder", "New files waiting for review."),
-    FEEDS(FeedIntakeNotice.CHANNEL, "Automatic feed adds", "Transfers a feed rule added.")
-}
-
 private data class AppNotificationStatus(
     val appEnabled: Boolean,
     /** Android's importance for each category; a category Android has not created yet is missing. */
-    val importance: Map<NoticeCategory, Int>,
-    val discoveryImportance: Int?,
+    val importance: Map<String, Int>,
     val discoveryEnabled: Boolean,
     val watch: DiscoveryWatchStore.Settings
 )
 
 private fun notificationStatus(context: Context): AppNotificationStatus {
     val manager = context.getSystemService(NotificationManager::class.java)
-    val channels = manager?.let(LocalNoticeChannel::ensure).orEmpty()
+    val channels = manager?.let(AppNoticeChannel::ensureLocalEvents).orEmpty()
     return AppNotificationStatus(manager?.areNotificationsEnabled() == true,
-        NoticeCategory.entries.mapNotNull { category ->
-            channels[category.channel]?.let { category to it } }.toMap(),
-        channels[DiscoveryWatch.CHANNEL_ID],
+        channels,
         DiscoveryRuntime.gate(context).enabled, DiscoveryWatchStore(context).settings())
 }
 
@@ -115,10 +99,10 @@ SettingsCard {
     Text(when {
         !current.discoveryEnabled || !current.watch.enabled -> "Feed alerts wait until Discovery and background checks are enabled."
         !current.watch.notifyNewItems -> "New items will be available to review in Discover."
-        else -> channelStatus(current.appEnabled, current.discoveryImportance)
+        else -> channelStatus(current.appEnabled, current.importance[AppNoticeChannel.DISCOVERY.id])
     }, style = MaterialTheme.typography.bodySmall)
-    if (current.discoveryImportance != null) {
-        OutlinedButton(onClick = { openAndroid(DiscoveryWatch.CHANNEL_ID) }, modifier = Modifier.heightIn(min = 48.dp)) {
+    if (current.importance[AppNoticeChannel.DISCOVERY.id] != null) {
+        OutlinedButton(onClick = { openAndroid(AppNoticeChannel.DISCOVERY.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Open Discovery notification channel")
         }
     }
@@ -131,12 +115,13 @@ SettingsCard {
 
 /** Sound, silence and blocking belong to Android, one category at a time; this shows its current choice and opens it. */
 @Composable
-private fun NoticeCategories(appEnabled: Boolean, importance: Map<NoticeCategory, Int>, open: (String) -> Unit) {
-    NoticeCategory.entries.forEach { category ->
+private fun NoticeCategories(appEnabled: Boolean, importance: Map<String, Int>, open: (String) -> Unit) {
+    for (category in AppNoticeChannel.entries) {
+        val about = category.optionsDescription ?: continue
         SettingsCard {
         Text(category.label, style = MaterialTheme.typography.titleSmall)
-        Text(category.about + " " + channelStatus(appEnabled, importance[category]), style = MaterialTheme.typography.bodySmall)
-        if (importance[category] != null) OutlinedButton(onClick = { open(category.channel) },
+        Text(about + " " + channelStatus(appEnabled, importance[category.id]), style = MaterialTheme.typography.bodySmall)
+        if (importance[category.id] != null) OutlinedButton(onClick = { open(category.id) },
             modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.options.notice.${category.name}")) {
             Text("Change ${category.label}")
         }

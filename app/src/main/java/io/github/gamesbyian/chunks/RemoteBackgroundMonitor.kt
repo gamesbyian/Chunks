@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.job.JobInfo
@@ -33,7 +32,6 @@ import org.json.JSONObject
  */
 internal object RemoteBackgroundMonitor {
     const val JOB_ID = 4113
-    const val CHANNEL_ID = "chunks_remote_monitor"
     private const val NOTIFICATION_ID = 4200
     private const val UNREACHABLE_ID = 4201
     const val INTERVAL_MS = 30L * 60_000
@@ -637,7 +635,7 @@ internal object RemoteBackgroundMonitor {
     ).joinToString(", ") + " on ${found.label}."
 
     /** Whether Android can show these notifications at all. */
-    fun notificationsAllowed(context: Context): Boolean = context.canPostNotice(CHANNEL_ID)
+    fun notificationsAllowed(context: Context): Boolean = AppNoticeChannel.REMOTE.mayPost(context)
 
     private fun shown(context: Context, profileId: String): Boolean = try {
         context.getSystemService(NotificationManager::class.java).activeNotifications
@@ -663,13 +661,12 @@ internal object RemoteBackgroundMonitor {
     private fun post(context: Context, profileId: String, id: Int, icon: Int, text: String) {
         try {
             val manager = context.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Remote client monitoring",
-                NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Finished transfers, errors and lost connections on clients you chose to monitor" })
+            AppNoticeChannel.REMOTE.register(manager)
             val open = PendingIntent.getActivity(context, 0,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             // One notification per client, keyed by its stable ID rather than its editable name.
-            manager.notify(profileId, id, Notification.Builder(context, CHANNEL_ID)
+            manager.notify(profileId, id, Notification.Builder(context, AppNoticeChannel.REMOTE.id)
                 .setSmallIcon(icon)
                 .setContentTitle("Remote clients")
                 .setContentText(text)
