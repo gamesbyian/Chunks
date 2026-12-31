@@ -183,6 +183,38 @@ class SaveFileTest {
         assertArrayEquals(bytes, file.readBytes())
     }
 
+    @Test fun aLateResultFromAReplacedPickerCannotSaveTheNextExport() {
+        rule.runOnUiThread { SaveFile.start(rule.activity, "first.bin", "text/plain", bytes) }
+        val old = rule.activity
+        val firstRequest = shadowOf(old).nextStartedActivityForResult.requestCode
+        rule.activityRule.scenario.recreate()
+        assertTrue(old.isDestroyed)
+
+        val firstDestination = temp.newFile("first.bin")
+        val nextDestination = temp.newFile("second.bin")
+        val nextBytes = byteArrayOf(9)
+        rule.runOnUiThread { SaveFile.start(rule.activity, "second.bin", "text/plain", nextBytes) }
+        val nextRequest = shadowOf(rule.activity).nextStartedActivityForResult.requestCode
+        rule.runOnUiThread {
+            rule.activity.activityResultRegistry.dispatchResult(
+                firstRequest, Activity.RESULT_OK, Intent().setData(uri(firstDestination))
+            )
+        }
+        rule.waitForIdle()
+        assertEquals(false, SaveFile.outcome?.finished)
+        assertEquals(0L, firstDestination.length())
+
+        rule.runOnUiThread {
+            rule.activity.activityResultRegistry.dispatchResult(
+                nextRequest, Activity.RESULT_OK, Intent().setData(uri(nextDestination))
+            )
+        }
+        settle()
+        assertEquals(true, SaveFile.outcome?.saved)
+        assertEquals(0L, firstDestination.length())
+        assertArrayEquals(nextBytes, nextDestination.readBytes())
+    }
+
     @Test fun oneRequestOwnsTheSaveUntilProviderWriteAndReadbackFinish() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
