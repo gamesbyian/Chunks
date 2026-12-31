@@ -6,21 +6,22 @@ import android.content.SharedPreferences
 internal class ExactPreferenceRecord<T : Any>(
     private val preferences: SharedPreferences,
     private val key: String,
-    private val empty: String,
+    private val empty: String? = null,
     private val decode: (String) -> T,
 ) {
     private var source: String? = null
     private var value: T? = null
 
+    fun read(): T? = try { readOrThrow() } catch (_: Exception) { null }
+
+    /** A missing optional record is normal. A damaged one can invalidate its enclosing policy. */
     @Synchronized
-    fun read(): T? = try {
+    fun readOrThrow(): T? {
         val latest = preferences.getString(key, empty) ?: empty
         if (latest != source) {
-            value = decode(latest)
+            value = latest?.let(decode)
             source = latest
         }
-        value
-    } catch (_: Exception) {
-        null
+        return value
     }
 }

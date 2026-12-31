@@ -95,7 +95,7 @@ class LocalV2DiskCheckTest {
         val storage = LocalSpaceGuardStore(app)
         val budget = LocalDataBudgetStore(app)
         assertTrue(storage.setSettings(LocalSpaceGuardPolicy.Settings(enabled = true)))
-        assertTrue(budget.setSettings(LocalDataBudgetPolicy.Settings(enabled = true, meteredOnly = false)))
+        assertTrue(budget.updateSettings { it.copy(enabled = true, meteredOnly = false) })
         val now = System.currentTimeMillis()
         val start = LocalDataBudgetPolicy.periodStart(now, 1, java.time.ZoneOffset.UTC)
         for (pure in listOf(true, false)) {

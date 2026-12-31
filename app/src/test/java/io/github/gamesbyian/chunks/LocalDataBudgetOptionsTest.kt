@@ -21,6 +21,7 @@ import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -126,19 +127,32 @@ class LocalDataBudgetOptionsTest {
     @Test fun offByDefaultEnablingStartsAFreshCountAndUnreadableMeansOff() {
         val store = LocalDataBudgetStore(context)
         assertFalse("no limit without consent", store.read().settings.enabled)
-        assertTrue(store.setSettings(LocalDataBudgetPolicy.Settings(enabled = true)))
+        assertTrue(store.updateSettings { it.copy(enabled = true) })
         val usage = LocalDataBudgetPolicy.Usage(1, 42, mapOf("a".repeat(40) to 7L), 2, 1)
         assertTrue(store.writeIfCurrent(store.read(), usage, mapOf("a".repeat(40) to LocalDataBudgetPolicy.Mark.HELD)))
         val back = LocalDataBudgetStore(context).read()
-        assertEquals(usage, back.usage); assertEquals(1, back.held)
+        assertEquals(usage, back.usage)
+        assertEquals(1, back.held)
+        val opened = store.read()
+        val reopened = store.read()
+        assertSame(opened.usage, reopened.usage)
+        assertTrue(prefs.edit().putString("usage", "{not json").commit())
+        assertFalse(store.read().settings.enabled)
+        assertTrue(store.updateSettings { it.copy(enabled = false) })
+        assertTrue(store.updateSettings { it.copy(enabled = true) })
+        assertTrue(store.writeIfCurrent(store.read(), usage, back.marks))
         // Off then on again: bytes from the gap are unknown, so the count restarts.
+        val written = store.read()
         val otherWriter = LocalDataBudgetStore(context)
-        assertTrue(otherWriter.setSettings(LocalDataBudgetPolicy.Settings(enabled = false)))
-        assertTrue(otherWriter.setSettings(LocalDataBudgetPolicy.Settings(enabled = true)))
+        assertTrue(otherWriter.updateSettings { it.copy(enabled = false) })
+        assertTrue(otherWriter.updateSettings { it.copy(enabled = true) })
         assertEquals(back.settings, otherWriter.read().settings)
         assertFalse("an in-flight settlement cannot restore usage after reset",
-            store.writeIfCurrent(back, usage.copy(usedBytes = 84), back.marks))
+            store.writeIfCurrent(written, usage.copy(usedBytes = 84), back.marks))
         assertNull(otherWriter.read().usage)
+        assertTrue(otherWriter.updateSettings { it.copy(resetDay = 2) })
+        assertFalse(store.updateSettings { proposed -> written.settings.takeIf { proposed == written.settings } })
+        assertEquals(2, store.read().settings.resetDay)
         prefs.edit().putString("marks", "{not json").commit()
         assertFalse("an unreadable journal never starts new holds", LocalDataBudgetStore(context).read().settings.enabled)
     }
@@ -167,7 +181,7 @@ class LocalDataBudgetOptionsTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("chunks.options.data_budget.all").fetchSemanticsNodes().isNotEmpty() }
         // Another writer changes the limit; the panel has not reread it yet when the next tap lands.
         val store = LocalDataBudgetStore(context)
-        assertTrue(store.setSettings(store.read().settings.copy(limitBytes = 10 * LocalDataBudgetPolicy.GIB)))
+        assertTrue(store.updateSettings { it.copy(limitBytes = 10 * LocalDataBudgetPolicy.GIB) })
         rule.onNodeWithTag("chunks.options.data_budget.all").performClick()
         rule.waitUntil(5_000) { !LocalDataBudgetStore(context).read().settings.meteredOnly }
         val saved = LocalDataBudgetStore(context).read().settings
@@ -177,7 +191,7 @@ class LocalDataBudgetOptionsTest {
 
     @Test fun heldTransfersAreReportedWithoutPromisingAResume() {
         val store = LocalDataBudgetStore(context)
-        store.setSettings(LocalDataBudgetPolicy.Settings(enabled = true, limitBytes = LocalDataBudgetPolicy.GIB))
+        store.updateSettings { it.copy(enabled = true, limitBytes = LocalDataBudgetPolicy.GIB) }
         store.writeIfCurrent(store.read(), LocalDataBudgetPolicy.Usage(0, 2 * LocalDataBudgetPolicy.GIB, emptyMap(), 1, 0),
             mapOf("a".repeat(40) to LocalDataBudgetPolicy.Mark.HELD, "b".repeat(40) to LocalDataBudgetPolicy.Mark.ATTEMPT))
         rule.setContent { LocalDataBudgetOptions() }

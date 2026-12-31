@@ -153,8 +153,8 @@ internal fun LocalDataBudgetOptions(
         scope.launch {
             try {
                 lock.withLock {
-                    val ok = withContext(Dispatchers.IO) { s.setSettings(change(s.read().settings)) }
-                    state = withContext(Dispatchers.IO) { s.read() }
+                    val (ok, updated) = withContext(Dispatchers.IO) { s.updateSettings(change) to s.read() }
+                    state = updated
                     notice = if (ok) null else "The data limit setting could not be saved."
                 }
             } finally {

@@ -84,7 +84,7 @@ class InstalledLocalMeteredBaselineTest {
             rule.waitUntil(25_000) { defaultNetworkIsWifi() }
             shell("cmd netpolicy set metered-network $network false")
             rule.waitUntil(20_000) { LocalDataBudget.metered(context) == false }
-            assertTrue(store.setSettings(configured))
+            assertTrue(store.updateSettings { configured })
             sender.start()
             val first = prepare(1)
             val second = prepare(2)
@@ -125,7 +125,7 @@ class InstalledLocalMeteredBaselineTest {
         } finally {
             context.stopService(Intent(context, LocalEngineService::class.java))
             shell("cmd netpolicy set metered-network $network undefined")
-            store.setSettings(original.settings)
+            store.updateSettings { original.settings }
             hashes.forEach { receiver.removeKeepingData(it) }
             sender.close()
             root.deleteRecursively()
