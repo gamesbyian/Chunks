@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -59,55 +57,6 @@ internal object ClipboardMagnetPrefill {
         val text = clipText.trim().take(MagnetDraftCheck.MAX_LENGTH + 1)
         (MagnetDraftCheck.inspect(text) as? MagnetDraftCheck.Valid)?.let { return it.normalized }
         return text.takeIf { TorrentLinkCheck.plausibleTorrentLink(it) }
-    }
-
-    /**
-     * Both fields on one Android ClipData.Item are independently asserted
-     * representations. If they disagree, the clipboard is ambiguous. Never
-     * let a text magnet override a different URI (including content://) or
-     * silently replace a private tracker token on the same infohash.
-     * Only the case-insensitive magnet scheme is normalized for comparison.
-     * Subsequent decide() still validates the entire candidate.
-     */
-    internal fun exactClipboardSource(text: String?, uri: String?): String? {
-        val textValue = text?.trim()
-        val uriValue = uri?.trim()
-        return when {
-            textValue != null && uriValue != null -> {
-                fun canonical(value: String) = AddSourceScheme.from(value)
-                    ?.takeUnless { it == AddSourceScheme.HTTP }?.canonical(value) ?: value
-                val exact = canonical(textValue)
-                exact.takeIf { it == canonical(uriValue) }
-            }
-            textValue != null -> textValue
-            uriValue != null -> uriValue.takeIf {
-                AddSourceScheme.MAGNET.matches(it) || AddSourceScheme.HTTPS.matches(it)
-            }
-            else -> null
-        }
-    }
-
-    /**
-     * One text or URI-list item only, read while Add is foregrounded.
-     * Android browsers can copy a magnet or HTTPS link as ClipData.Item.uri
-     * with no text. Use only its URI string: never coerce a content:// URI,
-     * open a provider, visit a link or fetch bytes. A multi-item clip cannot
-     * silently nominate its first source; the user can choose one explicitly.
-     * The caller's decide() still validates any candidate before prefilling.
-     */
-    fun readText(context: Context): String? {
-        return try {
-            val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return null
-            if (clip.itemCount != 1) return null
-            val description = clip.description
-            if (!description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) &&
-                !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST) &&
-                !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)) return null
-            val item = clip.getItemAt(0)
-            exactClipboardSource(item.text?.toString(), item.uri?.toString())
-        } catch (_: RuntimeException) {
-            null
-        }
     }
 }
 

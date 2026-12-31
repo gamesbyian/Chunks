@@ -74,7 +74,7 @@ class ClipboardPrefillInstrumentedTest {
             rule.runOnUiThread {
                 diagnosis = "-enabled-${ClipboardMagnetPrefill.enabled(rule.activity)}" +
                     "-focus-${rule.activity.hasWindowFocus()}" +
-                    "-usable-${ClipboardMagnetPrefill.decide(true, "", false, ClipboardMagnetPrefill.readText(rule.activity)) != null}" +
+                    "-usable-${ClipboardMagnetPrefill.decide(true, "", false, AddSourceClipboard.suggestion(rule.activity)) != null}" +
                     "-intent-source-${rule.activity.intent?.let { it.data != null || it.hasExtra(android.content.Intent.EXTRA_STREAM) || it.hasExtra(android.content.Intent.EXTRA_TEXT) } == true}"
             }
             runCatching { saveDiagnostic("clipboard-diagnostic-" + what.replace(Regex("[^a-z]+"), "-") + diagnosis) }

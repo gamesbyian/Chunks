@@ -18,20 +18,36 @@ import org.robolectric.annotation.GraphicsMode
 class BrowserInputTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun remotePasteUsesOnlyOneLiteralClipboardSource() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val manager = requireNotNull(context.getSystemService(android.content.ClipboardManager::class.java))
+        val uri = android.net.Uri.parse("http://example.test/source")
+        manager.setPrimaryClip(android.content.ClipData.newRawUri("link", uri))
+        assertEquals(uri.toString(), AddSourceClipboard.remoteText(context))
+        val providerUri = android.net.Uri.parse("content://test.document/example")
+        manager.setPrimaryClip(android.content.ClipData.newRawUri("document", providerUri))
+        assertEquals(null, AddSourceClipboard.remoteText(context))
+        val multi = android.content.ClipData.newPlainText("two links", uri.toString()).apply {
+            addItem(android.content.ClipData.Item("https://example.test/other"))
+        }
+        manager.setPrimaryClip(multi)
+        assertEquals(null, AddSourceClipboard.remoteText(context))
+    }
+
     @Test fun localPasteReadsOneBoundedTextItemWithoutResolvingUris() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)!!
         val uri = android.net.Uri.parse("content://example.test/code")
         clipboard.setPrimaryClip(android.content.ClipData.newRawUri("link", uri))
-        assertEquals(null, localClipboardSource(context))
+        assertEquals(null, AddSourceClipboard.localText(context))
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText("link", "a".repeat(140_001)))
-        assertEquals(null, localClipboardSource(context))
+        assertEquals(null, AddSourceClipboard.localText(context))
         val clip = android.content.ClipData.newPlainText("link", "  example  ")
         clipboard.setPrimaryClip(clip)
-        assertEquals("example", localClipboardSource(context))
+        assertEquals("example", AddSourceClipboard.localText(context))
         clip.addItem(android.content.ClipData.Item("other"))
         clipboard.setPrimaryClip(clip)
-        assertEquals(null, localClipboardSource(context))
+        assertEquals(null, AddSourceClipboard.localText(context))
     }
 
     @Test fun fieldOnlyReviewsExactCodeAndLinkWithAnAvailableLocalOwner() {
