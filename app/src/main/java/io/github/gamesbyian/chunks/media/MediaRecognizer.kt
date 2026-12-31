@@ -185,9 +185,9 @@ object MediaRecognizer {
         stem = working
 
         // --- composition evidence ---
-        val composition = composition(input.files, nameExt)
-        val dominant = composition.first
-        if (composition.second != null) evidence.add(composition.second!!)
+        val composition = composition(input.files, adultRx.containsMatchIn(stem))
+        val dominant = composition.bucket
+        composition.evidence?.let(evidence::add)
 
         val episodeMatches = (episodeRx.findAll(stem) + altEpisodeRx.findAll(stem)).toList()
         val markers = mutableListOf<Marker>()
@@ -256,7 +256,6 @@ object MediaRecognizer {
             }
         }
 
-        val adult = adultRx.containsMatchIn(stem) || input.files.any { adultRx.containsMatchIn(it.path) }
         val gameSuffix = gameGroupSuffixRx.find(stem)
         gameSuffix?.let { markers.add(Marker(it.range.first, it.range.last + 1, "technical")) }
         val gameHint = gamePlatformRx.containsMatchIn(stem) || gameSuffix != null
@@ -269,10 +268,10 @@ object MediaRecognizer {
         val hasVideoTokens = markers.any { it.what == "technical" } && Regex("(?i)${B}(?:$RESOLUTION|x26[45]|hevc|blu-?ray|web[ .-]?dl|webrip|hdtv|remux|bdrip|dvdrip)$E").containsMatchIn(stem)
         val effectiveBucket = dominant ?: nameExt?.let { bucketByExt[it] }?.takeIf { it != Bucket.SIDECAR }
         var kind = when {
-            adult -> MediaKind.ADULT
+            composition.adult -> MediaKind.ADULT
             effectiveBucket == Bucket.VIDEO || (effectiveBucket == null && (hasVideoTokens || episodeMatches.isNotEmpty() || seasonPack)) -> when {
                 episode != null -> MediaKind.TV_EPISODE
-                seasonPack || episodeMatches.size > 1 || composition.third >= 2 -> MediaKind.TV_SEASON
+                seasonPack || episodeMatches.size > 1 || composition.multipleVideoEpisodes -> MediaKind.TV_SEASON
                 absolute != null -> MediaKind.TV_EPISODE
                 year != null -> MediaKind.MOVIE
                 else -> MediaKind.VIDEO
@@ -416,28 +415,62 @@ object MediaRecognizer {
             season, episode, lastEpisode, absolute, episodeTitle, issue, volume, artist?.ifEmpty { null }, editions,
             evidence, ambiguities)
 
-    /** Returns dominant bucket, an evidence sentence, and the count of distinct episode-marked video files. */
-    private fun composition(files: List<MediaFileHint>, nameExt: String?): Triple<Bucket?, String?, Int> {
-        if (files.isEmpty()) return Triple(null, null, 0)
-        val classified = files.map { f ->
-            val ext = f.path.substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT)
-            Triple(f, ext, bucketByExt[ext])
+    private data class Composition(
+        val bucket: Bucket?,
+        val evidence: String?,
+        val multipleVideoEpisodes: Boolean,
+        val adult: Boolean
+    )
+
+    private class FileKindEvidence {
+        var count = 0
+        var bytes = 0.0
+        val extensions = linkedSetOf<String>()
+    }
+
+    private fun composition(files: List<MediaFileHint>, adultName: Boolean): Composition {
+        val kinds = linkedMapOf<Bucket, FileKindEvidence>()
+        var adult = adultName
+        var primary = 0
+        var totalBytes = 0.0
+        var allSized = true
+        var firstEpisode: String? = null
+        var multipleVideoEpisodes = false
+        for (file in files) {
+            if (!adult) adult = adultRx.containsMatchIn(file.path)
+            val leaf = file.path.substringAfterLast('/')
+            val extension = leaf.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val bucket = bucketByExt[extension] ?: continue
+            if (bucket == Bucket.SIDECAR) continue
+            val evidence = kinds.getOrPut(bucket, ::FileKindEvidence)
+            primary++
+            evidence.count++
+            val size = file.sizeBytes
+            if (size == null) allSized = false
+            else {
+                val bytes = size.toDouble()
+                totalBytes += bytes
+                evidence.bytes += bytes
+            }
+            if (evidence.extensions.size < 3) evidence.extensions.add(extension)
+            if (bucket == Bucket.VIDEO && !multipleVideoEpisodes) {
+                episodeRx.find(leaf)?.let { episode ->
+                    val key = episode.groupValues[1] + "x" + episode.groupValues[2]
+                    if (firstEpisode == null) firstEpisode = key
+                    else if (firstEpisode != key) multipleVideoEpisodes = true
+                }
+            }
         }
-        val primary = classified.filter { it.third != null && it.third != Bucket.SIDECAR }
-        if (primary.isEmpty()) return Triple(null, null, 0)
-        val allSized = primary.all { it.first.sizeBytes != null }
-        fun weight(t: Triple<MediaFileHint, String, Bucket?>): Double = if (allSized) t.first.sizeBytes!!.toDouble() else 1.0
-        val total = primary.sumOf { weight(it) }.takeIf { it > 0 } ?: primary.size.toDouble()
-        val byBucket = primary.groupBy { it.third!! }.mapValues { (_, v) -> v.sumOf { weight(it) } }
-        // Images that are merely covers/scans next to audio/video/books do not dominate by count.
-        val (bucket, share) = byBucket.maxByOrNull { it.value }!!.let { it.key to it.value / total }
-        val episodeFiles = primary.filter { it.third == Bucket.VIDEO }
-            .mapNotNull { episodeRx.find(it.first.path.substringAfterLast('/'))?.let { m -> m.groupValues[1] + "x" + m.groupValues[2] } }
-            .distinct().size
-        if (share < 0.6) return Triple(null, "Mixed file types; not classified", episodeFiles)
-        val count = primary.count { it.third == bucket }
-        val exts = primary.filter { it.third == bucket }.map { it.second }.distinct().take(3).joinToString("/") { ".$it" }
-        return Triple(bucket, "Mostly $exts files ($count of ${files.size})", episodeFiles)
+        // If any primary size is unknown, count files. Keep the first reported kind on a tie.
+        fun weight(evidence: FileKindEvidence) = if (allSized) evidence.bytes else evidence.count.toDouble()
+        val dominant = kinds.entries.maxByOrNull { weight(it.value) }
+            ?: return Composition(null, null, false, adult)
+        val total = if (allSized && totalBytes > 0) totalBytes else primary.toDouble()
+        if (weight(dominant.value) / total < 0.6)
+            return Composition(null, "Mixed file types; not classified", multipleVideoEpisodes, adult)
+        val extensions = dominant.value.extensions.joinToString("/") { ".$it" }
+        return Composition(dominant.key, "Mostly $extensions files (${dominant.value.count} of ${files.size})",
+            multipleVideoEpisodes, adult)
     }
 
     private fun clean(s: String): String = s.replace(Regex("[\\[\\](){}]"), " ")
