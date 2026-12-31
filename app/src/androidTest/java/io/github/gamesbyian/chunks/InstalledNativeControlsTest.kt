@@ -189,7 +189,7 @@ class InstalledNativeControlsTest {
                     val match = hasTestTag(control) and hasText(label) and hasClickAction()
                     rule.waitUntil(20_000) { rule.onAllNodes(match).fetchSemanticsNodes().size == 1 }
                     rule.waitUntil(20_000) { rule.onAllNodes(match and isEnabled()).fetchSemanticsNodes().size == 1 }
-                    LazyComposeActions.activateOnce(rule, match)
+                    LazyComposeActions.activateOnce(rule, match, scrollToTarget = false)
                 }
                 assertEquals(false, engine.superSeeding(hash))
                 assertEquals(LocalTransferState.SEEDING, engine.status(hash)?.state)
@@ -200,10 +200,14 @@ class InstalledNativeControlsTest {
                 for (value in listOf(true, false)) {
                     toggle(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING_TOGGLE,
                         if (value) "Turn super-seeding on" else "Turn super-seeding off")
-                    rule.waitUntil(25_000) {
-                        shown(if (value) "Turn super-seeding off" else "Turn super-seeding on") &&
-                            engine.superSeeding(hash) == value
+                    try {
+                        rule.waitUntil(25_000) { engine.superSeeding(hash) == value }
+                    } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+                        val outcome = LocalDetailsRuns.outcomes[hash]
+                        throw AssertionError("Native super-seeding did not reach $value. Details reported: ${outcome ?: "unavailable"}", timeout)
                     }
+                    val nextLabel = if (value) "Turn super-seeding off" else "Turn super-seeding on"
+                    rule.waitUntil(25_000) { shown(nextLabel) }
                 }
                 assertEquals(false to false, engine.uploadOnlyFlags(hash))
                 tag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY)

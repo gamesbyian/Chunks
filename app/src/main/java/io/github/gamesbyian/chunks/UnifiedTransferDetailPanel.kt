@@ -17,6 +17,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -104,6 +105,11 @@ internal fun UnifiedTransferDetailPanel(
         mutableStateOf(DetailsShortcut.pending?.takeIf { it.key == detail.key }?.section?.takeIf { !it.inline }?.name) }
     val unfolded = rememberSaveable(detail.key.environment.value, detail.key.storedIdentity()) { mutableStateOf("") }
     val nav = remember(opened, unfolded) { DetailsNav(opened, unfolded) }
+    val seedDisclosures = if (detail.key.environment == EnvironmentSnapshots.LOCAL) {
+        key(detail.observation?.localRegistration, detail.observation?.reportedSaveFolder, hidden) {
+            rememberSaveable(saver = LocalSeedDisclosures.Saver) { LocalSeedDisclosures() }
+        }
+    } else null
     val section = nav.open.takeUnless { hidden }
     // A view opened from the card goes back to the list. One opened from the dashboard goes back to the dashboard.
     val leave = detailsShortcutBack(detail.key, nav, onBack)
@@ -113,7 +119,7 @@ internal fun UnifiedTransferDetailPanel(
     val dashboardScroll = rememberScrollState()
     val sectionScrolls = remember { mutableMapOf<DetailsSection, ScrollState>() }
     val current = detail.readState == TransferDetailReadState.CURRENT
-    CompositionLocalProvider(LocalDetailsNav provides nav) {
+    CompositionLocalProvider(LocalDetailsNav provides nav, LocalSeedDisclosureState provides seedDisclosures) {
         DetailsColumn(
             // The global root keeps its Transfers pane title, but entering
             // dedicated Details is a distinct screen-reader window. Never put
