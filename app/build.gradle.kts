@@ -9,13 +9,13 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.HexFormat
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -157,13 +157,21 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
-enum class PinnedNativeTarget { ANDROID, LINUX }
+data class PinnedNativeAsset(val name: String, val digestKey: String, val outputDirectory: String)
+
+enum class PinnedNativeTarget(val assets: List<PinnedNativeAsset>) {
+    ANDROID(listOf(
+        PinnedNativeAsset("libtorrent4j-android-arm64.so", "android_arm64_v8a_sha256", "arm64-v8a"),
+        PinnedNativeAsset("libtorrent4j-android-x86_64.so", "android_x86_64_sha256", "x86_64")
+    )),
+    LINUX(listOf(PinnedNativeAsset("libtorrent4j-linux-x86_64.so", "linux_x86_64_sha256", "lib/x86_64")))
+}
 
 /** Stream the pinned native libraries required by one build target into their existing output layout. */
 abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
     @get:InputFile abstract val lock: RegularFileProperty
-    @get:Optional @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val localAssets: DirectoryProperty
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val localAssets: ConfigurableFileCollection
     @get:Input abstract val nativeTarget: Property<PinnedNativeTarget>
     @get:OutputDirectory abstract val output: DirectoryProperty
 
@@ -176,22 +184,14 @@ abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
             }
         }
         val tag = requireNotNull(pins["release_tag"]?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) }) { "release_tag" }
-        val assets = when (nativeTarget.get()) {
-            PinnedNativeTarget.ANDROID -> listOf(
-                Triple("libtorrent4j-android-arm64.so", "android_arm64_v8a_sha256", "arm64-v8a"),
-                Triple("libtorrent4j-android-x86_64.so", "android_x86_64_sha256", "x86_64")
-            )
-            PinnedNativeTarget.LINUX -> listOf(
-                Triple("libtorrent4j-linux-x86_64.so", "linux_x86_64_sha256", "lib/x86_64")
-            )
-        }
-        for ((asset, key, directory) in assets) {
+        val supplied = localAssets.files.associateBy { it.name }
+        for ((asset, key, directory) in nativeTarget.get().assets) {
             val pin = requireNotNull(pins[key]?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }) { "missing pin $key" }
             val target = output.file("$directory/libtorrent4j.so").get().asFile.toPath()
             Files.createDirectories(target.parent)
             val partial = Files.createTempFile(target.parent, "libtorrent4j-", ".partial")
             try {
-                val local = localAssets.orNull?.file(asset)?.asFile
+                val local = supplied[asset]
                 val actual = if (local != null) local.inputStream().use { stage(it, partial, asset) }
                 else download("https://github.com/gamesbyian/Chunks/releases/download/$tag/$asset") { input ->
                     stage(input, partial, asset)
@@ -258,7 +258,10 @@ fun registerPinnedNative(name: String, target: PinnedNativeTarget, directory: St
     tasks.register<FetchPinnedLibtorrent4jNative>(name) {
         lock.set(layout.projectDirectory.file("native/libtorrent4j-native.properties"))
         val projectRoot = rootProject.layout.projectDirectory
-        localAssets.set(providers.gradleProperty("chunks.pinnedNativeDir").map(projectRoot::dir))
+        localAssets.from(providers.gradleProperty("chunks.pinnedNativeDir").map { configured ->
+            val localDirectory = projectRoot.dir(configured)
+            target.assets.map { localDirectory.file(it.name) }
+        }.orElse(emptyList()))
         nativeTarget.set(target)
         output.set(layout.buildDirectory.dir("pinned-native/$directory"))
     }
