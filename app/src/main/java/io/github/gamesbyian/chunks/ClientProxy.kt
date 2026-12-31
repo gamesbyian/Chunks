@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,60 +39,30 @@ import kotlinx.coroutines.withContext
  * accounts. A record that cannot be read stops that server's connections; it never falls back to a direct one.
  */
 internal class ClientProxyStore internal constructor(context: Context) : ClientRouteSource {
-    private val prefs = context.applicationContext.getSharedPreferences("chunks_client_proxies_v1", Context.MODE_PRIVATE)
+    private val records = ClientConnectionRecords(
+        context.applicationContext.getSharedPreferences("chunks_client_proxies_v1", Context.MODE_PRIVATE)
+    )
 
-    override fun lookup(origin: String): ClientRouteLookup = synchronized(routeLock) {
-        if (failedOrigins[prefs]?.contains(origin) == true) ClientRouteLookup.Unreadable else readRoute(origin)
-    }
+    override fun lookup(origin: String): ClientRouteLookup = try {
+        val text = records.read(origin)
+        if (text == null) ClientRouteLookup.None
+        else ClientRoute.parse(text)?.let(ClientRouteLookup::Saved) ?: ClientRouteLookup.Unreadable
+    } catch (_: Exception) { ClientRouteLookup.Unreadable }
 
-    private fun readRoute(origin: String): ClientRouteLookup = try {
-        val text = prefs.getString(origin, null)
-        when {
-            text != null -> ClientRoute.parse(text)?.let(ClientRouteLookup::Saved) ?: ClientRouteLookup.Unreadable
-            prefs.contains(origin) -> ClientRouteLookup.Unreadable
-            else -> ClientRouteLookup.None
-        }
-    } catch (_: RuntimeException) { ClientRouteLookup.Unreadable }
+    /** True only once the exact route record has committed and read back. */
+    fun save(origin: String, route: ClientRoute): Boolean = records.write(origin, route.text)
+    fun remove(origin: String): Boolean = records.write(origin, null)
 
-    /** Keep the exact origin blocked until its route change has both committed and read back. */
-    fun save(origin: String, route: ClientRoute): Boolean = update(origin, route)
-    fun remove(origin: String): Boolean = update(origin, null)
-
-    private fun update(origin: String, route: ClientRoute?): Boolean = synchronized(routeLock) {
-        val expected = route?.let(ClientRouteLookup::Saved) ?: ClientRouteLookup.None
-        val confirmed = try {
-            val edit = prefs.edit()
-            if (route == null) edit.remove(origin) else edit.putString(origin, route.text)
-            edit.commit() && readRoute(origin) == expected
-        } catch (_: RuntimeException) { false }
-        // Android may expose the new in-process value even when it cannot confirm the disk write.
-        if (confirmed) {
-            failedOrigins[prefs]?.let { pending ->
-                pending.remove(origin)
-                if (pending.isEmpty()) failedOrigins.remove(prefs)
-            }
-        } else failedOrigins.getOrPut(prefs) { mutableSetOf() }.add(origin)
-        confirmed
-    }
-
-    fun origins(): List<String> = synchronized(routeLock) {
-        (prefs.all.keys + failedOrigins[prefs].orEmpty()).sorted()
-    }
+    fun origins(): List<String> = records.keys().sorted()
 
     override fun covers(host: String): Boolean {
         val wanted = ClientAccount.of(if (':' in host && !host.startsWith("[")) "[$host]" else host, "")
             ?.origin?.substringBeforeLast(':') ?: return false
-        fun matches(origin: String) = origin.substringBeforeLast(':') == wanted
-        return synchronized(routeLock) {
-            try {
-                failedOrigins[prefs].orEmpty().any(::matches) || prefs.all.keys.any(::matches)
-            } catch (_: RuntimeException) { true }
-        }
+        return try { records.anyKey { it.substringBeforeLast(':') == wanted } }
+        catch (_: RuntimeException) { true }
     }
 
     companion object {
-        private val routeLock = Any()
-        private val failedOrigins = java.util.WeakHashMap<SharedPreferences, MutableSet<String>>()
         @Volatile private var instance: ClientProxyStore? = null
         fun shared(context: Context): ClientProxyStore =
             instance ?: synchronized(this) { instance ?: ClientProxyStore(context).also { instance = it } }
