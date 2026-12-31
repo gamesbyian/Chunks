@@ -71,32 +71,49 @@ interface MediaMetadataProvider {
 
 /** Shared status → outcome mapping and safe JSON fetching for adapters. */
 internal object ProviderHttp {
-    fun fetchJson(http: MediaHttp, info: MediaProviderInfo, url: String, headers: Map<String, String> = emptyMap(),
-                  now: () -> Long = System::currentTimeMillis, postBody: String? = null): Pair<Json?, MediaProviderOutcome?> {
+    fun searchJson(
+        http: MediaHttp, info: MediaProviderInfo, url: String, headers: Map<String, String> = emptyMap(),
+        postBody: String? = null, decode: (Json) -> MediaProviderOutcome
+    ): MediaProviderOutcome = exchangeJson(http, info, url, headers, postBody, System::currentTimeMillis, { it }, decode)
+
+    /** Optional provider detail. Only callers with their own retry policy need the failure reason. */
+    fun readJson(
+        http: MediaHttp, info: MediaProviderInfo, url: String, headers: Map<String, String> = emptyMap(),
+        now: () -> Long = System::currentTimeMillis, onFailure: ((MediaProviderOutcome) -> Unit)? = null
+    ): Json? = exchangeJson(http, info, url, headers, null, now, { failure ->
+        onFailure?.invoke(failure)
+        null
+    }, { it })
+
+    private inline fun <T> exchangeJson(
+        http: MediaHttp, info: MediaProviderInfo, url: String, headers: Map<String, String>,
+        postBody: String?, now: () -> Long, failed: (MediaProviderOutcome) -> T, parsed: (Json) -> T
+    ): T {
         val resp = try {
             val h = mapOf("Accept" to "application/json") + headers
             if (postBody != null) http.postJson(url, info.apiHostPolicy, postBody, h, maxBytes = 1_500_000)
             else http.get(url, info.apiHostPolicy, h, maxBytes = 1_500_000)
         } catch (e: MediaHttpException) {
-            return null to MediaProviderOutcome.Failed(when (e.failure) {
+            return failed(MediaProviderOutcome.Failed(when (e.failure) {
                 MediaHttpFailure.OFFLINE -> "Offline"
                 MediaHttpFailure.TIMEOUT -> "Timed out"
                 MediaHttpFailure.TOO_LARGE -> "Response too large"
                 else -> "Network error"
-            }, retryable = e.failure != MediaHttpFailure.TOO_LARGE && e.failure != MediaHttpFailure.BLOCKED_HOST)
+            }, retryable = e.failure != MediaHttpFailure.TOO_LARGE && e.failure != MediaHttpFailure.BLOCKED_HOST))
         }
         when (resp.status) {
-            200 -> {}
-            404 -> return null to MediaProviderOutcome.NotFound
-            401, 403 -> return null to MediaProviderOutcome.Unauthorized
-            429 -> return null to MediaProviderOutcome.RateLimited(retryAfterMs(resp.header("Retry-After"), now()) ?: 30_000)
-            503 -> return null to MediaProviderOutcome.RateLimited(retryAfterMs(resp.header("Retry-After"), now()) ?: 60_000)
-            in 500..599 -> return null to MediaProviderOutcome.Failed("Provider error ${resp.status}", retryable = true)
-            else -> return null to MediaProviderOutcome.Failed("Unexpected status ${resp.status}", retryable = false)
+            200 -> Unit
+            404 -> return failed(MediaProviderOutcome.NotFound)
+            401, 403 -> return failed(MediaProviderOutcome.Unauthorized)
+            429 -> return failed(MediaProviderOutcome.RateLimited(retryAfterMs(resp.header("Retry-After"), now()) ?: 30_000))
+            503 -> return failed(MediaProviderOutcome.RateLimited(retryAfterMs(resp.header("Retry-After"), now()) ?: 60_000))
+            in 500..599 -> return failed(MediaProviderOutcome.Failed("Provider error ${resp.status}", retryable = true))
+            else -> return failed(MediaProviderOutcome.Failed("Unexpected status ${resp.status}", retryable = false))
         }
-        return try { Json.parse(resp.text) to null } catch (e: MediaJsonException) {
-            null to MediaProviderOutcome.BadSchema("Malformed JSON")
+        val json = try { Json.parse(resp.text) } catch (_: MediaJsonException) {
+            return failed(MediaProviderOutcome.BadSchema("Malformed JSON"))
         }
+        return parsed(json)
     }
 
     /** Retry-After is delta-seconds or an HTTP-date; clamp to [1s, 1h]. */

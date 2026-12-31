@@ -43,26 +43,26 @@ class OpenLibraryProvider : MediaMetadataProvider {
     }
 
     private fun searchUrl(http: MediaHttp, params: String): MediaProviderOutcome {
-        val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://openlibrary.org/search.json?$params&fields=key,title,author_name,author_key,first_publish_year,cover_i,edition_count")
-        if (failure != null) return failure
-        val docs = json?.get("docs") as? Json.Arr ?: return MediaProviderOutcome.BadSchema("Missing docs")
-        val candidates = docs.items.mapNotNull { d ->
-            val key = d["key"]?.string?.takeIf { it.matches(Regex("/works/OL\\d+W")) } ?: return@mapNotNull null
-            val title = d["title"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val cover = d["cover_i"]?.long?.takeIf { it > 0 }
-            val olid = key.removePrefix("/works/")
-            MediaCandidate(
-                ref = MediaMetadataCacheKey(ID, "work", olid), kind = MediaKind.BOOK, title = title,
-                year = d["first_publish_year"]?.int?.takeIf { it in 1000..2100 }?.takeIf { it >= 1870 },
-                creators = d["author_name"]?.array?.mapNotNull { it.string }?.take(4) ?: emptyList(),
-                creatorRefs = authorRefs(d),
-                artwork = listOfNotNull(cover?.let { ArtworkCandidate(ID, "https://covers.openlibrary.org/b/id/$it-L.jpg?default=false", ArtworkRole.POSTER) }),
-                attribution = MediaAttribution("Open Library", info.license, "https://openlibrary.org$key"),
-                // Edition count is only a tiebreaker between equally matching works.
-                providerScore = d["edition_count"]?.long?.let { minOf(1.0, it / 200.0) })
+        return ProviderHttp.searchJson(http, info,
+            "https://openlibrary.org/search.json?$params&fields=key,title,author_name,author_key,first_publish_year,cover_i,edition_count") { json ->
+            val docs = json.get("docs") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema("Missing docs")
+            val candidates = docs.items.mapNotNull { d ->
+                val key = d["key"]?.string?.takeIf { it.matches(Regex("/works/OL\\d+W")) } ?: return@mapNotNull null
+                val title = d["title"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val cover = d["cover_i"]?.long?.takeIf { it > 0 }
+                val olid = key.removePrefix("/works/")
+                MediaCandidate(
+                    ref = MediaMetadataCacheKey(ID, "work", olid), kind = MediaKind.BOOK, title = title,
+                    year = d["first_publish_year"]?.int?.takeIf { it in 1000..2100 }?.takeIf { it >= 1870 },
+                    creators = d["author_name"]?.array?.mapNotNull { it.string }?.take(4) ?: emptyList(),
+                    creatorRefs = authorRefs(d),
+                    artwork = listOfNotNull(cover?.let { ArtworkCandidate(ID, "https://covers.openlibrary.org/b/id/$it-L.jpg?default=false", ArtworkRole.POSTER) }),
+                    attribution = MediaAttribution("Open Library", info.license, "https://openlibrary.org$key"),
+                    // Edition count is only a tiebreaker between equally matching works.
+                    providerScore = d["edition_count"]?.long?.let { minOf(1.0, it / 200.0) })
+            }
+            if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
         }
-        return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
     override val refinesWithoutSeason: Boolean get() = true
@@ -74,8 +74,7 @@ class OpenLibraryProvider : MediaMetadataProvider {
     override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
         if (candidate.ref.provider != ID || candidate.ref.entityType != "work") return candidate
         val olid = candidate.ref.externalId.takeIf { it.matches(Regex("OL\\d{1,12}W")) } ?: return candidate
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://openlibrary.org/works/$olid.json")
-        if (failure != null || json == null) return candidate
+        val json = ProviderHttp.readJson(http, info, "https://openlibrary.org/works/$olid.json") ?: return candidate
         val description = (json["description"]?.string ?: json["description"]?.get("value")?.string)
             // Open Library descriptions often end with a source note or link list after a rule.
             ?.substringBefore("\n----")?.replace(Regex("\\[([^\\]]{1,200})]\\([^)]{0,500}\\)"), "$1")
@@ -94,8 +93,7 @@ class OpenLibraryProvider : MediaMetadataProvider {
     override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
         if (candidate.ref.provider != ID || candidate.ref.entityType != "work") return emptyList()
         val olid = candidate.ref.externalId.takeIf { it.matches(Regex("OL\\d{1,12}W")) } ?: return emptyList()
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://openlibrary.org/works/$olid/editions.json?limit=50")
-        if (failure != null || json == null) return emptyList()
+        val json = ProviderHttp.readJson(http, info, "https://openlibrary.org/works/$olid/editions.json?limit=50") ?: return emptyList()
         return (json["entries"] as? Json.Arr)?.items.orEmpty().asSequence()
             .flatMap { it["covers"]?.array.orEmpty().asSequence() }
             .mapNotNull { it.long?.takeIf { id -> id in 1..9_999_999_999L } }

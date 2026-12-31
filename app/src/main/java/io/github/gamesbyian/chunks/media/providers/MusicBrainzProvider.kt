@@ -36,28 +36,28 @@ class MusicBrainzProvider : MediaMetadataProvider {
             append("releasegroup:\"").append(luceneEscape(query.title)).append('"')
             query.creator?.let { append(" AND artist:\"").append(luceneEscape(it)).append('"') }
         }
-        val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://musicbrainz.org/ws/2/release-group/?query=${ProviderHttp.enc(lucene)}&fmt=json&limit=8")
-        if (failure != null) return failure
-        val groups = json?.get("release-groups") as? Json.Arr ?: return MediaProviderOutcome.BadSchema("Missing release-groups")
-        val candidates = groups.items.mapNotNull { g ->
-            val id = g["id"]?.string?.takeIf { it.matches(UUID) } ?: return@mapNotNull null
-            val title = g["title"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val credits = g["artist-credit"]?.array ?: emptyList()
-            val artists = credits.mapNotNull { it["name"]?.string }
-            // The "Various Artists" placeholder would relate every compilation to every other.
-            val artistRefs = credits.mapNotNull { c -> c["artist"]?.get("id")?.string?.takeIf { it.matches(UUID) && it != VARIOUS_ARTISTS }
-                ?.let { MediaCreatorRef.of("$ID:artist:$it", c["artist"]?.get("name")?.string ?: c["name"]?.string) } }.take(4)
-            val secondary = g["secondary-types"]?.array?.mapNotNull { it.string } ?: emptyList()
-            MediaCandidate(
-                ref = MediaMetadataCacheKey(ID, "release-group", id), kind = MediaKind.MUSIC_ALBUM, title = title,
-                year = ProviderHttp.year(g["first-release-date"]?.string), creators = artists, creatorRefs = artistRefs,
-                genres = listOfNotNull(g["primary-type"]?.string) + secondary,
-                artwork = listOf(ArtworkCandidate(ID, "https://coverartarchive.org/release-group/$id/front-500", ArtworkRole.SQUARE, 500, 500)),
-                attribution = MediaAttribution("MusicBrainz", "CC0", "https://musicbrainz.org/release-group/$id"),
-                providerScore = g["score"]?.double?.div(100.0))
+        return ProviderHttp.searchJson(http, info,
+            "https://musicbrainz.org/ws/2/release-group/?query=${ProviderHttp.enc(lucene)}&fmt=json&limit=8") { json ->
+            val groups = json.get("release-groups") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema("Missing release-groups")
+            val candidates = groups.items.mapNotNull { g ->
+                val id = g["id"]?.string?.takeIf { it.matches(UUID) } ?: return@mapNotNull null
+                val title = g["title"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val credits = g["artist-credit"]?.array ?: emptyList()
+                val artists = credits.mapNotNull { it["name"]?.string }
+                // The "Various Artists" placeholder would relate every compilation to every other.
+                val artistRefs = credits.mapNotNull { c -> c["artist"]?.get("id")?.string?.takeIf { it.matches(UUID) && it != VARIOUS_ARTISTS }
+                    ?.let { MediaCreatorRef.of("$ID:artist:$it", c["artist"]?.get("name")?.string ?: c["name"]?.string) } }.take(4)
+                val secondary = g["secondary-types"]?.array?.mapNotNull { it.string } ?: emptyList()
+                MediaCandidate(
+                    ref = MediaMetadataCacheKey(ID, "release-group", id), kind = MediaKind.MUSIC_ALBUM, title = title,
+                    year = ProviderHttp.year(g["first-release-date"]?.string), creators = artists, creatorRefs = artistRefs,
+                    genres = listOfNotNull(g["primary-type"]?.string) + secondary,
+                    artwork = listOf(ArtworkCandidate(ID, "https://coverartarchive.org/release-group/$id/front-500", ArtworkRole.SQUARE, 500, 500)),
+                    attribution = MediaAttribution("MusicBrainz", "CC0", "https://musicbrainz.org/release-group/$id"),
+                    providerScore = g["score"]?.double?.div(100.0))
+            }
+            if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
         }
-        return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
     override val refinesWithoutSeason: Boolean get() = true
@@ -69,8 +69,7 @@ class MusicBrainzProvider : MediaMetadataProvider {
     override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
         if (candidate.ref.provider != ID || candidate.ref.entityType != "release-group") return candidate
         val id = candidate.ref.externalId.takeIf { it.matches(UUID) } ?: return candidate
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://musicbrainz.org/ws/2/release-group/$id?inc=genres&fmt=json")
-        if (failure != null || json == null) return candidate
+        val json = ProviderHttp.readJson(http, info, "https://musicbrainz.org/ws/2/release-group/$id?inc=genres&fmt=json") ?: return candidate
         val genres = json["genres"]?.array.orEmpty()
             .mapNotNull { g -> g["name"]?.string?.trim()?.takeIf { it.isNotEmpty() && it.length <= 40 }?.let { it to (g["count"]?.long ?: 0) } }
             .filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }.distinct().take(3)
@@ -84,8 +83,7 @@ class MusicBrainzProvider : MediaMetadataProvider {
     override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
         if (candidate.ref.provider != ID || candidate.ref.entityType != "release-group") return emptyList()
         val id = candidate.ref.externalId.takeIf { it.matches(UUID) } ?: return emptyList()
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://musicbrainz.org/ws/2/release?release-group=$id&fmt=json&limit=25")
-        if (failure != null || json == null) return emptyList()
+        val json = ProviderHttp.readJson(http, info, "https://musicbrainz.org/ws/2/release?release-group=$id&fmt=json&limit=25") ?: return emptyList()
         return (json["releases"] as? Json.Arr)?.items.orEmpty().asSequence()
             .filter { it["cover-art-archive"]?.get("front")?.bool == true }
             .mapNotNull { r -> r["id"]?.string?.takeIf { it.matches(UUID) } }.distinct().take(12)

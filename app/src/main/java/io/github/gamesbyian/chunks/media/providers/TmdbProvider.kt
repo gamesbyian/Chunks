@@ -37,31 +37,29 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         val movie = query.kind == MediaKind.MOVIE
         val path = if (movie) "search/movie" else "search/tv"
         val yearParam = query.year?.let { if (movie) "&year=$it" else "&first_air_date_year=$it" } ?: ""
-        // A v4 read-access token is a JWT and goes in the header; a v3 key is a query parameter.
-        val bearer = key.startsWith("eyJ")
-        val auth = if (bearer) "" else "&api_key=${ProviderHttp.enc(key)}"
-        val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
-        val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://api.themoviedb.org/3/$path?query=${ProviderHttp.enc(query.title)}$yearParam&include_adult=false$auth", headers)
-        if (failure != null) return failure
-        val results = json?.get("results") as? Json.Arr ?: return MediaProviderOutcome.BadSchema("Missing results")
-        val candidates = results.items.take(10).mapNotNull { r ->
-            val id = r["id"]?.long ?: return@mapNotNull null
-            if (r["adult"]?.bool == true) return@mapNotNull null
-            val title = (if (movie) r["title"] else r["name"])?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val original = (if (movie) r["original_title"] else r["original_name"])?.string?.takeIf { it != title }
-            val date = (if (movie) r["release_date"] else r["first_air_date"])?.string
-            MediaCandidate(
-                ref = MediaMetadataCacheKey(ID, if (movie) "movie" else "tv", id.toString()),
-                kind = if (movie) MediaKind.MOVIE else MediaKind.TV_SERIES, title = title, originalTitle = original,
-                year = ProviderHttp.year(date), overview = ProviderHttp.plain(r["overview"]?.string),
-                artwork = listOfNotNull(
-                    r["poster_path"]?.string?.let(::imagePath)?.let { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/w500$it", ArtworkRole.POSTER) },
-                    r["backdrop_path"]?.string?.let(::imagePath)?.let { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/w780$it", ArtworkRole.BANNER) }),
-                attribution = MediaAttribution("TMDB", info.license, "https://www.themoviedb.org/${if (movie) "movie" else "tv"}/$id"),
-                providerScore = r["popularity"]?.double?.let { minOf(1.0, it / 100.0) })
+        val api = Api(key, http)
+        return api.search(
+            "$path?query=${ProviderHttp.enc(query.title)}$yearParam&include_adult=false"
+        ) { json ->
+            val results = json.get("results") as? Json.Arr ?: return@search MediaProviderOutcome.BadSchema("Missing results")
+            val candidates = results.items.take(10).mapNotNull { r ->
+                val id = r["id"]?.long ?: return@mapNotNull null
+                if (r["adult"]?.bool == true) return@mapNotNull null
+                val title = (if (movie) r["title"] else r["name"])?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val original = (if (movie) r["original_title"] else r["original_name"])?.string?.takeIf { it != title }
+                val date = (if (movie) r["release_date"] else r["first_air_date"])?.string
+                MediaCandidate(
+                    ref = MediaMetadataCacheKey(ID, if (movie) "movie" else "tv", id.toString()),
+                    kind = if (movie) MediaKind.MOVIE else MediaKind.TV_SERIES, title = title, originalTitle = original,
+                    year = ProviderHttp.year(date), overview = ProviderHttp.plain(r["overview"]?.string),
+                    artwork = listOfNotNull(
+                        r["poster_path"]?.string?.let(::imagePath)?.let { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/w500$it", ArtworkRole.POSTER) },
+                        r["backdrop_path"]?.string?.let(::imagePath)?.let { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/w780$it", ArtworkRole.BANNER) }),
+                    attribution = MediaAttribution("TMDB", info.license, "https://www.themoviedb.org/${if (movie) "movie" else "tv"}/$id"),
+                    providerScore = r["popularity"]?.double?.let { minOf(1.0, it / 100.0) })
+            }
+            if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
         }
-        return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
     override val refinesWithoutSeason: Boolean get() = true
@@ -132,11 +130,19 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
     private inner class Api(private val key: String, private val http: MediaHttp) {
         // A v4 read-access token is a JWT and goes in the header; a v3 key is a query parameter.
         private val bearer = key.startsWith("eyJ")
-        fun get(path: String): Json? {
-            val auth = if (bearer) "" else (if ('?' in path) "&" else "?") + "api_key=${ProviderHttp.enc(key)}"
-            val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
-            val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.themoviedb.org/3/$path$auth", headers)
-            return json.takeIf { failure == null }
+        private val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
+        private val encodedKey = if (bearer) null else ProviderHttp.enc(key)
+
+        fun get(path: String): Json? = ProviderHttp.readJson(http, info, url(path), headers)
+
+        fun search(path: String, decode: (Json) -> MediaProviderOutcome): MediaProviderOutcome =
+            ProviderHttp.searchJson(http, info, url(path), headers, decode = decode)
+
+        private fun url(path: String): String {
+            val base = "https://api.themoviedb.org/3/$path"
+            val key = encodedKey ?: return base
+            val separator = if ('?' in path) '&' else '?'
+            return "$base${separator}api_key=$key"
         }
     }
 

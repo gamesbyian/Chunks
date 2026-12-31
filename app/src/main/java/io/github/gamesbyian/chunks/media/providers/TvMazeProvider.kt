@@ -29,12 +29,12 @@ class TvMazeProvider : MediaMetadataProvider {
         apiHosts = setOf("api.tvmaze.com"), artworkHosts = setOf("static.tvmaze.com"))
 
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/search/shows?q=${ProviderHttp.enc(query.title)}")
-        if (failure != null) return failure
-        val items = (json as? Json.Arr)?.items ?: return MediaProviderOutcome.BadSchema("Expected array")
-        // TVmaze "weight" (0..100 popularity) is a better tiebreaker than its fuzzy search score.
-        val candidates = items.mapNotNull { item -> item["show"]?.let { show(it, it["weight"]?.double?.div(100.0)) } }
-        return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
+        return ProviderHttp.searchJson(http, info, "https://api.tvmaze.com/search/shows?q=${ProviderHttp.enc(query.title)}") { json ->
+            val items = (json as? Json.Arr)?.items ?: return@searchJson MediaProviderOutcome.BadSchema("Expected array")
+            // TVmaze "weight" (0..100 popularity) is a better tiebreaker than its fuzzy search score.
+            val candidates = items.mapNotNull { item -> item["show"]?.let { show(it, it["weight"]?.double?.div(100.0)) } }
+            if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
+        }
     }
 
     override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
@@ -48,9 +48,8 @@ class TvMazeProvider : MediaMetadataProvider {
 
     private fun refineSeason(candidate: MediaCandidate, id: String, season: Int, episode: Int?, http: MediaHttp): MediaCandidate {
         if (episode != null) {
-            val (json, failure) = ProviderHttp.fetchJson(http, info,
-                "https://api.tvmaze.com/shows/${ProviderHttp.enc(id)}/episodebynumber?season=$season&number=$episode")
-            if (failure != null || json == null) return candidate
+            val json = ProviderHttp.readJson(http, info,
+                "https://api.tvmaze.com/shows/${ProviderHttp.enc(id)}/episodebynumber?season=$season&number=$episode") ?: return candidate
             val name = json["name"]?.string ?: return candidate
             val still = image(json["image"], ArtworkRole.BANNER)
             val crew = json["id"]?.long?.let { episodeCrew(it, http) } ?: emptyList()
@@ -61,8 +60,7 @@ class TvMazeProvider : MediaMetadataProvider {
                 artwork = candidate.artwork + listOfNotNull(still),
                 attribution = candidate.attribution.copy(pageUrl = json["url"]?.string?.takeIf { it.startsWith("https://www.tvmaze.com/") } ?: candidate.attribution.pageUrl))
         }
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/shows/${ProviderHttp.enc(id)}/seasons")
-        if (failure != null || json == null) return candidate
+        val json = ProviderHttp.readJson(http, info, "https://api.tvmaze.com/shows/${ProviderHttp.enc(id)}/seasons") ?: return candidate
         val s = json.array.firstOrNull { it["number"]?.int == season } ?: return candidate
         // Season-specific art is preferred only once that exact season is established.
         val poster = image(s["image"], ArtworkRole.POSTER)?.copy(season = season)
@@ -92,8 +90,7 @@ class TvMazeProvider : MediaMetadataProvider {
 
     /** Show-level main cast in billing order (self appearances excluded); failures add nothing. */
     private fun actors(showId: String, http: MediaHttp): List<MediaCreatorRef> {
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/shows/${ProviderHttp.enc(showId)}/cast")
-        if (failure != null || json !is Json.Arr) return emptyList()
+        val json = ProviderHttp.readJson(http, info, "https://api.tvmaze.com/shows/${ProviderHttp.enc(showId)}/cast") as? Json.Arr ?: return emptyList()
         return json.items.asSequence().filter { it["self"]?.bool != true }
             .mapNotNull { c -> val p = c["person"]; p?.get("id")?.long?.let { MediaCreatorRef.of("tvmaze:cast:$it", p["name"]?.string) } }
             .distinctBy { it.id }.take(6).toList()
@@ -105,8 +102,7 @@ class TvMazeProvider : MediaMetadataProvider {
     override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
         if (candidate.ref.provider != ID || candidate.ref.entityType != "show") return emptyList()
         val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,10}")) } ?: return emptyList()
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/shows/$id/images")
-        if (failure != null || json !is Json.Arr) return emptyList()
+        val json = ProviderHttp.readJson(http, info, "https://api.tvmaze.com/shows/$id/images") as? Json.Arr ?: return emptyList()
         return json.items.sortedByDescending { it["main"]?.bool == true }.asSequence().mapNotNull { img ->
             val role = when (img["type"]?.string) { "poster" -> ArtworkRole.POSTER; "banner", "background" -> ArtworkRole.BANNER; else -> null }
                 ?: return@mapNotNull null
@@ -118,8 +114,7 @@ class TvMazeProvider : MediaMetadataProvider {
 
     /** Episode-specific writing and directing credits; absent or failed lookups add nothing. */
     private fun episodeCrew(episodeId: Long, http: MediaHttp): List<MediaCreatorRef> {
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://api.tvmaze.com/episodes/$episodeId/guestcrew")
-        if (failure != null || json !is Json.Arr) return emptyList()
+        val json = ProviderHttp.readJson(http, info, "https://api.tvmaze.com/episodes/$episodeId/guestcrew") as? Json.Arr ?: return emptyList()
         val writers = json.items.asSequence().filter { it["guestCrewType"]?.string?.lowercase()?.let { t -> WRITING.any { w -> t.contains(w) } } == true }
             .mapNotNull { c -> val p = c["person"]; p?.get("id")?.long?.let { MediaCreatorRef.of("tvmaze:person:$it", p["name"]?.string) } }
             .distinctBy { it.id }.take(4).toList()

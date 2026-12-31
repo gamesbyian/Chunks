@@ -41,24 +41,24 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         artworkKinds = emptySet())
 
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
-        val (json, failure) = ProviderHttp.fetchJson(http, info,
+        return ProviderHttp.searchJson(http, info,
             "https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en&uselang=en&type=item&limit=12&search=" +
-                ProviderHttp.enc(query.title))
-        if (failure != null) return failure
-        val items = json?.get("search") as? Json.Arr ?: return MediaProviderOutcome.BadSchema("Missing search")
-        val candidates = items.items.mapNotNull { item ->
-            val id = item["id"]?.string?.takeIf { it.matches(QID) } ?: return@mapNotNull null
-            val label = item["label"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val desc = item["description"]?.string ?: return@mapNotNull null
-            val parsed = describe(desc) ?: return@mapNotNull null
-            if (!parsed.kind.compatibleWith(query.kind)) return@mapNotNull null
-            MediaCandidate(
-                ref = MediaMetadataCacheKey(ID, "item", id), kind = parsed.kind,
-                title = label, year = parsed.year, creators = listOfNotNull(parsed.creator), overview = desc,
-                attribution = MediaAttribution("Wikidata", "CC0", "https://www.wikidata.org/wiki/$id"),
-                aliases = item["aliases"]?.array?.mapNotNull { it.string }?.take(8) ?: emptyList())
+                ProviderHttp.enc(query.title)) { json ->
+            val items = json.get("search") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema("Missing search")
+            val candidates = items.items.mapNotNull { item ->
+                val id = item["id"]?.string?.takeIf { it.matches(QID) } ?: return@mapNotNull null
+                val label = item["label"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val desc = item["description"]?.string ?: return@mapNotNull null
+                val parsed = describe(desc) ?: return@mapNotNull null
+                if (!parsed.kind.compatibleWith(query.kind)) return@mapNotNull null
+                MediaCandidate(
+                    ref = MediaMetadataCacheKey(ID, "item", id), kind = parsed.kind,
+                    title = label, year = parsed.year, creators = listOfNotNull(parsed.creator), overview = desc,
+                    attribution = MediaAttribution("Wikidata", "CC0", "https://www.wikidata.org/wiki/$id"),
+                    aliases = item["aliases"]?.array?.mapNotNull { it.string }?.take(8) ?: emptyList())
+            }
+            if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
         }
-        return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
     override val refinesWithoutSeason: Boolean get() = true
@@ -74,9 +74,8 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
     override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
         if (candidate.ref.provider != ID) return candidate
         val qid = candidate.ref.externalId.takeIf { it.matches(QID) } ?: return candidate
-        val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=claims&ids=$qid")
-        if (failure != null || json == null) return candidate
+        val json = ProviderHttp.readJson(http, info,
+            "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=claims&ids=$qid") ?: return candidate
         val claims = json["entities"]?.get(qid)?.get("claims") ?: return candidate
         fun strings(property: String) = claimValues(claims, property).mapNotNull { it.string }
         fun items(property: String) = claimValues(claims, property)
@@ -202,10 +201,9 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
      * request). Without a stated licence, or off the upload host, there is no image.
      */
     private fun commonsImage(file: String, kind: MediaKind, http: MediaHttp): ArtworkCandidate? {
-        val (json, failure) = ProviderHttp.fetchJson(http, info,
+        val json = ProviderHttp.readJson(http, info,
             "https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url%7Cextmetadata" +
-                "&iiextmetadatafilter=LicenseShortName%7CArtist&iiurlwidth=500&titles=" + ProviderHttp.enc("File:$file"))
-        if (failure != null || json == null) return null
+                "&iiextmetadatafilter=LicenseShortName%7CArtist&iiurlwidth=500&titles=" + ProviderHttp.enc("File:$file")) ?: return null
         val info = (json["query"]?.get("pages") as? Json.Obj)?.members?.values?.firstOrNull()?.get("imageinfo")?.array?.firstOrNull() ?: return null
         val url = info["thumburl"]?.string?.takeIf { it.startsWith("https://upload.wikimedia.org/") } ?: return null
         val meta = info["extmetadata"]
@@ -231,13 +229,13 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         if (now < queryServiceUntil) return null
         val sparql = "SELECT ?p ?tmdb ?ol ?tvm ?mb WHERE { VALUES ?p { ${wanted.joinToString(" ") { "wd:$it" }} } " +
             "OPTIONAL { ?p wdt:P4985 ?tmdb } OPTIONAL { ?p wdt:P648 ?ol } OPTIONAL { ?p wdt:P11449 ?tvm } OPTIONAL { ?p wdt:P434 ?mb } }"
-        val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://query.wikidata.org/sparql?format=json&query=" + ProviderHttp.enc(sparql), now = clock)
-        if (failure != null || json == null) {
-            // Honour Retry-After (at least a minute); any other failure rests the service for ten minutes.
-            queryServiceUntil = now + if (failure is MediaProviderOutcome.RateLimited) maxOf(60_000L, failure.retryAfterMs) else 600_000L
-            return null
-        }
+        val json = ProviderHttp.readJson(http, info,
+            "https://query.wikidata.org/sparql?format=json&query=" + ProviderHttp.enc(sparql), now = clock,
+            onFailure = { failure ->
+                // Retry-After sets at least a minute. Other failures rest the service for ten minutes.
+                val delay = (failure as? MediaProviderOutcome.RateLimited)?.retryAfterMs
+                queryServiceUntil = now + (delay?.coerceAtLeast(60_000L) ?: 600_000L)
+            }) ?: return null
         val rows = json["results"]?.get("bindings")?.array ?: return null
         class Values {
             val tmdb = mutableSetOf<String>()
@@ -266,19 +264,17 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
 
     /** The one value of [property] on [qid] that matches [shape] (one small request); null when absent or ambiguous. */
     private fun singleClaim(qid: String, property: String, shape: Regex, http: MediaHttp): String? {
-        val (json, failure) = ProviderHttp.fetchJson(http, info,
-            "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&entity=$qid&property=$property")
-        if (failure != null || json == null) return null
+        val json = ProviderHttp.readJson(http, info,
+            "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&entity=$qid&property=$property") ?: return null
         return claimValues(json["claims"], property)
             .mapNotNull { it.string?.takeIf(shape::matches) }.distinct().singleOrNull()
     }
 
     /** English labels for at most 24 items in one request; missing labels are simply absent. */
     private fun labels(ids: List<String>, http: MediaHttp): Map<String, String> {
-        val (json, failure) = ProviderHttp.fetchJson(http, info,
+        val json = ProviderHttp.readJson(http, info,
             "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels&languages=en&ids=" +
-                ids.take(24).joinToString("%7C"))
-        if (failure != null || json == null) return emptyMap()
+                ids.take(24).joinToString("%7C")) ?: return emptyMap()
         return json["entities"]?.obj.orEmpty().mapNotNull { (q, e) ->
             e["labels"]?.get("en")?.get("value")?.string?.trim()?.takeIf { it.isNotEmpty() && q.matches(QID) }?.let { q to it.take(200) }
         }.toMap()
