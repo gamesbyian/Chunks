@@ -22,24 +22,24 @@ object MediaRelationBridge {
         val id = "${m.ref.provider}:${m.ref.entityType}:${m.ref.externalId}"
         if (id.length !in 3..256 || !qualifiedId.matches(id)) return unidentified
         if (m.kind.isTv && (m.season?.let { it < 0 } == true || m.episode?.let { it < 0 } == true)) return unidentified
-        val member = when {
-            m.kind.isTv && m.season != null && m.episode != null ->
-                MediaContentMember("media:episode", seriesId = id, season = m.season, episode = m.episode, credits = credits(m),
-                    equivalentIds = equivalents(m), storyIds = stories(m, id), specificTopics = topics(m),
-                links = links(m, id), universes = named(m, "wikidata:universe:", 2), characters = named(m, "wikidata:character:", 4),
-                source = m.attribution.providerName.takeIf(String::isNotBlank))
-            m.kind.isTv -> MediaContentMember("media:series", seriesId = id, credits = credits(m), equivalentIds = equivalents(m),
-                storyIds = stories(m, id), specificTopics = topics(m),
-                links = links(m, id), universes = named(m, "wikidata:universe:", 2), characters = named(m, "wikidata:character:", 4),
-                source = m.attribution.providerName.takeIf(String::isNotBlank))
-            else -> MediaContentMember("media:work", workId = id, credits = credits(m), equivalentIds = equivalents(m),
-                storyIds = stories(m, id), specificTopics = topics(m),
-                links = links(m, id), universes = named(m, "wikidata:universe:", 2), characters = named(m, "wikidata:character:", 4),
-                source = m.attribution.providerName.takeIf(String::isNotBlank),
-                // A provider-identified film series joins its films ("Same series"); a name alone never does.
-                seriesId = m.franchise?.id?.takeIf { (m.kind == MediaKind.MOVIE || m.kind == MediaKind.GAME) &&
-                    it.startsWith("${m.ref.provider}:collection:") })
+        val tv = m.kind.isTv
+        val isEpisode = tv && m.season != null && m.episode != null
+        val memberId = when {
+            isEpisode -> "media:episode"
+            tv -> "media:series"
+            else -> "media:work"
         }
+        // A provider-identified film or game series joins its works under "Same series".
+        val seriesId = if (tv) id else m.franchise?.id?.takeIf {
+            (m.kind == MediaKind.MOVIE || m.kind == MediaKind.GAME) && it.startsWith("${m.ref.provider}:collection:")
+        }
+        val member = MediaContentMember(
+            memberId, workId = id.takeUnless { tv }, seriesId = seriesId,
+            season = m.season.takeIf { isEpisode }, episode = m.episode.takeIf { isEpisode },
+            credits = credits(m), equivalentIds = equivalents(m), storyIds = stories(m, id), specificTopics = topics(m),
+            links = links(m, id), universes = named(m, "wikidata:universe:", 2), characters = named(m, "wikidata:character:", 4),
+            source = m.attribution.providerName.takeIf(String::isNotBlank)
+        )
         return MediaTransferMembers(key, listOf(member))
     }
 
@@ -48,7 +48,7 @@ object MediaRelationBridge {
      * films alike) or a TheTVDB series (shows only). Other cross-references (e.g. per-season anime ids) are
      * not treated as equivalent.
      */
-    private fun equivalents(m: MediaCandidate): Set<String> = m.crossReferences.mapNotNull { x ->
+    private fun equivalents(m: MediaCandidate): Set<String> = m.crossReferences.asSequence().mapNotNull { x ->
         when {
             x.provider == "imdb" && x.entityType == "title" && x.externalId.matches(IMDB) -> "imdb:title:${x.externalId}"
             // A TMDB id another provider states equals that TMDB record's own facet id.
@@ -70,7 +70,7 @@ object MediaRelationBridge {
      */
     private fun stories(m: MediaCandidate, id: String): Set<String> = when {
         m.ref.provider == "openlibrary" && m.ref.entityType == "work" && (m.kind == MediaKind.BOOK || m.kind == MediaKind.AUDIOBOOK) -> setOf(id)
-        m.kind == MediaKind.MOVIE || m.kind.isTv -> m.crossReferences.mapNotNull {
+        m.kind == MediaKind.MOVIE || m.kind.isTv -> m.crossReferences.asSequence().mapNotNull {
             when {
                 it.provider == "openlibrary" && it.entityType == "based-on" && it.externalId.matches(OL_WORK) -> "openlibrary:work:${it.externalId}"
                 // AniList's SOURCE manga: anime adapting the same manga, and that manga itself, share a story.
@@ -80,7 +80,7 @@ object MediaRelationBridge {
             }
         }.take(2).toSet()
         // A manga Wikidata states AniList's id for is its own story.
-        m.kind == MediaKind.COMIC -> m.crossReferences.filter { it.provider == "anilist" && it.entityType == "manga" && it.externalId.matches(DIGITS) }
+        m.kind == MediaKind.COMIC -> m.crossReferences.asSequence().filter { it.provider == "anilist" && it.entityType == "manga" && it.externalId.matches(DIGITS) }
             .map { "anilist:manga:${it.externalId}" }.take(1).toSet()
         else -> emptySet()
     }
@@ -94,7 +94,7 @@ object MediaRelationBridge {
      * authors write, TVmaze episode guest-crew writers write that episode, TVmaze main cast act in the show,
      * TMDB cast act in that film or show, TMDB writing credits write that film or episode.
      */
-    internal fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.take(MAX_CREATOR_REFS).mapNotNull { c ->
+    internal fun credits(m: MediaCandidate): Set<MediaPersonCredit> = m.creatorRefs.asSequence().take(MAX_CREATOR_REFS).mapNotNull { c ->
         if (m.ref.provider == "wikidata" && m.kind == MediaKind.MOVIE &&
             (c.id.startsWith("wikidata:tmdb-director:") || c.id.startsWith("wikidata:tvmaze-director:"))) {
             val linked = c.id.removePrefix("wikidata:").replace("-director:", ":director:")
@@ -174,11 +174,11 @@ object MediaRelationBridge {
 
     private fun named(m: MediaCandidate, prefix: String, most: Int): Map<String, String> =
         if (m.ref.provider != "wikidata") emptyMap()
-        else m.creatorRefs.filter { it.id.startsWith(prefix) }.take(most).associate { it.id to it.name }
+        else m.creatorRefs.asSequence().filter { it.id.startsWith(prefix) }.take(most).associate { it.id to it.name }
 
     /** Another Wikidata item this one states it follows, is followed by or is based on, named by that item's facet ID. */
     private fun links(m: MediaCandidate, own: String): Map<String, MediaWorkLink> =
-        if (m.ref.provider != "wikidata") emptyMap() else m.crossReferences.mapNotNull { x ->
+        if (m.ref.provider != "wikidata") emptyMap() else m.crossReferences.asSequence().mapNotNull { x ->
             val link = when (x.entityType.takeIf { x.provider == "wikidata" && x.externalId.matches(QID) }) {
                 "follows" -> MediaWorkLink.FOLLOWS
                 "followed-by" -> MediaWorkLink.FOLLOWED_BY
