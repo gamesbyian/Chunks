@@ -37,7 +37,7 @@ class AndroidSnapshotRestoreOnceInstrumentedTest {
             .generate().entry().bencode()
         val preview = TorrentMetainfoReader.preview(torrent)
         val source = SnapshotVerifiedTorrentDocumentV1.Prepared(
-            preview.infoHashV1, preview.name, "chunks-public.torrent", torrent)
+            preview.infoHashV1, preview.name, "chunks-public.torrent", torrent, multiFile = preview.files.isNotEmpty())
         val archiveId = SnapshotRestoreOnceV1.itemArchiveFingerprint(
             hash("test archive " + root.name), preview.infoHashV1)
         val targetId = hash("test local " + root.name)

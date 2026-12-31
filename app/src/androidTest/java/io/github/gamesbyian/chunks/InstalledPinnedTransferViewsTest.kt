@@ -74,7 +74,8 @@ class InstalledPinnedTransferViewsTest {
         }
 
         try {
-            assertTrue(store.save(exact))
+            store.save(exact)
+            assertEquals(exact, store.load())
             assertTrue(requireNotNull(store.namedViews()).isEmpty())
             for (index in 1..2) {
                 val entry = "disposable-stopped-$index.bin"
