@@ -40,8 +40,7 @@ internal fun LocalDetailsStartConditions(owner: DetailCopyOwner) = key(owner.gen
                     val observation = withContext(Dispatchers.IO) {
                         val store = LocalTransferConditionStore(context)
                         val saved = store.read()
-                        val observed = if (saved.enabled) DeviceTransferConditions.read(context) else
-                            DeviceTransferConditions(null, null, null, null)
+                        val observed = saved.observeDevice(context)
                         val now = Instant.now()
                         if (saved == store.read()) localStartConditionReport(saved, observed, now) else null
                     }
