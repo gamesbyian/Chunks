@@ -72,7 +72,6 @@ internal object TimedPeerBans {
     class Change(private val store: Store, private val ban: Ban) : TimedClientChange {
         override val profileId get() = ban.profileId
         override val binding get() = ban.binding
-        override val nextTryMillis get() = ban.nextTryMillis
         override fun later(now: Long) { store.replace(ban, ban.copy(nextTryMillis = now + TemporarySpeedMode.RETRY_MS)) }
         override fun gone(now: Long) {
             store.finish(ban, now, "This client changed or is no longer saved, so its ban was not lifted.")

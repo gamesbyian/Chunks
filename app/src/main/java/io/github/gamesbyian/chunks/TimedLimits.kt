@@ -197,7 +197,6 @@ internal object TimedLimits {
     class Change(private val context: Context, private val saved: Timed) : TimedClientChange {
         override val profileId get() = saved.profileId
         override val binding get() = saved.binding
-        override val nextTryMillis get() = saved.nextTryMillis
         override fun later(now: Long) { Store(context).replace(saved, saved.copy(nextTryMillis = now + TemporarySpeedMode.RETRY_MS)) }
         override fun gone(now: Long) {
             Store(context).finish(saved, now, "This client changed or is no longer saved, so its earlier limit was not set.")

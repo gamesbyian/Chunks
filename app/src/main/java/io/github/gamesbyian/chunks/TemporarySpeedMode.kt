@@ -29,7 +29,6 @@ import org.json.JSONObject
 internal interface TimedClientChange {
     val profileId: String
     val binding: String
-    val nextTryMillis: Long
     /** Nothing was sent; look again later. */
     fun later(now: Long)
     /** The saved client is gone or is another account now. */
@@ -131,29 +130,26 @@ internal object TemporarySpeedMode {
         if (now < o.nextTryMillis) return false
         val later = o.copy(nextTryMillis = now + RETRY_MS)
         if (!owner()) { store.replace(o, later); return false }
-        val current = try {
-            client.nativeBandwidth()
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) { null }
-        val alternate = current?.alternate
-        when {
-            current == null -> { store.replace(o, later); return false }
-            alternate == null || !alternate.enabled -> {
-                store.finish(o, now, if (o.sent) "Switched back to normal limits." else "Already on normal limits; nothing was changed.")
-                return false
-            }
-            o.sent -> {
-                // Never send the switch twice: an unconfirmed switch that did not take is left to the person.
-                store.finish(o, now, "Could not confirm the switch back to normal limits. Check the client.")
-                return false
-            }
-            !ClientSpeedModeEditor.unchangedExceptMode(o.expected, current) -> {
-                store.finish(o, now, "Limits changed since the switch, so they were left as they are.")
-                return false
-            }
+        val expected = o.expected.alternate?.let { mode ->
+            if (mode.enabled) o.expected else o.expected.copy(alternate = mode.copy(enabled = true))
         }
-        val reviewed = current ?: return false
+        // An earlier send can only be settled by reading it back. A legacy row
+        // without an alternative preset has no authority to send a switch.
+        if (o.sent || expected == null) {
+            val observed = try {
+                client.nativeBandwidth()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) { null }
+            if (observed == null) store.replace(o, later)
+            else store.finish(o, now, when {
+                observed.alternate?.enabled != true -> if (o.sent) "Switched back to normal limits."
+                    else "Already on normal limits; nothing was changed."
+                o.sent -> "Could not confirm the switch back to normal limits. Check the client."
+                else -> "Limits changed since the switch, so they were left as they are."
+            })
+            return false
+        }
         val sent = o.copy(sent = true, nextTryMillis = now + RETRY_MS)
         // Record the send at the last moment before the request, so a stop before it leaves nothing marked sent.
         var dispatched = false
@@ -163,7 +159,7 @@ internal object TemporarySpeedMode {
         }
         val outcome = try {
             kotlinx.coroutines.withContext(RemoteWriteOwnerFence(owner) + boundary) {
-                ClientSpeedModeEditor(client).apply(reviewed, false)
+                ClientSpeedModeEditor(client).apply(expected, false)
             }
         } catch (cancel: CancellationException) {
             if (!dispatched) store.replace(o, later)
@@ -174,9 +170,13 @@ internal object TemporarySpeedMode {
         val saved = if (dispatched) sent else o
         when (outcome) {
             is SettingEditOutcome.Verified, is SettingEditOutcome.Unchanged -> store.finish(saved, now, "Switched back to normal limits.")
-            // A failed read before the write sent nothing.
-            is SettingEditOutcome.ChangedSinceReview -> if (outcome.observed == null) store.replace(saved, later)
-                else store.finish(saved, now, "Limits changed since the switch, so they were left as they are.")
+            // The editor's fresh read also settles an already-ended override.
+            is SettingEditOutcome.ChangedSinceReview -> when {
+                outcome.observed == null -> store.replace(saved, later)
+                outcome.observed.alternate?.enabled != true ->
+                    store.finish(saved, now, "Already on normal limits; nothing was changed.")
+                else -> store.finish(saved, now, "Limits changed since the switch, so they were left as they are.")
+            }
             is SettingEditOutcome.Refused -> store.finish(saved, now, "The client refused the switch back: ${outcome.reason}")
             // Pending or uncertain: the next read settles it.
             is SettingEditOutcome.Pending, is SettingEditOutcome.Uncertain -> if (!dispatched) store.replace(o, later)
@@ -187,7 +187,6 @@ internal object TemporarySpeedMode {
     private class Change(private val store: Store, private val saved: Override) : TimedClientChange {
         override val profileId get() = saved.profileId
         override val binding get() = saved.binding
-        override val nextTryMillis get() = saved.nextTryMillis
         override fun later(now: Long) { store.replace(saved, saved.copy(nextTryMillis = now + RETRY_MS)) }
         override fun gone(now: Long) {
             store.finish(saved, now, "This client changed or is no longer saved, so its limits were not switched back.")
@@ -195,21 +194,32 @@ internal object TemporarySpeedMode {
         override suspend fun settle(now: Long, owner: () -> Boolean, client: TorrentClient) { revert(store, saved, now, owner, client) }
     }
 
-    /** Everything Chunks still has to settle: timed limits (O043) and timed peer bans (O075). */
-    private fun changes(context: Context): List<TimedClientChange> {
+    /** Build work only for changes due in this pass's scope. */
+    private fun dueChanges(
+        context: Context,
+        now: Long,
+        includes: (String, String) -> Boolean = { _, _ -> true }
+    ): List<TimedClientChange> = buildList {
         val speed = Store(context)
+        for (entry in speed.overridesOrNull().orEmpty()) {
+            if (entry.nextTryMillis <= now && includes(entry.profileId, entry.binding)) add(Change(speed, entry))
+        }
         val bans = TimedPeerBans.Store(context)
-        return speed.overridesOrNull().orEmpty().map { Change(speed, it) } +
-            bans.bansOrNull().orEmpty().map { TimedPeerBans.Change(bans, it) } +
-            remoteTimedLimits(context).map { TimedLimits.Change(context, it) }
+        for (entry in bans.bansOrNull().orEmpty()) {
+            if (entry.nextTryMillis <= now && includes(entry.profileId, entry.binding)) add(TimedPeerBans.Change(bans, entry))
+        }
+        for (entry in remoteTimedLimits(context)) {
+            if (entry.nextTryMillis <= now && includes(entry.profileId, entry.binding)) add(TimedLimits.Change(context, entry))
+        }
     }
 
     /** One foreground pass for an exact saved client, from the policy loop. */
     suspend fun tick(context: Context, profileId: String, binding: String, owner: () -> Boolean, client: () -> TorrentClient) {
         // O040: a phone rule takes, renews or ends its lease first, so an ended one is settled in this same pass.
         if (PhoneSpeedRules.tick(context, profileId, binding, owner, client).changed) sync(context)
-        val now = System.currentTimeMillis()
-        val due = changes(context).filter { it.profileId == profileId && it.binding == binding && now >= it.nextTryMillis }
+        val due = dueChanges(context, System.currentTimeMillis()) { id, savedBinding ->
+            id == profileId && savedBinding == binding
+        }
         if (due.isEmpty()) return
         try {
             val session = client()
@@ -284,8 +294,7 @@ internal object TemporarySpeedMode {
         now: () -> Long = System::currentTimeMillis
     ) {
         val generation = RemoteCredentialLock.capture()
-        val snapshotTime = now()
-        val due = changes(context).filter { it.nextTryMillis <= snapshotTime }.groupBy { it.profileId }
+        val due = dueChanges(context, now()).groupBy { it.profileId }
         if (due.isEmpty() || cancelled()) return
         val saved = profiles()?.associateBy { it.id } ?: return
         fun active() = !cancelled() && RemoteCredentialLock.current(generation)
