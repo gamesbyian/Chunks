@@ -70,6 +70,11 @@ internal class FinishInOrderStore(
     fun rememberOwners(infoHashes: Collection<String>, ownerCurrent: () -> Boolean = { true }) {
         if (infoHashes.isEmpty() || !ownerCurrent()) return
         val observedKeys = infoHashes.mapNotNull { runCatching { key(it) }.getOrNull() }.toSet()
+        rememberPolicyOwners(observedKeys, ownerCurrent)
+    }
+
+    private fun rememberPolicyOwners(observedKeys: Set<String>, ownerCurrent: () -> Boolean) {
+        if (observedKeys.isEmpty()) return
         synchronized(policyLock) {
             try {
                 val unattributed = observedKeys.filter { policyKey ->
@@ -83,6 +88,34 @@ internal class FinishInOrderStore(
                 // Discovery is optional. The unmodified policy remains eligible for discovery later.
             }
         }
+    }
+
+    /** Current inventory candidates only. The runner rechecks the policy under its write lock. */
+    fun localScheduled(
+        transfers: List<LocalTransferStatus>, ownerCurrent: () -> Boolean
+    ): List<Pair<String, LocalTransferStatus>> {
+        if (transfers.isEmpty() || !ownerCurrent()) return emptyList()
+        val all = try { prefs.all } catch (_: RuntimeException) { return emptyList() }
+        val localOwner = scopeDigest
+        val hasLocalRecords = all.any { (key, value) ->
+            if (!key.startsWith(POLICY_KEY) || value !is String) return@any false
+            val owner = all[ownerKey(key)] as? String
+            owner == null || owner == localOwner || !digestPattern.matches(owner)
+        }
+        if (!hasLocalRecords) return emptyList()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val unattributed = mutableSetOf<String>()
+        val scheduled = buildList {
+            for (row in transfers) {
+                val identity = localTransferKey(row)?.storedIdentity() ?: continue
+                val key = key(identity, digest)
+                val record = (all[key] as? String)?.let(FinishInOrderRecord::decode) ?: continue
+                if (!all.containsKey(ownerKey(key))) unattributed += key
+                if (!row.selectionHeld && record.isScheduled()) add(identity to row)
+            }
+        }
+        rememberPolicyOwners(unattributed, ownerCurrent)
+        return scheduled
     }
 
     /** Keep proposed topics separate from policy ownership until metadata verifies the pair. */
@@ -293,8 +326,9 @@ internal class FinishInOrderStore(
 
     private val scopeDigest by lazy { digest(scope) }
 
-    private fun key(infoHash: String): String {
-        if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE) return POLICY_KEY + privateTransferRecordKey(scope, infoHash)
+    private fun key(infoHash: String, localDigest: MessageDigest? = null): String {
+        if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+            return POLICY_KEY + privateTransferRecordKey(scope, infoHash, localDigest ?: MessageDigest.getInstance("SHA-256"))
         // A hybrid job's policy is kept under both of its digests.
         require(hashPattern.matches(infoHash) || TorrentIdentity.decode(infoHash)?.v2 != null) { "Invalid transfer identity" }
         return POLICY_KEY + digest(scope + "\u0000" + infoHash.uppercase(Locale.ROOT))
@@ -420,13 +454,10 @@ internal object FinishInOrderController {
         if (requested.any { pending -> transfers.none { it.infoHash == pending } } &&
             LocalEngineHolder.current() === engine) store.removeAbsentRequests(engine)
         val now = System.nanoTime() / 1_000_000L
-        val observedPolicies = mutableListOf<String>()
-        for (row in transfers) {
+        synchronized(lastStep) { lastStep.entries.removeIf { now - it.value >= MIN_INTERVAL_MS } }
+        val scheduled = store.localScheduled(transfers) { LocalEngineHolder.current() === engine }
+        for ((owner, row) in scheduled) {
             val hash = row.infoHash
-            val owner = localTransferKey(row)?.storedIdentity() ?: continue
-            val record = store.get(owner) ?: continue
-            observedPolicies += owner
-            if (row.selectionHeld || !record.isScheduled()) continue
             synchronized(lastStep) {
                 val previous = lastStep[owner]
                 if (previous != null && now - previous < MIN_INTERVAL_MS) return@synchronized null
@@ -438,13 +469,12 @@ internal object FinishInOrderController {
                 kotlinx.coroutines.runBlocking {
                     exclusive {
                         // Re-read under the lock: the user may have edited it.
-                        store.get(owner)?.takeIf { it.suspendedReason == null }
+                        store.get(owner)?.takeIf { it.isScheduled() }
                             ?.let { runner(engine, store, row).step(hash, it) }
                     }
                 }
             } catch (_: Exception) {}
         }
-        store.rememberOwners(observedPolicies) { LocalEngineHolder.current() === engine }
     }
 
     /** An explicit user action (enable/resume) runs one step immediately. */
