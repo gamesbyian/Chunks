@@ -9329,10 +9329,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun returnedEntry(key: String, record: UnopenedMagnet): LocalPendingMagnets.Entry? {
         if (!started || handles.containsKey(key) || resumeEvents?.canRegister(key) != true) return null
-        val entry = pendingMagnets.saved(key) ?: return null
-        return entry.takeIf { magnetIdentity(it.magnet) == key &&
-            pendingMagnets.witness(it)?.contentEquals(record.digest) == true &&
-            pendingMagnets.unopenedDigest(key)?.contentEquals(record.digest) == true }
+        return pendingMagnets.returned(key, record.digest)
     }
 
     /** No native admission, contact, or record change during review. Only the original

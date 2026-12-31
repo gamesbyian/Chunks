@@ -3,11 +3,11 @@ package io.github.gamesbyian.chunks.engine
 import android.os.Build
 import android.system.Os
 import android.system.OsConstants
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Read only a bounded, existing app-private resume file. File attributes can
@@ -80,22 +80,18 @@ internal object LocalResumeFileReader {
 
     private fun readPortable(file: File, maxBytes: Long,
                              open: (File) -> InputStream): ByteArray? = try {
-        val path = file.toPath()
-        val expectedLength = file.length()
-        if (maxBytes <= 0L || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
-            expectedLength !in 1L..maxBytes) null
+        val attributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        val expectedLength = attributes.size()
+        if (!attributes.isRegularFile || expectedLength !in 1L..minOf(maxBytes, Int.MAX_VALUE.toLong())) null
         else open(file).use { stream ->
-            val bytes = ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = stream.read(buffer)
-                if (count < 0) break
-                if (count == 0 || bytes.size().toLong() + count > maxBytes) return null
-                bytes.write(buffer, 0, count)
+            val bytes = ByteArray(expectedLength.toInt())
+            var offset = 0
+            while (offset < bytes.size) {
+                val count = stream.read(bytes, offset, bytes.size - offset)
+                if (count <= 0) return null
+                offset += count
             }
-            bytes.toByteArray().takeIf {
-                it.size.toLong() == expectedLength && file.length() == expectedLength
-            }
+            bytes.takeIf { stream.read() == -1 && file.length() == expectedLength }
         }
     } catch (_: Exception) {
         null
