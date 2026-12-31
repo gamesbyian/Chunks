@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.util.RandomAccess
 
 private const val IMMEDIATE_TRANSFER_COUNT = 128
 
@@ -72,17 +73,25 @@ internal fun matchingFileIndices(
     paths: List<String>, rawQuery: String, checkActive: () -> Unit = {}
 ): List<Int> {
     val query = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.FILES)
-    if (query.isBlank) return paths.indices.toList()
+    if (query.isBlank) return AllFileIndices(paths.size)
     return paths.indices.filter { index ->
         checkActive()
         query.cost(paths[index]) != null
     }
 }
 
-/** Null is a pending search. A changed inventory or query gets a new result slot. */
+private class AllFileIndices(override val size: Int) : AbstractList<Int>(), RandomAccess {
+    override fun get(index: Int): Int {
+        if (index < 0 || index >= size) throw IndexOutOfBoundsException("File index $index outside $size")
+        return index
+    }
+}
+
+/** Null is a pending search. Only a change to the path roster or query restarts a filter. */
 @Composable
-internal fun rememberMatchingFileIndices(paths: List<String>, rawQuery: String): List<Int>? {
-    if (rawQuery.isBlank()) return remember(paths.size) { paths.indices.toList() }
+internal fun <T> rememberMatchingFileIndices(files: List<T>, rawQuery: String, path: (T) -> String): List<Int>? {
+    if (rawQuery.isBlank()) return remember(files.size) { AllFileIndices(files.size) }
+    val paths = remember(files) { files.map(path) }
     return rememberBackgroundInventorySearch(rawQuery, paths) { checkActive ->
         matchingFileIndices(paths, rawQuery, checkActive)
     }

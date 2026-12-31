@@ -81,8 +81,7 @@ internal fun TransferFilePager(
     var selectedIndex by rememberSaveable(remote, hash) { mutableStateOf(-1) }
     var selectedPath by rememberSaveable(remote, hash) { mutableStateOf<String?>(null) }
     val activeSelectedIndex = FilePages.selectedIndex(files, selectedIndex, selectedPath)
-    val paths = remember(files) { files.map { it.path } }
-    val searchResult = rememberMatchingFileIndices(paths, fileSearch)
+    val searchResult = rememberMatchingFileIndices(files, fileSearch) { it.path }
     val matchedIndices = searchResult.orEmpty()
     val current = FilePages.select(matchedIndices.size, requestedPage)
     var selectText by remember(remote, hash, copyGeneration, snapshotStale, current.number, fileSearch) {

@@ -673,8 +673,7 @@ internal fun LocalFileSelection(
     var fileSearch by rememberSaveable(transferKey) { mutableStateOf("") }
     var requestedPage by remember(transferKey, files.size) { mutableStateOf(0) }
     // Keep the native file index on every matching row; never renumber a priority target.
-    val paths = remember(files) { files.map { it.path } }
-    val searchResult = rememberMatchingFileIndices(paths, fileSearch)
+    val searchResult = rememberMatchingFileIndices(files, fileSearch) { it.path }
     val matchedIndices = searchResult.orEmpty()
     val pageWindow = FilePages.selectLoaded(matchedIndices.size, requestedPage)
     val pageCount = pageWindow.count
