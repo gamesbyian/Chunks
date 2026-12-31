@@ -20,7 +20,7 @@ internal class SftpSeedUpload(
     private val connect: () -> SSHClient, root: String, name: String,
     private val waitsMillis: List<Long> = SeedUploadRetry.defaultWaitsMillis, private val current: () -> Boolean
 ) : SeedUpload {
-    /** The source file is not what the torrent was made from. Trying again cannot help. */
+    /** The destination file changed. Trying again cannot help. */
     private class Changed(message: String) : IOException(message)
 
     private var ssh: SSHClient = connect()
@@ -82,13 +82,12 @@ internal class SftpSeedUpload(
             val from = maxOf(0L, (held ?: 0L) - UNCONFIRMED.toLong() * BLOCK)
             val output = file.RemoteFileOutputStream(from, UNCONFIRMED)
             val buffer = ByteArray(BLOCK)
-            part.open().use { input ->
+            part.readExact { input ->
                 var at = 0L
                 while (at < part.size) {
                     active()
                     val limit = if (at < from) from - at else part.size - at
                     val count = input.read(buffer, 0, minOf(limit, BLOCK.toLong()).toInt())
-                    if (count <= 0) throw Changed("A source file is shorter than when the torrent was created")
                     if (at >= from) {
                         output.write(buffer, 0, count)
                         if (at + count > (held ?: 0L)) moved = true
@@ -96,7 +95,7 @@ internal class SftpSeedUpload(
                     at += count
                     progress(at)
                 }
-                if (input.read() != -1) throw Changed("A source file is longer than when the torrent was created")
+                Unit
             }
             // Collects every outstanding server reply, including a full disk or quota.
             output.flush()
@@ -150,7 +149,7 @@ internal class SftpSeedUpload(
 
     /** Whether the connection failed, rather than the server answering no. */
     private fun dropped(failure: IOException) = when (failure) {
-        is Changed -> false
+        is Changed, is SeedUpload.SourceChanged -> false
         is SFTPException -> failure.statusCode in setOf(Response.StatusCode.UNKNOWN, Response.StatusCode.CONNECITON_LOST,
             Response.StatusCode.NO_CONNECTION)
         is net.schmizz.sshj.common.SSHException, is EOFException, is java.net.SocketException, is java.net.SocketTimeoutException -> true

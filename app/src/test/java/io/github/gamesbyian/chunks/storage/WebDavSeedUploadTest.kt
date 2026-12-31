@@ -26,6 +26,16 @@ class WebDavSeedUploadTest {
         files.map { (path, data) -> SeedUpload.Part(path, data.size.toLong()) { data.inputStream() } }
 
     /** Apache accepts ranged uploads (tools/interop/start_apache_dav.sh). */
+    @Test fun seedSourcesRequireSuccessfulConsumptionAndAnExactEnd() {
+        val bytes = byteArrayOf(1, 2, 3)
+        fun part(size: Long) = SeedUpload.Part(listOf("file"), size) { bytes.inputStream() }
+        org.junit.Assert.assertArrayEquals(bytes, part(3).readExact { it.readBytes() })
+        org.junit.Assert.assertThrows(SeedUpload.SourceChanged::class.java) { part(4).readExact { it.readBytes() } }
+        org.junit.Assert.assertThrows(SeedUpload.SourceChanged::class.java) { part(2).readExact { it.readBytes() } }
+        org.junit.Assert.assertThrows(SeedUpload.SourceChanged::class.java) { part(3).readExact { it.read() } }
+        org.junit.Assert.assertNull(part(4).readExact<Unit> { null })
+    }
+
     @Test fun aLargeFileContinuesAfterEachCutAndDamagedBytesAreSentAgain() {
         val apache = System.getenv("CHUNKS_WEBDAV_APACHE_ROOT").orEmpty()
         val port = System.getenv("CHUNKS_WEBDAV_APACHE_PORT")?.toIntOrNull()

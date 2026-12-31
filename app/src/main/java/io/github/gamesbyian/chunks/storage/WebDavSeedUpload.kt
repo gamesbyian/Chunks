@@ -1,8 +1,6 @@
 package io.github.gamesbyian.chunks.storage
 
-import java.io.FilterInputStream
 import java.io.IOException
-import java.io.InputStream
 import java.util.UUID
 
 /**
@@ -45,7 +43,7 @@ internal class WebDavSeedUpload(
                 val madeProgress = files.size > done || advanced
                 done = files.size
                 advanced = false
-                if (failure is Changed || failure is WebDavDelivery.SignInRefused) throw failure
+                if (failure is Changed || failure is SeedUpload.SourceChanged || failure is WebDavDelivery.SignInRefused) throw failure
                 retry.waitAfter(failure, advanced = madeProgress)
             }
         }
@@ -113,10 +111,10 @@ internal class WebDavSeedUpload(
         while (ranges.suits(part.size)) {
             val old = unfinished?.takeIf { it.first == path }?.second
             if (old == null) { removePartial(current); kept = 0 }
-            val sent = reading(part) { source ->
+            val sent = part.readExact { source ->
                 val held = old?.let { server.size(place, it, current) ?: -1L }
                 if (old != null && held != null) {
-                    if (held !in 1..part.size || !ranges.matches(old, source, held)) return@reading null
+                    if (held !in 1..part.size || !ranges.matches(old, source, held)) return@readExact null
                     if (held > kept) { kept = held; advanced = true }
                 }
                 val private = old ?: privateName(path)
@@ -132,31 +130,12 @@ internal class WebDavSeedUpload(
     private fun wholeFile(path: List<String>, part: SeedUpload.Part, progress: (Long) -> Unit): List<String> {
         removePartial(current)
         val private = privateName(path)
-        reading(part) { source ->
+        part.readExact { source ->
             if (!server.put(place, private, source, part.size, progress, current))
                 throw IOException("The server did not confirm the upload")
         }
         return private
     }
-
-    /** Exactly the declared bytes of the source file, which must end there. */
-    private fun <T : Any> reading(part: SeedUpload.Part, use: (InputStream) -> T?): T? =
-        part.open().use { source ->
-            val exact = object : FilterInputStream(source) {
-                private var left = part.size
-                override fun read(target: ByteArray, at: Int, count: Int): Int {
-                    if (count == 0) return 0
-                    if (left == 0L) return -1
-                    val read = `in`.read(target, at, minOf(count.toLong(), left).toInt())
-                    if (read <= 0) throw Changed("A source file is shorter than when the torrent was created")
-                    left -= read
-                    return read
-                }
-            }
-            use(exact)?.also {
-                if (source.read() != -1) throw Changed("A source file is longer than when the torrent was created")
-            }
-        }
 
     private fun removePartial(allowed: () -> Boolean) = partial.toList().forEach { path ->
         when (server.entry(place, path, allowed)) {

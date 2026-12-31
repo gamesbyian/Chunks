@@ -40,7 +40,7 @@ internal class WebDavRangedUpload(
                 server.append(place, path, input, at, length, size, { progress(start + it) }, current)
             } catch (error: IOException) {
                 // Some servers fail or hang up on a range. Before one has worked, send the whole file instead.
-                if (works || error is WebDavDelivery.SignInRefused) throw error
+                if (works || error is SeedUpload.SourceChanged || error is WebDavDelivery.SignInRefused) throw error
                 active()
                 false
             }
