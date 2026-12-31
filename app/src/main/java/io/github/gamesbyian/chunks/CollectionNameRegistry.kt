@@ -25,6 +25,7 @@ internal class CollectionNameRegistry(context: Context) {
         // read/modify/write updates from concurrent instances in this process.
         val editLock = Any()
         val unconfirmedRuleKeys = mutableSetOf<String>()
+        val unconfirmedNames = mutableMapOf<String, List<String>>()
     }
     private val prefs = context.applicationContext.getSharedPreferences(
         "chunks_collection_names_v1", Context.MODE_PRIVATE
@@ -52,7 +53,8 @@ internal class CollectionNameRegistry(context: Context) {
     fun saveNameRule(scope: String, phrase: String, collection: String, authorized: () -> Boolean): Boolean =
         synchronized(editLock) {
             val previous = nameRules(scope) ?: return@synchronized false
-            if (!NameRule.validPhrase(phrase) || collection !in names(scope) || !authorized()) return@synchronized false
+            if (!NameRule.validPhrase(phrase) || editableNames(key(scope))?.contains(collection) != true ||
+                !authorized()) return@synchronized false
             if (previous.any { it.phrase.equals(phrase, true) && it.collection == collection }) return@synchronized true
             if (previous.size >= 16) return@synchronized false
             writeRules(scope, previous + NameRule(UUID.randomUUID(), phrase, collection))
@@ -97,37 +99,48 @@ internal class CollectionNameRegistry(context: Context) {
         withContext(Dispatchers.IO) {
             synchronized(editLock) {
                 val key = key(scope)
-                val previous = readNames(key)
+                val previous = editableNames(key) ?: return@synchronized displayedNames(key)
                 val updated = CollectionNameRegistryRules.registerConfirmed(previous, confirmedNames)
-                if (updated == previous || writeNames(key, updated)) updated else previous
+                if (updated == previous || writeNames(key, previous, updated)) updated else previous
             }
         }
 
-    fun names(scope: String): List<String> = synchronized(editLock) { readNames(key(scope)) }
+    fun names(scope: String): List<String> = synchronized(editLock) { displayedNames(key(scope)) }
 
-    private fun readNames(key: String): List<String> {
-        val stored = try { prefs.getStringSet(key, null).orEmpty() }
-        catch (_: ClassCastException) { emptySet() }
-        return CollectionMembershipRules.ordered(stored)
+    private fun displayedNames(key: String): List<String> =
+        unconfirmedNames[key] ?: CollectionMembershipRules.ordered(storedNames(key).orEmpty())
+
+    private fun storedNames(key: String): Set<String>? = try {
+        prefs.getStringSet(key, null)?.toSet().orEmpty()
+    } catch (_: ClassCastException) {
+        null
+    }
+
+    private fun editableNames(key: String): List<String>? {
+        if (key in unconfirmedNames) return null
+        val stored = storedNames(key) ?: return null
+        if (stored.size > CollectionNameRegistryRules.MAX_NAMES) return null
+        val names = CollectionMembershipRules.ordered(stored)
+        return names.takeIf { it.toSet() == stored }
     }
 
     fun importNames(scope: String, expected: List<String>, additions: List<String>,
                     current: () -> Boolean): Boolean = synchronized(editLock) {
         val key = key(scope)
-        val stored = prefs.getStringSet(key, null)?.toSet().orEmpty()
-        if (stored != expected.toSet() || additions.isEmpty() ||
+        val stored = editableNames(key) ?: return@synchronized false
+        if (stored.toSet() != expected.toSet() || additions.isEmpty() ||
             CollectionNameRegistryRules.additions(expected, additions.joinToString("\n")) != additions ||
             !current()) return@synchronized false
-        writeNames(key, stored + additions)
+        writeNames(key, stored, stored + additions)
     }
 
     /** True only if the validated name was already present or was saved. */
     fun create(scope: String, proposed: String): Boolean = synchronized(editLock) {
         val key = key(scope)
-        val previous = readNames(key)
+        val previous = editableNames(key) ?: return@synchronized false
         val updated = CollectionNameRegistryRules.add(previous, proposed)
             ?: return@synchronized false
-        updated == previous || writeNames(key, updated)
+        updated == previous || writeNames(key, previous, updated)
     }
 
     /**
@@ -136,17 +149,24 @@ internal class CollectionNameRegistry(context: Context) {
      */
     fun forget(scope: String, name: String): Boolean = synchronized(editLock) {
         val key = key(scope)
-        val previous = readNames(key)
-        if (previous.none { it.equals(name, ignoreCase = true) }) return@synchronized false
-        writeNames(key, previous.filterNot { it.equals(name, ignoreCase = true) })
+        val previous = editableNames(key) ?: return@synchronized false
+        val updated = previous.filterNot { it.equals(name, ignoreCase = true) }
+        updated != previous && writeNames(key, previous, updated)
     }
 
-    private fun writeNames(key: String, names: Collection<String>): Boolean {
-        val updated = names.toSet()
-        val edit = prefs.edit()
-        if (updated.isEmpty()) edit.remove(key)
-        else edit.putStringSet(key, updated)
-        return edit.commit() && prefs.getStringSet(key, null).orEmpty() == updated
+    private fun writeNames(key: String, before: List<String>, after: List<String>): Boolean {
+        fun replace(names: List<String>): Boolean = try {
+            val values = names.toSet()
+            val edit = prefs.edit()
+            if (values.isEmpty()) edit.remove(key)
+            else edit.putStringSet(key, values)
+            edit.commit() && storedNames(key) == values
+        } catch (_: RuntimeException) { false }
+
+        if (replace(after)) return true
+        // SharedPreferences can publish the attempted values in memory even when commit fails.
+        if (!replace(before)) unconfirmedNames[key] = before
+        return false
     }
 
     private fun key(scope: String): String {
