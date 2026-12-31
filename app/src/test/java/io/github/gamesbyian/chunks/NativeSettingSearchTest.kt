@@ -46,11 +46,17 @@ class NativeSettingSearchTest {
 
     @Test fun broadSearchCountsHiddenRowsAndKeepsStableRankAcrossSections() {
         val observed = Client.entries.reversed().associateWith { section ->
-            NativeSettingSearch.settings(section).associate { it.key to 0L }
+            buildMap {
+                for (setting in NativeSettingSearch.settings(section)) {
+                    val value = (-1L..128L).firstOrNull { PortableNativeSettings.accepts(section, setting.key, it) }
+                    if (value != null) put(setting.key, value)
+                }
+            }
         }
         val phrase = "e"
         val expected = observed.keys.flatMap(NativeSettingSearch::settings)
-            .filter { phrase in it.searchText }.sortedBy { it.rank(phrase) }
+            .filter { phrase in it.searchText && (!it.comparable || it.key in observed.getValue(it.section)) }
+            .sortedBy { it.rank(phrase) }
         val search = NativeSettingSearch.find(observed, phrase)
         assertTrue(expected.size > 12)
         assertEquals(expected.size, search.total)
