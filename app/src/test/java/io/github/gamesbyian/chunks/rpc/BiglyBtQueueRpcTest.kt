@@ -140,7 +140,10 @@ class BiglyBtQueueRpcTest {
         val view = requireNotNull(BiglyBtLifecycleClient(rpc.Reports(changed), job).folders())
         withContext(RemoteWriteOwnerFence { true } + ClientOperationWriteBoundary {}) {
             assertTrue(requireNotNull(view.moveFilesProblem(hash)).contains("lose the file"))
-            try { view.setLocation(hash, "/fixture/new", moveData = true); fail("Moved") } catch (_: ClientRefusedException) { }
+            val readsBefore = fixture.fileFactsReads
+            val refused = runCatching { view.setLocation(hash, "/fixture/new", moveData = true) }.exceptionOrNull()
+            assertTrue(refused is ClientRefusedException && refused.message.orEmpty().contains("lose the file"))
+            assertEquals(2, fixture.fileFactsReads - readsBefore)
             assertTrue(fixture.writes.isEmpty())
         }
     }
@@ -1182,6 +1185,8 @@ class BiglyBtQueueRpcTest {
             .put("encryption", "preferred").put("dht-enabled", true)
             .put("seedRatioLimited", true).put("seedRatioLimit", 1.5)
         val writes = mutableListOf<Pair<String, Long>>()
+        var fileFactsReads = 0
+            private set
         /** Documents this client really takes, by the letter of their row. */
         var accepts = false
         val accepted = LinkedHashMap<Char, ClientAddSource.TorrentFile>()
@@ -1300,12 +1305,14 @@ class BiglyBtQueueRpcTest {
                                 .put("leechers", 0).put("peersConnected", if (peerCase == "count") 2 else 1)
                         }
                         val document = accepted[rows.singleOrNull()?.getLong("id")?.toInt()?.toChar()]
-                        if (ids != null && document != null && args.getJSONArray("fields").toString().contains("fileStats")) {
+                        val readsFiles = ids != null && args.getJSONArray("fields").toString().contains("fileStats")
+                        if (readsFiles) fileFactsReads++
+                        if (readsFiles && document != null) {
                             rows.single().put("files", JSONArray().put(JSONObject().put("name", document.preview.name)
                                 .put("length", document.preview.sizeBytes).put("bytesCompleted", 0)))
                                 .put("fileStats", JSONArray().put(JSONObject().put("priority", 0).put("bytesCompleted", 0).put("wanted", true)))
                                 .put("priorities", JSONArray().put(0))
-                        } else if (ids != null && args.getJSONArray("fields").toString().contains("fileStats")) {
+                        } else if (readsFiles) {
                             rows.single().put("files", JSONArray(bands.indices.map {
                                 JSONObject().put("name", names.getOrElse(it) { _ -> "file$it" }).put("length", if (bands.size == 1) 100 else 50)
                                     .put("bytesCompleted", if (filled) 50 else if (it == 1) completed else 0)
