@@ -33,7 +33,9 @@ internal data class PeerOrigins(
         /** Whole pieces that passed their check, as bytes. The last piece can be shorter, so the total is the limit. */
         fun pieces(count: Long?, size: Long?, total: Long?): Long? {
             if (count == null || size == null || total == null || count < 0 || size !in 1..MAX_PIECE || total < 0) return null
-            return if (count > total / size + 1) null else minOf(count * size, total)
+            val wholePieces = total / size
+            if (count <= wholePieces) return count * size
+            return total.takeIf { total % size != 0L && count - wholePieces == 1L }
         }
 
         val transmissionKeys = mapOf("fromTracker" to Origin.TRACKER, "fromDht" to Origin.DHT, "fromPex" to Origin.PEX,

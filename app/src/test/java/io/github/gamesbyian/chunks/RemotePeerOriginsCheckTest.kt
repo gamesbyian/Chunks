@@ -63,6 +63,10 @@ class RemotePeerOriginsCheckTest {
         assertEquals(32L, PeerOrigins.pieces(2, 16, 40))
         assertNull(PeerOrigins.pieces(4, 16, 40))
         assertNull(PeerOrigins.pieces(1, 0, 40))
+        assertNull(PeerOrigins.pieces(3, 16, 32))
+        assertNull(PeerOrigins.pieces(1, 16, 0))
+        assertEquals(Long.MAX_VALUE, PeerOrigins.pieces(Long.MAX_VALUE, 1, Long.MAX_VALUE))
+        assertEquals(Long.MAX_VALUE, PeerOrigins.pieces(Long.MAX_VALUE / 2 + 1, 2, Long.MAX_VALUE))
     }
 
     @Test fun itReadsOnlyWhenAskedAndAFailureClaimsNothing() {

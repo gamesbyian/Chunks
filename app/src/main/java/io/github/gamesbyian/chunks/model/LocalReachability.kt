@@ -40,7 +40,7 @@ data class LocalReachability(
     init {
         require(listenPort == null || listenPort in 1..65535)
         listOf(connectedPeers, incomingFromPublic, incomingFromPrivate, incomingUnclassified).forEach { require(it >= 0) }
-        require(incomingFromPublic + incomingFromPrivate + incomingUnclassified <= connectedPeers)
+        require(incomingFromPublic.toLong() + incomingFromPrivate + incomingUnclassified <= connectedPeers)
     }
 
     data class Traffic(val transport: String, val incoming: Int, val outgoing: Int,
