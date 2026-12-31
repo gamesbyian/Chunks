@@ -6,7 +6,7 @@ import io.github.gamesbyian.chunks.model.ZipPayloadStatus
 import io.github.gamesbyian.chunks.model.ZipPayloadVerifier
 import io.github.gamesbyian.chunks.model.ZipPreflightStatus
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
-import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
@@ -32,9 +32,13 @@ internal object LocalSingleZipMediaStoreExport {
 
     fun readChecked(zip: ZipFile, entry: ZipEntry, cancelled: () -> Boolean): ByteArray {
         if (entry.size !in 0L..MAX_MEMBER_BYTES.toLong()) throw IOException("Unexpected ZIP member")
-        val output = ByteArrayOutputStream(entry.size.toInt())
-        checkedStream(zip, entry, MAX_MEMBER_BYTES.toLong(), cancelled).use { it.copyTo(output, 32 * 1024) }
-        return output.toByteArray()
+        val bytes = ByteArray(entry.size.toInt())
+        DataInputStream(checkedStream(zip, entry, MAX_MEMBER_BYTES.toLong(), cancelled)).use { input ->
+            input.readFully(bytes)
+            // The checked stream verifies size and CRC when it reaches EOF.
+            if (input.read() != -1) throw IOException("ZIP expanded beyond its verified size")
+        }
+        return bytes
     }
 
     /** Members are streamed, never held in memory, up to the most that a ZIP document is checked for. */
