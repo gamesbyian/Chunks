@@ -28,19 +28,23 @@ internal object SevenZipVolumeReview {
         /** Contents review and Save of a complete set, without the in-memory header check. */
         val canExtract: Boolean get() = consecutive && files.all {
             it.wanted && it.priority > 0 && it.sizeBytes > 0 && it.doneBytes == it.sizeBytes
-        } && files.sumOf { it.sizeBytes } <= MAX_LARGE_BYTES
+        } && files.checkedByteTotal { it.sizeBytes }?.let { it <= MAX_LARGE_BYTES } == true
     }
     private data class Volume(val stem: String, val number: Int?, val file: LocalTransferFile)
     enum class Header { CHECKED, INCOMPLETE, INVALID, UNAVAILABLE }
 
     fun groups(files: List<LocalTransferFile>): List<Group>? {
-        val volumes = files.mapNotNull { file ->
+        val volumes = LinkedHashMap<String, MutableList<Volume>>()
+        for (file in files) {
             val basename = file.path.substringAfterLast('/')
-            val match = name.matchEntire(basename) ?: return@mapNotNull null
+            val match = name.matchEntire(basename) ?: continue
             val path = file.path.removeSuffix(basename) + match.groupValues[1]
-            Volume(path, match.groups[2]?.value?.toInt(), file)
-        }.groupBy { it.stem.lowercase(Locale.ROOT) }
-        if (volumes.size > MAX_GROUPS) return null
+            val group = volumes.getOrPut(path.lowercase(Locale.ROOT)) {
+                if (volumes.size == MAX_GROUPS) return null
+                ArrayList()
+            }
+            group.add(Volume(path, match.groups[2]?.value?.toInt(), file))
+        }
         return volumes.values.map { picked ->
             val sorted = picked.sortedBy { it.number }
             val stem = sorted.first().stem
@@ -52,9 +56,9 @@ internal object SevenZipVolumeReview {
     }
 
     fun inspect(volumes: List<MediaByteSource>): Header {
-        if (volumes.size !in 1..MAX_VOLUMES || volumes.any { it.size !in 1..MAX_BYTES } ||
-            volumes.sumOf { it.size } > MAX_BYTES) return Header.UNAVAILABLE
-        val total = volumes.sumOf { it.size }
+        if (volumes.size !in 1..MAX_VOLUMES) return Header.UNAVAILABLE
+        val total = volumes.checkedByteTotal { it.size.takeIf { size -> size in 1..MAX_BYTES } }
+            ?.takeIf { it <= MAX_BYTES } ?: return Header.UNAVAILABLE
         if (total < START_BYTES) return Header.INCOMPLETE
         val first = bytesAt(volumes, 0, START_BYTES) ?: return Header.UNAVAILABLE
         if (!first.copyOfRange(0, signature.size).contentEquals(signature)) return Header.INVALID

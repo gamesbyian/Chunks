@@ -58,16 +58,22 @@ internal object RarVolumeCandidates {
 
     /** null is an incomplete, invalid or excessive inventory, never no archives. */
     fun identify(files: List<LocalTransferFile>): List<Candidate>? {
-        if (files.size > MAX_FILES ||
-            files.map { it.index }.toSet().size != files.size ||
-            files.map { it.path }.toSet().size != files.size ||
-            files.any { it.index < 0 || !safePath(it.path) || it.sizeBytes < 0 ||
-                it.doneBytes !in 0..it.sizeBytes }) return null
-        // Never join across exact directory boundaries. Fold only the stem
-        // inside one directory to flag case aliases as ambiguous, not merge
-        // them into an extractable set.
-        val groups = files.mapNotNull(::name).groupBy { it.folder to it.stem.lowercase(Locale.ROOT) }
-        if (groups.size > MAX_GROUPS) return null
+        if (files.size > MAX_FILES) return null
+        val indices = HashSet<Int>()
+        val paths = HashSet<String>()
+        // Fold only the stem within one exact directory. Case aliases are shown as ambiguous.
+        val groups = LinkedHashMap<Pair<String, String>, MutableList<Name>>()
+        for (file in files) {
+            if (file.index < 0 || !safePath(file.path) || file.sizeBytes < 0 ||
+                file.doneBytes !in 0..file.sizeBytes || !indices.add(file.index) || !paths.add(file.path)) return null
+            val name = name(file) ?: continue
+            val key = name.folder to name.stem.lowercase(Locale.ROOT)
+            val group = groups.getOrPut(key) {
+                if (groups.size == MAX_GROUPS) return null
+                ArrayList()
+            }
+            group.add(name)
+        }
         return groups.values.map { group ->
             val first = group.first()
             val form = when {

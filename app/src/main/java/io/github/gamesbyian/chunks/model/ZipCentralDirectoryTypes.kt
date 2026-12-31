@@ -12,6 +12,8 @@ import java.io.RandomAccessFile
  * ZIP64 totals and members are read; encrypted members are reported to the caller.
  */
 internal object ZipCentralDirectoryTypes {
+    private val zip64MemberFields = intArrayOf(24, 20, 42)
+
     /** [reason] refuses the archive; [encrypted] says that at least one member needs a password. */
     class Scan(val reason: String?, val encrypted: Boolean = false)
 
@@ -75,12 +77,13 @@ internal object ZipCentralDirectoryTypes {
                     return@use "ZIP central directory entry signature is invalid"
                 // ZIP64 can appear on individual members even when the EOCD contains normal 16/32-bit
                 // totals. Every sentinel field needs its value in the member's own ZIP64 extra field.
-                val sentinels = listOf(24, 20, 42).count { u32(fixed, it) == 0xffffffffL }
-                val extra = ByteArray(u16(fixed, 30))
+                val sentinels = zip64MemberFields.count { u32(fixed, it) == 0xffffffffL }
+                val extraLength = u16(fixed, 30)
                 if (sentinels > 0) {
                     val extraAt = cursor + fixed.size + u16(fixed, 28)
-                    if (extraAt + extra.size > directoryEnd) return@use "ZIP central directory member extent is invalid"
+                    if (extraAt + extraLength > directoryEnd) return@use "ZIP central directory member extent is invalid"
                     input.seek(extraAt)
+                    val extra = ByteArray(extraLength)
                     input.readFully(extra)
                     if (!hasLargeValues(extra, sentinels)) return@use "ZIP64 member metadata is missing or invalid"
                 }
@@ -93,7 +96,7 @@ internal object ZipCentralDirectoryTypes {
                     return@use "ZIP symlink member is unsafe for extraction"
                 if (type != 0 && type != 0x8000 && type != 0x4000)
                     return@use "ZIP special-file member type is unsupported"
-                val variable = u16(fixed, 28) + u16(fixed, 30) + u16(fixed, 32)
+                val variable = u16(fixed, 28) + extraLength + u16(fixed, 32)
                 cursor += fixed.size + variable
                 if (cursor > directoryEnd)
                     return@use "ZIP central directory member extent is invalid"
