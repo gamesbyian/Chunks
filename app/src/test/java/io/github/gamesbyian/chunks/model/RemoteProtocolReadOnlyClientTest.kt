@@ -69,6 +69,19 @@ class RemoteProtocolReadOnlyClientTest {
             RemoteBackendIdentity.of(RemoteBackendKind.TRANSMISSION, input.credentials.endpoint, "alice"))
     }
 
+    @Test fun duplicateProjectedRowsCannotBecomeAnAuthenticatedInventory() = runBlocking {
+        val response = transmission(challenged = true)
+        val snapshot = response.value
+        val duplicate = response.copy(value = snapshot.copy(torrents = snapshot.torrents + snapshot.torrents))
+        val client = RemoteProtocolReadOnlyClient(RemoteProtocolReadOnlyClient.Reader { duplicate }) { 1_000L }
+        try {
+            client.inspect(config(RemoteBackendKind.TRANSMISSION))
+            fail("Ambiguous transfer published into the live inventory")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("Duplicate"))
+        }
+    }
+
     @Test fun loginWithCookieCanReadQBittorrentWithoutInventingWriteCapabilities() = runBlocking {
         val input = config(RemoteBackendKind.QBITTORRENT, "qbittorrent/")
         val verified = RemoteProtocolReadOnlyClient(
