@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -65,11 +66,8 @@ internal class TransferMoveStore(context: Context) {
         } catch (_: RuntimeException) { null }
 
     /** Client-to-client Moves whose original job is [infoHash] on this exact client. */
-    fun fromClient(clientId: String, infoHash: String): List<TransferMove.Record> {
-        return all(Direction.CLIENT_TO_CLIENT, scopeDigest(clientId)).filter {
-            it.infoHash.equals(infoHash, ignoreCase = true)
-        }
-    }
+    fun fromClient(clientId: String, infoHash: String): List<TransferMove.Record> =
+        all(Direction.CLIENT_TO_CLIENT, scopeDigest(clientId), infoHash.lowercase(Locale.ROOT))
 
     /**
      * Records a destination that a new Copy just verified. The Copy also read the source
@@ -84,7 +82,7 @@ internal class TransferMoveStore(context: Context) {
                     if (it) mayHaveClientMoves.value = true
                 }
         } catch (_: RuntimeException) { false }
-    }.also { if (it) clientRevision.value++ }
+    }.also { if (it) clientRevision.update { revision -> revision + 1 } }
 
     /** Inventories are only compared while a client-to-client Move exists. */
     fun noteClientMoves() = synchronized(JOURNAL_LOCK) {
@@ -108,39 +106,33 @@ internal class TransferMoveStore(context: Context) {
         fromClient(clientId, infoHash).map(::remove).all { it }
 
     private fun exactlyMatches(record: TransferMove.Record?, direction: Direction,
-                               hash: String, serverDigest: String?): Boolean =
+                               hash: String, serverDigest: String): Boolean =
         record != null && record.direction == direction &&
             record.infoHash.equals(hash, ignoreCase = true) &&
-            (serverDigest == null || record.serverScopeDigest == serverDigest)
+            record.serverScopeDigest == serverDigest
 
     /** An exact account finds only its own Move. Disconnected UI may show a
      * single unambiguous journal for read-only reconnect guidance. */
-    @Synchronized
     fun get(direction: Direction, infoHash: String,
             serverScopeDigest: String? = null): TransferMove.Record? {
-        if (!Regex("[0-9a-fA-F]{40}").matches(infoHash) ||
-            (serverScopeDigest != null && !Regex("[0-9a-f]{64}").matches(serverScopeDigest)))
+        if (!HASH.matches(infoHash) || (serverScopeDigest != null && !SCOPE.matches(serverScopeDigest)))
             return null
         if (serverScopeDigest == null)
-            return all(direction).filter { it.infoHash.equals(infoHash, ignoreCase = true) }
-                .singleOrNull()
+            return all(direction, null, infoHash.lowercase(Locale.ROOT)).singleOrNull()
         return try {
             val scoped = scopedKey(direction, infoHash, serverScopeDigest)
-            // An existing malformed or changed scoped entry must never fall
-            // through to a legacy record and authorize removal of its newer job.
-            if (prefs.contains(scoped)) {
-                prefs.getString(scoped, null)?.let(TransferMove::decode)
-                    .takeIf { exactlyMatches(it, direction, infoHash, serverScopeDigest) }
+            val exact = prefs.getString(scoped, null)
+            if (exact != null) {
+                TransferMove.decode(exact).takeIf { exactlyMatches(it, direction, infoHash, serverScopeDigest) }
             } else {
-                val old = prefs.getString(legacyKey(direction, infoHash), null)
-                    ?.let(TransferMove::decode)
-                old.takeIf { exactlyMatches(it, direction, infoHash, serverScopeDigest) }
+                val old = prefs.getString(legacyKey(direction, infoHash), null)?.let(TransferMove::decode)
+                // A scoped value that appeared during the read takes precedence, even if malformed.
+                old.takeIf { exactlyMatches(it, direction, infoHash, serverScopeDigest) && !prefs.contains(scoped) }
             }
         } catch (_: RuntimeException) { null }
     }
 
     /** A new batch can confirm a waiting destination, never clear an earlier removal attempt. */
-    @Synchronized
     fun saveBatchTarget(record: TransferMove.Record, requireWaiting: Boolean = false): Boolean = synchronized(JOURNAL_LOCK) {
         if (record.stage != Stage.AWAITING_TARGET && record.stage != Stage.TARGET_VERIFIED)
             return@synchronized false
@@ -151,7 +143,6 @@ internal class TransferMoveStore(context: Context) {
         save(record)
     }
 
-    @Synchronized
     fun save(record: TransferMove.Record): Boolean = synchronized(JOURNAL_LOCK) {
         try {
             val scopedPresent = prefs.contains(scopedKey(record))
@@ -179,7 +170,7 @@ internal class TransferMoveStore(context: Context) {
                 edit.commit()
             }
         } catch (_: RuntimeException) { false }
-    }.also { if (it && record.targetScopeDigest != null) clientRevision.value++ }
+    }.also { if (it && record.targetScopeDigest != null) clientRevision.update { revision -> revision + 1 } }
 
     /** Forget one exact journal only, never another account's same-hash job. */
     fun remove(record: TransferMove.Record): Boolean =
@@ -188,7 +179,6 @@ internal class TransferMoveStore(context: Context) {
     fun removeAfterSourceAbsence(record: TransferMove.Record, source: Observation, currentScope: () -> String?): Boolean =
         removeMatching(record) { saved -> TransferMove.mayClearUncertainReminder(record, saved, currentScope(), source) }
 
-    @Synchronized
     private fun removeMatching(record: TransferMove.Record, confirmed: (TransferMove.Record?) -> Boolean): Boolean =
         synchronized(JOURNAL_LOCK) {
             try {
@@ -201,18 +191,7 @@ internal class TransferMoveStore(context: Context) {
                     edit.remove(legacyKey(record.direction, record.infoHash))
                 edit.commit()
             } catch (_: RuntimeException) { false }
-        }.also { if (it && record.targetScopeDigest != null) clientRevision.value++ }
-
-    /** Compatibility for existing batch callers until they pass exact records.
-     * Multiple accounts sharing a hash must fail closed, not guess which one. */
-    @Synchronized
-    fun remove(direction: Direction, infoHash: String): Boolean {
-        return synchronized(JOURNAL_LOCK) {
-            val only = all(direction).filter { it.infoHash.equals(infoHash, ignoreCase = true) }
-                .singleOrNull() ?: return@synchronized false
-            remove(only)
-        }
-    }
+        }.also { if (it && record.targetScopeDigest != null) clientRevision.update { revision -> revision + 1 } }
 
     /** The view reads after each change, without depending on its inventory refresh cadence. */
     fun changes() = callbackFlow {
@@ -225,14 +204,17 @@ internal class TransferMoveStore(context: Context) {
     /** Enumerate every account's valid journal with exact-key precedence over
      * a duplicated legacy key. Neither list order nor a hash alone grants a
      * deletion or changes a remote profile. */
-    @Synchronized
-    fun all(direction: Direction, scope: String? = null): List<TransferMove.Record> = try {
+    fun all(direction: Direction, scope: String? = null): List<TransferMove.Record> = all(direction, scope, null)
+
+    private fun all(direction: Direction, scope: String?, hash: String?): List<TransferMove.Record> = try {
         val snapshot = prefs.all
         val prefix = direction.name + "_"
         val scopedPrefix = scope?.let { prefix + it + "_" }
+        val suffix = hash?.let { "_$it" }
         snapshot.entries.mapNotNull { (key, raw) ->
             if (!key.startsWith(prefix) || scopedPrefix != null && !key.startsWith(scopedPrefix) &&
-                key.indexOf('_', startIndex = prefix.length) >= 0) return@mapNotNull null
+                key.indexOf('_', startIndex = prefix.length) >= 0 ||
+                suffix != null && !key.endsWith(suffix)) return@mapNotNull null
             val record = (raw as? String)?.let(TransferMove::decode)
                 ?: return@mapNotNull null
             val legacy = key == legacyKey(direction, record.infoHash)
@@ -251,6 +233,8 @@ internal class TransferMoveStore(context: Context) {
         // MainActivity and local/Combined cards instantiate independent Store
         // wrappers. Serialize read-modify-commit across those instances.
         private val JOURNAL_LOCK = Any()
+        private val HASH = Regex("[0-9a-fA-F]{40}")
+        private val SCOPE = Regex("[0-9a-f]{64}")
 
         /** Changes whenever a client-to-client journal does. */
         val clientRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)

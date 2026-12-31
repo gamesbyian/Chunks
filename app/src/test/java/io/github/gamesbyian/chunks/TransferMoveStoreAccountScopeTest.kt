@@ -66,9 +66,6 @@ class TransferMoveStoreAccountScopeTest {
         assertNull(store.get(direction, hash))
         assertEquals(setOf(a, b), store.all(direction).toSet())
         assertEquals(2, prefs.all.size)
-        // The obsolete hash-only deletion API must fail closed on ambiguity.
-        assertFalse(store.remove(direction, hash))
-        assertEquals(2, prefs.all.size)
         assertTrue(store.remove(a))
         assertNull(store.get(direction, hash, scopeA))
         assertEquals(b, store.get(direction, hash, scopeB))
@@ -111,9 +108,30 @@ class TransferMoveStoreAccountScopeTest {
         assertNull(store.get(direction, hash, scopeA))
         assertTrue(store.all(direction).isEmpty())
         assertNull(store.get(direction, hash, "invalid"))
-        assertFalse(store.remove(direction, hash))
         assertFalse(store.save(record(scopeB)))
         assertTrue(prefs.contains(wrongKey)) // no destructive cleanup of unknown records
+    }
+
+    @Test fun concurrentClientJournalWritesPublishEveryCommittedRevision() {
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val before = TransferMoveStore.clientRevision.value
+        try {
+            val writes = (1..40).map { index -> java.util.concurrent.Callable {
+                val source = TransferMoveStore.scopeDigest("source-$index")
+                val row = TransferMove.Record(TransferMove.Direction.CLIENT_TO_CLIENT, hash, "Same torrent",
+                    source, "", TransferMove.Stage.TARGET_VERIFIED,
+                    sourceDirectory = "/downloads", targetScopeDigest = scopeB)
+                TransferMoveStore(context).saveVerifiedCopy(row)
+            } }
+            assertTrue(executor.invokeAll(writes).all { it.get() })
+            assertEquals(before + writes.size, TransferMoveStore.clientRevision.value)
+            val store = TransferMoveStore(context)
+            assertEquals(writes.size, store.all(TransferMove.Direction.CLIENT_TO_CLIENT).size)
+            assertEquals(1, store.fromClient("source-1", hash.uppercase()).size)
+            assertTrue(store.fromClient("source-1", "cd".repeat(20)).isEmpty())
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     @Test fun conflictingScopedRecordNeverFallsBackToLegacySource() {
