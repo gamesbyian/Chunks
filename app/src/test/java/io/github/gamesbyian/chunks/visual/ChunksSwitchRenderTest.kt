@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks.visual
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -43,6 +43,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.gamesbyian.chunks.PieceCell
+import io.github.gamesbyian.chunks.PieceGrid
 import io.github.gamesbyian.chunks.AppTheme
 import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.ChunksSlider
@@ -226,17 +228,20 @@ class ChunksSwitchRenderTest {
         assertEquals("a transfer keeps its arrangement", order("ab".repeat(20)), order("AB".repeat(20)))
         assertTrue("another transfer has its own", order("ab".repeat(20)).zip(order("ac".repeat(20))).count { (a, b) -> a != b } > 48)
         assertEquals("names must keep their shapes in later versions", 0xe40c292c.toInt(), MouldedShapes.seed("a"))
-        for (width in listOf(280f, 411f, 900f)) for (count in listOf(1, 5, 64, 512)) MouldedShapes.Grid(count, width, 1f).let { grid ->
-            assertTrue(grid.cell in 24f..36f && grid.at(count - 1).x + grid.cell <= width + 0.01f)
-            assertEquals(grid.at(count - 1).y + grid.cell, grid.height, 0.01f)
+        for ((width, columns) in listOf(280f to 25, 411f to 37, 900f to 81)) {
+            for (count in listOf(1, 5, 64, 512)) {
+                val grid = MouldedShapes.Grid(count, width, 1f)
+                assertEquals("the current 11 dp design", minOf(columns, count), grid.columns)
+                assertTrue(grid.cell in 11f..13.75f && grid.at(count - 1).x + grid.cell <= width + 0.01f)
+                assertEquals(grid.at(count - 1).y + grid.cell, grid.height, 0.01f)
+            }
         }
         assertTrue((0 until 64).map { tiles.shape(it) }.toSet().size > 24)
         assertSame(tiles.shape(4096), tiles.shape(4096))
         rule.setContent {
-            Canvas(Modifier.size(320.dp, 72.dp).background(Color.Black)) {
-                val grid = MouldedShapes.Grid(32, this.size.width, density)
-                val drawn = grid.tiles("cd".repeat(20))
-                repeat(32) { with(drawn) { drawTile(it, grid.at(it), Color.DarkGray, Color.Green to it / 32f, Color.Yellow to 0.1f) } }
+            Box(Modifier.size(320.dp, 72.dp).background(Color.Black)) {
+                val cells = List(32) { PieceCell(it, 160, listOf(Color.Green to it * 5, Color.Yellow to 16)) }
+                PieceGrid("cd".repeat(20), cells, Color.DarkGray)
             }
         }
         rule.onRoot().captureRoboImage("build/chunks-visual/piece-tiles.png")
