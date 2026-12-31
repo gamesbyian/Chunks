@@ -68,17 +68,12 @@ internal object SnapshotLocalBatchRecoveryV1 {
             !fingerprint.matches(verifiedPlaceFingerprint))
             return blocked(Blocker.INVALID_REVIEW)
 
-        if (!chosenPlace.isAbsolute || !chosenPlace.isDirectory ||
-            java.nio.file.Files.isSymbolicLink(chosenPlace.toPath()))
-            return blocked(Blocker.DESTINATION_UNAVAILABLE)
         // This receipt is about the original approved canonical Place.
         // Never allow a caller to provide the old fingerprint alongside a
         // different folder and accidentally promote a mismatched Add journal.
-        val canonicalPlace = try { chosenPlace.canonicalPath }
-            catch (_: Exception) { return blocked(Blocker.DESTINATION_UNAVAILABLE) }
-        val independentPlace = LocalSnapshotRestoreFingerprint.of(
-            "chunks-place-v1:" + canonicalPlace)
-        if (independentPlace != verifiedPlaceFingerprint)
+        val canonicalPlace = SnapshotRestoreOnceV1.existingCanonicalPlace(chosenPlace)
+            ?: return blocked(Blocker.DESTINATION_UNAVAILABLE)
+        if (SnapshotRestoreOnceV1.placeFingerprint(canonicalPlace) != verifiedPlaceFingerprint)
             return blocked(Blocker.INVALID_REVIEW)
 
         val frozen = SnapshotTargetInventory.read(frozenTargetHashes)
@@ -124,33 +119,12 @@ internal object SnapshotLocalBatchRecoveryV1 {
                 ) -> State.NO_SUBMISSION_IN_THIS_JOURNAL
                 entry.placeFingerprint != verifiedPlaceFingerprint ->
                     State.DIFFERENT_REVIEWED_PLACE
-                else -> {
-                    // One complete inventory was established above. Inspect
-                    // the exact native stopped Place independently for this
-                    // hash, without re-enumerating 512 whole-engine lists.
-                    // Final inventory is checked again before any aggregate
-                    // result is accepted. No hash-only proof is sufficient.
-                    val actualPlace = if (hash in current.hashes) {
-                        try { target.observedStoppedPlace(hash)?.canonicalPath }
-                        catch (_: Exception) { null }
-                    } else null
-                    if (actualPlace != canonicalPlace) {
-                        State.UNRESOLVED
-                    } else {
-                        if (entry.phase != SnapshotRestoreJournalV1.Phase.VERIFIED) {
-                            try {
-                                journal.reconcileWithStoppedProof(current, listOf(hash))
-                            } catch (_: Exception) {
-                                // A failed journal CAS leaves uncertainty in
-                                // place, rather than manufacturing a receipt.
-                            }
-                        }
-                        if (journal.entries().singleOrNull()?.phase ==
-                            SnapshotRestoreJournalV1.Phase.VERIFIED)
-                            State.VERIFIED_STOPPED
-                        else State.UNRESOLVED
-                    }
-                }
+                // Reuse the complete inventory above, then inspect each exact
+                // stopped Place independently. Recheck the inventory below
+                // before presenting an aggregate report.
+                SnapshotRestoreOnceV1.verifyStopped(journal, entry, current, canonicalPlace, target) ->
+                    State.VERIFIED_STOPPED
+                else -> State.UNRESOLVED
             }
             statuses += Item(hash, state)
         }

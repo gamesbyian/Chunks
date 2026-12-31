@@ -2010,8 +2010,7 @@ internal fun LocalEngineScreen(
                                         ?: return@withContext SnapshotRestoreOnceV1.Outcome.REFUSED
                                     val targetIdentity = LocalSnapshotRestoreFingerprint.of(
                                         "chunks-local-v1:" + context.filesDir.canonicalPath)
-                                    val placeIdentity = LocalSnapshotRestoreFingerprint.of(
-                                        "chunks-place-v1:" + folder.canonicalPath)
+                                    val placeIdentity = SnapshotRestoreOnceV1.placeFingerprint(folder.canonicalPath)
                                     val store = AndroidSnapshotRestoreJournalStore(context)
                                     val itemArchive = SnapshotRestoreOnceV1.itemArchiveFingerprint(
                                         draft.archiveFingerprint, draft.original.infoHashV1)
@@ -2110,8 +2109,7 @@ internal fun LocalEngineScreen(
                                             SnapshotRestoreOnceV1.Outcome.REFUSED)
                                     val targetIdentity = LocalSnapshotRestoreFingerprint.of(
                                         "chunks-local-v1:" + context.filesDir.canonicalPath)
-                                    val placeIdentity = LocalSnapshotRestoreFingerprint.of(
-                                        "chunks-place-v1:" + folder.canonicalPath)
+                                    val placeIdentity = SnapshotRestoreOnceV1.placeFingerprint(folder.canonicalPath)
                                     val restoreJob = kotlinx.coroutines.currentCoroutineContext()[
                                         kotlinx.coroutines.Job]
                                     SnapshotLocalBatchRestoreV1.execute(
@@ -2210,8 +2208,7 @@ internal fun LocalEngineScreen(
                                         try {
                                             val targetIdentity = LocalSnapshotRestoreFingerprint.of(
                                                 "chunks-local-v1:" + context.filesDir.canonicalPath)
-                                            val placeIdentity = LocalSnapshotRestoreFingerprint.of(
-                                                "chunks-place-v1:" + folder.canonicalPath)
+                                            val placeIdentity = SnapshotRestoreOnceV1.placeFingerprint(folder.canonicalPath)
                                             SnapshotLocalBatchRecoveryV1.inspect(
                                                 hashes = draft.hashes,
                                                 archiveFingerprint = draft.archiveFingerprint,
