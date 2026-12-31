@@ -16,11 +16,15 @@ class LocalTransferConditionsTest {
     @Test fun conditionsUseCurrentAndroidFactsAndTheExactBatteryThreshold() {
         val selected = LocalTransferConditions(true, true, true, 25)
         assertTrue(selected.unmet(DeviceTransferConditions(true, true, true, 25)).isEmpty())
+        assertTrue(selected.permits(DeviceTransferConditions(true, true, true, 25)))
+        assertFalse(selected.permits(DeviceTransferConditions(true, false, true, 24)))
+        assertFalse(selected.permits(DeviceTransferConditions(null, null, null, null)))
         assertEquals(listOf("an unmetered connection", "battery at 25% or higher"),
             selected.unmet(DeviceTransferConditions(true, false, true, 24)))
         assertEquals(listOf("Wi-Fi", "an unmetered connection", "charging", "battery at 25% or higher"),
             selected.unmet(DeviceTransferConditions(null, null, null, null)))
         assertTrue(LocalTransferConditions().unmet(DeviceTransferConditions(null, null, null, null)).isEmpty())
+        assertTrue(LocalTransferConditions().permits(DeviceTransferConditions(null, null, null, null)))
     }
 
     @Test fun detailsDistinguishesAnUnmetConditionFromAnUnavailableAndroidFact() {
@@ -92,6 +96,8 @@ class LocalTransferConditionsTest {
         assertTrue(policy.unmet(unknown, Instant.parse("2026-12-08T03:00:00Z")).isEmpty())
         assertTrue(policy.unmet(unknown, Instant.parse("2026-12-08T10:59:59Z")).isEmpty())
         assertEquals(listOf("the Local activity window"), policy.unmet(unknown, Instant.parse("2026-12-08T11:00:00Z")))
+        assertTrue(policy.permits(unknown, Instant.parse("2026-12-08T10:59:59Z")))
+        assertFalse(policy.permits(unknown, Instant.parse("2026-12-08T11:00:00Z")))
         assertFalse(window.allows(Instant.parse("2026-12-09T03:00:00Z")))
     }
 

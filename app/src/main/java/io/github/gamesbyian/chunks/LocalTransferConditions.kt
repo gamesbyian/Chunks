@@ -34,19 +34,39 @@ internal data class LocalTransferConditions(
     data class Check(val requirement: String, val meets: Boolean?, val observedValue: String? = null)
 
     fun checks(observed: DeviceTransferConditions, now: Instant): List<Check> = buildList {
-        if (requireWifi) add(Check("Wi-Fi", observed.wifi))
-        if (requireUnmetered) add(Check("an unmetered connection", observed.unmetered))
-        if (requireCharging) add(Check("charging", observed.charging))
-        minimumBatteryPercent?.let { minimum ->
-            val battery = observed.batteryPercent
-            add(Check("battery at $minimum% or higher", battery?.let { it >= minimum },
-                battery?.let { "$it%" }))
+        evaluate(observed, now, includeDetails = true) { label, meets, detail ->
+            add(Check(label, meets, detail))
+            true
         }
-        activityWindow?.let { window -> add(Check("the Local activity window", window.allows(now), window.zone.id)) }
     }
 
     fun unmet(observed: DeviceTransferConditions, now: Instant = Instant.now()): List<String> =
-        checks(observed, now).filter { it.meets != true }.map(Check::requirement)
+        buildList {
+            evaluate(observed, now) { label, meets, _ ->
+                if (meets != true) add(label)
+                true
+            }
+        }
+
+    fun permits(observed: DeviceTransferConditions, now: Instant = Instant.now()): Boolean =
+        evaluate(observed, now) { _, meets, _ -> meets == true }
+
+    private inline fun evaluate(
+        observed: DeviceTransferConditions, now: Instant, includeDetails: Boolean = false,
+        accept: (label: String, meets: Boolean?, detail: String?) -> Boolean
+    ): Boolean {
+        if (requireWifi && !accept("Wi-Fi", observed.wifi, null)) return false
+        if (requireUnmetered && !accept("an unmetered connection", observed.unmetered, null)) return false
+        if (requireCharging && !accept("charging", observed.charging, null)) return false
+        val minimum = minimumBatteryPercent
+        if (minimum != null) {
+            val battery = observed.batteryPercent
+            val detail = if (includeDetails && battery != null) "$battery%" else null
+            if (!accept("battery at $minimum% or higher", battery?.let { it >= minimum }, detail)) return false
+        }
+        val window = activityWindow ?: return true
+        return accept("the Local activity window", window.allows(now), if (includeDetails) window.zone.id else null)
+    }
 }
 
 internal data class LocalActivityWindow(
@@ -226,8 +246,10 @@ private fun unmetLocalTransferConditions(context: Context): List<String>? {
     return if (saved.enabled) saved.unmet(saved.observeDevice(context)) else emptyList()
 }
 
-internal fun localConditionsPermitActivity(context: Context): Boolean? =
-    unmetLocalTransferConditions(context)?.isEmpty()
+internal fun localConditionsPermitActivity(context: Context): Boolean? {
+    val saved = runCatching { LocalTransferConditionStore(context).read() }.getOrNull() ?: return null
+    return !saved.enabled || saved.permits(saved.observeDevice(context))
+}
 
 internal fun localConditionStartHold(context: Context): String? {
     val unmet = unmetLocalTransferConditions(context)
