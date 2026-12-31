@@ -25,7 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.io.DataInputStream
-import java.io.DataOutputStream
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -57,15 +57,11 @@ internal class LocalPeerListenPortStore(context: Context) {
 
     fun save(reviewed: Int, port: Int): Boolean = synchronized(lock) {
         if (port !in 0..65535 || readSaved() != reviewed) return false
-        val stream = try { saved.startWrite() } catch (_: IOException) { return false }
         try {
-            DataOutputStream(stream).writeInt(port)
-            stream.fd.sync()
+            saved.writeDurableRecord { it.writeInt(port) }
         } catch (_: IOException) {
-            saved.failWrite(stream)
             return false
         }
-        saved.finishWrite(stream)
         readSaved() == port
     }
 
