@@ -1054,7 +1054,8 @@ internal fun ChunksApp(
         is UniversalAddRouteTarget.RTorrent -> !addTargetIsAuthenticated
         is UniversalAddRouteTarget.Protocol -> protocolAddProfile == null
     }
-    val remoteAddLocked = remoteAddSessions.locked(server, aliasScope)
+    val remoteAddLocked = if (server != null && aliasScope.isNotBlank())
+        remoteAddSessions.forAccount(aliasScope).alreadyAttempted else false
     val addChoicesEnabled = activeLocalAddAttempt.attemptedTicket == null && !remoteAddLocked
     val verifiedAddRemoteScope = aliasScope.takeIf {
         server != null && RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(it) != null
