@@ -597,8 +597,10 @@ class CombinedTwoRealServersInstrumentedTest {
         // Explicitly save a canonical Transfers scope that is NOT "only server B".
         val viewPreferences = CombinedViewPreferences(
             InstrumentationRegistry.getInstrumentation().targetContext)
-        assertTrue(viewPreferences.save(viewPreferences.load().copy(
-            scope = io.github.gamesbyian.chunks.model.EnvironmentViewScope.All)))
+        val allClients = viewPreferences.load().copy(
+            scope = io.github.gamesbyian.chunks.model.EnvironmentViewScope.All)
+        viewPreferences.save(allClients)
+        assertEquals(allClients, viewPreferences.load())
         ActivityScenario.launch(MainActivity::class.java).use {
             // UX "restore connections": an automatic reconnect is not a scope choice and
             // must not overwrite the person's saved environment selection. Check once the
