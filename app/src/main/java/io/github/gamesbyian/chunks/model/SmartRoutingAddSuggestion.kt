@@ -93,7 +93,7 @@ internal object SmartRoutingAddSuggestion {
         }.distinctBy { it.environmentId }
         // Two candidates claiming the same ID are ambiguous: never usable.
         val safe = destinations.filter { (byId[it.environmentId]?.size ?: 0) == 1 }
-        val decision = observation.decide(policy.rules, safe, fallbackEnvironmentId = policy.fallbackEnvironmentId)
+        val decision = observation.decide(policy.ruleOrder, safe, fallbackEnvironmentId = policy.fallbackEnvironmentId)
         return when (decision.outcome) {
             SmartRoutingPreview.Outcome.PROPOSED -> {
                 val id = requireNotNull(decision.proposedEnvironmentId)
@@ -242,18 +242,19 @@ internal object SmartRoutingAddSuggestion {
             size, alias, privateTorrent)
         val observation = SmartRoutingPreview.Observation(evidence)
         // Only rule identity matters here. Configured clients are labelled below without a live probe.
-        val winner = observation.decide(policy.rules, emptyList()).ruleId
+        val winner = observation.select(policy.ruleOrder).match?.index
         val category = observation.classification
-        return policy.rules.withIndex().sortedByDescending { it.value.priority }.drop(start).take(8).map { (i, rule) ->
-            val trial = observation.assess(rule)
-            val result = when {
-                rule.id == winner -> "First match"
-                trial.status == RoutingRuleStatus.MATCHED -> "Also matches, lower in the order"
-                trial.missing.isNotEmpty() -> "Missing " + trial.missing.joinToString { it.name.lowercase() }
-                rule.kind != null && category.kind != rule.kind -> "Needs ${kindLabel(rule.kind).lowercase()}"
-                rule.kind != null && category.confidence < rule.minimumConfidence ->
-                    "Confidence ${category.confidence}% is below ${rule.minimumConfidence}%"
-                else -> "Conditions do not match"
+        return policy.ruleOrder.entries.drop(start).take(8).map { (i, rule) ->
+            val result = if (i == winner) "First match" else {
+                val trial = observation.assess(rule)
+                when {
+                    trial.status == RoutingRuleStatus.MATCHED -> "Also matches, lower in the order"
+                    trial.missing.isNotEmpty() -> "Missing " + trial.missing.joinToString { it.name.lowercase() }
+                    rule.kind != null && category.kind != rule.kind -> "Needs ${kindLabel(rule.kind).lowercase()}"
+                    rule.kind != null && category.confidence < rule.minimumConfidence ->
+                        "Confidence ${category.confidence}% is below ${rule.minimumConfidence}%"
+                    else -> "Conditions do not match"
+                }
             }
             "Rule ${i + 1} · ${labels[rule.targetEnvironmentId] ?: "Client unavailable"} · $result"
         }

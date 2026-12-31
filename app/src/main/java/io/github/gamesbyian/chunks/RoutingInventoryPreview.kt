@@ -21,13 +21,12 @@ internal fun inventoryRoute(policy: SmartRoutingPolicyStore.Policy, row: Unified
     if (title.isBlank() || title.length > 2048 || title.any(Char::isISOControl)) return "Original name unavailable"
     val evidence = SmartRoutingPreview.Evidence(title, sizeBytes = row.sizeBytes?.takeIf { it >= 0 },
         displayName = row.displayName.takeIf { it != title && runCatching { TransferDisplayNames.validateAlias(it) }.getOrNull() == it })
-    val decision = SmartRoutingPreview.decide(evidence, policy.rules, emptyList())
-    val winner = policy.rules.indexOfFirst { it.id == decision.ruleId }
-    if (winner < 0) return if (decision.missingEvidence.isEmpty()) "No matching rule"
-        else "Missing " + decision.missingEvidence.joinToString { it.name.lowercase() }
-    val rule = policy.rules[winner]
+    val observation = SmartRoutingPreview.Observation(evidence)
+    val (match, missing) = observation.select(policy.ruleOrder)
+    val (winner, rule) = match ?: return if (missing.isEmpty()) "No matching rule"
+        else "Missing " + missing.joinToString { it.name.lowercase() }
     val reason = rule.kind?.let {
-        SmartRoutingAddSuggestion.kindLabel(it) + " · ${decision.classification.confidence}%"
+        SmartRoutingAddSuggestion.kindLabel(it) + " · ${observation.classification.confidence}%"
     } ?: "Matching conditions"
     val destination = when (val label = available[rule.targetEnvironmentId]) {
         null -> "Destination unavailable"
@@ -54,14 +53,20 @@ internal fun RoutingInventoryPreview(selected: Set<UnifiedTransferKey>, visible:
         Text(if (saved == null) "Reading rules…" else "Cannot read routing rules.")
         return
     }
-    val rows = if (selected.isEmpty()) visible else visible.filter { it.key in selected }
+    val rows = remember(selected, visible) {
+        if (selected.isEmpty()) visible else visible.filter { it.key in selected }
+    }
     if (rows.isEmpty() || (selected.isNotEmpty() && rows.size != selected.size)) {
         Text("No complete visible selection. Review the current filters.")
         return
     }
-    val available = sources.filterValues { it.canClaimCompleteLiveInventory }.keys.mapNotNull { id ->
-        labels[id]?.let { id.value to it }
-    }.toMap()
+    val available = remember(sources, labels) {
+        buildMap {
+            for ((id, source) in sources) {
+                if (source.canClaimCompleteLiveInventory) labels[id]?.let { put(id.value, it) }
+            }
+        }
+    }
     var offset by remember(selected) { mutableIntStateOf(0) }
     val start = offset.coerceAtMost((rows.lastIndex / 8) * 8)
     val end = minOf(start + 8, rows.size)
