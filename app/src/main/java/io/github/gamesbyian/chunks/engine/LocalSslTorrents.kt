@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
+import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.swig.byte_vector
+
 /**
  * O223: certificate-authenticated (SSL) torrents. libtorrent accepts a peer
  * only when its certificate chains to the root in the info dictionary's
@@ -33,7 +36,18 @@ internal object LocalSslTorrents {
         return (plain + ssl).joinToString(",")
     }
 
-    fun toVector(bytes: ByteArray) = org.libtorrent4j.swig.byte_vector().also { v -> bytes.forEach { v.add(it) } }
+    /** The pinned wrapper copies the vectors into native strings before it returns. */
+    fun giveCredential(handle: TorrentHandle, credential: LocalSslCredential) {
+        val certificate = byte_vector(credential.certificatePem)
+        try {
+            val key = byte_vector(credential.privateKeyPem)
+            try {
+                val dh = byte_vector()
+                try { handle.swig().set_ssl_certificate_buffer_ex(certificate, key, dh) }
+                finally { dh.delete() }
+            } finally { key.delete() }
+        } finally { certificate.delete() }
+    }
 
     /** The info dictionary's root certificate, or null when this is an ordinary torrent. */
     fun rootCertificate(info: org.libtorrent4j.TorrentInfo?): String? = try {
