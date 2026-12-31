@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.privacy.activityOrNull
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import java.io.IOException
 import java.lang.ref.WeakReference
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +38,7 @@ import kotlinx.coroutines.withContext
 internal object SaveFile {
     private sealed interface Request {
         class Picking(val name: String, val mime: String, val bytes: ByteArray, activity: ComponentActivity) : Request {
+            val resultKey = "chunks.save_file.${UUID.randomUUID()}"
             var owner = WeakReference(activity)
         }
         data object Writing : Request
@@ -44,7 +46,6 @@ internal object SaveFile {
     /** [name] is the suggested file name of the export this is about. */
     class Outcome(val name: String, val text: String, val finished: Boolean, val saved: Boolean)
 
-    private const val KEY = "chunks.save_file"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var active: Request? = null
     var outcome by mutableStateOf<Outcome?>(null)
@@ -94,7 +95,7 @@ internal object SaveFile {
     private fun attach(activity: ComponentActivity, wanted: Request.Picking): ActivityResultLauncher<String> {
         val resolver = activity.applicationContext.contentResolver
         var launcher: ActivityResultLauncher<String>? = null
-        val registered = activity.activityResultRegistry.register(KEY, ActivityResultContracts.CreateDocument(wanted.mime)) { uri ->
+        val registered = activity.activityResultRegistry.register(wanted.resultKey, ActivityResultContracts.CreateDocument(wanted.mime)) { uri ->
             launcher?.unregister()
             if (active !== wanted || wanted.owner.get() !== activity) return@register
             if (uri == null) finish(wanted.name, "Not saved.")
