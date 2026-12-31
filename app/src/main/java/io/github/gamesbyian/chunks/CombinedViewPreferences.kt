@@ -28,8 +28,9 @@ internal class CombinedViewPreferences(context: Context) {
     fun load(): UnifiedTransferQuery = decode(
         try { preferences.getString("view", null) } catch (_: ClassCastException) { null })
 
-    fun save(query: UnifiedTransferQuery): Boolean =
-        preferences.edit().putString("view", encode(query)).commit()
+    fun save(query: UnifiedTransferQuery) {
+        preferences.edit().putString("view", encode(query)).apply()
+    }
 
     data class Named(val id: UUID, val name: String, val query: UnifiedTransferQuery, val pinned: Boolean)
 

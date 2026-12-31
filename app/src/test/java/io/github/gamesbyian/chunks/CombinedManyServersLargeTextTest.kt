@@ -141,7 +141,7 @@ private class CombinedManyServersFixture(private val rule: ComposeContentTestRul
     }
 
     fun show(privacyRead: HeldPrivacyRead? = null) {
-        assertTrue(CombinedViewPreferences(context).save(UnifiedTransferQuery()))
+        CombinedViewPreferences(context).save(UnifiedTransferQuery())
         rule.setContent {
             val d = LocalDensity.current
             val uiContext = LocalContext.current
