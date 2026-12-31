@@ -16,10 +16,11 @@ import io.github.gamesbyian.chunks.storage.SftpReadTree
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 
 /**
@@ -200,31 +201,37 @@ internal class RecoverySignIns(
     private suspend fun signIn(client: RecoveryFile.Client, current: () -> Boolean): Boolean? {
         val ticket = RemoteCredentialLock.beginConnection()
         val credentials = client.credentials
-        val save = withTimeoutOrNull<() -> Boolean>(60_000) {
-            when (client.kind) {
-                RemoteBackendKind.RTORRENT -> {
-                    verifiedSavedProfileMainInventory(credentials)
-                    val store: () -> Boolean = { clients.saveVerifiedIfCurrent(credentials, ticket, client.label) }
-                    store
-                }
-                RemoteBackendKind.BIGLYBT -> {
-                    val read = BiglyAccount.Read.authenticate(BiglyAccount(credentials, client.label, ticket))
-                    val store: () -> Boolean = { otherClients.saveInventory(read, ticket, client.label) }
-                    store
-                }
-                else -> {
-                    val found = RemoteProtocolConnect.connect(client.kind, credentials.endpoint, credentials.username,
-                        credentials.password, client.daemon.orEmpty())
-                    val store: () -> Boolean = {
-                        // A redirect to a different account or daemon cannot satisfy this recovery record.
-                        found.configuration.credentials == credentials && found.configuration.delugeDaemonHostId == client.daemon &&
-                            otherClients.saveVerified(client.kind, credentials, client.daemon, found.read.snapshot,
-                                found.read.capabilities, ticket, client.label)
+        val save = try {
+            withTimeout<() -> Boolean>(60_000) {
+                when (client.kind) {
+                    RemoteBackendKind.RTORRENT -> {
+                        verifiedSavedProfileMainInventory(credentials)
+                        val store: () -> Boolean = { clients.saveVerifiedIfCurrent(credentials, ticket, client.label) }
+                        store
                     }
-                    store
+                    RemoteBackendKind.BIGLYBT -> {
+                        val read = BiglyAccount.Read.authenticate(BiglyAccount(credentials, client.label, ticket))
+                        val store: () -> Boolean = { otherClients.saveInventory(read, ticket, client.label) }
+                        store
+                    }
+                    else -> {
+                        val found = RemoteProtocolConnect.connect(client.kind, credentials.endpoint, credentials.username,
+                            credentials.password, client.daemon.orEmpty())
+                        val store: () -> Boolean = {
+                            // A redirect to a different account or daemon cannot satisfy this recovery record.
+                            found.configuration.credentials == credentials && found.configuration.delugeDaemonHostId == client.daemon &&
+                                otherClients.saveVerified(client.kind, credentials, client.daemon, found.read.snapshot,
+                                    found.read.capabilities, ticket, client.label)
+                        }
+                        store
+                    }
                 }
             }
-        } ?: return null
+        } catch (_: TimeoutCancellationException) {
+            // BiglyBT has a shorter read deadline of its own. An enclosing caller cancellation still propagates.
+            currentCoroutineContext().ensureActive()
+            return null
+        }
         val caller = currentCoroutineContext()
         return synchronized(RemoteCredentialLock.monitor) {
             caller.ensureActive()
