@@ -87,7 +87,8 @@ internal object LocalSevenZipDownloadsPublication {
                 val members = whole?.let { LocalArchiveOutputManifest.parse(it, LocalArchiveOutputManifest.MAX_LARGE_OUTPUT_BYTES) }?.members
                 // Only the isolated worker's own manifest of these exact volumes says which files make the whole archive.
                 if ((result is Outcome.Published || result is Outcome.PreviouslyPublished) && members != null)
-                    recordWhole(context, reviewed, candidate, approved, members, input.sha256)
+                    recordWhole(context, reviewed, candidate, approved, members, input.sha256,
+                        ::cancelled, verified = setOf(key))
             }
         }
     }
@@ -169,14 +170,21 @@ internal object LocalSevenZipDownloadsPublication {
                         choose(it) && OwnedMediaStoreDocumentPublication.zipMemberMime(requestedName(it.path)) != null
                     }
                     if (chosen.isEmpty()) { result = null; return@withVerifiedOutput true }
+                    val verified = mutableSetOf<String>()
                     result = try {
-                        saveInOrder(context, manifest.members, chosen, bytes, ::key, ::cancelled)
+                        saveInOrder(context, manifest.members, chosen, bytes, ::key, ::cancelled, verified)
                     } catch (_: Exception) {
                         // A receipt read failed mid-way: report what reads back now, then stop.
-                        val counted = chosen.count { runCatching { check(context, key(it)) }.getOrNull() is Outcome.PreviouslyPublished }
+                        val counted = chosen.count {
+                            val id = key(it)
+                            if (id !in verified && !cancelled() && runCatching { check(context, id, ::cancelled) }.getOrNull() is Outcome.PreviouslyPublished)
+                                verified += id
+                            id in verified
+                        }
                         AllOutcome(counted, 0, Outcome.Refused)
                     }
-                    recordWhole(context, review, candidate, null, manifest.members, input.sha256, ::key)
+                    recordWhole(context, review, candidate, null, manifest.members, input.sha256,
+                        ::cancelled, verified, ::key)
                     true
                 }
             }
@@ -188,7 +196,8 @@ internal object LocalSevenZipDownloadsPublication {
 
     private fun saveInOrder(
         context: Context, members: List<LocalArchiveOutputManifest.Member>, chosen: List<LocalArchiveOutputManifest.Member>,
-        bytes: java.io.InputStream, key: (LocalArchiveOutputManifest.Member) -> String, cancelled: () -> Boolean
+        bytes: java.io.InputStream, key: (LocalArchiveOutputManifest.Member) -> String, cancelled: () -> Boolean,
+        verified: MutableSet<String>
     ): AllOutcome {
         var saved = 0
         var previously = 0
@@ -206,8 +215,11 @@ internal object LocalSevenZipDownloadsPublication {
             if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) {
                 if (!stream.discard(member.size, cancelled))
                     return AllOutcome(saved, previously, Outcome.Refused, member.path)
-                when (val prior = check(context, id)) {
-                    is Outcome.PreviouslyPublished -> previously++
+                when (val prior = check(context, id, cancelled)) {
+                    is Outcome.PreviouslyPublished -> {
+                        verified += id
+                        previously++
+                    }
                     else -> return AllOutcome(saved, previously, prior, member.path)
                 }
                 continue
@@ -223,10 +235,14 @@ internal object LocalSevenZipDownloadsPublication {
                     exactOperationId = id, cancelled = cancelled, maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
             } catch (_: Exception) {
                 // The stream position and the row are both uncertain: stop, keeping earlier files.
-                val outcome = if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) check(context, id) else Outcome.Refused
-                if (outcome is Outcome.PreviouslyPublished) return AllOutcome(saved + 1, previously, Outcome.Refused)
+                val outcome = if (Files.exists(journal, LinkOption.NOFOLLOW_LINKS)) check(context, id, cancelled) else Outcome.Refused
+                if (outcome is Outcome.PreviouslyPublished) {
+                    verified += id
+                    return AllOutcome(saved + 1, previously, Outcome.Refused)
+                }
                 return AllOutcome(saved, previously, outcome, member.path)
             }
+            verified += id
             saved++
         }
         return AllOutcome(saved, previously)
@@ -239,13 +255,12 @@ internal object LocalSevenZipDownloadsPublication {
     private fun recordWhole(
         context: Context, reviewed: LocalSevenZipInventory.Review, candidate: SevenZipVolumeReview.Group,
         approved: LocalArchiveOutputManifest.Member?, members: List<LocalArchiveOutputManifest.Member>, hashes: List<String>,
+        cancelled: () -> Boolean, verified: Set<String> = emptySet(),
         key: (LocalArchiveOutputManifest.Member) -> String = { operationId(context, reviewed, candidate, it, hashes) }
     ): Boolean {
         if (approved != null && approved !in members || members.size > LocalArchiveOutputManifest.MAX_MEMBERS) return false
-        val keys = members.map(key)
-        return keys.all { OwnedMediaStorePublicationJournal.assess(context, it).verdict ==
-                OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED } &&
-            ArchiveGroupPublicationReceipts.record(context, groupId(context, reviewed, candidate, hashes), keys)
+        return ArchiveGroupPublicationReceipts.recordVerified(
+            context, groupId(context, reviewed, candidate, hashes), members.map(key), verified, cancelled)
     }
 
     /**
@@ -268,7 +283,7 @@ internal object LocalSevenZipDownloadsPublication {
             val members = input.withReadOnlyVolumes { volumes ->
                 LocalSevenZipAndroidWorker.verify(context, volumes, password, ::cancelled)
             } ?: return@use false
-            current() && input.intact() && recordWhole(context, reviewed, candidate, null, members, input.sha256)
+            current() && input.intact() && recordWhole(context, reviewed, candidate, null, members, input.sha256, ::cancelled)
         }
     }
 
@@ -320,8 +335,8 @@ internal object LocalSevenZipDownloadsPublication {
 
     fun requestedName(path: String) = path.substringAfterLast('/').replace(',', '_')
 
-    fun check(context: Context, id: String): Outcome =
-        when (OwnedMediaStorePublicationJournal.assess(context, id).verdict) {
+    fun check(context: Context, id: String, cancelled: () -> Boolean = { false }): Outcome =
+        when (OwnedMediaStorePublicationJournal.assess(context, id, cancelled).verdict) {
             OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED -> Outcome.PreviouslyPublished(id)
             OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING -> Outcome.NeedsAttention(id, true)
             OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION -> Outcome.NeedsAttention(id, false)
