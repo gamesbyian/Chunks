@@ -7,7 +7,39 @@ import java.util.concurrent.TimeUnit
 
 /** One new torrent's files written into a folder the upload creates itself. The client's piece check proves them. */
 internal interface SeedUpload : Closeable {
-    class Part(val path: List<String>, val size: Long, val open: () -> InputStream)
+    class SourceChanged(message: String) : IOException(message)
+
+    class Part(val path: List<String>, val size: Long, private val open: () -> InputStream) {
+        /** Only a fully consumed exact source can settle a successful send. Null abandons this attempt. */
+        fun <T : Any> readExact(send: (InputStream) -> T?): T? = open().use { source ->
+            var remaining = size
+            val bounded = object : InputStream() {
+                override fun read(): Int {
+                    if (remaining == 0L) return -1
+                    val byte = source.read()
+                    if (byte < 0) tooShort()
+                    remaining--
+                    return byte
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+                    if (count == 0) return 0
+                    if (remaining == 0L) return -1
+                    val read = source.read(buffer, offset, minOf(count.toLong(), remaining).toInt())
+                    if (read <= 0) tooShort()
+                    remaining -= read
+                    return read
+                }
+            }
+            send(bounded)?.also {
+                if (remaining != 0L) tooShort()
+                if (source.read() != -1) throw SourceChanged("A source file is longer than when the torrent was created")
+            }
+        }
+
+        private fun tooShort(): Nothing =
+            throw SourceChanged("A source file is shorter than when the torrent was created")
+    }
 
     fun send(parts: List<Part>, progress: (Long) -> Unit)
 
