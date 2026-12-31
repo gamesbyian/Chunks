@@ -48,31 +48,38 @@ if [[ "$pulled_ok" != 1 ]]; then
   printf '%s\n' 'CHUNKS_INSTALLED_APK: adb-pull-failed' >&2
   exit 1
 fi
-if cmp -s -- "$expected" "$pulled"; then
-  # Hash the actual bytes pulled back from Android independently of the
-  # generated APK. A silent cmp=0 is insufficient release provenance.
-  expected_sha=$(sha256sum -- "$expected" | cut -d ' ' -f1)
-  pulled_sha=$(sha256sum -- "$pulled" | cut -d ' ' -f1)
-  expected_size=$(wc -c < "$expected" | tr -d '[:space:]')
-  pulled_size=$(wc -c < "$pulled" | tr -d '[:space:]')
-  if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ||
-        ! "$pulled_sha" =~ ^[0-9a-f]{64}$ ||
-        ! "$pulled_size" =~ ^[1-9][0-9]*$ ||
-        "$expected_sha" != "$pulled_sha" ||
-        "$expected_size" != "$pulled_size" ]]; then
-    printf '%s\n' 'CHUNKS_INSTALLED_APK: byte-mismatch' >&2
-    exit 1
-  fi
-  # Bounded path-free receipt; caller must retain the complete line alongside
-  # the checked-out Git source/tree and exact installed app ID/version.
-  printf 'CHUNKS_INSTALLED_APK: matched size_bytes=%s sha256=%s\n' "$pulled_size" "$pulled_sha"
-  exit 0
-else
-  status=$?
-  if [[ "$status" -eq 1 ]]; then
-    printf '%s\n' 'CHUNKS_INSTALLED_APK: byte-mismatch' >&2
-  else
-    printf '%s\n' 'CHUNKS_INSTALLED_APK: comparison-unavailable' >&2
-  fi
+# Compare the bytes and independently hash both streams in the same pass.
+# The receipt describes precisely the byte ranges that were compared.
+if ! command -v python3 >/dev/null 2>&1; then
+  printf '%s\n' 'CHUNKS_INSTALLED_APK: comparison-unavailable' >&2
   exit 1
 fi
+python3 -I - "$expected" "$pulled" <<'PYTHON'
+import hashlib
+import sys
+
+block_size = 1024 * 1024
+expected_digest = hashlib.sha256()
+installed_digest = hashlib.sha256()
+size = 0
+
+try:
+    with open(sys.argv[1], "rb") as expected, open(sys.argv[2], "rb") as installed:
+        while True:
+            candidate = expected.read(block_size)
+            observed = installed.read(block_size)
+            if candidate != observed:
+                break
+            if not candidate:
+                if size > 0 and expected_digest.digest() == installed_digest.digest():
+                    print(f"CHUNKS_INSTALLED_APK: matched size_bytes={size} sha256={installed_digest.hexdigest()}")
+                    sys.exit(0)
+                break
+            expected_digest.update(candidate)
+            installed_digest.update(observed)
+            size += len(observed)
+except OSError:
+    sys.exit("CHUNKS_INSTALLED_APK: comparison-unavailable")
+
+sys.exit("CHUNKS_INSTALLED_APK: byte-mismatch")
+PYTHON
