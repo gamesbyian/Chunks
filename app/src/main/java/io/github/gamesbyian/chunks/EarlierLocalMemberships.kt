@@ -16,14 +16,14 @@ import kotlinx.coroutines.withContext
 internal fun EarlierLocalMemberships(hash: String, token: String, store: TransferCollectionStore,
                                     allowed: () -> Boolean) {
     val pair = remember(hash) { TorrentIdentity.decode(hash) } ?: return
-    val v1 = pair.v1 ?: return
-    if (pair.v2 == null) return
+    val owner = io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes(pair, token)
+    if (owner.earlierV1 == null) return
     val engine = LocalEngineHolder.current() ?: return
     val active by rememberUpdatedState(allowed)
     val scope = rememberCoroutineScope()
-    var review by remember(engine, token) { mutableStateOf<TransferCollectionStore.EarlierMemberships?>(null) }
-    var busy by remember(engine, token) { mutableStateOf(false) }
-    var message by remember(engine, token) { mutableStateOf("") }
+    var review by remember(engine, owner) { mutableStateOf<TransferCollectionStore.EarlierMemberships?>(null) }
+    var busy by remember(engine, owner) { mutableStateOf(false) }
+    var message by remember(engine, owner) { mutableStateOf("") }
     fun current() = active() && engine === LocalEngineHolder.current()
     fun check(name: String?) {
         if (busy || !current()) return
@@ -34,12 +34,10 @@ internal fun EarlierLocalMemberships(hash: String, token: String, store: Transfe
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    synchronized(engine) {
-                        val proof = engine.readVerifiedInfohashes(v1)
-                        if (!isActive || proof == null || proof.identity != pair ||
-                            proof.nativeRegistration != token || !current()) null
-                        else if (name == null) store.earlierMemberships(proof)
-                        else selected?.takeIf { store.copyMembership(it, proof, name) { isActive && current() } }
+                    fun authorized() = isActive && current()
+                    engine.withEarlierLocalOwner(owner, ::authorized) {
+                        if (name == null) store.earlierMemberships(owner)
+                        else selected?.takeIf { store.copyMembership(it, owner, name, ::authorized) }
                     }
                 }
                 if (current()) {

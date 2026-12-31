@@ -117,9 +117,8 @@ internal class TransferAliasStore(context: Context) {
     }
 
     fun earlierAlias(owner: LocalVerifiedInfohashes): EarlierAlias? = synchronized(aliasWriteLock) {
+        val v1 = owner.earlierV1 ?: return@synchronized null
         val pair = owner.identity
-        val v1 = pair.v1 ?: return@synchronized null
-        if (pair.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         try {
             if (preferences.contains(key(scope, pair.encode())) ||
@@ -129,9 +128,9 @@ internal class TransferAliasStore(context: Context) {
     }
 
     /** Caller re-reads the exact native owner. Compare both keys under the same lock as manual edits. */
-    fun copyEarlierAlias(review: EarlierAlias, current: LocalVerifiedInfohashes?): Boolean =
+    fun copyEarlierAlias(review: EarlierAlias, current: LocalVerifiedInfohashes?, allowed: () -> Boolean = { true }): Boolean =
         synchronized(aliasWriteLock) {
-            current == review.owner && earlierAlias(review.owner)?.label == review.label &&
+            current == review.owner && earlierAlias(review.owner)?.label == review.label && allowed() &&
                 saveVerifiedLocalBep52Alias(review.owner.identity, review.label)
         }
 

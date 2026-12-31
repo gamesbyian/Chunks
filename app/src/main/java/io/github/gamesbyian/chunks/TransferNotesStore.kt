@@ -44,9 +44,8 @@ internal class TransferNotesStore(context: Context) {
 
     /** An explicit Local-only review, never a fallback for display, searching or sharing. */
     fun earlierNote(owner: LocalVerifiedInfohashes): EarlierNote? = synchronized(lock) {
+        val v1 = owner.earlierV1 ?: return@synchronized null
         val pair = owner.identity
-        val v1 = pair.v1 ?: return@synchronized null
-        if (pair.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         val target = key(scope, pair.encode())
         if (target in unverifiedKeys || prefs.contains(target)) return@synchronized null
@@ -67,8 +66,7 @@ internal class TransferNotesStore(context: Context) {
     }
 
     fun earlierAnnotations(owner: LocalVerifiedInfohashes): EarlierAnnotations? = synchronized(lock) {
-        val v1 = owner.identity.v1 ?: return@synchronized null
-        if (owner.identity.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
+        val v1 = owner.earlierV1 ?: return@synchronized null
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         val target = key(scope, owner.identity.encode(), "annotations")
         if (target in unverifiedKeys || prefs.contains(target)) return@synchronized null

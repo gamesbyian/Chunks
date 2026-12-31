@@ -213,8 +213,8 @@ internal fun <T : Any> EarlierLocalRecordReview(
     reload: () -> Unit, display: @Composable (T) -> Unit
 ) {
     val pair = remember(hash) { TorrentIdentity.decode(hash) } ?: return
-    val v1 = pair.v1 ?: return
-    if (pair.v2 == null) return
+    val registration = io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes(pair, token)
+    if (registration.earlierV1 == null) return
     val engine = LocalEngineHolder.current() ?: return
     val allowed by rememberUpdatedState(owner.current)
     key(pair, token, engine, owner.generation) {
@@ -231,11 +231,10 @@ internal fun <T : Any> EarlierLocalRecordReview(
             scope.launch {
                 try {
                     val result = withContext(Dispatchers.IO) {
-                        synchronized(engine) {
-                            val proof = engine.readVerifiedInfohashes(v1)
-                            if (!isActive || proof == null || proof.identity != pair || proof.nativeRegistration != token || !current()) null
-                            else if (selected == null) load(proof)
-                            else selected.takeIf { copy(it, proof) { isActive && current() } }
+                        fun authorized() = isActive && current()
+                        engine.withEarlierLocalOwner(registration, ::authorized) {
+                            if (selected == null) load(registration)
+                            else selected.takeIf { copy(it, registration, ::authorized) }
                         }
                     }
                     if (current()) {

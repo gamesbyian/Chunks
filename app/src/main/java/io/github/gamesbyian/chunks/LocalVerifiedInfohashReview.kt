@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -89,7 +90,9 @@ internal fun LocalVerifiedInfohashReview(
             if (reviewed.identity.v2 != null && reviewedRegistration != null) {
                 if (reviewed.identity.v1 != null &&
                     reviewedRegistration.key.environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) {
-                    EarlierLocalAliasReview(reviewed, { current() && !reading }) { read(provider()) }
+                    EarlierLocalAliasReview(reviewed, { current() && !reading }, { read(provider()) }) { store, candidate, active ->
+                        provider()?.copyEarlierAlias(store, candidate, active)
+                    }
                 }
                 LocalV2ShareReview(reviewed, { provider() }, { current() && !reading })
             }
@@ -122,13 +125,15 @@ internal fun LocalVerifiedInfohashReview(
 private fun EarlierLocalAliasReview(
     reviewed: LocalVerifiedInfohashes,
     allowed: () -> Boolean,
-    observe: () -> LocalVerifiedInfohashes?
+    observe: () -> LocalVerifiedInfohashes?,
+    copy: (TransferAliasStore, TransferAliasStore.EarlierAlias, () -> Boolean) -> Boolean?
 ) = key(reviewed) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val store = remember(context) { TransferAliasStore(context) }
     val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(allowed)
     val latest by rememberUpdatedState(observe)
+    val apply by rememberUpdatedState(copy)
     var choice by remember { mutableStateOf<TransferAliasStore.EarlierAlias?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -141,19 +146,24 @@ private fun EarlierLocalAliasReview(
         choice = null
         scope.launch {
             try {
-                val proof = withContext(Dispatchers.IO) { latest() }
-                if (!current()) return@launch
-                if (proof == null || proof != reviewed) {
-                    message = "The transfer changed. Check its full infohashes again."
-                } else if (candidate == null) {
-                    val earlier = withContext(Dispatchers.IO) { store.earlierAlias(proof) }
+                if (candidate == null) {
+                    val observed = withContext(Dispatchers.IO) {
+                        latest()?.takeIf { it == reviewed && isActive && current() }?.let { proof ->
+                            proof to store.earlierAlias(proof)
+                        }
+                    }
                     if (!current()) return@launch
-                    choice = earlier
-                    if (choice == null) message = "No earlier name is available to copy. Existing names are kept."
+                    choice = observed?.second
+                    if (observed == null) message = "The transfer changed. Check its full infohashes again."
+                    else if (choice == null) message = "No earlier name is available to copy. Existing names are kept."
                 } else {
-                    message = if (store.copyEarlierAlias(candidate, proof))
-                        "Copied the display name. The earlier name was kept."
-                    else "The copy could not be confirmed. Check both names before trying again."
+                    val copied = withContext(Dispatchers.IO) { apply(store, candidate) { isActive && current() } }
+                    if (!current()) return@launch
+                    message = when (copied) {
+                        true -> "Copied the display name. The earlier name was kept."
+                        false -> "The copy could not be confirmed. Check both names before trying again."
+                        null -> "The transfer changed. Check its full infohashes again."
+                    }
                 }
             } finally { busy = false }
         }

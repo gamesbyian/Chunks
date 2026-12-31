@@ -102,8 +102,7 @@ internal class TransferCollectionStore(context: Context) {
     }
 
     fun earlierMemberships(owner: LocalVerifiedInfohashes): EarlierMemberships? = synchronized(editLock) {
-        val v1 = owner.identity.v1 ?: return@synchronized null
-        if (owner.identity.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
+        val v1 = owner.earlierV1 ?: return@synchronized null
         val prior = observeForEdit(LOCAL_ENGINE_SCOPE, v1)
         val active = observeForEdit(LOCAL_ENGINE_SCOPE, owner.identity.encode())
         if (prior.writeUnverified || active.writeUnverified ||
