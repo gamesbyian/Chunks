@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import android.system.Os
 import android.system.OsConstants
 import io.github.gamesbyian.chunks.engine.LocalPayloadCollisionSurvey
@@ -43,7 +44,7 @@ internal object LocalReattachmentBackingProof {
             if (selected.st_nlink != 1L || identity.inode <= 0 || identity.size != size ||
                 !identity.matches(selected) || !samePath(place, relativePath, target, identity)) return null
 
-            val native = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(target)
+            val native = PinnedRegularFile.open(target)
             try {
                 if (identity.matchesExclusive(native) && identity.matchesExclusive(document) &&
                     samePath(place, relativePath, target, identity)) identity else null

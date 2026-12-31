@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import android.content.Context
 import android.content.Intent
 import android.content.ClipData
@@ -135,7 +136,7 @@ internal object LocalPayloadAccess {
             if (!onDisk(selected, file)) return null
             val root = selected.canonicalFile
             val source = File(root, file.path)
-            val fd = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(source)
+            val fd = PinnedRegularFile.open(source)
             try {
                 val stat = Os.fstat(fd)
                 val identity = LocalPinnedReadIdentity.from(stat)
@@ -252,7 +253,7 @@ internal object LocalPayloadAccess {
     fun open(context: Context, uri: Uri, grant: Grant): FileDescriptor? {
         val source = grant.source as? Prepared ?: return null
         if (!current(context, uri, grant)) return null
-        val fd = try { LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(source.source) }
+        val fd = try { PinnedRegularFile.open(source.source) }
             catch (_: Exception) { revoke(context, uri); return null }
         if (current(context, uri, grant, fd)) return fd
         Os.close(fd)

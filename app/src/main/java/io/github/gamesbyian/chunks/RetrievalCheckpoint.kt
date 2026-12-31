@@ -5,6 +5,7 @@ import android.net.Uri
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
@@ -42,26 +43,22 @@ internal class RetrievalCheckpoint private constructor(
 
     private fun read(current: () -> Boolean): Review? {
         if (!authorized(current)) return null
-        val descriptor = try {
-            Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or
-                OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)
+        return try {
+            PinnedRegularFile.inspect(file) { descriptor, stat ->
+                if (stat.st_nlink != 1L || stat.st_uid != android.os.Process.myUid() ||
+                    stat.st_size !in 0L..MAX_DAV_STREAM_BYTES) return null
+                val physical = LocalPinnedReadIdentity.from(stat)
+                // Android's FileInputStream borrows the descriptor opened above.
+                val digest = FileInputStream(descriptor).use {
+                    IndependentReadbackWitness.sha256OfExactStream(it, physical.size) { !current() }
+                } ?: return null
+                if (!namedMatches(physical) || !current()) return null
+                Review(this, physical, digest)
+            }
+        } catch (_: PinnedRegularFile.NotRegular) {
+            null
         } catch (failure: ErrnoException) {
-            if (failure.errno == OsConstants.ENOENT || failure.errno == OsConstants.ELOOP) return null
-            throw failure
-        }
-        try {
-            val stat = Os.fstat(descriptor)
-            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L ||
-                stat.st_uid != android.os.Process.myUid() || stat.st_size !in 0L..MAX_DAV_STREAM_BYTES) return null
-            val physical = LocalPinnedReadIdentity.from(stat)
-            // Android's FileInputStream borrows the descriptor opened above.
-            val digest = FileInputStream(descriptor).use {
-                IndependentReadbackWitness.sha256OfExactStream(it, physical.size) { !current() }
-            } ?: return null
-            if (!namedMatches(physical) || !current()) return null
-            return Review(this, physical, digest)
-        } finally {
-            Os.close(descriptor)
+            if (failure.errno == OsConstants.ENOENT || failure.errno == OsConstants.ELOOP) null else throw failure
         }
     }
 

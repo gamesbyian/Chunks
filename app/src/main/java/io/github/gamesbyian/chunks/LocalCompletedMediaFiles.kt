@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import android.system.Os
 import android.system.OsConstants
 import androidx.compose.runtime.Composable
@@ -183,7 +184,7 @@ internal object AndroidLocalMediaReadPort : LocalMediaReadPort {
     override fun named(path: File) = identity(Os.lstat(path.absolutePath))
 
     override fun <T> withPinned(path: File, block: (LocalMediaReadPort.Pinned) -> T): T {
-        val fd = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(path)
+        val fd = PinnedRegularFile.open(path)
         try {
             return block(object : LocalMediaReadPort.Pinned {
                 override fun identity() = this@AndroidLocalMediaReadPort.identity(Os.fstat(fd))

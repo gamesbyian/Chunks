@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import kotlinx.coroutines.CompletableDeferred
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
@@ -7,7 +8,6 @@ import java.io.File
 import java.math.BigInteger
 import android.os.Build
 import android.system.Os
-import android.system.OsConstants
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
@@ -1263,11 +1263,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ).use { channel -> channel.read(ByteBuffer.allocate(1)) }
                 true
             } else {
-                val flags = OsConstants.O_RDONLY or OsConstants.O_CLOEXEC or
-                    OsConstants.O_NONBLOCK or OsConstants.O_NOFOLLOW
-                val descriptor = Os.open(path.toString(), flags, 0)
+                val descriptor = PinnedRegularFile.open(path.toFile())
                 try {
-                    if (!OsConstants.S_ISREG(Os.fstat(descriptor).st_mode)) return false
                     Os.read(descriptor, ByteArray(1), 0, 1)
                     true
                 } finally {

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
@@ -92,7 +93,7 @@ internal class LocalArchivePinnedStage private constructor(
                     if (cancelled()) return null
                     val path = File(canonical, file.path)
                     if (path.canonicalFile.path != path.path) return null
-                    val raw = LocalSingleLibraryMediaStoreCopy.openPinnedRegularSource(path)
+                    val raw = PinnedRegularFile.open(path)
                     val descriptor = try { ParcelFileDescriptor.dup(raw) } finally { Os.close(raw) }
                     val stat = try {
                         Os.fstat(descriptor.fileDescriptor)
