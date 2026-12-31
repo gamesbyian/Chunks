@@ -477,13 +477,13 @@ class MediaEnrichmentServiceTest {
         val claims = """{"entities":{"Q217010":{"claims":{"P921":[${item("Q42775")},${item("Q1059")}]}}}}"""
         val cash = """{"claims":{"P434":[${snak("\"d43d12a1-2dc9-4257-a2fd-0a3bb1081b86\"")}]}}"""
         val labels = """{"entities":{"Q42775":{"labels":{"en":{"value":"Johnny Cash"}}}}}"""
-        val http = FakeMediaHttp().on("entity=Q42775&property=P434", body = cash).on("entity=Q1059&property=P434", body = """{"claims":{}}""")
+        val http = FakeMediaHttp().on("entity=Q42775&property=P434", body = cash)
             .on("props=labels", body = labels).on("props=claims", body = claims).on("wbsearchentities", body = search)
         val q = (MediaQuerySanitizer.manual(MediaKind.MOVIE, "Walk the Line", year = 2005) as MediaQueryDecision.Allowed).query
         val m = service(http, io.github.gamesbyian.chunks.media.providers.WikidataProvider()).lookup(q, consent, online).match!!
         assertEquals(listOf(MediaCreatorRef("wikidata:about-artist:d43d12a1-2dc9-4257-a2fd-0a3bb1081b86", "Johnny Cash"),
             MediaCreatorRef("wikidata:topic:Q42775", "Johnny Cash")), m.creatorRefs)
-        assertEquals(2, http.requests.count { it.contains("wbgetclaims") }) // one small request per subject, at most two
+        assertTrue(http.requests.single { it.contains("wbgetclaims") }.contains("entity=Q42775&property=P434"))
         assertTrue(io.github.gamesbyian.chunks.media.ui.matchFactLines(m).contains("About: Johnny Cash"))
 
         val film = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentId("local"), "d".repeat(40))
