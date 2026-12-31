@@ -1306,88 +1306,6 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     /**
-     * READ ONLY: reconcile a previous stopped Add after an uncertain RPC reply.
-     * Uses only server inventory + exact-hash directory/type/state getters.
-     * Never invokes load, starts a torrent, changes a directory or retries.
-     *
-     * VerifiedStopped proves the desired observed state, NOT whether this
-     * session or a different client originally added the torrent.
-     */
-    /**
-     * ruTorrent's own upload endpoint, derived only when the RPC address is
-     * ruTorrent's HTTP-RPC plugin on the same host. Null for plain RPC gateways.
-     */
-    internal fun ruTorrentUploadAddress(): URI? {
-        val suffix = "/plugins/httprpc/action.php"
-        val path = endpoint.rawPath ?: return null
-        if (!path.endsWith(suffix)) return null
-        // endpoint.rawPath is already percent encoded; the multi-argument URI
-        // constructor would encode '%' again and break hosted account roots.
-        val rawUploadPath = path.removeSuffix(suffix) + "/php/addtorrent.php"
-        return URI.create("${endpoint.scheme}://${endpoint.rawAuthority}$rawUploadPath")
-    }
-
-    /**
-     * Stopped Add through ruTorrent's upload form, for hosts that acknowledge
-     * but drop XML-RPC `load.*` requests. Same contract as [loadStoppedTorrentBytes]:
-     * explicit parent folder (`d.directory.set` semantics), duplicate preflight,
-     * no retry, and success only after exact-hash readback of hash, folder and
-     * stopped state. A transport failure after sending is Uncertain.
-     */
-    suspend fun loadStoppedViaRuTorrentUpload(torrentBytes: ByteArray, destination: String): RemoteAddOutcome {
-        val hash = TorrentMetainfoReader.preview(torrentBytes).infoHashV1
-        val plan = StoppedRemoteAddPlan.fromMagnet("magnet:?xt=urn:btih:" + hash, destination)
-        val upload = ruTorrentUploadAddress() ?: throw IllegalStateException("This client has no ruTorrent upload endpoint")
-        if (listTransfers("main").any { it.hash.equals(hash, ignoreCase = true) }) {
-            return RemoteAddOutcome.AlreadyPresent(hash)
-        }
-        if (lookupName(hash) != null) return RemoteAddOutcome.AlreadyPresent(hash)
-        try {
-            postRuTorrentUpload(upload, plan.destination, torrentBytes)
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // Upload may have been applied despite a broken gateway response.
-            return RemoteAddOutcome.Uncertain(hash)
-        }
-        // ruTorrent's reply text is not proof; only the server's own state is.
-        for (attempt in 1..10) {
-            val outcome = reconcileStoppedAdd(plan)
-            if (outcome !is RemoteAddOutcome.PendingVerification) return outcome
-            kotlinx.coroutines.delay(500)
-        }
-        return RemoteAddOutcome.PendingVerification(hash)
-    }
-
-    private suspend fun postRuTorrentUpload(upload: URI, destination: String, torrentBytes: ByteArray) =
-        withContext(Dispatchers.IO) {
-            val boundary = "----chunks" + java.util.UUID.randomUUID().toString().replace("-", "")
-            val head = buildString {
-                fun field(name: String, value: String) {
-                    append("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n")
-                }
-                field("dir_edit", destination)
-                field("torrents_start_stopped", "1")
-                append("--$boundary\r\nContent-Disposition: form-data; name=\"torrent_file\"; ")
-                append("filename=\"chunks.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\n")
-            }.toByteArray(Charsets.UTF_8)
-            val tail = "\r\n--$boundary--\r\n".toByteArray(Charsets.US_ASCII)
-            val target = (upload.rawPath ?: "/") + (upload.rawQuery?.let { "?" + it } ?: "")
-            // Preauthorize at the upload resource, then send the reviewed form once.
-            val authorization = preauthorizeWrite(upload, target)
-            val body = ByteArray(head.size + torrentBytes.size + tail.size)
-            head.copyInto(body)
-            torrentBytes.copyInto(body, head.size)
-            tail.copyInto(body, head.size + torrentBytes.size)
-            ClientRpcHttp.exchange(upload, auth.username, "POST", body,
-                "multipart/form-data; boundary=$boundary".toMediaType(),
-                mapOf("Authorization" to authorization), readTimeoutMs = 30_000) { response ->
-                if (response.code !in 200..399) throw IOException("ruTorrent upload returned HTTP ${response.code}")
-                // Only independent registration readback supplies result evidence.
-            }
-        }
-
-    /**
      * rTorrent may acknowledge load.verbose/load.raw_verbose before the new
      * torrent is visible through the main view. Wait a bounded ~2.8s using
      * READ-ONLY exact-hash observations. This never repeats Add, changes a
@@ -1406,6 +1324,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         return RemoteAddOutcome.PendingVerification(plan.expectedInfoHash)
     }
 
+    /**
+     * READ ONLY: reconcile a previous stopped Add after an uncertain RPC reply.
+     * Uses only server inventory + exact-hash directory/type/state getters.
+     * Never invokes load, starts a torrent, changes a directory or retries.
+     *
+     * VerifiedStopped proves the desired observed state, NOT whether this
+     * session or a different client originally added the torrent.
+     */
     suspend fun reconcileStoppedAdd(plan: StoppedRemoteAddPlan): RemoteAddOutcome {
         return try {
             val matches = listTransfers("main").filter {
@@ -1832,7 +1758,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 })
             } else {
                 // Negotiate on this exact resource before the one write.
-                val authorization = preauthorizeWrite(plugin, plugin.rawPath)
+                val authorization = RTorrentWriteAuthorization.auxiliary(plugin, auth, plugin.rawPath)
                 val bytes = "mode=removewithdata&hash=$hash&v=1".toByteArray(Charsets.US_ASCII)
                 ClientRpcHttp.exchange(plugin, auth.username, "POST", bytes,
                     "application/x-www-form-urlencoded".toMediaType(),
@@ -3108,57 +3034,6 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     private fun nonNegativeNumber(value: Any?, field: String): Long =
         number(value).also { require(it >= 0L) { "Invalid negative rTorrent $field" } }
 
-    /**
-     * Obtain Basic/Digest authorization without sending a mutation. RPC
-     * uses a read-only call on its own endpoint; a different upload URL uses
-     * its own HEAD challenge, never credentials learned at the RPC mount.
-     *
-     * Never challenge-negotiate by repeating an already-sent write.
-     */
-    private suspend fun preauthorizeWrite(writeEndpoint: URI, requestTarget: String): String? {
-        if (auth.username.isEmpty()) return null
-        if (writeEndpoint != endpoint) return challengeWriteEndpoint(writeEndpoint, requestTarget)
-        val probeBody = XmlRpcCodec.request("system.client_version").toByteArray(Charsets.UTF_8)
-        val probe = writeAuthProbe(endpoint, "POST", probeBody)
-        return when (probe.status) {
-            HttpURLConnection.HTTP_UNAUTHORIZED ->
-                HttpRpcAuthorization.fromChallenge(probe.challenges, auth, "POST", requestTarget)
-            in 200..299 -> {
-                // A public version read may precede a protected write. Only an uninformative same-endpoint
-                // HEAD permits fallback to a challenge already accepted on this exact RPC read resource.
-                challengeWriteEndpoint(writeEndpoint, requestTarget)
-                    ?: acceptedReadAuthHeaders?.let {
-                        HttpRpcAuthorization.fromChallenge(it, auth, "POST", requestTarget)
-                    }
-            }
-            else -> throw IOException("rTorrent authentication preflight returned HTTP ${probe.status}")
-        }
-    }
-
-    private data class WriteAuthProbe(val status: Int, val challenges: List<String>)
-
-    private suspend fun writeAuthProbe(uri: URI, method: String, body: ByteArray? = null): WriteAuthProbe =
-        ClientRpcHttp.exchange(uri, auth.username, method, body, XML_CONTENT_TYPE,
-            if (body != null) mapOf("Accept" to "text/xml") else emptyMap(), readTimeoutMs = 15_000) { response ->
-            WriteAuthProbe(response.code,
-                if (response.code == HttpURLConnection.HTTP_UNAUTHORIZED) response.headers("WWW-Authenticate")
-                else emptyList())
-        }
-
-    private suspend fun challengeWriteEndpoint(writeEndpoint: URI, requestTarget: String): String? {
-        val probe = writeAuthProbe(writeEndpoint, "HEAD")
-        return when (val status = probe.status) {
-            HttpURLConnection.HTTP_UNAUTHORIZED ->
-                HttpRpcAuthorization.fromChallenge(probe.challenges, auth, "POST", requestTarget)
-            // A public or method-specific HEAD does not establish that POST needs credentials.
-            // Proxy refusal and rate limiting remain terminal.
-            in 200..299, 501 -> null
-            in 400..499 -> if (status == 407 || status == 429)
-                throw IOException("rTorrent write authentication preflight returned HTTP $status") else null
-            else -> throw IOException("rTorrent write authentication preflight returned HTTP $status")
-        }
-    }
-
     internal suspend fun call(
         method: String, params: List<Any> = emptyList(), beforeWrite: (() -> Unit)? = null
     ): Any? = withContext(Dispatchers.IO) {
@@ -3167,8 +3042,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             (endpoint.rawQuery?.let { "?" + it } ?: "")
         if (isReadOnlyRpcMethod(method, params)) return@withContext readRpc(request, requestTarget)
         // A 401 can arrive after a gateway has applied the write.
-        val authorization = preauthorizeWrite(endpoint, requestTarget)
-        ClientRpcHttp.exchange(endpoint, auth.username, "POST", request, XML_CONTENT_TYPE,
+        val authorization = RTorrentWriteAuthorization.rpc(endpoint, auth, requestTarget) { acceptedReadAuthHeaders }
+        ClientRpcHttp.exchange(endpoint, auth.username, "POST", request, RTORRENT_XML_CONTENT_TYPE,
             mapOf("Accept" to "text/xml", "Authorization" to authorization), readTimeoutMs = 15_000,
             beforeDispatch = beforeWrite, read = ::readRpcResponse)
     }
@@ -3184,7 +3059,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 
     private suspend fun readRpc(request: ByteArray, requestTarget: String): Any? {
         suspend fun exchange(authorization: String?): ReadReply = ClientRpcHttp.exchange(
-            endpoint, auth.username, "POST", request, XML_CONTENT_TYPE,
+            endpoint, auth.username, "POST", request, RTORRENT_XML_CONTENT_TYPE,
             mapOf("Accept" to "text/xml", "Authorization" to authorization), readTimeoutMs = 15_000
         ) { response ->
             if (response.code == HttpURLConnection.HTTP_UNAUTHORIZED &&
@@ -3240,7 +3115,6 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private companion object {
-        private val XML_CONTENT_TYPE = "text/xml; charset=utf-8".toMediaType()
         private const val MAX_RPC_REPLY = 4_194_304L
         private val TRAFFIC_GETTERS = listOf("throttle.global_down.total", "throttle.global_up.total")
             .map { mapOf("methodName" to it, "params" to emptyList<Any>()) }

@@ -13,7 +13,7 @@ import org.junit.Test
  * ordinary PR builds skip it. Prints nonsecret evidence lines prefixed CHUNKS_LIVE.
  */
 class SeedhostLiveAcceptanceTest {
-    private fun remote(): RTorrentRemote {
+    private fun liveCredentials(): RemoteCredentials {
         val rawUrl = System.getenv("CHUNKS_LIVE_RUTORRENT_URL").orEmpty()
         assumeTrue("Only in the protected Seedhost workflow", rawUrl.isNotBlank())
         val url = URI(rawUrl)
@@ -24,8 +24,10 @@ class SeedhostLiveAcceptanceTest {
         val user = System.getenv("CHUNKS_LIVE_RTORRENT_USER").orEmpty()
         val password = System.getenv("CHUNKS_LIVE_RTORRENT_PASS").orEmpty()
         require(user.isNotBlank() && password.isNotEmpty())
-        return RTorrentRemote(RemoteCredentials(rawUrl, user, password))
+        return RemoteCredentials(rawUrl, user, password)
     }
+
+    private fun remote() = RTorrentRemote(liveCredentials())
 
     private fun log(line: String) = println("CHUNKS_LIVE: " + line.replace(Regex("[\\r\\n]"), " ").take(400))
 
@@ -533,7 +535,8 @@ class SeedhostLiveAcceptanceTest {
     @Test fun ownerAuthorizedRuTorrentUploadStoppedAdd() = runBlocking {
         assumeTrue("Mutation requires apply", System.getenv("CHUNKS_LIVE_MUTATION") == "apply")
         assumeTrue("Diagnostic runs do not repeat writes", System.getenv("CHUNKS_LIVE_DIAGNOSE_ADD") != "true")
-        val rtorrent = remote()
+        val credentials = liveCredentials()
+        val rtorrent = RTorrentRemote(credentials)
         // The host may have no directory.default and existing torrents may
         // occupy unrelated parents. Only a fresh complete single-file readback
         // may nominate a safe existing parent; fail closed without writing.
@@ -547,7 +550,7 @@ class SeedhostLiveAcceptanceTest {
         val before = rtorrent.listTransfers("main").map { it.hash.lowercase() }.toSet()
         assertFalse(hash in before)
         try {
-            val outcome = rtorrent.loadStoppedViaRuTorrentUpload(bytes, base)
+            val outcome = RuTorrentUploadFixture(credentials, rtorrent).loadStopped(bytes, base)
             log("rutorrent upload outcome=${outcome::class.simpleName}")
             val listed = waitFor(rtorrent, hash) { it != null }
             log("rutorrent upload retained=${listed != null} started=${listed?.started} dirIsBase=${listed?.directory == base} " +

@@ -65,21 +65,23 @@ class RemoteHiddenDuplicateAddTest {
         override fun close() = server.stop(0)
     }
 
-    private suspend fun add(remote: RTorrentRemote, route: Route): RemoteAddOutcome =
-        when (route) {
+    private suspend fun add(credentials: RemoteCredentials, route: Route): RemoteAddOutcome {
+        val remote = RTorrentRemote(credentials)
+        return when (route) {
             Route.MAGNET ->
                 remote.loadStopped(StoppedRemoteAddPlan.fromMagnet(magnet, destination))
             Route.TORRENT_BYTES ->
                 remote.loadStoppedTorrentBytes(bytes, destination)
             Route.RUTORRENT_UPLOAD ->
-                remote.loadStoppedViaRuTorrentUpload(bytes, destination)
+                RuTorrentUploadFixture(credentials, remote).loadStopped(bytes, destination)
         }
+    }
 
     @Test fun hiddenSessionDuplicateRefusesEveryAddTransportWithoutMutation() = runBlocking {
         for (route in Route.values()) {
             Gateway(reply("<string>Already exists outside main view</string>")).use { gateway ->
-                val remote = RTorrentRemote(RemoteCredentials(gateway.endpoint, "", ""))
-                assertEquals(RemoteAddOutcome.AlreadyPresent(hash), add(remote, route))
+                val credentials = RemoteCredentials(gateway.endpoint, "", "")
+                assertEquals(RemoteAddOutcome.AlreadyPresent(hash), add(credentials, route))
                 assertEquals("only read-only identity queries for $route",
                     listOf("d.multicall2", "d.name"), gateway.calls)
                 assertEquals("no HTTP upload for $route", 0, gateway.uploadCalls.size)
@@ -91,9 +93,9 @@ class RemoteHiddenDuplicateAddTest {
         for (code in listOf(-32601, -503)) {
             for (route in Route.values()) {
                 Gateway(rpcFault(code)).use { gateway ->
-                    val remote = RTorrentRemote(RemoteCredentials(gateway.endpoint, "", ""))
+                    val credentials = RemoteCredentials(gateway.endpoint, "", "")
                     val received = assertThrows(RpcFault::class.java) {
-                        runBlocking { add(remote, route) }
+                        runBlocking { add(credentials, route) }
                     }
                     assertEquals(code.toString(), received.code)
                     assertEquals("read-only preflight failed for $route",

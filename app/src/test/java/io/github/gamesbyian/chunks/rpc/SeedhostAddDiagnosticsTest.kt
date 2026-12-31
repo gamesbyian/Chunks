@@ -29,8 +29,9 @@ class SeedhostAddDiagnosticsTest {
             System.getenv("CHUNKS_LIVE_DIAGNOSE_ADD") == "true")
         val url = URI(rawUrl)
         require(url.scheme == "https" && url.host?.endsWith(".seedhost.eu") == true && url.userInfo == null)
-        val rtorrent = RTorrentRemote(RemoteCredentials(rawUrl,
-            System.getenv("CHUNKS_LIVE_RTORRENT_USER").orEmpty(), System.getenv("CHUNKS_LIVE_RTORRENT_PASS").orEmpty()))
+        val credentials = RemoteCredentials(rawUrl,
+            System.getenv("CHUNKS_LIVE_RTORRENT_USER").orEmpty(), System.getenv("CHUNKS_LIVE_RTORRENT_PASS").orEmpty())
+        val rtorrent = RTorrentRemote(credentials)
         val directories = rtorrent.listTransfers("main").map { it.directory }
         val parts = directories.map { it.trimEnd('/').split('/').drop(1) }
         var shared = parts.first()
@@ -96,7 +97,7 @@ class SeedhostAddDiagnosticsTest {
             val name = "chunks-acceptance-$run-rutorrent-upload.txt"
             val bytes = torrent(name)
             val hash = TorrentMetainfoReader.preview(bytes).infoHashV1
-            val outcome = try { rtorrent.loadStoppedViaRuTorrentUpload(bytes, base)::class.simpleName }
+            val outcome = try { RuTorrentUploadFixture(credentials, rtorrent).loadStopped(bytes, base)::class.simpleName }
                 catch (e: Exception) { "error:" + e::class.simpleName + ":" + e.message?.take(120) }
             val listed = rtorrent.listTransfers("main").firstOrNull { it.hash.equals(hash, true) }
             log("variant=rutorrent-upload outcome=$outcome retained=${rtorrent.lookupName(hash) != null} " +
