@@ -6206,7 +6206,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * Tracker states and distributed availability belong to their own reads.
      */
     @Synchronized
-    internal fun readVerifiedFileInventory(infoHash: String, maxFiles: Int = TorrentMetainfoReader.MAX_FILES): LocalVerifiedFileInventory? {
+    internal fun readVerifiedFileInventory(
+        infoHash: String,
+        maxFiles: Int = TorrentMetainfoReader.MAX_FILES,
+        selectedIndex: Int? = null
+    ): LocalVerifiedFileInventory? {
         require(maxFiles in 1..TorrentMetainfoReader.MAX_FILES)
         val key = normal(infoHash)
         return try {
@@ -6214,7 +6218,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
                 val before = snapshot(key, handle, readTrackers = false, readAvailability = false)
                     ?.takeIf { it.usableVerifiedFileStatus(key) } ?: return null
-                val observed = readNativeFiles(key, handle, maxFiles, NativeFileRead.VERIFIED) ?: return null
+                val observed = readNativeFiles(key, handle, maxFiles, NativeFileRead.VERIFIED,
+                    projectIndex = selectedIndex) ?: return null
                 val after = snapshot(key, handle, readTrackers = false, readAvailability = false)
                     ?.takeIf { it.usableVerifiedFileStatus(key) } ?: return null
                 if (handles[key] !== handle || after.nativeReviewToken != before.nativeReviewToken ||
@@ -6284,7 +6289,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun readNativeFiles(
         key: String, handle: TorrentHandle, maxFiles: Int, read: NativeFileRead = NativeFileRead.PRIORITIES,
-        selectedIndices: Set<Int>? = null
+        selectedIndices: Set<Int>? = null,
+        projectIndex: Int? = null
     ): NativeFileReadback? {
         val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
         if (identity(info) != key) return null
@@ -6317,14 +6323,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         if (read != NativeFileRead.PRIORITIES && (progress == null || progress.size != count)) return null
         val verifiedPaths = if (read == NativeFileRead.VERIFIED) HashSet<String>(content.size) else null
-        val files = content.map { index ->
-            val priority = priorities[index].swig().toInt()
-            val path = backingPath(key, storage, index)
-            val bytes = storage.fileSize(index)
-            val done = progress?.get(index) ?: 0L
-            if (progress != null && (bytes < 0L || done !in 0..bytes || priority !in 0..7)) return null
-            if (verifiedPaths != null && !verifiedPaths.add(path)) return null
-            LocalTransferFile(index, path, bytes, done, priority != 0, priority, registration)
+        // A caller rechecking a selected file still needs the whole roster's
+        // bounds, verified progress and unique paths. Only its row is retained.
+        val files = buildList(if (projectIndex == null) content.size else 1) {
+            for (index in content) {
+                val priority = priorities[index].swig().toInt()
+                val path = backingPath(key, storage, index)
+                val bytes = storage.fileSize(index)
+                val done = progress?.get(index) ?: 0L
+                if (progress != null && (bytes < 0L || done !in 0..bytes || priority !in 0..7)) return null
+                if (verifiedPaths != null && !verifiedPaths.add(path)) return null
+                if (projectIndex == null || index == projectIndex)
+                    add(LocalTransferFile(index, path, bytes, done, priority != 0, priority, registration))
+            }
         }
         return NativeFileReadback(files, priorities)
     }

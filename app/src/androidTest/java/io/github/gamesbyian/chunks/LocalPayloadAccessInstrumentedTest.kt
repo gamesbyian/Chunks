@@ -29,6 +29,7 @@ class LocalPayloadAccessInstrumentedTest {
         val sourceFolder = File(root, "Source").apply { assertTrue(mkdir()) }
         val bytes = ByteArray(1_200_123).also { Random(781).nextBytes(it) }
         val file = File(sourceFolder, "payload.bin").apply { writeBytes(bytes) }
+        val sibling = File(sourceFolder, "other.bin").apply { writeText("sibling canary") }
         val foreign = File(root, "foreign.bin").apply { writeText("foreign canary") }
         val engine = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0"))
         val policy = TransferPrivacyPolicyStore(context)
@@ -48,7 +49,11 @@ class LocalPayloadAccessInstrumentedTest {
             }
             payloadStage("seeding")
             val review = requireNotNull(LocalFileInspection.review(engine, hash))
-            val row = review.files.single()
+            assertEquals(2, review.files.size)
+            val row = review.files.single { it.path.endsWith("/payload.bin") }
+            val other = review.files.single { it.path.endsWith("/other.bin") }
+            assertTrue(LocalFileInspection.fileStillReviewed(engine, review, row))
+            assertFalse(LocalFileInspection.fileStillReviewed(engine, review, row.copy(index = other.index)))
             assertNull(LocalPayloadAccess.prepare(context, engine,
                 review.copy(nativeToken = review.nativeToken + "-stale"), row) { false })
             assertNull(LocalPayloadAccess.prepare(context, engine, review,
@@ -164,6 +169,7 @@ class LocalPayloadAccessInstrumentedTest {
             assertNotNull(runCatching { resolver.openFileDescriptor(swapped, "r")?.close() }.exceptionOrNull())
             assertArrayEquals(bytes, retired.readBytes())
             assertArrayEquals(replacement, file.readBytes())
+            assertEquals("sibling canary", sibling.readText())
             assertEquals("foreign canary", foreign.readText())
         } finally {
             LocalPayloadAccess.revokeAll(context)

@@ -51,15 +51,17 @@ internal object LocalFileInspection {
         status.infoHash.equals(infoHash, ignoreCase = true) &&
             status.nativeReviewToken.isNotBlank() && status.metadataKnown &&
             status.error == null && status.progressPpm == 1_000_000 &&
-            status.state in setOf(LocalTransferState.FINISHED, LocalTransferState.SEEDING) &&
+            (status.state == LocalTransferState.FINISHED || status.state == LocalTransferState.SEEDING) &&
             File(status.savePath).isAbsolute
 
     private fun matches(status: LocalTransferStatus, review: Review) =
         ready(status, review.infoHash) && status.nativeReviewToken == review.nativeToken &&
             status.savePath == review.savePath && status.verifiedV2Identity == review.verifiedV2Identity
 
-    fun review(engine: LocalTorrentEngine, infoHash: String): Review? = try {
-        val inventory = engine.readVerifiedFileInventory(infoHash, LocalLibraryCopySelection.MAX_FILES)
+    fun review(engine: LocalTorrentEngine, infoHash: String): Review? = readReview(engine, infoHash, null)
+
+    private fun readReview(engine: LocalTorrentEngine, infoHash: String, selectedIndex: Int?): Review? = try {
+        val inventory = engine.readVerifiedFileInventory(infoHash, LocalLibraryCopySelection.MAX_FILES, selectedIndex)
         val status = inventory?.status?.takeIf { ready(it, infoHash) }
         if (inventory == null || status == null) null
         else {
@@ -69,9 +71,17 @@ internal object LocalFileInspection {
             }
             val review = Review(status.infoHash, status.nativeReviewToken, status.savePath, files, status.verifiedV2Identity)
             review.takeIf { files.isNotEmpty() && engine.registrationCurrent(status) &&
-                engine.status(infoHash)?.let { current -> matches(current, review) } == true }
+                currentStatusMatches(engine, review) }
         }
     } catch (_: Exception) { null }
+
+    private fun currentStatusMatches(engine: LocalTorrentEngine, review: Review): Boolean =
+        engine.status(review.infoHash, readAvailability = false, readTrackers = false)?.let { matches(it, review) } == true
+
+    fun fileStillReviewed(engine: LocalTorrentEngine, review: Review, file: LocalTransferFile): Boolean {
+        val fresh = readReview(engine, review.infoHash, file.index) ?: return false
+        return fresh.sameOwner(review) && fresh.files.singleOrNull() == file
+    }
 
     fun inspect(
         engine: LocalTorrentEngine,
@@ -84,11 +94,7 @@ internal object LocalFileInspection {
         content: ((ByteArray) -> Unit)? = null
     ): Outcome {
         fun refused(reason: String) = Outcome.Refused(reason)
-        fun stillReviewed(): Boolean {
-            val fresh = LocalFileInspection.review(engine, review.infoHash) ?: return false
-            return fresh.sameOwner(review) &&
-                fresh.files.singleOrNull { it.index == file.index } == file
-        }
+        fun stillReviewed() = fileStillReviewed(engine, review, file)
         if (cancelled() || file !in review.files || !stillReviewed())
             return refused("The reviewed file or transfer is no longer current. Inspect the file list again.")
         // Completion alone does not establish a durable native cache flush.
@@ -150,7 +156,7 @@ internal object LocalFileInspection {
             val selectedRoot = File(review.savePath)
             val root = selectedRoot.canonicalFile
             fun currentPlace() = !cancelled() && selectedRoot.canonicalFile == root &&
-                engine.status(review.infoHash)?.let { matches(it, review) } == true
+                currentStatusMatches(engine, review)
             var totalRead = 0L
             val observations = plan.entries.map { (row, file) ->
                 if (!currentPlace()) return refused(stale)

@@ -109,13 +109,6 @@ internal object LocalPayloadAccess {
 
     fun available(context: Context) = privacyAllows(context, TransferPrivacyPolicyStore.revision)
 
-    private fun reviewed(engine: LocalTorrentEngine, review: LocalFileInspection.Review,
-                         file: LocalTransferFile): Boolean {
-        val fresh = LocalFileInspection.review(engine, review.infoHash) ?: return false
-        return fresh.sameOwner(review) &&
-            fresh.files.singleOrNull { it.index == file.index } == file
-    }
-
     private fun onDisk(root: File, file: LocalTransferFile) =
         LocalFileDiskCheck.check(root, file).status ==
             LocalFileDiskCheck.Status.PRESENT
@@ -127,7 +120,7 @@ internal object LocalPayloadAccess {
         val epoch = currentRevocationEpoch()
         val revision = TransferPrivacyPolicyStore.revision
         fun authorized() = !cancelled() && epoch === currentRevocationEpoch() &&
-            privacyAllows(context, revision) && reviewed(engine, review, file)
+            privacyAllows(context, revision) && LocalFileInspection.fileStillReviewed(engine, review, file)
         if (file !in review.files || file.sizeBytes !in 0..MAX_BYTES ||
             !authorized()) return null
         return try {
@@ -239,7 +232,7 @@ internal object LocalPayloadAccess {
         }
         val valid = try {
             lookup(context, uri) === grant &&
-                reviewed(source.engine, source.review, source.file) &&
+                LocalFileInspection.fileStillReviewed(source.engine, source.review, source.file) &&
                 File(source.review.savePath).canonicalFile == source.root &&
                 onDisk(File(source.review.savePath), source.file) &&
                 source.identity.matches(Os.lstat(source.source.absolutePath)) &&
@@ -263,8 +256,9 @@ internal object LocalPayloadAccess {
     /** Reading a file keeps its grant alive. Every other check still runs on each read. */
     @Synchronized
     fun renew(grant: Grant) {
-        if (SystemClock.elapsedRealtime() < grant.expires)
-            grant.expires = minOf(SystemClock.elapsedRealtime() + TTL_MS, grant.issuedAt + READING_MAX_MS)
+        val now = SystemClock.elapsedRealtime()
+        if (now < grant.expires)
+            grant.expires = minOf(now + TTL_MS, grant.issuedAt + READING_MAX_MS)
     }
 
     /** Narrow temporary Android read grant, never a file:// URI or write grant. */
