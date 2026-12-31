@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +45,10 @@ internal data class StandingRoute(val targetId: String, val targetBinding: Strin
                                   val allowedAt: Long = System.currentTimeMillis(), val carryRules: Boolean = false) {
     init { require(targetId.isNotBlank() && targetBinding.isNotBlank() && directory.isNotBlank() && policyRevision >= 0 && allowedAt > 0) }
     fun covers(magnet: StandingMagnet) = magnet.at >= allowedAt
+
+    fun authorizes(grant: LateRouteGrant): Boolean = grant.standing && grant.targetId == targetId &&
+        grant.targetBinding == targetBinding && grant.directory == directory && grant.policyRevision == policyRevision &&
+        grant.removeHere == removeHere && grant.carryRules == carryRules && grant.grantedAt >= allowedAt
 }
 
 /** One magnet that Add registered on this device while a standing permission applied. */
@@ -59,9 +64,11 @@ internal class StandingRouteStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("chunks_standing_routes_v1", Context.MODE_PRIVATE)
 
     /** Null when it cannot be read: then nothing is allowed. */
-    fun read(): State? = synchronized(LOCK) {
-        try {
-            val saved = JSONObject(prefs.getString(K_STATE, null) ?: return@synchronized State(emptyList(), emptyList()))
+    fun read(): State? = persistence.read(prefs, ::decode)
+
+    private fun decode(prefs: SharedPreferences): State? {
+        return try {
+            val saved = JSONObject(prefs.getString(K_STATE, null) ?: return State(emptyList(), emptyList()))
             State(saved.getJSONArray("routes").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
                 StandingRoute(o.getString("target"), o.getString("binding"), o.getString("directory"), o.getLong("policy"), o.getBoolean("removeHere"),
                     o.getLong("allowed"), o.optBoolean("rules"))
@@ -74,7 +81,7 @@ internal class StandingRouteStore(context: Context) {
     fun allow(route: StandingRoute) = change { it.copy(routes = it.routes.filterNot { r -> r.targetId == route.targetId } + route) }
 
     /** Also withdraws every unused grant this permission gave. A copy that was already sent is not undone. */
-    fun forbid(targetId: String): Boolean = synchronized(LOCK) {
+    fun forbid(targetId: String): Boolean = synchronized(persistence) {
         change {
             val routes = it.routes.filterNot { r -> r.targetId == targetId }
             State(routes, it.magnets.filter { m -> routes.any { r -> r.covers(m) } })
@@ -82,12 +89,23 @@ internal class StandingRouteStore(context: Context) {
     }
 
     /** The person keeps this job only here, whether or not it already has its grant. */
-    fun keep(hash: String): Boolean = synchronized(LOCK) { drop(hash) && grants.withdrawStanding { it.hash == hash } }
+    fun keep(hash: String): Boolean = synchronized(persistence) { drop(hash) && grants.withdrawStanding { it.hash == hash } }
 
     /** Gives [magnet] its grant only while both it and [route] are still saved, so it cannot cross [keep] or [forbid]. */
-    fun give(magnet: StandingMagnet, route: StandingRoute, grant: LateRouteGrant): Boolean = synchronized(LOCK) {
+    fun give(magnet: StandingMagnet, route: StandingRoute, grant: LateRouteGrant): Boolean = synchronized(persistence) {
         val state = read() ?: return@synchronized false
-        magnet in state.magnets && route in state.routes && grants.add(grant)
+        magnet in state.magnets && route in state.routes && route.covers(magnet) && route.authorizes(grant) &&
+            grant.hash == magnet.hash && grant.place == magnet.place && grant.addedAt == magnet.addedAt && grants.add(grant)
+    }
+
+    /** Hold the same permission owner used by forbid while claiming the exact waiting grant. */
+    fun claim(grant: LateRouteGrant, store: LateRouteGrantStore, now: Long): Boolean = synchronized(persistence) {
+        val state = read() ?: return false
+        if (state.routes.none { it.authorizes(grant) }) {
+            store.settle(grant, LateRouteGrant.State.ENDED, now)
+            return false
+        }
+        store.claim(grant)
     }
 
     fun wait(magnet: StandingMagnet) = change {
@@ -98,29 +116,26 @@ internal class StandingRouteStore(context: Context) {
     fun drop(hash: String) = change { it.copy(magnets = it.magnets.filterNot { m -> m.hash == hash }) }
 
     /** A permission that cannot be read is cleared only when the person asks. */
-    fun reset(): Boolean = synchronized(LOCK) { prefs.edit().clear().commit().also { revision.value++ } }
+    fun reset(): Boolean = synchronized(persistence) {
+        persistence.reset(prefs, ::decode).also { if (it) revision.value++ }
+    }
 
-    private fun change(edit: (State) -> State?): Boolean = synchronized(LOCK) {
-        val before = read() ?: return@synchronized false
-        val next = edit(before) ?: return@synchronized false
-        if (next == before) return@synchronized true
-        val old = prefs.getString(K_STATE, null)
-        val saved = try {
-            prefs.edit().putString(K_STATE, JSONObject()
+    private fun change(edit: (State) -> State?): Boolean = synchronized(persistence) {
+        val before = read() ?: return false
+        val result = persistence.edit(prefs, { before }, edit) { _, next ->
+            putString(K_STATE, JSONObject()
                 .put("routes", JSONArray().apply { next.routes.forEach { put(JSONObject().put("target", it.targetId)
                     .put("binding", it.targetBinding).put("directory", it.directory).put("policy", it.policyRevision)
                     .put("removeHere", it.removeHere).put("allowed", it.allowedAt).put("rules", it.carryRules)) } })
                 .put("magnets", JSONArray().apply { next.magnets.forEach { put(JSONObject().put("hash", it.hash)
-                    .put("place", it.place).put("added", it.addedAt).put("at", it.at)) } }).toString()).commit()
-        } catch (_: RuntimeException) { false }
-        // A failed commit can still change the cache; an unsaved permission must never be read back as saved.
-        if (!saved) prefs.edit().putString(K_STATE, old).commit()
-        revision.value++
-        saved
+                    .put("place", it.place).put("added", it.addedAt).put("at", it.at)) } }).toString())
+        }
+        if (result.saved && before != result.snapshot) revision.value++
+        result.saved
     }
 
     companion object {
-        private val LOCK = Any()
+        private val persistence = ConfirmedPreferenceEdits<State>()
         private const val K_STATE = "state"
         const val MAX = 64
         val revision = MutableStateFlow(0L)

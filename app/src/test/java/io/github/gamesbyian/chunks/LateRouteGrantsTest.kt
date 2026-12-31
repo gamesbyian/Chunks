@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -324,6 +326,44 @@ class LateRouteGrantsTest {
         val revision = LateRouteGrantStore.revision.value
         assertTrue(store.withdrawStanding { it == target })
         assertEquals(revision, LateRouteGrantStore.revision.value)
+    }
+
+    @Test fun aRevokedStandingPermissionCannotClaimACopyAfterWithdrawalStorageFails() {
+        val backing = context.getSharedPreferences("chunks_late_routes_v1", Context.MODE_PRIVATE)
+        var fail = false
+        val preferences = object : SharedPreferences by backing {
+            override fun edit(): SharedPreferences.Editor {
+                val editor = backing.edit()
+                return object : SharedPreferences.Editor by editor {
+                    override fun commit(): Boolean = editor.commit() && !fail
+                }
+            }
+        }
+        val wrapped = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                if (name == "chunks_late_routes_v1") preferences else super.getSharedPreferences(name, mode)
+        }
+        val standing = StandingRouteStore(wrapped)
+        assertTrue(standing.reset())
+        val grants = LateRouteGrantStore(wrapped)
+        val route = StandingRoute(targetId, "account", "/media", 1, false, allowedAt = 2_000)
+        assertTrue(standing.allow(route))
+        val magnet = StandingMagnet("a".repeat(40), "/downloads", 1_000, 3_000)
+        val grant = LateRouteGrants.grant(magnet.hash, magnet.place, magnet.addedAt, targetId, "account",
+            "/media", 1, "music", now = 4_000, standing = true)
+        assertTrue(standing.wait(magnet))
+        assertTrue(standing.give(magnet, route, grant))
+        fail = true
+        assertFalse(standing.claim(grant, grants, 5_000))
+        val reopened = LateRouteGrantStore(wrapped)
+        assertEquals(listOf(grant), reopened.read())
+        assertFalse(standing.forbid(targetId))
+        assertEquals(emptyList<StandingRoute>(), standing.read()?.routes)
+        assertEquals(listOf(grant), reopened.read())
+        fail = false
+        assertFalse(standing.claim(grant, reopened, 6_000))
+        assertEquals(LateRouteGrant.State.ENDED, reopened.read()?.single()?.state)
     }
 
     @Test fun aWaitingMagnetCanBeKeptFromOptions() {

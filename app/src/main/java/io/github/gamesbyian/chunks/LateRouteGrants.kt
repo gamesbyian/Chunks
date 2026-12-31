@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.SharedPreferences
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -78,9 +79,10 @@ internal class LateRouteGrantStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("chunks_late_routes_v1", Context.MODE_PRIVATE)
 
     /** Null when the saved permissions cannot be read: then none may act. */
-    fun read(): List<LateRouteGrant>? = synchronized(LOCK) {
+    fun read(): List<LateRouteGrant>? = persistence.read(prefs, ::decode)
+
+    private fun decode(prefs: SharedPreferences): List<LateRouteGrant>? =
         try { decodeRows(prefs.getString(K_GRANTS, null)) } catch (_: Exception) { null }
-    }
 
     private fun decodeRows(packed: String?): List<LateRouteGrant> {
         if (packed == null) return emptyList()
@@ -118,28 +120,18 @@ internal class LateRouteGrantStore(context: Context) {
 
     private fun change(
         unreadableIsNoOp: Boolean = false, edit: (List<LateRouteGrant>) -> List<LateRouteGrant>?
-    ): Boolean = synchronized(LOCK) {
-        val before: String?
-        val rows = try {
-            before = prefs.getString(K_GRANTS, null)
-            decodeRows(before)
-        } catch (_: Exception) {
-            // Withdrawals may finish without rewriting unreadable permissions that cannot act.
-            return@synchronized unreadableIsNoOp
+    ): Boolean = synchronized(persistence) {
+        // Withdrawals may finish without rewriting unreadable permissions that cannot act.
+        val before = read() ?: return unreadableIsNoOp
+        val result = persistence.edit(prefs, { before }, edit) { _, next ->
+            putString(K_GRANTS, JSONArray().apply { next.forEach { put(encode(it)) } }.toString())
         }
-        val next = edit(rows) ?: return@synchronized false
-        if (next == rows) return@synchronized true
-        val saved = try {
-            prefs.edit().putString(K_GRANTS, JSONArray().apply { next.forEach { put(encode(it)) } }.toString()).commit()
-        } catch (_: RuntimeException) { false }
-        // A failed commit can still change the cache; never let an unsaved permission or claim be read back as saved.
-        if (!saved) prefs.edit().putString(K_GRANTS, before).commit()
-        revision.value++
-        saved
+        if (result.saved && before != result.snapshot) revision.value++
+        result.saved
     }
 
     companion object {
-        private val LOCK = Any()
+        private val persistence = ConfirmedPreferenceEdits<List<LateRouteGrant>>()
         private const val K_GRANTS = "grants"
         const val MAX = 32
         private val KEEP = setOf(LateRouteGrant.State.SENT, LateRouteGrant.State.UNCONFIRMED)
@@ -210,6 +202,9 @@ internal object LateRouteGrants {
         attempted
     }
 
+    private fun claimForCopy(context: Context, store: LateRouteGrantStore, grant: LateRouteGrant, now: Long): Boolean =
+        if (grant.standing) StandingRouteStore(context).claim(grant, store, now) else store.claim(grant)
+
     private suspend fun copy(
         context: Context, target: ProtocolMoveTarget, grant: LateRouteGrant, policy: SmartRoutingPolicyStore.Read.Ready,
         full: TorrentIdentity?, registration: LocalJobRegistration, running: LocalTorrentEngine, engine: () -> LocalTorrentEngine?,
@@ -235,7 +230,7 @@ internal object LateRouteGrants {
             RemoteCredentialLock.capture().toString(), ProtocolOperationKind.COPY_TARGET) ?: return false
         ticket.rule = TransferActionOrigin.ROUTING
         try {
-            if (!store.claim(grant)) return false
+            if (!claimForCopy(context, store, grant, clock())) return false
             val claimed = grant.copy(state = LateRouteGrant.State.SENT)
             val history = RoutingHistory(context.noBackupFilesDir, localScope, targetScope, grant.hash)
             val entry = history.begin(RoutingHistory.Match.AUTOMATIC)
@@ -298,7 +293,7 @@ internal object LateRouteGrants {
             ProtocolOperationKind.FULL_COPY_TARGET) ?: return false
         ticket.rule = TransferActionOrigin.ROUTING
         try {
-            if (!store.claim(grant)) return false
+            if (!claimForCopy(context, store, grant, clock())) return false
             val claimed = grant.copy(state = LateRouteGrant.State.SENT)
             val transfer = FullIdentityJobTransfer(here, port)
             var layout: List<TorrentMetainfoFile>? = null
