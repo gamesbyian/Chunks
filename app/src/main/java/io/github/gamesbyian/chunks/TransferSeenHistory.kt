@@ -37,6 +37,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,7 +95,8 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
     fun read(now: Long = System.currentTimeMillis()): List<TransferSeen> = synchronized(LOCK) { if (enabled) load().rows.recent(now) else emptyList() }
 
     fun of(key: UnifiedTransferKey): List<TransferSeen> {
-        val digests = key.actionIdentities().mapNotNull { runCatching { privateTransferRecordKey(key.environment.value, it) }.getOrNull() }
+        val hasher = MessageDigest.getInstance("SHA-256")
+        val digests = key.actionIdentities().mapNotNull { digest(key.environment.value, it, hasher) }
         return read().filter { it.transfer in digests }
     }
 
@@ -121,14 +123,17 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
         if (transfers.isEmpty() && (before?.rows?.size ?: 0) > 1) return@synchronized
         val listed = LinkedHashMap<String, Listed>(transfers.size)
         val hybridKeys = mutableMapOf<String, UnifiedTransferKey>()
+        val hasher = MessageDigest.getInstance("SHA-256")
         for (row in transfers) {
             val key = row.privateRecordKey ?: return@synchronized
             // A magnet can learn its second digest later; the first one stays the same.
-            val digest = digest(environment, key.identity.v1 ?: key.storedIdentity()) ?: continue
+            val digest = digest(environment, key.identity.v1 ?: key.storedIdentity(), hasher) ?: continue
             val last = before?.rows?.get(digest)
-            listed[digest] = Listed(row.started ?: last?.started, if (row.metadataPending == true) false
+            val current = Listed(row.started ?: last?.started, if (row.metadataPending == true) false
                 else row.progressPpm?.let { it == 1_000_000 } ?: last?.complete, row.hasError)
-            if (key.identity.v1 != null && key.identity.v2 != null) hybridKeys[digest] = key
+            listed[digest] = current
+            // Full-topic alternatives are only needed to attribute an event.
+            if (before != null && current != last && key.identity.v1 != null && key.identity.v2 != null) hybridKeys[digest] = key
             else hybridKeys.remove(digest)
         }
         // Every accepted read advances the live baseline. The durable checkpoint has its own cadence.
@@ -148,7 +153,7 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
                 event == TransferSeenEvent.FINISHED || event == TransferSeenEvent.FAILED || event == TransferSeenEvent.RECOVERED || sent == null -> TransferSeenCause.UNKNOWN
                 // A command may have named a hybrid by its v1 digest.
                 sent.isEmpty() -> TransferSeenCause.NOT_CHUNKS
-                digest in sent || spellings(environment, hybridKeys[digest]).any { it in sent } -> TransferSeenCause.THIS_TRANSFER
+                digest in sent || spellings(environment, hybridKeys[digest], hasher).any { it in sent } -> TransferSeenCause.THIS_TRANSFER
                 else -> TransferSeenCause.THIS_CLIENT
             })
         }
@@ -158,12 +163,17 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
     }
 
     private fun changes(client: String, before: Map<String, Listed>, after: Map<String, Listed>) = buildList {
-        val added = after.keys - before.keys
-        val removed = before.keys - after.keys
-        if (added.size + removed.size > MANY) add(client to TransferSeenEvent.MANY)
-        else {
-            added.forEach { add(it to TransferSeenEvent.ADDED) }
-            removed.forEach { add(it to TransferSeenEvent.REMOVED) }
+        for (digest in after.keys) {
+            if (digest !in before) add(digest to TransferSeenEvent.ADDED)
+            if (size > MANY) break
+        }
+        if (size <= MANY) for (digest in before.keys) {
+            if (digest !in after) add(digest to TransferSeenEvent.REMOVED)
+            if (size > MANY) break
+        }
+        if (size > MANY) {
+            clear()
+            add(client to TransferSeenEvent.MANY)
         }
         after.forEach { (digest, state) ->
             before[digest]?.takeIf { it != state }?.let { previous ->
@@ -181,9 +191,11 @@ internal class TransferSeenStore(context: Context, private val commands: () -> L
             add(if (now.started) TransferSeenEvent.STARTED else TransferSeenEvent.STOPPED)
     }
 
-    private fun digest(environment: String, identity: String) = runCatching { privateTransferRecordKey(environment, identity) }.getOrNull()
-    private fun spellings(environment: String, key: UnifiedTransferKey?) =
-        key?.actionIdentities()?.mapNotNull { digest(environment, it) }.orEmpty()
+    private fun digest(environment: String, identity: String, hasher: MessageDigest) =
+        runCatching { privateTransferRecordKey(environment, identity, hasher) }.getOrNull()
+
+    private fun spellings(environment: String, key: UnifiedTransferKey?, hasher: MessageDigest) =
+        key?.actionIdentities()?.mapNotNull { digest(environment, it, hasher) }.orEmpty()
 
     private fun List<TransferSeen>.recent(now: Long) = filter { it.at > now - RETENTION_MS }.takeLast(MAX_ROWS)
 
