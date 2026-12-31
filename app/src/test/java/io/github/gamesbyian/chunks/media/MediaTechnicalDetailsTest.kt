@@ -107,11 +107,17 @@ class MediaTechnicalDetailsTest {
 
     @Test fun selectedTimeMakesOneBoundedRequestAndDropsARevokedResult() {
         val times = mutableListOf<Long>()
-        val source = ByteArrayMediaByteSource(mkv)
+        val bytes = ByteArrayMediaByteSource(mkv)
+        val source = object : io.github.gamesbyian.chunks.media.inspection.MediaByteSource by bytes {
+            override fun read(offset: Long, length: Int): ByteArray = error("Use the decoder-owned buffer")
+        }
         val black = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
         val grabber = VideoPreviewFrame.FrameGrabber { data, atUs ->
             times += atUs
-            assertEquals(8, data.readAt(data.size - 8, ByteArray(8), 0, 8))
+            val target = ByteArray(13) { 9 }
+            assertEquals(8, data.readAt(data.size - 8, target, 2, 8))
+            assertEquals(mkv.takeLast(8), target.slice(2..9))
+            assertEquals(listOf<Byte>(9, 9, 9, 9, 9), target.take(2) + target.takeLast(3))
             black
         }
         val result = requireNotNull(VideoPreviewFrame.generate(source, 60_000, { true }, grabber, 59_999))

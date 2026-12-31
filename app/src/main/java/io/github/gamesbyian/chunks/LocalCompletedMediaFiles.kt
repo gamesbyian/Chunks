@@ -120,20 +120,34 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
         @Synchronized
         fun prove() = pinned { Unit }
 
-        @Synchronized
-        override fun read(offset: Long, length: Int): ByteArray {
+        private fun readableBytes(offset: Long, length: Int): Int {
             if (offset < 0 || length !in 0..MAX_RANGE_BYTES)
                 throw IOException("Invalid or excessive media range")
+            return if (offset >= size) 0 else minOf(length.toLong(), size - offset).toInt()
+        }
+
+        private fun fill(fd: LocalMediaReadPort.Pinned, offset: Long, bytes: ByteArray, start: Int, count: Int) {
+            var filled = 0
+            while (filled < count) {
+                val n = fd.read(bytes, start + filled, count - filled, offset + filled)
+                if (n <= 0 || n > count - filled) throw IOException("Incomplete media read")
+                filled += n
+            }
+        }
+
+        @Synchronized
+        override fun read(offset: Long, length: Int): ByteArray {
+            val count = readableBytes(offset, length)
+            return pinned { fd -> ByteArray(count).also { fill(fd, offset, it, 0, count) } }
+        }
+
+        @Synchronized
+        override fun readInto(offset: Long, target: ByteArray, start: Int, length: Int): Int {
+            require(start >= 0 && length >= 0 && length <= target.size - start)
+            val count = readableBytes(offset, length)
             return pinned { fd ->
-                val count = if (offset >= size) 0 else minOf(length.toLong(), size - offset).toInt()
-                val result = ByteArray(count)
-                var filled = 0
-                while (filled < count) {
-                    val n = fd.read(result, filled, count - filled, offset + filled)
-                    if (n <= 0 || n > count - filled) throw IOException("Incomplete media read")
-                    filled += n
-                }
-                result
+                fill(fd, offset, target, start, count)
+                count
             }
         }
     }

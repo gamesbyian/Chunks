@@ -7,6 +7,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -39,6 +40,21 @@ class LocalCompletedMediaFilesTest {
         assertNull("Unlisted paths are refused", local.open(MediaFileHint("Album/other.jpg")))
         assertNull("A contradictory size hint is refused", local.open(MediaFileHint("Album/cover.jpg", 100)))
         assertArrayEquals(cover, local.read(MediaFileHint("Album/cover.jpg")))
+    }
+
+    @Test fun pinnedReadsFillOnlyTheRequestedRangeAndRefuseReplacement() {
+        val payload = write("movie.mkv", byteArrayOf(1, 2, 3, 4))
+        val local = LocalCompletedMediaFiles(root.absolutePath, listOf(file(0, "movie.mkv", 4, 4)), HostMediaReadPort)
+        val source = requireNotNull(local.open(MediaFileHint("movie.mkv")))
+        val buffer = ByteArray(7) { 9 }
+        assertEquals(3, source.readInto(1, buffer, 2, 4))
+        assertArrayEquals(byteArrayOf(9, 9, 2, 3, 4, 9, 9), buffer)
+
+        val retired = File(root, "old.mkv")
+        assertTrue(payload.renameTo(retired))
+        write("movie.mkv", ByteArray(4) { 8 })
+        assertTrue(runCatching { source.readInto(0, buffer, 0, 4) }.exceptionOrNull() is java.io.IOException)
+        assertArrayEquals(byteArrayOf(9, 9, 2, 3, 4, 9, 9), buffer)
     }
 
     @Test fun ambiguousRowsAndExcessCompletionNeverBecomeReadAuthority() {

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media.ui
 
+import io.github.gamesbyian.chunks.media.inspection.withReadFence
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -190,8 +191,11 @@ private suspend fun videoFrameImage(file: MediaFileHint,
     val allowed = { job?.isActive != false && stillShown() }
     if (!allowed()) return null
     val source = try { open(file) } catch (_: java.io.IOException) { null } catch (_: SecurityException) { null } ?: return null
-    val duration = try { io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(source)?.durationMs }
-        catch (_: java.io.IOException) { null } catch (_: SecurityException) { null }
+    val duration = try {
+        io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(source.withReadFence {
+            if (!allowed()) throw java.io.IOException("Artwork review expired")
+        })?.durationMs
+    } catch (_: java.io.IOException) { null } catch (_: SecurityException) { null }
     val preview = io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(source, duration, allowed) ?: return null
     return try {
         java.io.ByteArrayOutputStream().use { out ->
