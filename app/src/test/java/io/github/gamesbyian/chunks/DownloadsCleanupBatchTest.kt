@@ -106,4 +106,15 @@ class DownloadsCleanupBatchTest {
             "file-4.mkv: Not removed. The cleanup stopped before it.", "SPACE"), report.lines())
         assertFalse(DownloadsCleanupBatch.report(DownloadsCleanupBatch.remove(listOf(reviewed(1)), { false }) { error("sent") }, "SPACE").contains("SPACE"))
     }
+    @Test fun aRevokedBatchCannotSendLaterCopiesWhenTheCallerBecomesCurrentAgain() {
+        var checks = 0
+        val sent = mutableListOf<String>()
+        val removed = DownloadsCleanupBatch.remove((1..4).map { reviewed(it) }, { ++checks != 2 }) {
+            sent += it.name
+            Result(Outcome.REMOVED, "Removed.")
+        }
+        assertEquals(listOf("file-1.mkv"), sent)
+        assertEquals(listOf(Outcome.REMOVED, null, null, null), removed.map { it.result?.outcome })
+    }
+
 }
