@@ -15,7 +15,7 @@ import kotlinx.coroutines.CancellationException
 internal object BatchLocalCopy {
     const val MAX_ITEMS = 100
 
-    data class Item(val infoHash: String, val name: String)
+    data class Item(val infoHash: String, val name: String, val sourceDirectory: String? = null)
 
     enum class Result(val label: String) {
         ADDED("added to the local device (metadata only; start it when ready)"),

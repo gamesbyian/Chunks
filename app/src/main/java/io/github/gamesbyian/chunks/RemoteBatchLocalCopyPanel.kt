@@ -16,7 +16,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.engine.LocalAddResult
 import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.model.BatchLocalCopy
 import io.github.gamesbyian.chunks.model.PublicTrackerHandoff
@@ -29,6 +28,8 @@ import kotlinx.coroutines.withContext
 
 internal data class BatchCopyFeedback(val text: String, val verified: Boolean)
 
+private enum class LocalBatchHandoff { COPY, MOVE }
+
 /** Batch Copy Transfer to the local device for the selected server transfers (job-only). */
 @Composable
 internal fun RemoteBatchLocalCopyPanel(
@@ -40,8 +41,8 @@ internal fun RemoteBatchLocalCopyPanel(
     activity: ((StripItem?) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
-    var confirming by remember { mutableStateOf(false) }
-    var confirmingMove by remember { mutableStateOf(false) }
+    val items = remember(selected) { selected.map { BatchLocalCopy.Item(it.hash, it.name, it.directory) } }
+    var review by remember(items) { mutableStateOf<LocalBatchHandoff?>(null) }
     var running by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     fun publish(result: BatchCopyFeedback, ongoing: Boolean = false) {
@@ -57,7 +58,6 @@ internal fun RemoteBatchLocalCopyPanel(
     fun submit(runBatch: suspend (List<BatchLocalCopy.Item>) -> BatchCopyFeedback, unexpected: String) {
         running = true
         publish(BatchCopyFeedback("Adding to the local device one at a time…", false), ongoing = true)
-        val items = selected.map { BatchLocalCopy.Item(it.hash, it.name) }
         scope.launch {
             try {
                 publish(runBatch(items))
@@ -73,12 +73,12 @@ internal fun RemoteBatchLocalCopyPanel(
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Batch Copy Transfer to the local device", fontWeight = FontWeight.Bold)
-        OutlinedButton(onClick = { confirming = !confirming; message = null },
+        OutlinedButton(onClick = { review = LocalBatchHandoff.COPY.takeUnless { it == review }; message = null },
             enabled = enabled && !running && selected.isNotEmpty() && selected.size <= BatchLocalCopy.MAX_ITEMS,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text("Copy Transfer to the local device (${selected.size})…")
         }
-        if (confirming) {
+        if (review == LocalBatchHandoff.COPY) {
             Text("Adds each selected torrent to this device as a new job at the local device's default download " +
                 "location, one at a time, in metadata-only mode: nothing downloads until you start it. " +
                 "Downloaded remote files are not transferred and the remote transfers stay as they are. " +
@@ -86,26 +86,26 @@ internal fun RemoteBatchLocalCopyPanel(
                 "passkeys are never read), so they may find no peers.",
                 style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
-                confirming = false
+                review = null
                 submit(run, "The batch copy stopped unexpectedly. Check the local device list; nothing is retried.")
             }, enabled = enabled && !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Confirm copy to the local device")
             }
         }
         if (move != null) {
-            OutlinedButton(onClick = { confirmingMove = !confirmingMove; message = null },
+            OutlinedButton(onClick = { review = LocalBatchHandoff.MOVE.takeUnless { it == review }; message = null },
                 enabled = enabled && !running && selected.isNotEmpty() && selected.size <= BatchLocalCopy.MAX_ITEMS,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Move Transfer to the local device (${selected.size})…")
             }
-            if (confirmingMove) {
+            if (review == LocalBatchHandoff.MOVE) {
                 Text("Moves the torrent jobs, not their files, in two steps. First each selected torrent is " +
                     "added to this device (metadata only) and confirmed there. Then you review and separately " +
                     "confirm removing the original remote jobs. Downloaded files stay on the remote client and keep " +
                     "using its storage; the local device may download everything again.",
                     style = MaterialTheme.typography.bodySmall)
                 Button(onClick = {
-                    confirmingMove = false
+                    review = null
                     submit(move, "The batch move stopped before removal. Check the local device list; nothing was removed.")
                 }, enabled = enabled && !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("Add to the local device, then review removal")
@@ -120,8 +120,7 @@ internal fun RemoteBatchLocalCopyPanel(
 /** Batch Move step 1: local Adds, then journal each confirmed local job at TARGET_VERIFIED. */
 internal suspend fun runBatchLocalMove(
     context: Context, remote: RTorrentRemote, aliasScope: String, items: List<BatchLocalCopy.Item>,
-    /** Source jobs observed when the owner reviewed the batch. No guessing a new save path. */
-    originalTransfers: List<RemoteTransfer> = emptyList()
+    originalTransfers: List<RemoteTransfer>
 ): BatchCopyFeedback {
     var waiting = 0
     var journaled = 0
@@ -137,6 +136,7 @@ internal suspend fun runBatchLocalMove(
                 it.hash.equals(item.infoHash, ignoreCase = true) &&
                     it.name == item.name && it.directory.startsWith("/")
             } ?: continue
+            if (original.directory != item.sourceDirectory) continue
             // An "already" refusal reason or an Add result is not an
             // independent inventory observation. Never journal a Move as
             // target-verified, or carry presentation, until the local device proves
@@ -144,7 +144,7 @@ internal suspend fun runBatchLocalMove(
             val record = TransferMove.start(TransferMove.Direction.SERVER_TO_LOCAL,
                 item.infoHash, item.name, TransferMoveStore.scopeDigest(aliasScope),
                 TransferMoveStore.hostLabel(aliasScope), sourceDirectory = original.directory)
-            if (!TransferMove.sourceIdentityMatches(record, original.name, null, original.directory)) continue
+            if (!TransferMove.sourceIdentityMatches(record, item.name, null, original.directory)) continue
             val seen = TransferMoveObservations.local(item.infoHash)
             if (!BatchLocalCopy.observedDestinationForMove(result, seen)) {
                 if (seen == TransferMove.Observation.Unknown &&

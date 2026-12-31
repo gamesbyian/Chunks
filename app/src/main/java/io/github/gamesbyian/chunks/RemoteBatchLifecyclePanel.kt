@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -36,11 +37,13 @@ internal fun RemoteBatchLifecyclePanel(
     activity: ((StripItem?) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
-    var confirming by remember { mutableStateOf<Boolean?>(null) }
+    val targets = remember(selected) { selected.map { RemoteBatchLifecycle.Target(it.hash, it.started) } }
+    var confirming by remember(targets) { mutableStateOf<Boolean?>(null) }
+    val currentReview by rememberUpdatedState(targets.takeIf { enabled })
     var running by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    val toStart = selected.count { !it.started }
-    val toStop = selected.count { it.started }
+    val toStop = targets.count { it.started }
+    val toStart = targets.size - toStop
     fun publish(text: String, ongoing: Boolean = false, verified: Boolean = false) {
         if (activity == null) {
             if (!ongoing) message = text
@@ -72,6 +75,7 @@ internal fun RemoteBatchLifecyclePanel(
             val confirmBroadChange = rememberBroadChangeGate()
             ResponsiveActionGroup { actionModifier ->
                 Button(onClick = { confirmBroadChange(count) confirmed@{
+                    if (currentReview != targets) return@confirmed
                     confirming = null
                     if (!onMutationStarted()) {
                         message = "Another remote change or refresh is in progress. Nothing was sent."
@@ -79,7 +83,6 @@ internal fun RemoteBatchLifecyclePanel(
                     }
                     running = true
                     publish(if (wanted) "Starting selected transfers…" else "Stopping selected transfers…", ongoing = true)
-                    val targets = selected.map { RemoteBatchLifecycle.Target(it.hash, it.started) }
                     scope.launch {
                         try {
                             val report = RemoteBatchLifecycle.run(targets, wanted, performLifecycle)

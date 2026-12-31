@@ -1244,6 +1244,7 @@ internal fun TransfersScreen(
             )
         }
         if (selecting) item {
+            val selectedTransfers = remember(list, batchHashes) { list.filter { it.hash in batchHashes } }
             AccentOutlineCard(ChunksColors.Purple) {
                 Column(
                     Modifier.fillMaxWidth().padding(16.dp),
@@ -1337,7 +1338,7 @@ internal fun TransfersScreen(
                     }
                     batchMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     RemoteBatchLifecyclePanel(
-                        selected = list.filter { it.hash in batchHashes },
+                        selected = selectedTransfers,
                         enabled = !stale && !loading && !batchBusy && batchHashes.isNotEmpty(),
                         onMutationStarted = onMutationStarted,
                         onSettled = onLifecycleSettled,
@@ -1345,7 +1346,7 @@ internal fun TransfersScreen(
                         activity = lifecycleActivity
                     )
                     RemoteBatchLocalCopyPanel(
-                        selected = list.filter { it.hash in batchHashes },
+                        selected = selectedTransfers,
                         enabled = !stale && !loading && !batchBusy && batchHashes.isNotEmpty(),
                         run = { items -> runBatchLocalCopy(context, remote, items) },
                         move = { items ->
