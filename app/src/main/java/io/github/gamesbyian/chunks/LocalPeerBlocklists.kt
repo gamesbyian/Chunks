@@ -7,14 +7,12 @@ import android.content.Context
 import android.util.AtomicFile
 import io.github.gamesbyian.chunks.engine.LocalPeerBlocklist
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
-import io.github.gamesbyian.chunks.storage.writeDurableRecord
+import io.github.gamesbyian.chunks.storage.writeChecksummedRecord
 import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
 import java.security.DigestInputStream
-import java.security.DigestOutputStream
 import java.security.MessageDigest
 import org.json.JSONObject
 
@@ -109,19 +107,13 @@ internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
 
     private fun replace(next: Saved?): Boolean = synchronized(lock) {
         val written = runCatching {
-            val digest = MessageDigest.getInstance("SHA-256")
-            lateinit var checksum: ByteArray
-            file.writeDurableRecord { record ->
-                val hashed = DigestOutputStream(record, digest)
-                val body = DataOutputStream(hashed)
+            val checksum = file.writeChecksummedRecord { body ->
                 body.writeInt(MAGIC)
                 body.writeByte(if (next == null) 0 else 1)
                 if (next != null) {
                     body.writeUTF(next.provenance.json())
                     next.list.write(body)
                 }
-                checksum = digest.digest()
-                record.write(checksum)
             }
             readRecord().checksum.contentEquals(checksum)
         }.getOrDefault(false)
