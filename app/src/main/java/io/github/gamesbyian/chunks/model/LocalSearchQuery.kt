@@ -15,6 +15,8 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
     private val literal = rawQuery.trim()
     val isBlank: Boolean get() = literal.isEmpty()
     private val normalized = normalize(literal)
+    private val exactTransferIdentity =
+        literal.length in hashLengths && hashPattern.matches(literal.lowercase(Locale.ROOT))
     private val approximate = literal.length <= MAX_QUERY_LENGTH && searchableText.matches(normalized)
     private val extensions = if (domain == Domain.FILES) explicitExtensions(normalized) else emptySet()
     private val terms = if (approximate) {
@@ -31,6 +33,7 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         }.distinct().toList()
     } else emptyList()
     private val distanceWidth = terms.maxOfOrNull { if (it.edits > 0) it.word.length + it.edits else 0 } ?: 0
+    private val literalSubstringAllowed = domain != Domain.OPTIONS || terms.none { it.word.length <= 3 }
 
     /** Returns a lower cost for stronger matches, or null if any term is missing. */
     fun cost(vararg fields: String?): Int? {
@@ -48,11 +51,12 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         if (isBlank) return 0
         if (candidates.any { it.equals(literal, ignoreCase = true) }) return 0
         if (candidates.any { it.startsWith(literal, ignoreCase = true) }) return 1
-        val literalSubstringAllowed = domain != Domain.OPTIONS || terms.none { it.word.length <= 3 }
         if (literalSubstringAllowed && candidates.any { it.contains(literal, ignoreCase = true) }) return 2
         if (terms.isEmpty()) return null
+        return scoreTerms(candidatesTokens())
+    }
 
-        val tokens = candidatesTokens()
+    private fun scoreTerms(tokens: List<Token>): Int? {
         var cost = 3
         var distance: EditDistance? = null
         for (term in terms) {
@@ -85,14 +89,25 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         mediaTitle: () -> String?
     ): Boolean {
         if (isBlank) return true
-        if (literal.length in hashLengths && hashPattern.matches(literal.lowercase(Locale.ROOT))) {
+        if (exactTransferIdentity) {
             return hash.equals(literal, ignoreCase = true) || v2.equals(literal, ignoreCase = true)
         }
         if (hash.contains(literal, ignoreCase = true) || v2?.contains(literal, ignoreCase = true) == true) return true
         if (displayName.contains(literal, ignoreCase = true) ||
             originalName.contains(literal, ignoreCase = true) ||
             directory?.contains(literal, ignoreCase = true) == true) return true
-        return cost(displayName, originalName, directory, mediaTitle()) != null
+        val title = mediaTitle()
+        if (title?.contains(literal, ignoreCase = true) == true) return true
+        if (terms.isEmpty()) return false
+        val tokens = buildList {
+            addAll(tokenize(displayName, domain))
+            if (originalName != displayName) addAll(tokenize(originalName, domain))
+            if (directory != null && directory != displayName && directory != originalName)
+                addAll(tokenize(directory, domain))
+            if (title != null && title != displayName && title != originalName && title != directory)
+                addAll(tokenize(title, domain))
+        }
+        return scoreTerms(tokens) != null
     }
 
     private inline fun termCost(term: Term, token: Token, distance: () -> EditDistance): Int {
