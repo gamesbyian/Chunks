@@ -133,18 +133,13 @@ internal suspend fun removeOneJob(
             performFullJobRemove(receipts, clientId, port, job, deleteFiles, owner)
         } else {
             val hash = row.key.infoHash
-            if (operations.client.torrent(hash)?.name != row.originalName)
-                return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
-            if (row.localRegistration != null &&
-                operations.client.torrent(hash)?.localRegistration?.token != row.localRegistration)
-                return@withContext TypedRemoveLine("Not removed. It changed since it was listed.", false)
             if (operations.client is BiglyBtLifecycleClient &&
                 ClientCapability.REMOVE !in operations.session().capabilities) return@withContext TypedRemoveLine(
                 "Not removed. Stop this BiglyBT job first.", false)
             val folder = row.reportedSaveFolder.takeIf { deleteFiles }
             if (deleteFiles && folder == null) return@withContext TypedRemoveLine(
                 "Not removed. This client doesn't report where the files are.", false)
-            removeV1Job(operations, receipts, ProtocolOperationReceiptOwner.Key(clientId, hash), folder, owner)
+            removeV1Job(operations, receipts, ProtocolOperationReceiptOwner.Key(clientId, hash), row, folder, owner)
         }
         val gone = outcome is ClientOperationOutcome.Verified ||
             outcome is ClientOperationOutcome.Pending && outcome.registrationAbsent
@@ -153,6 +148,8 @@ internal suspend fun removeOneJob(
             if (gone && !deleteFiles) "Removed from ${target.label}; files kept."
             else if (outcome is ClientOperationOutcome.Verified) "Removed from ${target.label} with its files."
             else if (gone) "Removed from ${target.label}. File deletion was requested but isn't confirmed."
+            else if (outcome is ClientOperationOutcome.Refused && row.key.identity.v2 == null)
+                "Not removed. ${outcome.reason}."
             else ProtocolOperationText.describe("Remove", outcome, target.label),
             !gone && outcome !is ClientOperationOutcome.Refused,
             when {
@@ -177,6 +174,7 @@ private fun sameLocalRegistration(row: UnifiedTransferObservation, job: FullJob)
 private suspend fun removeV1Job(
     operations: ClientOperations, receipts: ProtocolOperationReceiptOwner,
     key: ProtocolOperationReceiptOwner.Key,
+    row: UnifiedTransferObservation,
     /** The listed folder whose files go too, or null to keep them. */
     folder: String?, owner: () -> Boolean
 ): ClientOperationOutcome {
@@ -186,8 +184,7 @@ private suspend fun removeV1Job(
     if (ticket == null) return ClientOperationOutcome.Refused(key.hash, "An earlier request needs checking first")
     return try {
         val outcome = withContext(receipts.writeContext(ticket, owner)) {
-            if (folder != null) operations.removeReviewedPayload(key.hash, folder)
-            else operations.remove(key.hash, deleteData = false)
+            operations.removeListedJob(key.hash, row.originalName, row.localRegistration, folder)
         }
         receipts.complete(ticket, outcome)
         outcome

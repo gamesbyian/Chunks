@@ -56,13 +56,17 @@ class TransferRemovalTest {
         val jobs = hashes.toMutableSet()
         val sent = mutableListOf<Pair<String, Boolean>>()
         var name = "Show"
+        var exactReads = 0
         var lost = false
         var ignored = false
         var retired = false
         override suspend fun session() = ClientSessionInfo(kind, "5", "/d", ClientCapability.entries.toSet())
         override suspend fun torrents() = jobs.mapNotNull { torrent(it) }
-        override suspend fun torrent(hash: String) = if (hash !in jobs) null
-            else ClientTorrent(hash, name, ClientRunState.STOPPED, 1L, 0L, 0L, 0L, "/d")
+        override suspend fun torrent(hash: String): ClientTorrent? {
+            exactReads++
+            return if (hash !in jobs) null
+                else ClientTorrent(hash, name, ClientRunState.STOPPED, 1L, 0L, 0L, 0L, "/d")
+        }
         override suspend fun remove(hash: String, deleteData: Boolean) {
             sent += hash to deleteData
             if (lost) throw IOException("reply lost")
@@ -88,11 +92,13 @@ class TransferRemovalTest {
         assertEquals(RemovalPhase.REMOVED, remove(client).phase)
         assertEquals(listOf(hash to false), client.sent)
         assertEquals(setOf(other), client.jobs)
+        assertEquals("one authoritative preflight and one independent readback", 2, client.exactReads)
     }
 
     @Test fun aRefusalOrAChangedTransferSendsNothingAndIsNotCalledRemoved() {
         val client = Client(hash).apply { name = "Something else now" }
         remove(client).let { assertEquals(RemovalPhase.NOT_REMOVED, it.phase); assertTrue(it.text, it.text.startsWith("Not removed")) }
+        assertEquals(1, client.exactReads)
         owned = false
         assertEquals(RemovalPhase.NOT_REMOVED, remove(client.apply { name = "Show" }).phase)
         assertTrue(client.sent.isEmpty())
