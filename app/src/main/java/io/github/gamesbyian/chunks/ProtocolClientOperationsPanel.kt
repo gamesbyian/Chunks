@@ -44,12 +44,10 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientHashes
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.Aria2Admission
 import io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
@@ -347,10 +345,7 @@ internal fun ProtocolClientOperationsPanel(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val outcome = try {
-                    withContext(RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary {
-                        if (!ownerCurrent() || !receiptOwner.possibleWrite(ticket))
-                            throw ClientRefusedException("The selected connection changed; nothing was written")
-                    }) { block() }
+                    withContext(receiptOwner.writeContext(ticket, ownerCurrent)) { block() }
                 } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
                 receiptOwner.complete(ticket, outcome)

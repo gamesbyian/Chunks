@@ -1,6 +1,12 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -82,6 +88,36 @@ class ProtocolOperationReceiptOwnerTest {
         assertFalse(owner.reconcile(dispatched, present = false))
         owner.complete(dispatched, ClientOperationOutcome.Verified(key.hash, null))
         assertSame(next, owner.receipt(key)?.ticket)
+    }
+
+    @Test fun writeContextRequiresTheLiveOwnerAndDurableReceiptAtAdmission() = runBlocking {
+        val journal = MemoryJournal()
+        val owner = ProtocolOperationReceiptOwner().also { it.attach(journal) }
+        val ticket = requireNotNull(owner.begin(key, "current", ProtocolOperationKind.START))
+        var live = true
+        var writes = 0
+        withContext(owner.writeContext(ticket, { live }) {
+            assertEquals(ProtocolOperationReceiptOwner.Phase.POSSIBLE_WRITE.name, journal.stored.single().phase)
+            writes++
+        }) {
+            val boundary = requireNotNull(currentCoroutineContext()[ClientOperationWriteBoundary])
+            live = false
+            assertTrue(runCatching { RemoteWriteOwnerFence.check() }.exceptionOrNull() is RemoteWriteOwnerFence.OwnerChanged)
+            assertThrows(ClientRefusedException::class.java, boundary::beforeWrite)
+            assertEquals(ProtocolOperationReceiptOwner.Phase.PREFLIGHT, owner.receipt(key)?.phase)
+            live = true
+            journal.failSaves = true
+            assertThrows(ClientRefusedException::class.java, boundary::beforeWrite)
+            assertEquals(0, writes)
+            assertEquals(ProtocolOperationReceiptOwner.Phase.PREFLIGHT, owner.receipt(key)?.phase)
+            journal.failSaves = false
+            boundary.beforeWrite()
+            assertEquals(1, writes)
+            assertThrows(ClientRefusedException::class.java, boundary::beforeWrite)
+            assertEquals(1, writes)
+        }
+        owner.cancel(ticket)
+        assertEquals(ProtocolOperationReceiptOwner.Phase.UNKNOWN, owner.receipt(key)?.phase)
     }
 
     @Test fun anotherQueueMoveRequiresReconciliationOnTheSameProfile() {

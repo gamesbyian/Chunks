@@ -12,9 +12,6 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,9 +44,7 @@ internal fun AriaMetadataControl(
             ?: return@OutlinedButton
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val result = withContext(RemoteWriteOwnerFence(::current) + ClientOperationWriteBoundary {
-                    if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException("Review expired")
-                }) { client.resolveMetadata(hash) }
+                val result = withContext(owner.writeContext(ticket, ::current, "Review expired")) { client.resolveMetadata(hash) }
                 owner.complete(ticket, result)
                 if (current()) message = when (result) {
                     is ClientOperationOutcome.Verified -> "Metadata received. The payload is paused. Review files in Details."
@@ -211,9 +206,7 @@ internal fun AriaPendingMetadata(
             ?: return@OutlinedButton
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val result = withContext(RemoteWriteOwnerFence(::current) + ClientOperationWriteBoundary {
-                    if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException("Review expired")
-                }) { reviewed.change() }
+                val result = withContext(owner.writeContext(ticket, ::current, "Review expired")) { reviewed.change() }
                 owner.complete(ticket, result)
                 if (current()) {
                     if (result is ClientOperationOutcome.Refused) failed = true else refresh()

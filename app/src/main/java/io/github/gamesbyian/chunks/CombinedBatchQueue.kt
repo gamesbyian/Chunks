@@ -27,12 +27,9 @@ import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.BiglyBtQueueMove
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
@@ -84,11 +81,7 @@ private suspend fun journaledQueueMove(
     return try {
         var sent = false
         val outcome = try {
-            withContext(RemoteWriteOwnerFence(authority.current) + ClientOperationWriteBoundary {
-                if (!authority.current() || !receipts.possibleWrite(ticket))
-                    throw ClientRefusedException("The selected connection changed; nothing was written")
-                sent = true
-            }) { move() }
+            withContext(receipts.writeContext(ticket, authority.current) { sent = true }) { move() }
         } catch (_: TimeoutCancellationException) { noReply(key.hash, sent) }
         receipts.complete(ticket, outcome)
         outcome
