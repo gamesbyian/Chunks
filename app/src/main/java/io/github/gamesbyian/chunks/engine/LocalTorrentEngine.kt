@@ -212,6 +212,8 @@ class LocalPeerProxy(
 
 enum class LocalTransferState { CHECKING, DOWNLOADING_METADATA, DOWNLOADING, FINISHED, SEEDING, UNKNOWN }
 
+internal data class LocalPayloadRates(val downloadBytesPerSecond: Long, val uploadBytesPerSecond: Long)
+
 internal data class LocalDiagnosticCounts(val states: Map<LocalTransferState, Int>, val stopped: Int, val errors: Int)
 
 /** Optional work requested by the mounted Local inventory views. */
@@ -8461,6 +8463,30 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     (hash to nativeReviewTokens[hash].orEmpty()) in details.trackerRegistrations)
             snapshot(hash, handle, trackers, details.allAvailability || hash in details.availabilityLocators)
         }
+
+    /** Sample only the running payload rates. Connection tuning needs no display rows or path lookups. */
+    @Synchronized
+    internal fun payloadRates(): LocalPayloadRates? {
+        if (!started) return null
+        val roster = synchronized(handles) { handles.values.toList() }
+        val fields = org.libtorrent4j.swig.status_flags_t()
+        var download = 0L
+        var upload = 0L
+        try {
+            for (handle in roster) {
+                if (!handle.isValid) continue
+                handle.withOwnedStatus(fields) { status ->
+                    if (!status.runFlags().stopped) {
+                        download += status.downloadPayloadRate().coerceAtLeast(0)
+                        upload += status.uploadPayloadRate().coerceAtLeast(0)
+                    }
+                }
+            }
+        } finally {
+            fields.delete()
+        }
+        return LocalPayloadRates(download, upload)
+    }
 
     /** Read-only summary with no names, paths, hashes or row projections crossing the engine boundary. */
     @Synchronized

@@ -80,9 +80,11 @@ class LocalConnectionLimitsEngineTest {
         val peers = seeders.mapIndexed { i, s -> InetSocketAddress("127.0.0.${i + 2}", s.listenPort()) }
         assertEquals(LocalConnectionLimits(2, 4), device.setConnectionLimits(LocalConnectionLimits(2, 4)))
         val hash = (device.addStopped(torrent, temp.newFolder("dl"), peers) as LocalAddResult.AddedStopped).status.infoHash
+        assertEquals(LocalPayloadRates(0, 0), device.payloadRates())
         device.resume(hash)
         fun connected() = device.connectedPeers(hash)!!.size
         wait(20_000, { "peers=${connected()}" }) { connected() >= 1 }
+        wait(20_000) { (device.payloadRates()?.downloadBytesPerSecond ?: 0) > 0 }
         var most = 0
         repeat(40) { peers.forEach { device.connectPeer(hash, it) }; most = maxOf(most, connected()); Thread.sleep(100) }
         assertTrue("at most two peers under a limit of two, saw $most", most in 1..2)
