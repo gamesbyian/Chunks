@@ -25,6 +25,8 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 private data class CombinedCollectionLoad(
@@ -53,10 +55,12 @@ internal fun rememberCombinedCollections(
         }
         val found = try {
             withContext(Dispatchers.IO) {
-                val store = TransferCollectionStore(context)
+                val worker = currentCoroutineContext()
+                val inventory = TransferCollectionStore(context).inventory()
                 buildMap<UnifiedTransferKey, List<String>> {
                     requests.forEach { request ->
-                        val names = store.forTransfer(request.aliasScope, request.key.storedIdentity())
+                        worker.ensureActive()
+                        val names = inventory.forTransfer(request.aliasScope, request.key.storedIdentity())
                         if (names.isNotEmpty()) put(request.key, names)
                     }
                 }

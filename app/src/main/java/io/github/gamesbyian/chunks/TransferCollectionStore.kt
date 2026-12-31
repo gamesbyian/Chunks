@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
+import java.security.MessageDigest
 
 /**
  * Explicit Collections remain exclusively on this device. The storage key is
@@ -23,6 +24,27 @@ internal class TransferCollectionStore(context: Context) {
         // A cached membership is not durable evidence until explicitly re-committed.
         private val unverifiedKeys = mutableSetOf<String>()
 
+        private fun orderedStored(value: Any?): List<String> {
+            if (value == null) return emptyList()
+            check(value is Set<*> && value.size <= CollectionMembershipRules.MAX_PER_TRANSFER) {
+                "Invalid stored collection membership"
+            }
+            val names = value.map {
+                check(it is String && CollectionMembershipRules.cleanName(it) == it) {
+                    "Invalid stored collection membership"
+                }
+                it
+            }
+            check(names.distinctBy(CollectionMembershipRules::nameKey).size == names.size) {
+                "Invalid stored collection membership"
+            }
+            return names.sortedWith(String.CASE_INSENSITIVE_ORDER)
+        }
+
+        private inline fun orderedOrEmpty(value: () -> Any?): List<String> =
+            try { orderedStored(value()) } catch (_: ClassCastException) { emptyList() }
+            catch (_: IllegalStateException) { emptyList() }
+
         /** Separate from every URL+account scope; no engine side effects. */
         const val LOCAL_ENGINE_SCOPE = "\u0001chunks-local-private-v1"
     }
@@ -35,12 +57,25 @@ internal class TransferCollectionStore(context: Context) {
 
     /** Best-effort read-only projection for aggregate collection views; never edit authority. */
     fun forTransfer(scope: String, infoHash: String): List<String> =
-        synchronized(editLock) { CollectionMembershipRules.ordered(readOrNull(key(scope, infoHash)).orEmpty()) }
+        synchronized(editLock) { orderedOrEmpty { prefs.getStringSet(key(scope, infoHash), null) } }
+
+    /** One detached preference observation for a cancellable Local, rTorrent or Combined projection. */
+    internal class Inventory(private val entries: Map<String, *>) {
+        private val digest by lazy(LazyThreadSafetyMode.NONE) { MessageDigest.getInstance("SHA-256") }
+
+        fun forTransfer(scope: String, identity: String): List<String> {
+            if (entries.isEmpty()) return emptyList()
+            val key = "membership_" + privateTransferRecordKey(scope, identity, digest)
+            return orderedOrEmpty { entries[key] }
+        }
+    }
+
+    internal fun inventory(): Inventory = synchronized(editLock) { Inventory(prefs.all) }
 
     /** Strict observation; missing is empty, invalid data is unavailable, uncertain writes are flagged. */
     fun observeForEdit(scope: String, infoHash: String): Observation = synchronized(editLock) {
         val key = key(scope, infoHash)
-        Observation(CollectionMembershipRules.ordered(read(key)), key in unverifiedKeys)
+        Observation(orderedStored(prefs.getStringSet(key, null)), key in unverifiedKeys)
     }
 
     /** Confirmed read only; callers must not mistake an uncertain cached value for a durable one. */
@@ -171,16 +206,7 @@ internal class TransferCollectionStore(context: Context) {
         }
     }
 
-    private fun read(key: String): Set<String> {
-        val stored = prefs.getStringSet(key, null)?.toSet().orEmpty()
-        // Never normalize malformed stored state into a silently writable subset.
-        check(stored.size <= CollectionMembershipRules.MAX_PER_TRANSFER &&
-            stored.all { CollectionMembershipRules.cleanName(it) == it } &&
-            CollectionMembershipRules.ordered(stored).size == stored.size) {
-            "Invalid stored collection membership"
-        }
-        return stored
-    }
+    private fun read(key: String): Set<String> = orderedStored(prefs.getStringSet(key, null)).toSet()
 
     private fun readOrNull(key: String): Set<String>? =
         try { read(key) } catch (_: ClassCastException) { null } catch (_: IllegalStateException) { null }
