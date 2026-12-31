@@ -274,25 +274,6 @@ internal fun LocalTrackerTierOrder(
 internal fun LocalDetailsPort.verifiedTrackerList(expected: UnifiedTransferObservation): List<LocalTrackerEntry>? =
     readVerifiedSources(expected) { trackerEntries(it) }
 
-internal fun LocalDetailsPort.sourceOwner(expected: UnifiedTransferObservation): io.github.gamesbyian.chunks.engine.LocalTransferStatus? {
-    val identity = expected.key.identity
-    if (expected.key.environment != EnvironmentSnapshots.LOCAL || expected.localRegistration.isNullOrBlank() ||
-        expected.localIdentityUnresolved) return null
-    val key = identity.legacyLocator()
-    val row = if (identity.v2 == null) status(key) else exactV2Status(identity)
-    return row?.takeIf {
-        it.metadataKnown && it.infoHash == key && it.verifiedV2Identity == identity.takeIf { id -> id.v2 != null } &&
-            !it.identityUnresolved && it.nativeReviewToken == expected.localRegistration &&
-            it.savePath == expected.reportedSaveFolder
-    }
-}
-
-/** Bracket the redacted roster with the same exact Local registration and Place. */
-internal fun <T> LocalDetailsPort.readVerifiedSources(expected: UnifiedTransferObservation, read: (String) -> T?): T? {
-    val row = sourceOwner(expected) ?: return null
-    return read(row.infoHash)?.takeIf { sourceOwner(expected) != null }
-}
-
 internal fun LocalDetailsPort.reviewedTrackerRequest(
     expected: UnifiedTransferObservation, tokens: List<String>, announce: Boolean, current: () -> Boolean
 ): LocalTrackerRequestOutcome? {
