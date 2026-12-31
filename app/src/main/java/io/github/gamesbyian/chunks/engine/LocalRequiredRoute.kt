@@ -33,13 +33,14 @@ class LocalRequiredRoute private constructor(val addresses: List<String>) {
         /** RFC 5737 TEST-NET-1: never assigned to an interface, so a socket bound to it cannot be created. */
         const val UNOWNED = "192.0.2.1"
         val HELD = LocalRequiredRoute(emptyList())
+        internal const val MAX_ADDRESSES = 8
 
         /**
          * The route for these exact literal addresses, in a stable order, or null when any is a name, an
          * unspecified, multicast, broadcast or scoped address, or when there are more than eight.
          */
         fun of(addresses: Collection<String>): LocalRequiredRoute? {
-            if (addresses.size > 8) return null
+            if (addresses.size > MAX_ADDRESSES) return null
             val exact = addresses.map { LocalPeerAddress.canonical(it) ?: return null }
             if (exact.any { it == UNOWNED }) return null
             return LocalRequiredRoute(exact.distinct().sorted())
