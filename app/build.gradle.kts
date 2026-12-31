@@ -1,4 +1,5 @@
 import java.io.InputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.AtomicMoveNotSupportedException
@@ -216,7 +217,7 @@ abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
             while (true) {
                 val count = input.read(chunk)
                 if (count < 0) break
-                if (count == 0) throw java.io.IOException("Native asset read made no progress")
+                if (count == 0) throw IOException("Native asset read made no progress")
                 total += count
                 if (total > limit) throw GradleException("$asset exceeds $limit bytes")
                 digest.update(chunk, 0, count)
@@ -240,7 +241,7 @@ abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
                 if (code != 200) throw GradleException("$url returned HTTP $code")
                 return connection.inputStream.use(stage)
             } catch (failure: Exception) {
-                val retryable = failure is java.io.IOException || failure is RetryableDownload
+                val retryable = failure is IOException || failure is RetryableDownload
                 if (!retryable || ++attempt >= 4) throw failure
                 logger.warn("$url attempt $attempt failed (${failure.javaClass.simpleName}); retrying")
             } finally {
