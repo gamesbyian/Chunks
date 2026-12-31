@@ -314,6 +314,9 @@ class LocalV2DiskCheckTest {
             assertTrue(!old.current(port))
             val fresh = reviews()
             assertEquals(setOf(name, "set/b.bin"), fresh.map { it.window.path }.toSet())
+            assertEquals(setOf(LocalFileGeometry(name, 35001), LocalFileGeometry("set/b.bin", 42000)),
+                device.readFileGeometry(id, 2)?.toSet())
+            assertNull(device.readFileGeometry(io.github.gamesbyian.chunks.model.TorrentIdentity(hash, null), 2))
             val mapped = fresh.single { it.window.index == index }
             assertEquals(first, requireNotNull(mapped.bep52).second)
             assertTrue(mapped.current(port))
