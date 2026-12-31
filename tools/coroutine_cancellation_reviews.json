@@ -266,10 +266,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemoteScreens.kt",
   "kind": "broad-catch",
-  "fingerprint": "55195c92d99f2ec3d652cefc",
+  "fingerprint": "270440eabb94ee6563064010",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
-  "reason": "TransferCollectionStore.addBatch and forTransfer are plain funs."
+  "reason": "TransferCollectionStore.addBatch is a plain blocking write and verifies the result before returning."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/UniversalAddSubmission.kt",

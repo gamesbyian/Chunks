@@ -159,12 +159,7 @@ internal fun LocalBatchCollectionPanel(
                         scope.launch {
                             try {
                                 val saved = withContext(Dispatchers.IO) {
-                                    store.addBatch(TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                                        ids, name) && ids.all { hash ->
-                                            store.forTransfer(
-                                                TransferCollectionStore.LOCAL_ENGINE_SCOPE, hash
-                                            ).any { it.equals(name, ignoreCase = true) }
-                                        }
+                                    store.addBatch(TransferCollectionStore.LOCAL_ENGINE_SCOPE, ids, name)
                                 }
                                 if (saved) {
                                     message = "Saved ${ids.size} local Collection memberships."

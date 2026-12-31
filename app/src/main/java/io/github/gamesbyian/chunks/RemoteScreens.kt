@@ -1299,11 +1299,7 @@ internal fun TransfersScreen(
                             batchScope.launch {
                                 val accepted = withContext(Dispatchers.IO) {
                                     try {
-                                        membershipStore.addBatch(aliasScope, targets, cleaned) &&
-                                            targets.all { hash ->
-                                                membershipStore.forTransfer(aliasScope, hash)
-                                                    .any { it.equals(cleaned, ignoreCase = true) }
-                                            }
+                                        membershipStore.addBatch(aliasScope, targets, cleaned)
                                     } catch (_: Exception) { false }
                                 }
                                 batchMessage = if (accepted)
