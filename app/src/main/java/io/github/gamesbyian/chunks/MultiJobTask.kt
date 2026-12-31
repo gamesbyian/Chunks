@@ -9,7 +9,7 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /** A result Chunks itself confirmed with a fresh read. A request, an accepted command or a manual tick is never one. */
-internal enum class TaskEvidence(val label: String, vararg val kinds: TransferActionKind) {
+internal enum class TaskEvidence(val label: String, private vararg val kinds: TransferActionKind) {
     LIMIT("Limit or seeding rule applied", TransferActionKind.LIMIT, TransferActionKind.SMART_SEEDING),
     CHOICES("File choices applied", TransferActionKind.FILE_PRIORITY),
     MOVED("Files moved", TransferActionKind.MOVE_FILES),
@@ -20,6 +20,13 @@ internal enum class TaskEvidence(val label: String, vararg val kinds: TransferAc
 
     /** Any client can report the first four; the others are file work this device does for its own transfers. */
     fun offeredFor(key: UnifiedTransferKey) = ordinal <= COPIED.ordinal || key.environment == EnvironmentSnapshots.LOCAL
+
+    companion object {
+        private val byCommand = buildMap {
+            for (evidence in TaskEvidence.entries) for (kind in evidence.kinds) put(kind, evidence)
+        }
+        fun of(kind: TransferActionKind): TaskEvidence? = byCommand[kind]
+    }
 }
 
 /** Whether this goal needs the result, and when it was confirmed. */
@@ -62,12 +69,25 @@ internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val 
      * belong to an earlier job, and a saved receipt keeps its first date.
      */
     fun record(actions: List<TransferAction>): TaskJob {
-        val now = actions.takeLastWhile { it.kind !in RESTARTS || it.result == TransferActionResult.REFUSED }
-        val found = TaskEvidence.entries.filter { results[it]?.at == null }.mapNotNull { evidence ->
-            now.firstOrNull { it.kind in evidence.kinds && it.result == TransferActionResult.VERIFIED && it.at >= 0 }
-                ?.let { evidence to (results[evidence] ?: TaskResult(at = it.at)).copy(at = it.at) }
+        val boundary = actions.indexOfLast { it.kind in RESTARTS && it.result != TransferActionResult.REFUSED }
+        var first: LongArray? = null
+        for (index in boundary + 1 until actions.size) {
+            val action = actions[index]
+            if (action.result != TransferActionResult.VERIFIED || action.at < 0) continue
+            val evidence = TaskEvidence.of(action.kind) ?: continue
+            if (results[evidence]?.at != null) continue
+            val dates = first ?: LongArray(TaskEvidence.entries.size) { -1L }.also { first = it }
+            if (dates[evidence.ordinal] < 0) dates[evidence.ordinal] = action.at
         }
-        return if (found.isEmpty()) this else copy(results = results + found)
+        val dates = first ?: return this
+        val found = buildMap {
+            // Keep receipt order stable in the existing saved format.
+            for (evidence in TaskEvidence.entries) {
+                val at = dates[evidence.ordinal]
+                if (at >= 0) put(evidence, TaskResult(required = results[evidence]?.required == true, at = at))
+            }
+        }
+        return copy(results = results + found)
     }
 
     fun require(evidence: TaskEvidence, required: Boolean): TaskJob {
