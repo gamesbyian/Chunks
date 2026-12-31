@@ -1,9 +1,12 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.text.Normalizer
 import java.util.Locale
 
@@ -122,17 +125,18 @@ internal object LocalPayloadCollisionSurvey {
                     path = path.resolve(segment)
                     if (!path.startsWith(base))
                         return Result.Unknown("Torrent payload path escapes download root")
-                    val exists = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
-                    val absent = Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
-                    if (!exists && !absent)
+                    val attributes = try {
+                        path.readPayloadAttributes()
+                    } catch (_: IOException) {
                         return Result.Unknown("Payload path existence cannot be determined")
-                    if (exists && Files.isSymbolicLink(path))
+                    } ?: continue
+                    if (attributes.isSymbolicLink)
                         return Result.Unknown("Torrent payload path crosses a symbolic link")
-                    if (index < segments.lastIndex && exists &&
-                        !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
-                        return Result.Unknown("Torrent payload parent is not a directory")
-                    if (index == segments.lastIndex && exists) {
-                        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+                    if (index < segments.lastIndex) {
+                        if (!attributes.isDirectory)
+                            return Result.Unknown("Torrent payload parent is not a directory")
+                    } else {
+                        if (!attributes.isRegularFile)
                             return Result.Unknown("Torrent payload target is not a regular file")
                         if (requireSingleLinks) {
                             val links = PayloadLinkCount.of(path)
@@ -152,4 +156,11 @@ internal object LocalPayloadCollisionSurvey {
         return if (total == 0) Result.ClearAtObservation(relativePaths.size)
         else Result.ExistingPaths(collisions, total)
     }
+}
+
+/** Only a missing path counts as absent. Other failures leave the observation unknown. */
+internal fun Path.readPayloadAttributes(): BasicFileAttributes? = try {
+    Files.readAttributes(this, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+} catch (_: NoSuchFileException) {
+    null
 }
