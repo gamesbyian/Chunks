@@ -933,6 +933,7 @@ class CompletionHandoffTest {
     private class Plex : ServiceHttp {
         var folders = listOf("/data/tv")
         var extra = emptyList<String>()
+        var extraKey = "2"
         var status = 200
         var loseReply = false
         val scans = mutableListOf<String>()
@@ -950,7 +951,7 @@ class CompletionHandoffTest {
             val other = org.json.JSONArray().apply { extra.forEach { put(JSONObject().put("path", it)) } }
             return 200 to JSONObject().put("MediaContainer", JSONObject().put("Directory", org.json.JSONArray()
                 .put(JSONObject().put("key", "1").put("title", "TV").put("type", "show").put("Location", locations))
-                .put(JSONObject().put("key", "2").put("title", "Anime").put("type", "show").put("Location", other))))
+                .put(JSONObject().put("key", extraKey).put("title", "Anime").put("type", "show").put("Location", other))))
                 .toString().toByteArray()
         }
         override fun get(uri: URI, headers: Map<String, String>, current: () -> Boolean) = get(uri, headers)
@@ -1048,6 +1049,17 @@ class CompletionHandoffTest {
         assertNull(PlexLibraryScan.sectionFor(listOf(tv), "/data/tvshows"))
         assertFalse(PlexLibraryScan.inside("/data/tv", "/data/tv"))
         assertTrue(PlexLibraryScan.inside("D:\\Media\\TV\\Show", "D:\\Media\\TV"))
+    }
+
+    @Test fun duplicatePlexLibraryKeysRefuseLookupAndScanBeforeDispatch() = runBlocking {
+        val response = Plex().apply { extraKey = "1"; extra = listOf("/data/movies") }
+        val scan = PlexLibraryScan(response)
+        val address = "https://plex.example"
+        val token = "plex-token-123"
+        assertEquals(PlexLibraryScan.Sections.Refused(PlexLibraryScan.NOT_PLEX), scan.sections(address, token))
+        assertEquals(PlexLibraryScan.Outcome.Refused(PlexLibraryScan.NOT_PLEX),
+            scan.request(address, token, 1, "/data/tv/Show"))
+        assertTrue(response.scans.isEmpty())
     }
 
     /** Live Plex Media Server at CHUNKS_INTEROP_PLEX_URL (loopback only) with a library at CHUNKS_INTEROP_PLEX_FOLDER. */
