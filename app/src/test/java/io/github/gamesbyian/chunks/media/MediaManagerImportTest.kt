@@ -30,6 +30,7 @@ class MediaManagerImportTest {
         var postReply: () -> Pair<Int, ByteArray> = { 201 to command(41, "queued").toByteArray() }
         var listReply: () -> String = { "[]" }
         var anonymousStatus = 401
+        var onGet: (URI, Boolean) -> Unit = { _, _ -> }
 
         var detail: String? = null
         fun command(id: Long, status: String, path: String = "/downloads/complete/Example Show S01") = JSONObject()
@@ -40,6 +41,7 @@ class MediaManagerImportTest {
         override fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
             gets += uri.rawPath
             val signed = headers["X-Api-Key"] != null
+            onGet(uri, signed)
             return when (uri.rawPath) {
                 "/api/v3/system/status" -> if (!signed) anonymousStatus to ByteArray(0)
                     else 200 to JSONObject().put("appName", kind.title)
@@ -76,6 +78,47 @@ class MediaManagerImportTest {
             // Authenticated identity is rechecked before the write.
             assertTrue(fake.gets.indexOf("/api/v3/system/status") < fake.gets.indexOf("/api/v3/command/41"))
         }
+    }
+
+    @Test fun expiredOwnerStopsPreflightBeforeTheNextSignedRead() = runBlocking {
+        val fake = Fake(MediaManagerKind.SONARR)
+        val live = java.util.concurrent.atomic.AtomicBoolean(true)
+        fake.onGet = { uri, signed ->
+            if (uri.path.endsWith("/system/status") && !signed) live.set(false)
+        }
+        assertTrue(adapter(fake).request("https://manager.example", key, path, null, current = live::get)
+            is MediaManagerImport.Outcome.Refused)
+        assertEquals(listOf("/api/v3/system/status"), fake.gets)
+        assertTrue(fake.posts.isEmpty())
+    }
+
+    @Test fun expiredOwnerKeepsTheAcknowledgedReceiptWithoutPollingOrReplaying() = runBlocking {
+        val fake = Fake(MediaManagerKind.SONARR)
+        val live = java.util.concurrent.atomic.AtomicBoolean(true)
+        fake.postReply = {
+            live.set(false)
+            201 to fake.command(41, "queued").encodeToByteArray()
+        }
+        val importer = adapter(fake)
+        assertEquals(MediaManagerImport.Outcome.Uncertain,
+            importer.request("https://manager.example", key, path, null, current = live::get))
+        assertFalse("/api/v3/command/41" in fake.gets)
+        assertEquals(MediaManagerImport.Outcome.AlreadyRequested(41),
+            importer.request("https://manager.example", key, path, null))
+        assertEquals(1, fake.posts.size)
+    }
+
+    @Test fun cancellationBeforeDispatchReleasesOnlyTheUnsentClaim() = runBlocking {
+        val fake = Fake(MediaManagerKind.SONARR)
+        val importer = adapter(fake)
+        val failure = runCatching {
+            importer.request("https://manager.example", key, path, null,
+                onDispatch = { throw kotlinx.coroutines.CancellationException("fixture left before dispatch") })
+        }.exceptionOrNull()
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+        assertTrue(fake.posts.isEmpty())
+        assertTrue(importer.request("https://manager.example", key, path, null) is MediaManagerImport.Outcome.Observed)
+        assertEquals(1, fake.posts.size)
     }
 
     @Test fun aSecondRequestForTheSameFolderIsNeverSentAndCheckIsReadOnly() = runBlocking {
