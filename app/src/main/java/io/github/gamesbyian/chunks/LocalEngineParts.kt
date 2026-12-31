@@ -162,34 +162,6 @@ internal fun LocalOutcomeNotice(
     }
 }
 
-/** This entry point is read-only until an existing Add operation is explicitly submitted. */
-@Composable
-internal fun LocalIntakeDisclosure(
-    expanded: Boolean,
-    pendingReview: Boolean,
-    placeLabel: String?,
-    onToggle: () -> Unit
-) {
-    OutlinedButton(
-        onClick = onToggle,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-    ) {
-        Text(when {
-            expanded -> "Hide local Add options"
-            pendingReview -> "Review torrent on this device"
-            else -> "Add torrent on this device"
-        })
-    }
-    if (!expanded) {
-        Text(
-            if (placeLabel != null) "Save to: $placeLabel · Change in Add"
-            else "Download location unverified · Review in Add",
-            style = MaterialTheme.typography.bodySmall
-        )
-    }
-}
-
 @Composable
 internal fun LocalAddReview(
     preview: LocalMetainfoPreview,

@@ -132,10 +132,6 @@ internal fun CombinedLabelChips(sources: List<EnvironmentTransferSnapshot>, sele
 
 private const val MAX_LABEL_CHIPS = 20
 
-/** "Viewing: All clients · Started · TV · in Movies / Sci-fi". */
-internal fun combinedViewingLabel(scope: String, filter: String, type: MediaTypeGroup?, collection: String?, label: String? = null): String =
-    "Viewing: $scope · $filter" + (type?.let { " · " + it.label } ?: "") + (collection?.let { " · in $it" } ?: "") + (label?.let { " · labelled $it" } ?: "")
-
 /** This session's view-only choices in Transfers: never saved with a named view or shared. */
 internal class CombinedSessionView(collection: String? = null, type: MediaTypeGroup? = null, byType: Boolean = false, label: String? = null) {
     var collection by mutableStateOf(collection)

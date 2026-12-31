@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
-import io.github.gamesbyian.chunks.combinedTotalsText
+import io.github.gamesbyian.chunks.combinedCompactSummaryText
+import io.github.gamesbyian.chunks.includedClientCount
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -11,6 +12,10 @@ class UnifiedTransferTotalsTest {
 
     private fun row(env: EnvironmentId, c: Char, down: Long?, up: Long?) = UnifiedTransferObservation(
         UnifiedTransferKey.of(env, c.toString().repeat(40)), "n", "n", 1, 0, true, down, up, null)
+
+    private fun summary(result: UnifiedTransferQueryResult, totals: UnifiedTransferTotals) =
+        combinedCompactSummaryText(result.transfers.size, result.transfers.size, totals,
+            result.hasIncompleteOrStaleSource, includedClientCount(result))
 
     @Test fun onlyLiveRowsCountAndUnknownRatesAreNotZero() {
         val sources = listOf(
@@ -25,8 +30,8 @@ class UnifiedTransferTotalsTest {
         assertEquals(10, totals.uploadBytesPerSecond)
         assertEquals(1, totals.rowsWithUnknownRate)
         assertEquals(1, totals.excludedEnvironments)
-        assertEquals("Live total: ↓ 1.0 KiB/s · ↑ 10 B/s across 3 transfers · 1 with rates not reported · " +
-            "1 client excluded (not fully observed)", combinedTotalsText(totals))
+        assertEquals("4 transfers · Live ↓ 1.0 KiB/s · ↑ 10 B/s · 1 rates unknown · " +
+            "3 clients included · some clients incomplete", summary(result, totals))
     }
 
     @Test fun incompleteOrUnobservedLiveInventoriesCannotInflateAggregateRates() {
@@ -52,7 +57,7 @@ class UnifiedTransferTotalsTest {
         assertEquals(8, totals.uploadBytesPerSecond)
         assertEquals(3, totals.excludedEnvironments)
         assertEquals(0, totals.rowsWithUnknownRate)
-        assertTrue(combinedTotalsText(totals).contains("3 clients excluded (not fully observed)"))
+        assertTrue(summary(result, totals).contains("some clients incomplete"))
         assertEquals("Live, list may be incomplete",
             io.github.gamesbyian.chunks.availabilityText(sources[2]))
     }
@@ -70,8 +75,8 @@ class UnifiedTransferTotalsTest {
         assertTrue(totals.downloadTotalBeyondRange)
         assertTrue(totals.uploadTotalBeyondRange)
         assertEquals(
-            "Live total: ↓ exceeds reporting range · ↑ exceeds reporting range across 2 transfers",
-            combinedTotalsText(totals)
+            "2 transfers · Live ↓ above reporting range · ↑ above reporting range · 1 client included",
+            summary(result, totals)
         )
     }
 
@@ -85,7 +90,7 @@ class UnifiedTransferTotalsTest {
         assertFalse(totals.downloadTotalBeyondRange)
         assertEquals(0L, totals.uploadBytesPerSecond)
         assertFalse(totals.uploadTotalBeyondRange)
-        assertTrue(combinedTotalsText(totals).contains("↑ 0 B/s"))
+        assertTrue(summary(result, totals).contains("↑ 0 B/s"))
     }
 
     @Test fun aMissingSavedEnvironmentIsCountedAsNotIncluded() {

@@ -161,7 +161,6 @@ class CombinedTransferSearchTest {
         rule.onNodeWithText("keep · 2").performClick()
         rule.runOnIdle {
             assertEquals(listOf("Item 1", "Item 2"), shown.get())
-            assertEquals("Viewing: All · Started · labelled keep", combinedViewingLabel("All", "Started", null, null, view.label))
             view.showAll()
         }
         rule.runOnIdle { assertEquals(4, shown.get()?.size) }

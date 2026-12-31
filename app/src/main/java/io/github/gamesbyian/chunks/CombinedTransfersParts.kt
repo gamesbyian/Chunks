@@ -110,18 +110,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 
 // A2611-02: the Combined screen's row, batch and text helpers, moved unchanged out of CombinedTransfersScreen.kt.
-/** Locate the selected exact-job batch review after variable disclosure items.
- * Changes in the leading LazyColumn item order must update this helper and test.
- */
-internal fun combinedBatchItemIndex(
-    addVisible: Boolean,
-    filterOptionsVisible: Boolean,
-    sortOptionsVisible: Boolean,
-    headerVisible: Boolean = true
-): Int = 2 + (if (headerVisible) 1 else 0) + (if (addVisible) 1 else 0) +
-    (if (filterOptionsVisible) 3 else 0) +
-    (if (sortOptionsVisible) 1 else 0)
-
 /** A confirmed empty engine is distinct from a pending or locked read. */
 internal fun localOnlyEmptyInventoryMessage(confirmedCurrent: Boolean): String =
     if (confirmedCurrent) "No transfers on this device yet. Review a torrent to add one."
@@ -273,15 +261,6 @@ internal fun environmentToggleName(id: EnvironmentId, label: String): String =
 
 internal fun environmentVisible(scope: EnvironmentViewScope, id: EnvironmentId): Boolean =
     scope == EnvironmentViewScope.All || (scope is EnvironmentViewScope.Only && id in scope.ids)
-
-/** All → only the tapped environment; otherwise toggle, and an emptied subset returns to All. */
-internal fun toggleScope(scope: EnvironmentViewScope, id: EnvironmentId): EnvironmentViewScope = when (scope) {
-    EnvironmentViewScope.All -> EnvironmentViewScope.Only(setOf(id))
-    is EnvironmentViewScope.Only -> {
-        val next = if (id in scope.ids) scope.ids - id else scope.ids + id
-        if (next.isEmpty()) EnvironmentViewScope.All else EnvironmentViewScope.Only(next)
-    }
-}
 
 /** The shared observed state phrase for each row and expert grouping. */
 internal fun combinedReportedRowState(row: UnifiedTransferObservation, fresh: Boolean): String =
@@ -749,11 +728,6 @@ internal fun EnvironmentDot(hue: EnvironmentHue?, size: Int = 12) {
         .background(hue?.let { it.displayColor } ?: ChunksColors.TextSecondary))
 }
 
-/** Live-only totals in words, saying what is unknown or left out. */
-/** "Showing 4", or "Showing 1 of 4" when search or a filter narrows the selected environments. */
-internal fun combinedShowingText(shown: Int, inSelectedEnvironments: Int): String =
-    if (shown >= inSelectedEnvironments) "Showing $shown" else "Showing $shown of $inSelectedEnvironments"
-
 /** One scan-friendly summary above the first card. Only verified LIVE rates contribute.
  * Unknown rates and excluded sources remain visibly qualified, never rendered as live zeros.
  */
@@ -788,16 +762,6 @@ internal fun combinedCompactSummaryText(
     return "$count · $rates" +
         if (warnings.isEmpty()) "" else " · " + warnings.joinToString(" · ")
 }
-
-internal fun combinedTotalsText(t: io.github.gamesbyian.chunks.model.UnifiedTransferTotals): String =
-    "Live total: ↓ " + (if (t.downloadTotalBeyondRange) "exceeds reporting range"
-                         else Units.bytes(t.downloadBytesPerSecond) + "/s") +
-        " · ↑ " + (if (t.uploadTotalBeyondRange) "exceeds reporting range"
-                    else Units.bytes(t.uploadBytesPerSecond) + "/s") +
-        " across ${t.liveRows} transfers" +
-        (if (t.rowsWithUnknownRate > 0) " · ${t.rowsWithUnknownRate} with rates not reported" else "") +
-        (if (t.excludedEnvironments > 0) " · " + (if (t.excludedEnvironments == 1) "1 client" else "${t.excludedEnvironments} clients") + " excluded (not fully observed)" else "")
-
 
 /** Progress colour shared with the local device and rTorrent cards; colour is never the only signal. */
 internal fun combinedProgressTone(row: UnifiedTransferObservation): ChunksTone = when {

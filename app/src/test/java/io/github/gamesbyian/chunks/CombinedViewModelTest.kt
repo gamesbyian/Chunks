@@ -88,15 +88,6 @@ class CombinedViewModelTest {
             CombinedViewPreferences.encode(current).contains("typed during"))
     }
 
-    @Test fun scopeChipsSelectOneThenToggleAndNeverProduceAnEmptySubset() {
-        val one = toggleScope(EnvironmentViewScope.All, server)
-        assertEquals(EnvironmentViewScope.Only(setOf(server)), one)
-        val two = toggleScope(one, local)
-        assertEquals(EnvironmentViewScope.Only(setOf(server, local)), two)
-        assertEquals(EnvironmentViewScope.Only(setOf(local)), toggleScope(two, server))
-        assertEquals(EnvironmentViewScope.All, toggleScope(EnvironmentViewScope.Only(setOf(local)), local))
-    }
-
     @Test fun privacyDecisionFailsClosedAndNeverRevealsWithoutDeviceLock() {
         fun d(mode: TransferLockMode, sync: Boolean = true, secure: Boolean = true, may: Boolean = true) =
             TransferPrivacyVisibility.decide(mode, sync, secure, may)
