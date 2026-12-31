@@ -511,8 +511,17 @@ class LocalCompletionAutomationTest {
         assertTrue(none.permits(limit - 1) { unknown })
         assertFalse(none.permits(limit) { unknown })
         val any = rule.copy(match = LocalCompletionWatches.Rule.Match.ANY, requireWifi = true)
-        assertTrue(any.permits(limit) { unknown })
+        assertTrue(any.permits(limit) { error("A confirmed size already meets Any") })
         assertFalse(any.permits(limit - 1) { unknown })
+        assertFalse(rule.copy(requireWifi = true).permits(limit - 1) { error("Size already rules out All") })
+        assertTrue(rule.permits(limit) { error("Size does not need Android conditions") })
+        var sampled = 0
+        val network = rule.copy(requireWifi = true, requireCharging = true)
+        assertTrue(network.permits(limit) {
+            sampled++
+            unknown.copy(wifi = true, charging = true)
+        })
+        assertEquals(1, sampled)
         for (bytes in listOf(limit - 1, limit)) {
             val watches = LocalCompletionWatches()
             val job = row("sized").copy(wantedBytes = bytes)
