@@ -113,13 +113,14 @@ internal sealed class MagnetDraftCheck {
             topics.btmh?.let { rebuilt[v2Index] = "xt=urn:btmh:1220$it" }
             val normalized = "magnet:?" + rebuilt.joinToString("&")
             if (normalized.length > MAX_LENGTH) return Problem(TOO_LONG)
+            val trackers = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetTrackerCounts(parts)
             return Valid(
                 infoHash = hex,
                 displayName = name,
-                trackerCount = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetTrackerCount(normalized),
+                trackerCount = trackers.native,
                 normalized = normalized,
                 convertedFromBase32 = converted,
-                browserTrackerCount = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetBrowserTrackerCount(normalized)
+                browserTrackerCount = trackers.browser
             )
         }
 
