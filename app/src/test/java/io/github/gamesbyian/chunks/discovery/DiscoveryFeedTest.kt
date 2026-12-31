@@ -150,6 +150,22 @@ class DiscoveryFeedTest {
         assertFalse(d.addable); assertFalse(d.insecureLinkOnly); assertEquals("link:https://example.org/page", d.key)
     }
 
+    @Test fun legacyFeedEntriesDoNotInheritThePreviousEntriesTimeZoneOrParsePosition() {
+        val dates = listOf(
+            "Tue, 01 Dec 2026 02:00:00 PST",
+            "Tue, 01 Dec 2026 12:00:00 +0200",
+            "Tue, 01 Dec 2026 10:00:00 +0000 trailing",
+            "01 Dec 2026 10:00:00 +0000",
+            "Tue, 01 Dec 2026 10:00 +0000"
+        )
+        val items = dates.mapIndexed { index, date ->
+            "<item><title>Release $index</title><pubDate>$date</pubDate></item>"
+        }.joinToString("")
+        val parsed = FeedParser.parse("<rss><channel>$items</channel></rss>".encodeToByteArray()) as FeedParse.Parsed
+        val instant = java.time.Instant.parse("2026-12-01T10:00:00Z").toEpochMilli()
+        assertEquals(listOf(instant, instant, null, instant, instant), parsed.entries.map { it.publishedAtMillis })
+    }
+
     @Test fun atomEntriesAndBase32OrUppercaseHashesNormalize() {
         val parsed = FeedParser.parse(atom.toByteArray()) as FeedParse.Parsed
         val e = parsed.entries.single()
