@@ -69,6 +69,20 @@ class LocalPayloadRelocationEngineTest {
         return hash
     }
 
+    @Test fun invalidCopyGeometryIsRefusedBeforeAnyDestinationWork() {
+        val original = File("unused-source")
+        val destination = File("unused-destination")
+        fun review(lengths: List<Long>, targets: List<String>) =
+            LocalPayloadCopy.copy(original, destination, listOf("a", "b"), lengths,
+                targets = targets, usableSpace = { error("Invalid geometry reached storage") })
+        val overflow = review(listOf(Long.MAX_VALUE, 1L), listOf("a", "b")) as LocalPayloadCopy.Result.Refused
+        assertTrue(overflow.reason.contains("do not add up"))
+        for (targets in listOf(listOf("a", "a/b"), listOf("a/b", "a"), listOf("a", "a"))) {
+            val collision = review(listOf(1L, 1L), targets) as LocalPayloadCopy.Result.Refused
+            assertTrue(collision.reason.contains("file paths"))
+        }
+    }
+
     @Test fun aPublishedCopyCannotReplaceARegisteredBackingOrItsCaseAlias() {
         val f = fixture()
         val device = engine()
