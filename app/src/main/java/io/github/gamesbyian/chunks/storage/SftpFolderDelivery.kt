@@ -96,21 +96,13 @@ internal class SftpFolderDelivery(
             val modes = if (held == null) EnumSet.of(OpenMode.WRITE, OpenMode.CREAT, OpenMode.EXCL)
                 else EnumSet.of(OpenMode.READ, OpenMode.WRITE)
             allowed("write there") { sftp.open(path, modes) }.use { file ->
-                val buffer = ByteArray(BLOCK)
-                var sent = 0L
-                if (held != null) {
-                    if (held > member.size || !same(file, input, held, progress)) { usable = false; return@use }
-                    sent = held
+                if (held != null && (held > member.size || !same(file, input, held, progress))) {
+                    usable = false
+                    return@use
                 }
+                val sent = held ?: 0L
                 val output = file.RemoteFileOutputStream(sent, UNCONFIRMED)
-                while (sent < member.size) {
-                    active()
-                    val count = input.read(buffer, 0, minOf(member.size - sent, BLOCK.toLong()).toInt())
-                    if (count <= 0) throw IOException("The file on this device changed")
-                    output.write(buffer, 0, count)
-                    sent += count
-                    progress(sent)
-                }
+                FolderDelivery.writeRemaining(input, output, sent, member.size, BLOCK, ::active, progress)
                 // Collects every outstanding reply, including a full disk or quota.
                 output.flush()
             }

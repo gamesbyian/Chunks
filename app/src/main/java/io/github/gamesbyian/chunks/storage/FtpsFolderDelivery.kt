@@ -94,16 +94,7 @@ internal class FtpsFolderDelivery(
             if (held > member.size || held > 0 && !same(server, path, input, held, progress)) { usable = false; return@read }
             if (kept == null || held < member.size) allowed("write there") {
                 server.write(path, append = held > 0) { output ->
-                    val buffer = ByteArray(BLOCK)
-                    var sent = held
-                    while (sent < member.size) {
-                        active()
-                        val count = input.read(buffer, 0, minOf(member.size - sent, BLOCK.toLong()).toInt())
-                        if (count <= 0) throw IOException("The file on this device changed")
-                        output.write(buffer, 0, count)
-                        sent += count
-                        progress(sent)
-                    }
+                    FolderDelivery.writeRemaining(input, output, held, member.size, BLOCK, ::active, progress)
                 }
             }
             active()

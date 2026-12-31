@@ -16,6 +16,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
@@ -114,7 +115,6 @@ internal class SafFolderDelivery(
         var whole = ""
         (kept ?: provider { resolver.openOutputStream(uri((child(parent, part) ?: throw IOException("The new file is not listed.")).id), "w")
             ?: throw IOException("The file could not be written.") }).use { output ->
-            val buffer = ByteArray(BLOCK)
             var saved = sent
             fun keep() {
                 if (state.restarts || sent == 0L || sent == saved) return
@@ -123,13 +123,8 @@ internal class SafFolderDelivery(
             }
             try {
                 skip(input, sent)
-                while (sent < member.size) {
-                    active()
-                    val count = input.read(buffer, 0, minOf(member.size - sent, BLOCK.toLong()).toInt())
-                    if (count <= 0) throw IOException("The file on this device changed")
-                    output.write(buffer, 0, count)
-                    digest.update(buffer, 0, count)
-                    sent += count
+                FolderDelivery.writeRemaining(input, DigestOutputStream(output, digest), sent, member.size, BLOCK, ::active) {
+                    sent = it
                     if (sent - saved >= CHECKPOINT) keep()
                     progress(sent)
                 }
