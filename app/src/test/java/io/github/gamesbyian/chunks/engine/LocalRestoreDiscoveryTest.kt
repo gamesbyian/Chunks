@@ -40,18 +40,25 @@ class LocalRestoreDiscoveryTest {
 
     @Test fun failedStateEnumerationMustNotMeanNoSavedTorrents() {
         val state = temp.newFolder("denied")
-        assertTrue(LocalRestoreDiscovery.shouldAttemptRestore(state) {
-            if (it == state) null else it.listFiles()
-        })
-        assertTrue(LocalRestoreDiscovery.shouldAttemptRestore(state) {
-            if (it == state) throw IOException("access lost") else it.listFiles()
-        })
+        assertTrue(LocalRestoreDiscovery.shouldAttemptRestore(state) { throw IOException("access lost") })
     }
 
-    @Test fun failedParentEnumerationMustNotMeanStateAbsent() {
-        val state = File(temp.root, "may-have-files")
-        assertTrue(LocalRestoreDiscovery.shouldAttemptRestore(state) { null })
-        assertTrue(LocalRestoreDiscovery.shouldAttemptRestore(state) { throw IOException("no parent") })
+    @Test fun missingParentOrBrokenLinkStaysUnconfirmed() {
+        val missing = File(temp.root, "missing-parent")
+        assertTrue(LocalRestoreDiscovery.shouldAttemptRestore(File(missing, "state")))
+        val link = File(temp.root, "broken-link")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), missing.toPath())
+        assertTrue(LocalRestoreDiscovery.shouldAttemptRestore(link))
+    }
+
+    @Test fun existingStateOpensOnlyItsOwnDirectory() {
+        val state = temp.newFolder("only-state")
+        val opened = mutableListOf<java.nio.file.Path>()
+        assertFalse(LocalRestoreDiscovery.shouldAttemptRestore(state) { path ->
+            opened.add(path)
+            java.nio.file.Files.newDirectoryStream(path)
+        })
+        assertEquals(listOf(state.toPath()), opened)
     }
 
     @Test fun stagingOnlyDoesNotCountAsRestorableTorrent() {

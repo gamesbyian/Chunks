@@ -1,27 +1,31 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
+import java.nio.file.DirectoryStream
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 
-/**
- * Read-only restore eligibility check for a store that may not yet exist.
- * Only an observed absent child or an observed empty/no-resume directory
- * means there is nothing to load. Every failed or ambiguous enumeration
- * reaches the engine's strict preflight instead of claiming an empty catalog.
- */
+/** Read-only restore eligibility check. An ambiguous or unreadable path reaches strict engine preflight. */
 internal object LocalRestoreDiscovery {
     fun shouldAttemptRestore(
         directory: File,
-        listFiles: (File) -> Array<File>? = { it.listFiles() }
-    ): Boolean {
-        val parent = directory.parentFile ?: return true
-        val siblings = try { listFiles(parent) } catch (_: Exception) { null }
-            ?: return true
-        if (siblings.none { it.name == directory.name }) return false
-        val entries = try { listFiles(directory) } catch (_: Exception) { null }
-            ?: return true
-        // Immutable resume events also represent restorable jobs or durable
-        // retirement intents; both require strict engine reconciliation.
-        return entries.any { it.name.endsWith(".resume") ||
-            it.name.contains(".resume-event.") || it.name == LocalResumeDatabase.DIRECTORY }
-    }
+        openDirectory: (Path) -> DirectoryStream<Path> = Files::newDirectoryStream
+    ): Boolean = try {
+        val path = directory.toPath()
+        val parent = path.parent ?: return true
+        val entries = try {
+            openDirectory(path)
+        } catch (_: NoSuchFileException) {
+            // Distinguish a missing child from a missing parent or a broken link.
+            return !Files.isDirectory(parent) || !Files.notExists(path, NOFOLLOW_LINKS)
+        }
+        entries.use { listing ->
+            listing.any {
+                val name = it.fileName.toString()
+                name.endsWith(".resume") || name.contains(".resume-event.") || name == LocalResumeDatabase.DIRECTORY
+            }
+        }
+    } catch (_: Exception) { true }
 }
