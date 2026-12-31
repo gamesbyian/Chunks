@@ -47,6 +47,13 @@ private sealed interface DiagnosisRun {
     data class Done(val token: Int, val detail: UnifiedTransferDetail, val samples: List<SlowDownloadDiagnosis.Sample>) : DiagnosisRun
     data object Cancelled : DiagnosisRun
     data class TimedOut(val reads: Int) : DiagnosisRun
+
+    val readToken: Int?
+        get() = when (this) {
+            is Watching -> token
+            is Done -> token
+            else -> null
+        }
 }
 
 /** One line per finding; the stage, evidence kind and safe next action are all in the text, not only in styling. */
@@ -79,30 +86,28 @@ internal fun SlowDownloadDiagnosisSection(
     var reported by remember(detail.key, readOwner) { mutableStateOf(SlowDownloadDiagnosis.Reported()) }
     val watching = run as? DiagnosisRun.Watching
 
-    val activeToken = when (val state = run) {
-        is DiagnosisRun.Watching -> state.token
-        is DiagnosisRun.Done -> state.token
-        else -> null
-    }
+    val activeToken = run.readToken
     // One request lifetime for both optional reads. A completed watch can still receive its evidence.
     if (activeToken != null) LaunchedEffect(detail.key, readOwner, activeToken) {
         if (readReported != null) launch {
-            reported = try {
+            val observed = try {
                 withContext(Dispatchers.IO) { readReported() }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 SlowDownloadDiagnosis.Reported(asked = true)
             }
+            if (run.readToken == activeToken) reported = observed
         }
         if (readFreeSpace != null) launch {
-            freeSpace = try {
+            val observed = try {
                 withContext(Dispatchers.IO) { readFreeSpace() }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 SlowDownloadDiagnosis.FreeSpace.Unreadable
             }
+            if (run.readToken == activeToken) freeSpace = observed
         }
     }
 
