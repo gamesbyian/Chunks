@@ -41,21 +41,20 @@ import kotlinx.coroutines.withContext
  * another file. A match says the files agree with that text; anyone could have written it.
  */
 internal object ChecksumSidecar {
+    /** Recognize checksum names such as x.md5, md5sum.txt or MD5SUMS. */
+    private val checksumName = Regex("""(?:.*\.)?(sha256|sha1|md5)(?:sums?)?|(?:.*[._-])?(sha256|sha1|md5)sums?\.txt""")
+
     fun algorithm(path: String): Algorithm? {
         val name = path.substringAfterLast('/').lowercase(Locale.ROOT)
-        val words = name.split('.', '-', '_')
-        fun named(vararg endings: String) = words.any { it in endings }
-        return when {
-            name.endsWith(".sfv") -> Algorithm.CRC32
-            named("sha256", "sha256sum", "sha256sums") && ends(name, "sha256") -> Algorithm.SHA256
-            named("sha1", "sha1sum", "sha1sums") && ends(name, "sha1") -> Algorithm.SHA1
-            named("md5", "md5sum", "md5sums") && ends(name, "md5") -> Algorithm.MD5
+        if (name.endsWith(".sfv")) return Algorithm.CRC32
+        val match = checksumName.matchEntire(name) ?: return null
+        return when (match.groups[1]?.value ?: match.groups[2]?.value) {
+            "sha256" -> Algorithm.SHA256
+            "sha1" -> Algorithm.SHA1
+            "md5" -> Algorithm.MD5
             else -> null
         }
     }
-
-    /** `x.md5`, `md5sum.txt`, `MD5SUMS`: never a payload such as `md5.mkv`. */
-    private fun ends(name: String, kind: String) = Regex("(.*\\.)?$kind(sums?)?|(.*[._-])?${kind}sums?\\.txt").matches(name)
 
     fun readable(path: String, size: Long) = size in 1L..LocalChecksumManifest.MAX_BYTES.toLong() && algorithm(path) != null
 
@@ -66,8 +65,8 @@ internal object ChecksumSidecar {
         // Older release tools wrote these in their own code page. Such a name then has no exact file.
         val text = try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content)).toString() }
             catch (_: CharacterCodingException) { content.toString(Charsets.ISO_8859_1) }
-        val lines = text.removePrefix("\uFEFF").lineSequence().map { line -> plain(algorithm, line) }.joinToString("\n")
-        return when (val parsed = LocalChecksumManifest.parse(lines, algorithm, emptyList())) {
+        val lines = text.removePrefix("\uFEFF").lineSequence().map { line -> plain(algorithm, line) }
+        return when (val parsed = LocalChecksumManifest.parseLines(lines, algorithm, emptyList())) {
             is LocalChecksumManifest.ReviewResult.Refused -> Parsed.Refused("$path: ${parsed.reason}")
             is LocalChecksumManifest.ReviewResult.Ready -> {
                 val folder = path.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
@@ -115,9 +114,13 @@ internal object ChecksumSidecar {
 
     fun content(source: MediaByteSource, size: Long, live: () -> Boolean): ByteArray {
         require(size in 1L..LocalChecksumManifest.MAX_BYTES.toLong())
-        val out = java.io.ByteArrayOutputStream(size.toInt())
-        each(source, size, live, {}) { out.write(it) }
-        return out.toByteArray()
+        val result = ByteArray(size.toInt())
+        var offset = 0
+        each(source, size, live, {}) { block ->
+            block.copyInto(result, offset)
+            offset += block.size
+        }
+        return result
     }
 
     private fun digest(algorithm: Algorithm, source: MediaByteSource, size: Long, live: () -> Boolean, progress: (Long) -> Unit): String {
@@ -139,8 +142,9 @@ internal object ChecksumSidecar {
         var at = 0L
         while (at < size) {
             if (!live()) throw IOException("The check was stopped")
-            val block = source.read(at, minOf(size - at, BLOCK).toInt())
-            if (block.isEmpty()) throw IOException("The file ended early")
+            val count = minOf(size - at, BLOCK).toInt()
+            val block = source.read(at, count)
+            if (block.size !in 1..count) throw IOException("Could not read the exact file range")
             use(block)
             at += block.size
             progress(at)
