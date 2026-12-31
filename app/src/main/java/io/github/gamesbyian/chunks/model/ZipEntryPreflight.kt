@@ -48,7 +48,7 @@ object ZipEntryPreflight {
         entries: List<ZipMemberDescriptor>,
         limits: ZipPreflightLimits = ZipPreflightLimits()
     ): ZipPreflightResult {
-        val problems = mutableListOf<String>()
+        val problems = linkedSetOf<String>()
         val names = mutableListOf<String>()
         val preview = mutableListOf<String>()
         val seen = TreeMap<String, Boolean>()
@@ -57,7 +57,7 @@ object ZipEntryPreflight {
         if (entries.size > limits.maxEntries)
             problems += "ZIP entry count exceeds the configured limit"
 
-        for (entry in entries.take(limits.maxEntries + 1)) {
+        for (entry in entries.asSequence().take(limits.maxEntries + 1)) {
             val canonical = safeName(entry.rawName, entry.directory, limits.maxDepth)
             if (canonical == null) {
                 problems += "ZIP entry has an unsafe, absolute, ambiguous or excessively deep path"
@@ -101,8 +101,10 @@ object ZipEntryPreflight {
         // candidate needed. Neighbors such as "name-extra" can sort between
         // the file itself and its descendants.
         if (seen.entries.any { (path, directory) ->
-                val prefix = "$path/"
-                !directory && seen.ceilingKey(prefix)?.startsWith(prefix) == true
+                if (directory) false else {
+                    val prefix = "$path/"
+                    seen.ceilingKey(prefix)?.startsWith(prefix) == true
+                }
             }) {
             problems += "ZIP has a file that is also a parent directory"
         }
@@ -110,7 +112,7 @@ object ZipEntryPreflight {
         return ZipPreflightResult(
             if (problems.isEmpty()) ZipPreflightStatus.BOUNDED_STREAM_CHECK_REQUIRED
             else ZipPreflightStatus.BLOCKED,
-            problems.distinct(),
+            problems.toList(),
             total,
             files,
             names,
@@ -127,8 +129,8 @@ object ZipEntryPreflight {
 
     private fun safeName(raw: String, directory: Boolean, maxDepth: Int): String? {
         if (raw.isEmpty() || raw.length > 4096 || raw.startsWith("/") ||
-            raw.startsWith("\\") || raw.contains('\\') ||
-            Regex("^[a-zA-Z]:").containsMatchIn(raw) ||
+            raw.contains('\\') ||
+            raw.hasWindowsDrivePrefix() ||
             raw.any { it.isISOControl() || it.isBidiFormattingControl() }) return null
 
         val name = if (directory && raw.endsWith('/')) raw.dropLast(1) else raw
@@ -137,6 +139,6 @@ object ZipEntryPreflight {
                 it.isBlank() || it == "." || it == ".." ||
                     it.trimEnd(' ', '.') != it
             }) return null
-        return Normalizer.normalize(parts.joinToString("/"), Normalizer.Form.NFC)
+        return Normalizer.normalize(name, Normalizer.Form.NFC)
     }
 }
