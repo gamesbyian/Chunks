@@ -2,11 +2,6 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.model.LocalSearchQuery
 
-internal fun optionsWordsMatch(title: String, words: String, rawQuery: String): Boolean {
-    val query = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.OPTIONS)
-    return !query.isBlank && query.cost(title, words) != null
-}
-
 /**
  * The same index for Local options: each entry names a panel or tool that already exists on the
  * local screen. A result opens that tool or scrolls to that panel; it never changes a value, starts
@@ -133,11 +128,12 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         private val deviceNames by lazy { SettingsNameIndex(SettingsRegistry.descriptors) { it } }
 
         // Search exact native names without initializing JNI or changing ordinary fuzzy rankings.
-        fun search(rawQuery: String): List<LocalOptionsSearchResult> {
+        fun search(
+            rawQuery: String, query: LocalSearchQuery = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.OPTIONS)
+        ): List<LocalOptionsSearchResult> {
             val key = rawQuery.trim()
             if (key.isEmpty()) return emptyList()
             val deviceSettings = deviceNames.find(key).groupBy { it.shortcut }
-            val query = LocalSearchQuery(rawQuery, LocalSearchQuery.Domain.OPTIONS)
             val ranked = (entries.mapNotNull { entry -> entry.rank(query)?.let { entry to it } }
                 .sortedBy { it.second }.map { it.first } + deviceSettings.keys).distinct()
             val clientSettings = ClientSettings.find(key)

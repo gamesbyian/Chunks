@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalAddResult
+import io.github.gamesbyian.chunks.model.LocalSearchQuery
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
@@ -2966,23 +2967,28 @@ internal fun LocalEngineScreen(
             SelectableMessage(it, color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
         }
+        val (matchingCategories, matchingShortcuts) = remember(localOptionsSearch) {
+            if (localOptionsSearch.isBlank()) OptionsCategory.entries to emptyList()
+            else {
+                val query = LocalSearchQuery(localOptionsSearch, LocalSearchQuery.Domain.OPTIONS)
+                OptionsCategory.entries.filter { it.matches(query) } to LocalOptionsShortcut.search(localOptionsSearch, query)
+            }
+        }
         if (optionsNavigation.showsIndex()) {
-            OptionsCategory.entries.filter { localOptionsSearch.isBlank() || it.matches(localOptionsSearch) }
-                .forEach { category ->
-                    OptionsCategoryCard(category) {
-                        when (category) {
-                            OptionsCategory.CONNECTIONS -> onConnections?.invoke()
-                            OptionsCategory.ARTWORK -> onMediaSettings?.invoke()
-                            else -> optionsNavigation.openCategory(category)
-                        }
+            matchingCategories.forEach { category ->
+                OptionsCategoryCard(category) {
+                    when (category) {
+                        OptionsCategory.CONNECTIONS -> onConnections?.invoke()
+                        OptionsCategory.ARTWORK -> onMediaSettings?.invoke()
+                        else -> optionsNavigation.openCategory(category)
                     }
                 }
+            }
         }
         val privacyControlsHosted = io.github.gamesbyian.chunks.privacy.LocalPrivacyControls.current != null
         if (localOptionsSearch.isNotBlank()) {
             // Only entries whose screen or panel exists here; a result never changes a value.
-            val matches = remember(localOptionsSearch) { LocalOptionsShortcut.search(localOptionsSearch) }
-            val results = matches.filter {
+            val results = matchingShortcuts.filter {
                 when (it.shortcut) {
                     LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules != null
                     LocalOptionsShortcut.MEDIA -> onMediaSettings != null
@@ -3002,8 +3008,7 @@ internal fun LocalEngineScreen(
             val clientMatch = results.any { it.shortcut == LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS }
             val savedSettingsResults = if (onSavedClientSettings == null) emptyList() else savedClientSettings
                 .filter { it.matches(localOptionsSearch, clientMatch) }
-            if (results.isEmpty() && savedSettingsResults.isEmpty() &&
-                OptionsCategory.entries.none { it.matches(localOptionsSearch) })
+            if (results.isEmpty() && savedSettingsResults.isEmpty() && matchingCategories.isEmpty())
                 Text("No matching option. Clear search to see all settings and tools.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
