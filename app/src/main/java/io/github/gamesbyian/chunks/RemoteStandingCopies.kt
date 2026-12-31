@@ -70,7 +70,7 @@ internal object RemoteStandingCopies {
         private set
     @Volatile private var loaded = false
     private class Try(val count: Int, val progress: Long, val after: Long)
-    private val tries = HashMap<String, Try>()
+    private val tries = HashMap<String, MutableMap<String, Try>>()
 
     internal fun usesTree(tree: String): Boolean = !loaded || rules?.any { SafRoute.of(it.target)?.tree == tree } != false
 
@@ -120,11 +120,16 @@ internal object RemoteStandingCopies {
         return next == now || save(context, next)
     }
 
-    private fun settle(context: Context, id: String, owners: Collection<String>, note: String? = null) =
-        change(context, id) { rule ->
+    @Synchronized
+    private fun settle(context: Context, id: String, owners: Collection<String>, note: String? = null) {
+        val saved = change(context, id) { rule ->
             val all = rule.settled + owners
-            rule.copy(begun = rule.begun - owners.toSet(), settled = if (all.size > MAX_SETTLED) all.drop(all.size - MAX_SETTLED).toSet() else all, note = note ?: rule.note)
+            rule.copy(begun = rule.begun - owners.toSet(),
+                settled = if (all.size > MAX_SETTLED) all.drop(all.size - MAX_SETTLED).toSet() else all,
+                note = note ?: rule.note)
         }
+        if (saved) tries[id]?.keys?.removeAll(owners.toSet())
+    }
 
     private fun targetKey(id: String) = "$id:to"
     /** The saved password of the server a rule copies to. */
@@ -163,8 +168,8 @@ internal object RemoteStandingCopies {
         if (rules?.none { it.id == id } != false ||
             password != null && !LocalFolderDeliveries.keepStanding(context, id, password) ||
             targetPassword != null && !LocalFolderDeliveries.keepStanding(context, targetKey(id), targetPassword)) return false
-        tries.clear()
         return change(context, id) { it.copy(stopped = false, note = null, failures = 0, nextDue = 0) }
+            .also { if (it) tries.remove(id) }
     }
 
     @Synchronized fun setBackground(context: Context, id: String, on: Boolean) = change(context, id) { it.copy(background = on) }
@@ -174,6 +179,7 @@ internal object RemoteStandingCopies {
         val now = rules ?: return false
         val rule = now.firstOrNull { it.id == id } ?: return false
         if (!save(context, now - rule)) return false
+        tries.remove(id)
         // These still need the saved password to remove an unfinished file.
         RemoteFolderCopies.copies.values.filter { it.standing == id }.forEach { RemoteFolderCopies.forget(context, it.owner) }
         endPasswords(context, id)
@@ -181,7 +187,8 @@ internal object RemoteStandingCopies {
         return true
     }
 
-    @Synchronized fun reset(context: Context): Boolean = rules == null && save(context, emptyList())
+    @Synchronized fun reset(context: Context): Boolean =
+        (rules == null && save(context, emptyList())).also { if (it) tries.clear() }
 
     /** The person stopped or ended this copy, so the rule does not start it again. */
     fun leave(context: Context, owner: String) {
@@ -238,21 +245,25 @@ internal object RemoteStandingCopies {
                 change(app, rule.id) { it.copy(checks = it.checks + 1, settled = it.settled + complete.keys) }
                 continue
             }
-            val waiting = complete.filterKeys { it !in rule.settled }.filter { (owner, row) -> open(app, rule, owner, row) }
+            val settled = ArrayList<String>()
+            val waiting = buildMap {
+                for ((owner, row) in complete) {
+                    if (owner in rule.settled ||
+                        row.downloadDirectory?.let { RemotePaths.contains(rule.remoteRoot, it) } != true) continue
+                    val copy = RemoteFolderCopies.copies[owner]
+                    when {
+                        copy == null -> put(owner, row)
+                        copy.standing != rule.id || copy.phase == LocalFolderDeliveries.Phase.DONE ||
+                            copy.phase == LocalFolderDeliveries.Phase.REVIEW -> settled.add(owner)
+                        copy.phase != LocalFolderDeliveries.Phase.SENDING -> put(owner, row)
+                    }
+                }
+            }
+            if (!ownerCurrent()) return
+            if (settled.isNotEmpty()) settle(app, rule.id, settled)
             if (waiting.isNotEmpty()) copy(app, rule, waiting, reader, metainfo ?: { reader.metainfo(it) },
                 now, trees, service, background, batch, ownerCurrent)
         }
-    }
-
-    /** Whether [owner] still needs a copy. Finished ones and ones that need the person are settled. */
-    private fun open(app: Context, rule: Rule, owner: String, row: ClientTorrent): Boolean {
-        val copy = RemoteFolderCopies.copies[owner]
-        // Not settled: many clients finish in a folder for incomplete files and move the transfer afterwards.
-        if (row.downloadDirectory?.let { RemotePaths.contains(rule.remoteRoot, it) } != true) return false
-        val done = copy != null && (copy.standing != rule.id ||
-            copy.phase == LocalFolderDeliveries.Phase.DONE || copy.phase == LocalFolderDeliveries.Phase.REVIEW)
-        if (done) settle(app, rule.id, listOf(owner))
-        return !done && copy?.phase != LocalFolderDeliveries.Phase.SENDING
     }
 
     private suspend fun copy(app: Context, rule: Rule, waiting: Map<String, ClientTorrent>, client: TorrentClient,
@@ -269,7 +280,7 @@ internal object RemoteStandingCopies {
             val progress = copy?.state?.progress ?: 0
             if (background && rule.begun[owner]?.let { progress <= it } == true) continue
             // A copy that stopped for its phone conditions was not a failure, and progress starts the count again.
-            val before = synchronized(this) { tries[rule.id + owner] }
+            val before = synchronized(this) { tries[rule.id]?.get(owner) }
                 ?.takeIf { it.progress == progress && copy?.note != RemoteFolderCopies.INTERRUPTED }
             if (before != null && now < before.after) continue
             val count = (before?.count ?: 0) + 1
@@ -277,7 +288,7 @@ internal object RemoteStandingCopies {
                 settle(app, rule.id, listOf(owner), "One transfer could not be copied. It is not tried again; copy it from its Details.")
                 continue
             }
-            synchronized(this) { tries[rule.id + owner] = Try(count, progress, now + (60_000L shl count)) }
+            synchronized(this) { tries.getOrPut(rule.id) { HashMap() }[owner] = Try(count, progress, now + (60_000L shl count)) }
             val exact = client.torrent(row.hash)?.takeIf { CompletionHandoff.complete(it, client.kind) } ?: continue
             if (exact.downloadDirectory?.let { RemotePaths.contains(rule.remoteRoot, it) } != true) continue
             val tree = trees(app, mapping.treeUri)
@@ -288,7 +299,7 @@ internal object RemoteStandingCopies {
             when (check) {
                 is MappingCheck.Refused -> if (!reachable(tree)) {
                     // Not this transfer's fault, so it is not counted against it.
-                    synchronized(this) { tries.remove(rule.id + owner) }
+                    synchronized(this) { tries[rule.id]?.remove(owner) }
                     failed(app, rule, now, UNREACHABLE)
                     return
                 }
