@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,9 +42,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import io.github.gamesbyian.chunks.model.RarVolumeStructure
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -420,49 +417,6 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun inspectChecksumManifest(review: LocalFileInspection.Review, plan: LocalChecksumManifest.Plan,
         cancelled: () -> Boolean, onProgress: (Long) -> Unit) =
         LocalFileInspection.inspectManifest(engine, review, plan, cancelled, onProgress)
-}
-
-/**
- * Process-scoped local Details changes, per exact infoHash. A Remove makes its own
- * Details disappear with the job; the run and its outcome (including an incomplete or
- * uncertain deletion) must outlive that, like [LocalRecheckRuns]. One fenced attempt,
- * one readback, never a retry.
- */
-internal object LocalDetailsRuns {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val running = mutableStateMapOf<String, Boolean>()
-    val outcomes = mutableStateMapOf<String, String>()
-    /** Locators trigger fresh reads only. Results and running state belong to the complete key. */
-    val revisions = mutableStateMapOf<String, Int>()
-
-    const val ENGINE_UNAVAILABLE = "The local engine is not running. Nothing was changed."
-    const val LOCKED = "Another change to this device's transfers is in progress. Nothing was changed."
-
-    /** False (and nothing written) when another local change holds the shared lock. */
-    fun run(infoHash: String, outcomeKey: String = infoHash, block: suspend () -> String?): Boolean {
-        synchronized(this) {
-            if (running[outcomeKey] == true) return false
-            if (!LocalMutationFence.revision.beginMutation()) {
-                outcomes[outcomeKey] = LOCKED
-                return false
-            }
-            running[outcomeKey] = true
-        }
-        outcomes.remove(outcomeKey)
-        scope.launch {
-            try {
-                val text = try { block() }
-                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                    catch (_: Exception) { "The result could not be confirmed. Refresh before another change; nothing was retried." }
-                if (text != null) outcomes[outcomeKey] = text
-            } finally {
-                LocalMutationFence.revision.settledMutation()
-                synchronized(this@LocalDetailsRuns) { running.remove(outcomeKey) }
-                revisions[infoHash] = (revisions[infoHash] ?: 0) + 1
-            }
-        }
-        return true
-    }
 }
 
 /** Resolve the same Local job before and after locator-only diagnostic reads. */

@@ -117,7 +117,7 @@ internal fun TransferRowControls(
         if (explained && recheck is RowRecheck.Blocked) Text(recheck.reason, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val checked = if (row.key.environment == EnvironmentSnapshots.LOCAL)
-            localRecheckId(row)?.let { LocalRecheckRuns.outcomes[it] } else null
+            localRecheckOwner(row)?.let(LocalDetailsRuns::checkFeedback) else null
         (notes + listOfNotNull(checked)).forEach { Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
@@ -183,22 +183,15 @@ internal fun Modifier.transferRowActions(enabled: Boolean, onReview: (TransferRo
 /** Whether this card's Recheck can be sent, by the same rules as the one in Details. */
 internal fun rowRecheck(row: UnifiedTransferObservation, connected: Boolean, running: Boolean, busy: Boolean): RowRecheck {
     val local = row.key.environment == EnvironmentSnapshots.LOCAL
+    val owner = if (local) localRecheckOwner(row) else null
     return when {
-        running || row.checkingExistingData == true || local && LocalRecheckRuns.running[localRecheckId(row)] == true -> RowRecheck.Running
+        running || row.checkingExistingData == true || owner != null && LocalDetailsRuns.checking(owner) -> RowRecheck.Running
         !connected -> RowRecheck.Blocked(if (local) "Open transfers on this device first, then recheck its files."
             else "Connect to this remote client in Connections to recheck its files.")
         row.metadataPending == true -> RowRecheck.Blocked("The file list has not arrived yet, so there is nothing to check.")
         local && row.started != false -> RowRecheck.Blocked("Stop this transfer first, then recheck its files.")
-        local && localRecheckId(row) == null -> RowRecheck.Blocked("This transfer's files are not known yet. Refresh the list first.")
+        local && owner == null -> RowRecheck.Blocked("This transfer's files are not known yet. Refresh the list first.")
         busy -> RowRecheck.Busy
         else -> RowRecheck.Ready
     }
-}
-
-/** The exact registration and folder a check on this device belongs to, shared with Details; null while either is unknown. */
-internal fun localRecheckId(row: UnifiedTransferObservation): String? {
-    val token = row.localRegistration?.takeIf { it.isNotBlank() } ?: return null
-    val place = row.reportedSaveFolder?.takeIf { it.isNotBlank() } ?: return null
-    return if (row.localIdentityUnresolved || row.metadataPending != false) null
-        else row.key.storedIdentity() + "/" + token + "/" + place
 }
