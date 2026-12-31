@@ -45,8 +45,9 @@ internal class Bep52FileHasher(private val pieceLength: Int) {
         }
         if (leaves.isNotEmpty()) { pieceHashes += merkle(leaves, blocksPerPiece, ZERO); leaves.clear() }
         val pad = merkle(emptyList(), blocksPerPiece, ZERO)
-        val layer = ByteArrayOutputStream(pieceHashes.size * 32).also { out -> pieceHashes.forEach(out::write) }
-        return merkle(pieceHashes, powerOfTwo(pieceHashes.size), pad) to layer.toByteArray()
+        val layer = ByteArray(pieceHashes.size * ZERO.size)
+        pieceHashes.forEachIndexed { index, piece -> piece.copyInto(layer, index * ZERO.size) }
+        return merkle(pieceHashes, powerOfTwo(pieceHashes.size), pad) to layer
     }
 
     private companion object {
