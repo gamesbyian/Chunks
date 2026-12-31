@@ -18,7 +18,7 @@ import java.nio.charset.StandardCharsets
 internal class SnapshotRestoreJournalV1 private constructor(
     private val store: Store,
     private val key: String,
-    private var state: State
+    @Volatile private var committed: Committed
 ) {
     interface Store {
         fun read(key: String): String?
@@ -46,7 +46,10 @@ internal class SnapshotRestoreJournalV1 private constructor(
         val entries: List<Entry>
     )
 
-    fun entries(): List<Entry> = state.entries.toList()
+    /** The decoded batch and the exact expected value for its next durable transition. */
+    private data class Committed(val state: State, val encoded: String)
+
+    fun entries(): List<Entry> = committed.state.entries.toList()
 
     /** Only an explicitly reviewed, verified target Place can prepare an item. */
     fun prepare(infoHashV1: String, verifiedPlaceFingerprint: String) {
@@ -93,13 +96,15 @@ internal class SnapshotRestoreJournalV1 private constructor(
         require(proven != null && target.hashes.containsAll(proven)) {
             "Stopped-place proof must belong to this complete target inventory"
         }
+        val previous = committed
+        val state = previous.state
         val changed = state.entries.map {
             if (it.infoHashV1 in proven &&
                 it.phase in setOf(Phase.IN_FLIGHT, Phase.ACK_UNVERIFIED)) {
                 it.copy(phase = Phase.VERIFIED)
             } else it
         }
-        if (changed != state.entries) save(state.copy(entries = changed))
+        if (changed != state.entries) save(previous, state.copy(entries = changed))
     }
 
     /** No automated second Add. Both fresh absence and explicit review required. */
@@ -135,22 +140,25 @@ internal class SnapshotRestoreJournalV1 private constructor(
         update: (Entry) -> Entry
     ) {
         require(V1_HASH.matches(hash)) { "Unsupported snapshot identity" }
+        val previous = committed
+        val state = previous.state
         val index = state.entries.indexOfFirst { it.infoHashV1 == hash }
         require(index >= 0) { "Entry is not part of this reviewed batch" }
         val old = state.entries[index]
         require(old.phase in allowed) { "Unsafe import journal transition" }
         val next = state.entries.toMutableList()
         next[index] = update(old)
-        save(state.copy(entries = next))
+        save(previous, state.copy(entries = next))
     }
 
-    private fun save(next: State) {
+    private fun save(previous: Committed, next: State) {
         // A second screen/session may have advanced this batch. Compare-and-
         // commit also closes the read-then-write race across concurrent callers.
-        if (!store.compareAndCommit(key, encode(state), encode(next))) {
+        val encoded = encode(next)
+        if (!store.compareAndCommit(key, previous.encoded, encoded)) {
             throw IOException("Import journal was not committed; no Add is authorized")
         }
-        state = next
+        committed = Committed(next, encoded)
     }
 
     companion object {
@@ -220,10 +228,11 @@ internal class SnapshotRestoreJournalV1 private constructor(
                     }
                 }
             }
-            if (previous == null && !store.compareAndCommit(key, null, encode(state))) {
+            val encoded = encode(state)
+            if (previous == null && !store.compareAndCommit(key, null, encoded)) {
                 throw IOException("Could not durably initialize import journal")
             }
-            return SnapshotRestoreJournalV1(store, key, state)
+            return SnapshotRestoreJournalV1(store, key, Committed(state, previous?.takeIf { it == encoded } ?: encoded))
         }
 
         private fun checkFingerprint(value: String) {
