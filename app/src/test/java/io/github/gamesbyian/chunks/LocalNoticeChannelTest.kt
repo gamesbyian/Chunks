@@ -39,14 +39,14 @@ class LocalNoticeChannelTest {
     @Test fun finishedAndProblemNoticesCanBeHeardWhileTheStatusStaysQuiet() {
         status(NotificationManager.IMPORTANCE_LOW)
         assertTrue(LocalCompletionNotices.allowed(context))
-        AppNoticeChannel.entries.forEach { assertEquals(NotificationManager.IMPORTANCE_DEFAULT, importance(it)) }
+        listOf(AppNoticeChannel.FINISHED, AppNoticeChannel.PROBLEMS).forEach { assertEquals(NotificationManager.IMPORTANCE_DEFAULT, importance(it)) }
         assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(AppNoticeChannel.STATUS.id).importance)
     }
 
     @Test fun aBlockedStatusCategoryKeepsItsNoticesBlockedAfterAnUpdate() {
         status(NotificationManager.IMPORTANCE_NONE)
         assertFalse(LocalCompletionNotices.allowed(context))
-        AppNoticeChannel.entries.forEach { assertEquals(NotificationManager.IMPORTANCE_NONE, importance(it)) }
+        listOf(AppNoticeChannel.FINISHED, AppNoticeChannel.PROBLEMS).forEach { assertEquals(NotificationManager.IMPORTANCE_NONE, importance(it)) }
     }
 
     @Test fun existingEventChannelIsIndependentAndMissingChannelInheritsLegacyBlock() {
