@@ -8,6 +8,10 @@
 
 > **Universal Add client parity:** [One shared Add UX, architecture, status model and acceptance plan](design/UNIVERSAL-ADD-CLIENT-PARITY.md) governs the shared submission authority, navigation continuity and per-client capability behavior. Use [WORK-QUEUE](WORK-QUEUE.md) and [SPEC-COVERAGE](SPEC-COVERAGE.md) for remaining implementation and acceptance obligations.
 
+**Owner-approved language packs (2026-12-31):** [Community language packs and application localization](LANGUAGE-PACKS.md) is the normative import/export, language selection, translator catalog and acceptance contract. Pending implementation.
+
+**Owner-approved follow-up (2026-12-31):** [Independent engineering review](audits/ENGINEERING-QUALITY-REVIEW-2026-12-31.md) findings are explicitly dispatched through the [active work queue](WORK-QUEUE.md#owner-approved-independent-review-follow-up-2026-12-31) and [issue #687](https://github.com/gamesbyian/Chunks/issues/687#issuecomment-8246236240), not a new campaign.
+
 **Active phase (owner 2026-12-29):** [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md) is dispatched; structural engineering, maintainability, appropriate implementation techniques, efficiency and organization of working production code are the primary outcomes. Defect fixes and CI repair continue concurrently as secondary work before final qualification.
 
 **Independent engineering review (2026-12-29):** [findings, priorities and roadmap](audits/ENGINEERING-REVIEW-2026-12-29.md). Advisory input to the consolidation phase; not an assignment.
