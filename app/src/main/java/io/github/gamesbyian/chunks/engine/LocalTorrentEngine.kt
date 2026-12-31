@@ -2214,11 +2214,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val outgoing = org.libtorrent4j.swig.peer_info.outgoing_connection.to_int()
         return handle.peerInfo().mapNotNull { peer ->
             val (host, port) = LocalPeerAddress.split(peer.ip().orEmpty()) ?: return@mapNotNull null
-            val socket = LocalPeerSocket.observe(peer)
+            val flags = peer.flags()
+            val socket = LocalPeerSocket.observe(peer, flags)
             if (socket == LocalPeerSocket.PENDING) return@mapNotNull null
             LocalConnectedPeer(host, port, peer.client().orEmpty().take(64), peer.downSpeed(), peer.upSpeed(),
-                outgoing = peer.flags() and outgoing != 0, socket = socket, protection = LocalPeerProtection.observe(peer))
-        }.sortedWith(compareByDescending<LocalConnectedPeer> { it.downBytesPerSecond + it.upBytesPerSecond }
+                outgoing = flags and outgoing != 0, socket = socket, protection = LocalPeerProtection.observe(socket, flags))
+        }.sortedWith(compareByDescending<LocalConnectedPeer> { it.downBytesPerSecond.toLong() + it.upBytesPerSecond }
             .thenBy { it.address })
     }
 
@@ -2267,19 +2268,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val status = handle.status(true)
         val settings = session.settings() ?: return null
         val transports = LocalPeerTransports.read(settings)
-        val groups = handle.peerInfo().groupBy(LocalPeerSocket::observe)
-        val outgoing = org.libtorrent4j.swig.peer_info.outgoing_connection.to_int()
-        val incoming = mutableListOf<LocalReachability.AddressKind>()
-        val traffic = listOf(LocalPeerSocket.TCP, LocalPeerSocket.UTP, LocalPeerSocket.I2P).mapNotNull { socket ->
-            val peers = groups[socket] ?: return@mapNotNull null
-            val accepted = peers.filter { it.flags() and outgoing == 0 }
-            incoming += accepted.map {
-                if (socket == LocalPeerSocket.I2P) LocalReachability.AddressKind.UNKNOWN
-                else LocalReachability.addressKind(it.ip().orEmpty())
-            }
-            LocalReachability.Traffic(socket.label, accepted.size, peers.size - accepted.size,
-                peers.sumOf { it.downSpeed().toLong() }, peers.sumOf { it.upSpeed().toLong() })
-        }
+        val peers = LocalReachabilityPeers(handle.peerInfo())
         val boundPort = listenPortIfBound()
         val mapping = settings.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) ||
             settings.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue())
@@ -2289,12 +2278,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             mappings = if (mapping) listenerReports.mappings() else emptyList(),
             incomingAllowed = transports.acceptTcp || transports.acceptUtp,
             portMappingEnabled = mapping,
-            connectedPeers = traffic.sumOf { it.incoming + it.outgoing },
-            traffic = traffic,
+            connectedPeers = peers.connected,
+            traffic = peers.traffic(),
             externalAddresses = listOfNotNull(externalV4, externalV6),
-            incomingFromPublic = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PUBLIC },
-            incomingFromPrivate = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.PRIVATE },
-            incomingUnclassified = incoming.count { it == io.github.gamesbyian.chunks.model.LocalReachability.AddressKind.UNKNOWN },
+            incomingFromPublic = peers.incomingFrom(LocalReachability.AddressKind.PUBLIC),
+            incomingFromPrivate = peers.incomingFrom(LocalReachability.AddressKind.PRIVATE),
+            incomingUnclassified = peers.incomingFrom(LocalReachability.AddressKind.UNKNOWN),
             acceptedIncomingBefore = status.hasIncoming())
     }
 

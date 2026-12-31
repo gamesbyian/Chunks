@@ -1,10 +1,13 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.LocalReachability
+import org.libtorrent4j.PeerInfo
 import org.libtorrent4j.SettingsPack
+import org.libtorrent4j.swig.peer_info
 import org.libtorrent4j.swig.settings_pack.bool_types
-import org.libtorrent4j.swig.settings_pack.int_types
 import org.libtorrent4j.swig.settings_pack.enc_level
 import org.libtorrent4j.swig.settings_pack.enc_policy
+import org.libtorrent4j.swig.settings_pack.int_types
 
 enum class LocalHandshake(val label: String) {
     ALLOW("Allow plaintext or MSE"),
@@ -83,16 +86,17 @@ enum class LocalPeerSocket(val label: String) {
 
     companion object {
         // PeerInfo.ip() renders even a uTP endpoint via TcpEndpoint.
-        @JvmStatic fun observe(peer: org.libtorrent4j.PeerInfo): LocalPeerSocket {
-            val flags = peer.flags()
-            if (flags and org.libtorrent4j.swig.peer_info.connecting.to_int() != 0 ||
-                flags and org.libtorrent4j.swig.peer_info.handshake.to_int() != 0) return PENDING
+        @JvmStatic fun observe(peer: PeerInfo): LocalPeerSocket = observe(peer, peer.flags())
+
+        internal fun observe(peer: PeerInfo, flags: Int): LocalPeerSocket {
+            if (flags and peer_info.connecting.to_int() != 0 ||
+                flags and peer_info.handshake.to_int() != 0) return PENDING
             return when (peer.connectionType()) {
-                org.libtorrent4j.PeerInfo.ConnectionType.WEB_SEED,
-                org.libtorrent4j.PeerInfo.ConnectionType.HTTP_SEED -> MIRROR
-                org.libtorrent4j.PeerInfo.ConnectionType.STANDARD_BITTORRENT -> when {
-                    flags and org.libtorrent4j.swig.peer_info.i2p_socket.to_int() != 0 -> I2P
-                    flags and org.libtorrent4j.swig.peer_info.utp_socket.to_int() != 0 -> UTP
+                PeerInfo.ConnectionType.WEB_SEED,
+                PeerInfo.ConnectionType.HTTP_SEED -> MIRROR
+                PeerInfo.ConnectionType.STANDARD_BITTORRENT -> when {
+                    flags and peer_info.i2p_socket.to_int() != 0 -> I2P
+                    flags and peer_info.utp_socket.to_int() != 0 -> UTP
                     else -> TCP
                 }
                 else -> UNKNOWN
@@ -110,13 +114,16 @@ enum class LocalPeerProtection(val label: String) {
     TLS("TLS socket reported");
 
     companion object {
-        @JvmStatic fun observe(peer: org.libtorrent4j.PeerInfo): LocalPeerProtection {
-            val socket = LocalPeerSocket.observe(peer)
-            if (socket != LocalPeerSocket.TCP && socket != LocalPeerSocket.UTP) return UNKNOWN
+        @JvmStatic fun observe(peer: PeerInfo): LocalPeerProtection {
             val flags = peer.flags()
-            val tls = flags and org.libtorrent4j.swig.peer_info.ssl_socket.to_int() != 0
-            val stream = flags and org.libtorrent4j.swig.peer_info.rc4_encrypted.to_int() != 0
-            val header = flags and org.libtorrent4j.swig.peer_info.plaintext_encrypted.to_int() != 0
+            return observe(LocalPeerSocket.observe(peer, flags), flags)
+        }
+
+        internal fun observe(socket: LocalPeerSocket, flags: Int): LocalPeerProtection {
+            if (socket != LocalPeerSocket.TCP && socket != LocalPeerSocket.UTP) return UNKNOWN
+            val tls = flags and peer_info.ssl_socket.to_int() != 0
+            val stream = flags and peer_info.rc4_encrypted.to_int() != 0
+            val header = flags and peer_info.plaintext_encrypted.to_int() != 0
             return when {
                 tls -> TLS
                 stream && header -> UNKNOWN
@@ -125,5 +132,49 @@ enum class LocalPeerProtection(val label: String) {
                 else -> UNREPORTED
             }
         }
+    }
+}
+
+/** Count connected native peers once, retaining only transport totals and incoming address classes. */
+internal class LocalReachabilityPeers(peers: List<PeerInfo>) {
+    private class Totals {
+        var incoming = 0
+        var outgoing = 0
+        var down = 0L
+        var up = 0L
+    }
+
+    private val bySocket = arrayOfNulls<Totals>(LocalPeerSocket.entries.size)
+    private val byOrigin = IntArray(LocalReachability.AddressKind.entries.size)
+
+    var connected = 0
+        private set
+
+    init {
+        val outgoingFlag = peer_info.outgoing_connection.to_int()
+        for (peer in peers) {
+            val flags = peer.flags()
+            val socket = LocalPeerSocket.observe(peer, flags)
+            if (socket != LocalPeerSocket.TCP && socket != LocalPeerSocket.UTP && socket != LocalPeerSocket.I2P)
+                continue
+            val totals = bySocket[socket.ordinal] ?: Totals().also { bySocket[socket.ordinal] = it }
+            connected++
+            if (flags and outgoingFlag == 0) {
+                val origin = if (socket == LocalPeerSocket.I2P) LocalReachability.AddressKind.UNKNOWN
+                    else LocalReachability.addressKind(peer.ip().orEmpty())
+                byOrigin[origin.ordinal]++
+                totals.incoming++
+            } else {
+                totals.outgoing++
+            }
+            totals.down += peer.downSpeed()
+            totals.up += peer.upSpeed()
+        }
+    }
+
+    fun incomingFrom(kind: LocalReachability.AddressKind): Int = byOrigin[kind.ordinal]
+
+    fun traffic(): List<LocalReachability.Traffic> = LocalPeerSocket.entries.mapNotNull { socket ->
+        bySocket[socket.ordinal]?.let { LocalReachability.Traffic(socket.label, it.incoming, it.outgoing, it.down, it.up) }
     }
 }

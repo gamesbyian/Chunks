@@ -19,7 +19,7 @@ data class RemotePeerDirections(
     init {
         listOf(connectedPeers, incomingFromPublic, incomingFromPrivate, incomingUnclassified, directionUnreported)
             .forEach { require(it >= 0) }
-        require(incomingNow + directionUnreported <= connectedPeers)
+        require(incomingFromPublic.toLong() + incomingFromPrivate + incomingUnclassified + directionUnreported <= connectedPeers)
     }
 
     val incomingNow: Int get() = incomingFromPublic + incomingFromPrivate + incomingUnclassified
