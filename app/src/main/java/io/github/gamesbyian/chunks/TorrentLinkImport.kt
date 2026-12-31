@@ -58,8 +58,7 @@ internal sealed class TorrentLinkCheck {
         /** [allowHttp] is only for a literal source the person entered, scanned or explicitly shared. */
         fun inspect(raw: String, allowHttp: Boolean = false): TorrentLinkCheck {
             val text = raw.trim()
-            val lower = text.lowercase(Locale.ROOT)
-            if (!lower.startsWith("https://") && !lower.startsWith("http://")) return NotALink
+            if (!AddSourceScheme.HTTPS.matches(text) && !AddSourceScheme.HTTP.matches(text)) return NotALink
             if (text.length > 4096 || text.any { it.isISOControl() || it == ' ' }) return Problem(UNSUPPORTED)
             val uri = try { URI(text) } catch (_: Exception) { return Problem(UNSUPPORTED) }
             // HTTP omits fragments. Fetching this page could substitute an unrelated torrent.
@@ -84,17 +83,19 @@ internal sealed class TorrentLinkCheck {
             if ('=' in path) return false
             return path.split('/').all { raw ->
                 val segment = if (raw.endsWith(".torrent", ignoreCase = true)) raw.dropLast(8) else raw
-                val words = segment.lowercase(Locale.ROOT).split(Regex("[^a-z]+"))
+                val words = segment.lowercase(Locale.ROOT).split(SECRET_WORD_BREAKS)
                 val mixed = segment.any { it.isUpperCase() } && segment.any { it.isLowerCase() } &&
                     segment.any { it.isDigit() }
                 words.none { it in SECRET_WORDS } &&
                     !(segment.length >= 24 && mixed && segment.none { it == '.' || it == ' ' }) &&
-                    segment.split(Regex("[^A-Za-z0-9]+")).none { run ->
+                    segment.split(SECRET_RUN_BREAKS).none { run ->
                         run.length >= 32 || run.length >= 16 && run.any { it.isDigit() } && run.any { it.isLetter() }
                     }
             }
         }
 
+        private val SECRET_WORD_BREAKS = Regex("[^a-z]+")
+        private val SECRET_RUN_BREAKS = Regex("[^A-Za-z0-9]+")
         private val SECRET_WORDS = setOf("passkey", "token", "apikey", "authkey", "rsskey", "secret", "auth",
             "torrentpass", "key")
 
