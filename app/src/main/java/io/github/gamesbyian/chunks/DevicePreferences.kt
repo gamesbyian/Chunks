@@ -205,7 +205,7 @@ internal object DevicePreferences {
         LocalSpaceGuardStore(context).let { it.read().settings == reviewed && it.setSettings(target) }
     }
     private val dataBudget = PreferenceOwner(NOW, { LocalDataBudgetStore(it).read().settings }) { context, reviewed, target ->
-        LocalDataBudgetStore(context).let { it.read().settings == reviewed && it.setSettings(target) }
+        LocalDataBudgetStore(context).updateSettings { current -> target.takeIf { current == reviewed } }
     }
 
     private val conditions = PreferenceOwner(NOW, { LocalTransferConditionStore(it).read() }) { context, reviewed, target ->

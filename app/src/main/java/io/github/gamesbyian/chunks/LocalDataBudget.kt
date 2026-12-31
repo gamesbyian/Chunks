@@ -181,7 +181,15 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
             runCatching { hash to LocalDataBudgetPolicy.Mark.valueOf(marksJson.getString(hash)) }.getOrNull()
         }.toMap()
     }
-
+    private val savedUsage = ExactPreferenceRecord(prefs, K_USAGE) { text ->
+        val o = JSONObject(text)
+        val c = o.getJSONObject("counters")
+        val downloads = o.optJSONObject("downloads") ?: JSONObject()
+        LocalDataBudgetPolicy.Usage(o.getLong("start"), o.getLong("used").also { require(it >= 0) },
+            c.keys().asSequence().associateWith { c.getLong(it) },
+            o.optLong("last", -1).takeIf { it >= 0 }, o.getLong("since"),
+            downloads.keys().asSequence().associateWith { downloads.getLong(it) }, o.optBoolean("incomplete"))
+    }
 
     data class State(
         val settings: LocalDataBudgetPolicy.Settings,
@@ -202,15 +210,7 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
             resetDay = prefs.getInt(K_DAY, 1).coerceIn(1, 28),
             meteredOnly = prefs.getBoolean(K_METERED, true))
         val marks = requireNotNull(savedMarks.read())
-        val usage = prefs.getString(K_USAGE, null)?.let { text ->
-            val o = JSONObject(text)
-            val c = o.getJSONObject("counters")
-            val downloads = o.optJSONObject("downloads") ?: JSONObject()
-            LocalDataBudgetPolicy.Usage(o.getLong("start"), o.getLong("used").also { require(it >= 0) },
-                c.keys().asSequence().associateWith { c.getLong(it) },
-                o.optLong("last", -1).takeIf { it >= 0 }, o.getLong("since"),
-                downloads.keys().asSequence().associateWith { downloads.getLong(it) }, o.optBoolean("incomplete"))
-        }
+        val usage = savedUsage.readOrThrow()
         State(settings, usage, marks, settingsRevision)
     } catch (_: Exception) {
         // An unreadable journal reports the limit off with no marks: nothing new is paused
@@ -218,16 +218,23 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
         State(LocalDataBudgetPolicy.Settings(enabled = false), null, emptyMap(), settingsRevision)
     }
 
-    /** Turning the limit on starts a fresh count; bytes from before consent are never charged. */
-    fun setSettings(settings: LocalDataBudgetPolicy.Settings): Boolean = synchronized(journalLock) {
+    /** Apply a field edit or exact reviewed replacement under the same lock as the journal. */
+    fun updateSettings(change: (LocalDataBudgetPolicy.Settings) -> LocalDataBudgetPolicy.Settings?): Boolean =
+        synchronized(journalLock) {
+            val settings = change(readLocked().settings) ?: return@synchronized false
+            saveSettings(settings)
+        }
+
+    private fun saveSettings(settings: LocalDataBudgetPolicy.Settings): Boolean {
         val wasEnabled = prefs.getBoolean(K_ENABLED, false)
         val edit = prefs.edit().putBoolean(K_ENABLED, settings.enabled).putLong(K_LIMIT, settings.limitBytes)
             .putInt(K_DAY, settings.resetDay.coerceIn(1, 28)).putBoolean(K_METERED, settings.meteredOnly)
+        // Begin a new count after enabling, without charging traffic from the disabled period.
         if (settings.enabled != wasEnabled) edit.remove(K_USAGE)
         // SharedPreferences can update its in-memory state even when commit fails.
         // Invalidate work based on an earlier policy before attempting the write.
         settingsRevision++
-        edit.commit()
+        return edit.commit()
     }
 
     override fun writeIfCurrent(
