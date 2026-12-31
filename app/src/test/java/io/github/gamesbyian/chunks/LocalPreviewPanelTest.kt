@@ -28,14 +28,14 @@ class LocalPreviewPanelTest {
     private val hash = "ab".repeat(20)
     private val tag = ChunksSemantics.DETAILS_LOCAL_PREVIEW
 
-    private class Port(val stopped: Boolean) : LocalDetailsPort {
+    private class Port(val stopped: Boolean, val additional: List<LocalTransferFile> = emptyList()) : LocalDetailsPort {
         var prepares = 0
         override fun status(infoHash: String) = LocalTransferStatus(infoHash, "Fixture", LocalTransferState.DOWNLOADING,
             stopped, 100_000, 300, 30, 30, 0, 1, "/place", null)
         override fun files(infoHash: String) = listOf(
             LocalTransferFile(0, "show/ep1.mkv", 100, 40, true),
             LocalTransferFile(1, "show/ep2.mkv", 100, 0, false),
-            LocalTransferFile(2, "show/done.mkv", 100, 100, true))
+            LocalTransferFile(2, "show/done.mkv", 100, 100, true)) + additional
         override fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean) = LocalCommandOutcome.REFUSED
         override fun setFilePriority(infoHash: String, reviewed: LocalTransferFile, priority: Int) = error("unused")
         override fun setFilesWantedBatch(infoHash: String, reviewed: List<LocalTransferFile>, wanted: Boolean) = error("unused")
@@ -61,6 +61,24 @@ class LocalPreviewPanelTest {
         waitText("Preview is not available for this file now")
         assertEquals(1, port.prepares)
         assertEquals("nothing is opened without a grant", 0, opened)
+    }
+
+    @Test fun completionPercentRoundsDownWithoutFloatingPointError() {
+        val file = LocalTransferFile(0, "movie.mkv", 100, 29, true)
+        assertEquals(29, file.completionPercent)
+        assertEquals(99, file.copy(sizeBytes = Long.MAX_VALUE, doneBytes = Long.MAX_VALUE - 1).completionPercent)
+    }
+
+    @Test fun retainsOnlyTheVisibleRosterAndReportsTheExactRemainder() {
+        val extra = (3..26).map {
+            LocalTransferFile(it, "show/part-$it.mkv", Long.MAX_VALUE, Long.MAX_VALUE - 1, true)
+        }
+        rule.setContent { ChunksTheme { LocalPreviewPanel(hash, { Port(stopped = false, additional = extra) }) } }
+
+        rule.onNodeWithTag(tag).performClick()
+        waitText("and 5 more")
+        assertEquals(20, rule.onAllNodesWithTag("$tag.file").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Preview show/part-3.mkv (99% here)").assertExists()
     }
 
     @Test fun aStoppedTransferIsNotStartedForAPreview() {

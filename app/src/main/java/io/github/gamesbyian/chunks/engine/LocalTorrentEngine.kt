@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.engine
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.io.File
+import java.math.BigInteger
 import android.os.Build
 import android.system.Os
 import android.system.OsConstants
@@ -414,7 +415,16 @@ data class LocalTransferFile(
     /** Native libtorrent file priority from IGNORE (0) to TOP (7). */
     val priority: Int = if (wanted) 4 else 0,
     internal val registration: LocalFolderOwner? = null
-)
+) {
+    internal val completionPercent: Int
+        get() = when {
+            sizeBytes <= 0 || doneBytes >= sizeBytes -> 100
+            doneBytes <= 0 -> 0
+            doneBytes <= Long.MAX_VALUE / 100L -> (doneBytes * 100L / sizeBytes).toInt()
+            else -> BigInteger.valueOf(doneBytes).multiply(BigInteger.valueOf(100L))
+                .divide(BigInteger.valueOf(sizeBytes)).toInt()
+        }
+}
 
 /** Exact native observation in file-index order. Each doneBytes value counts only verified pieces. */
 internal data class LocalVerifiedFileInventory(
