@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.storage.PrivateStateFileReader
+
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
 import java.nio.channels.FileChannel
@@ -39,7 +41,7 @@ internal class LocalShareModeRecords(private val directory: File) {
         val path = target.toPath()
         val pin = LocalExclusiveRename.observe(path)?.takeIf { it.links == 1 && it.identity.backing.size in 1L..MAX_BYTES }
             ?: return null
-        val bytes = LocalStateFileReader.read(target, MAX_BYTES) ?: return null
+        val bytes = PrivateStateFileReader.read(target, MAX_BYTES) ?: return null
         if (bytes.size.toLong() != pin.identity.backing.size || LocalExclusiveRename.observe(path) != pin) return null
         val lines = bytes.decodeToString(throwOnInvalidSequence = true).split('\n')
         when (lines.first()) {

@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.storage.PrivateStateFileReader
+
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
 import java.nio.ByteBuffer
@@ -38,7 +40,7 @@ internal class LocalUploadOnlyIntents(
             if (Files.notExists(dir.toPath(), NOFOLLOW_LINKS)) return null
             if (!Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS)) return ""
             if (Files.notExists(slot.toPath(), NOFOLLOW_LINKS)) null
-            else LocalStateFileReader.read(slot, MAX_BYTES)?.toString(Charsets.UTF_8).orEmpty()
+            else PrivateStateFileReader.read(slot, MAX_BYTES)?.toString(Charsets.UTF_8).orEmpty()
         } catch (_: Exception) { "" }
     }
 
