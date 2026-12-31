@@ -156,56 +156,58 @@ fun TransferLifecycleControl(
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                if (!snapshotStale && confirmingAtRevision == snapshotRevision &&
-                                    onMutationStarted()) {
-                                confirming = false
-                                resumeInactive = false
-                                attempted = true
-                                attemptedAtRevision = snapshotRevision
-                                pending = true
-                                scope.launch {
-                                    try {
-                                        val outcome = remoteLifecycleOutcomeOrUnknown {
-                                            performLifecycle(transfer.hash, requestedStarted)
+                                scope.launchMutation(
+                                    admit = {
+                                        (!snapshotStale && confirmingAtRevision == snapshotRevision && onMutationStarted()).also {
+                                            if (!it) {
+                                                confirming = false
+                                                feedback = "The remote snapshot changed or another command is pending. Refresh before trying again."
+                                            }
                                         }
-                                        verified = outcome is LifecycleOutcome.Verified
-                                        feedback = when (outcome) {
-                                            is LifecycleOutcome.Verified ->
-                                                "rTorrent reports " + (if (outcome.started) "Start state set" else "stopped") +
-                                                    ". That does not prove a peer connection or downloaded bytes."
-                                            is LifecycleOutcome.Pending ->
-                                                if (requestedStarted && outcome.observedStarted)
-                                                    "rTorrent accepted Start, but active transfer state is not confirmed. It may be hashing, paused or queued. Inspect activity and remote client errors before any retry."
-                                                else "Remote client reports " + (if (outcome.observedStarted) "started" else "stopped") +
-                                                    ", not the requested state. Refresh before considering another action."
-                                            is LifecycleOutcome.Uncertain ->
-                                                "RPC outcome uncertain. The operation may already have happened. Refresh before considering another action."
-                                            null ->
-                                                "Could not verify the operation. Inspect the latest remote state before retrying."
-                                        }
-                                    } finally {
+                                    },
+                                    settle = {
                                         pending = false
                                         onSettled()
+                                    },
+                                    observe = {
+                                        if (requestedStarted) {
+                                            checkingActivity = true
+                                            try {
+                                                val fresh = remoteObservationOrUnknown {
+                                                    observeActivity(transfer.hash)
+                                                }
+                                                if (fresh == null) activity = null
+                                                else if (!snapshotStale) {
+                                                    activity = fresh
+                                                    activityAtRevision = snapshotRevision
+                                                }
+                                            } finally { checkingActivity = false }
+                                        }
                                     }
-                                    if (requestedStarted) {
-                                        checkingActivity = true
-                                        try {
-                                            val fresh = remoteObservationOrUnknown {
-                                                observeActivity(transfer.hash)
-                                            }
-                                            if (fresh == null) activity = null
-                                            else if (!snapshotStale) {
-                                                activity = fresh
-                                                activityAtRevision = snapshotRevision
-                                            }
-                                        } finally { checkingActivity = false }
-                                    }
-                                }
-                                } else {
+                                ) {
                                     confirming = false
-                                    // No command was sent, so do not manufacture an
-                                    // attempted operation or a permanent UI lockout.
-                                    feedback = "The remote snapshot changed or another command is pending. Refresh before trying again."
+                                    resumeInactive = false
+                                    attempted = true
+                                    attemptedAtRevision = snapshotRevision
+                                    pending = true
+                                    val outcome = remoteLifecycleOutcomeOrUnknown {
+                                        performLifecycle(transfer.hash, requestedStarted)
+                                    }
+                                    verified = outcome is LifecycleOutcome.Verified
+                                    feedback = when (outcome) {
+                                        is LifecycleOutcome.Verified ->
+                                            "rTorrent reports " + (if (outcome.started) "Start state set" else "stopped") +
+                                                ". That does not prove a peer connection or downloaded bytes."
+                                        is LifecycleOutcome.Pending ->
+                                            if (requestedStarted && outcome.observedStarted)
+                                                "rTorrent accepted Start, but active transfer state is not confirmed. It may be hashing, paused or queued. Inspect activity and remote client errors before any retry."
+                                            else "Remote client reports " + (if (outcome.observedStarted) "started" else "stopped") +
+                                                ", not the requested state. Refresh before considering another action."
+                                        is LifecycleOutcome.Uncertain ->
+                                            "RPC outcome uncertain. The operation may already have happened. Refresh before considering another action."
+                                        null ->
+                                            "Could not verify the operation. Inspect the latest remote state before retrying."
+                                    }
                                 }
                             },
                             enabled = !pending && !snapshotStale,

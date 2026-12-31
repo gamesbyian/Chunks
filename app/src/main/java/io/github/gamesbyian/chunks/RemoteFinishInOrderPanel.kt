@@ -30,9 +30,7 @@ import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteFile
 import io.github.gamesbyian.chunks.rpc.RemoteFinishInOrderPort
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -314,24 +312,24 @@ internal fun ServerFinishInOrderPanel(
     }
 
     fun act(block: suspend () -> String?) {
-        if (!onMutationStarted()) {
-            message = "Another remote change is still settling. Try again after it finishes."
-            return
-        }
-        working = true
-        coroutines.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                coroutineContext.ensureActive()
-                message = try { block() } catch (cancel: kotlinx.coroutines.CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    "The remote client did not confirm this change. Refresh before trying again; nothing is retried."
+        coroutines.launchMutation(
+            admit = {
+                onMutationStarted().also {
+                    if (!it) message = "Another remote change is still settling. Try again after it finishes."
                 }
-                record = withContext(Dispatchers.IO) { store.get(hash) }
-            } finally {
+            },
+            settle = {
                 working = false
                 onSettled()
             }
+        ) {
+            working = true
+            message = try { block() } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                "The remote client did not confirm this change. Refresh before trying again; nothing is retried."
+            }
+            record = withContext(Dispatchers.IO) { store.get(hash) }
         }
     }
 

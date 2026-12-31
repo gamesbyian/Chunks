@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.FilePriorityOutcome
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteFile
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 /**
  * Explicitly selected file only. A stale listing or non-main server view
@@ -96,15 +96,28 @@ internal fun TransferFilePriorityControl(
                 ResponsiveActionGroup(maxColumns = 2) { place ->
                     Button(
                         onClick = {
-                            if (onMutationStarted()) {
-                            confirming = false
-                            attempted = true
-                            pending = true
-                            scope.launch {
+                            scope.launchMutation(
+                                admit = {
+                                    onMutationStarted().also { admitted ->
+                                        if (!admitted) {
+                                            confirming = false
+                                            attempted = true
+                                            verified = false
+                                            feedback = "Another remote command needs fresh readback before any further action."
+                                        }
+                                    }
+                                },
+                                settle = {
+                                    pending = false
+                                    onSettled()
+                                }
+                            ) {
+                                confirming = false
+                                attempted = true
+                                pending = true
                                 try {
                                     val result = remote.setFilePriority(
-                                        hash, index, file.path, file.sizeBytes,
-                                        file.priority, desired)
+                                        hash, index, file.path, file.sizeBytes, file.priority, desired)
                                     verified = result is FilePriorityOutcome.Verified
                                     feedback = when (result) {
                                         is FilePriorityOutcome.Verified ->
@@ -116,19 +129,12 @@ internal fun TransferFilePriorityControl(
                                         is FilePriorityOutcome.Uncertain ->
                                             "The priority request may have applied. Inspect the file list; never blindly repeat the change."
                                     }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
                                 } catch (_: Exception) {
                                     feedback = "Unable to verify file priority. A remote change may have applied; refresh before attempting anything else."
                                     verified = false
-                                } finally {
-                                    pending = false
-                                    onSettled()
                                 }
-                            }
-                            } else {
-                                confirming = false
-                                attempted = true
-                                verified = false
-                                feedback = "Another remote command needs fresh readback before any further action."
                             }
                         },
                         enabled = allowed && !pending,
