@@ -46,12 +46,16 @@ internal object SnapshotInventoryCaptureV1 {
         transfers: List<RemoteTransfer>,
         createdAt: Instant,
         includeHistoricalDirectories: Boolean = false
-    ): Capture = capture(
-        source = SnapshotManifestV1.Source.RTORRENT,
-        entries = transfers.map { Row(it.hash, it.name, it.directory) },
-        createdAt = createdAt,
-        includeHistoricalDirectories = includeHistoricalDirectories
-    )
+    ): Capture = captureRTorrent(rTorrentRows(transfers), createdAt, includeHistoricalDirectories)
+
+    fun rTorrentRows(transfers: List<RemoteTransfer>): List<Row> =
+        transfers.map { Row(it.hash, it.name, it.directory) }
+
+    fun captureRTorrent(
+        rows: List<Row>,
+        createdAt: Instant,
+        includeHistoricalDirectories: Boolean
+    ): Capture = capture(SnapshotManifestV1.Source.RTORRENT, rows, createdAt, includeHistoricalDirectories)
 
     /**
      * qBittorrent reports a v2-capable job under its truncated v2 digest. Hybrid and pure v2 jobs are left out rather
@@ -137,7 +141,7 @@ internal object SnapshotInventoryCaptureV1 {
     /** A display-only name can contain Unicode, with controls and malformed surrogate pairs refused. */
     private fun validName(name: String): Boolean = name != "." && name != ".." && validText(name, 1024)
 
-    private data class Row(val hash: String, val name: String, val directory: String, val identity: TorrentIdentity? = null,
+    data class Row(val hash: String, val name: String, val directory: String, val identity: TorrentIdentity? = null,
                            val unresolved: Boolean = false)
 
     private fun capture(

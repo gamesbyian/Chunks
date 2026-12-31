@@ -39,6 +39,20 @@ class SnapshotInventoryCaptureV1Test {
         assertTrue(verified.manifest.items.all { it.sourceDirectoryHint == null })
     }
 
+    @Test fun rTorrentInventoryContentIgnoresTrafficAndRetainsTheExactNameAndPlace() {
+        val row = remote(h1, "Episode")
+        val original = SnapshotInventoryCaptureV1.rTorrentRows(listOf(row))
+        fun content(observed: RemoteTransfer) = SnapshotInventoryCaptureV1.rTorrentRows(listOf(observed))
+        assertEquals(original, content(row.copy(completedBytes = 100, started = false)))
+        assertNotEquals(original, content(row.copy(name = "Changed")))
+        assertNotEquals(original, content(row.copy(directory = "/new-place")))
+        assertNotEquals(original, content(row.copy(hash = h2)))
+        assertEquals(
+            SnapshotInventoryCaptureV1.remote(listOf(row), clock, includeHistoricalDirectories = true),
+            SnapshotInventoryCaptureV1.captureRTorrent(original, clock, includeHistoricalDirectories = true)
+        )
+    }
+
     @Test fun historicalServerDirectoriesAreOptInHintsAndNeverRecoveryGuarantees() {
         val inventory = listOf(remote(h1, "Episode", "/seedbox/media"))
         val default = SnapshotInventoryCaptureV1.remote(inventory, clock)

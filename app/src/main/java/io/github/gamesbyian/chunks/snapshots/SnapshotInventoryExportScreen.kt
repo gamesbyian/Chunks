@@ -68,7 +68,8 @@ internal fun SnapshotInventoryExportScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val parts = remember(transfers) { SnapshotInventoryCaptureV1.parts(transfers) { it.hash } }
+    val rows = remember(transfers) { SnapshotInventoryCaptureV1.rTorrentRows(transfers) }
+    val parts = remember(rows) { SnapshotInventoryCaptureV1.parts(rows) { it.hash } }
     var part by remember(parts.size) { mutableIntStateOf(0) }
     val inPart = parts[part]
     var includeHistoricalDirectories by remember { mutableStateOf(false) }
@@ -79,9 +80,9 @@ internal fun SnapshotInventoryExportScreen(
     // Snapshot revision advances on every ordinary remote poll, including
     // speed-only updates. A long Source export must be invalidated by a
     // different job/name/Place or target, not by irrelevant traffic counters.
-    val observedRows = inPart.map {
-        Triple(it.hash.lowercase(Locale.ROOT), it.name, it.directory)
-    }.sortedBy { it.first }
+    val observedRows = remember(inPart) {
+        inPart.map { it.copy(hash = it.hash.lowercase(Locale.ROOT)) }.sortedBy { it.hash }
+    }
     val currentRows by rememberUpdatedState(observedRows)
     val currentView by rememberUpdatedState(view)
     // A poll in flight need not revoke an otherwise fresh proven inventory.
@@ -92,10 +93,10 @@ internal fun SnapshotInventoryExportScreen(
     var result by remember { mutableStateOf<String?>(null) }
     var savedName by remember { mutableStateOf<String?>(null) }
     var resultIsVerified by remember { mutableStateOf(false) }
-    val captureResult = remember(inPart, view, snapshotRevision, includeHistoricalDirectories) {
+    val captureResult = remember(inPart, includeHistoricalDirectories) {
         runCatching {
-            SnapshotInventoryCaptureV1.remote(
-                transfers = inPart,
+            SnapshotInventoryCaptureV1.captureRTorrent(
+                rows = inPart,
                 createdAt = Instant.now(),
                 includeHistoricalDirectories = includeHistoricalDirectories
             )
@@ -229,13 +230,15 @@ internal fun SnapshotInventoryExportScreen(
                 captured != null && captured.inventoriedCount > 0 &&
                 (!includeOriginalDefinitions || readOriginalMetainfo != null),
             onClick = {
-                val capture = captured ?: return@Button
+                val review = captured ?: return@Button
+                val now = Instant.now()
+                val capture = review.copy(manifest = review.manifest.copy(createdAtUtc = now.toString()))
                 val reader = readOriginalMetainfo
                 val originals = includeOriginalDefinitions
                 val captureSettings = settingsCapture.takeIf { includeSettings }
                 val revision = snapshotRevision
                 val observedView = view
-                val frozenRows = observedRows.toList()
+                val frozenRows = observedRows
                 val frozenSession = sourceSessionIdentity
                 val frozenAccountCheck = accountStillCurrent
                 val stillCurrent = {
@@ -249,7 +252,7 @@ internal fun SnapshotInventoryExportScreen(
                 result = null
                 resultIsVerified = false
                 val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-                    .withZone(ZoneOffset.UTC).format(Instant.now())
+                    .withZone(ZoneOffset.UTC).format(now)
                 scope.launch {
                     try {
                         check(stillCurrent()) { "The connected remote inventory changed." }
