@@ -76,6 +76,7 @@ class InstalledLocalSpeedHistoryTest {
                     }.getOrDefault(false)
                 }
                 LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
+                DetailsActions.section(rule, DetailsSection.SPEED)
                 rule.waitUntil(25_000) { visible("Save future speed samples") }
                 assertNull(rows())
                 click("Save future speed samples")
@@ -97,6 +98,7 @@ class InstalledLocalSpeedHistoryTest {
                 }
                 rule.waitUntil(25_000) { visible("1 gap without a current read") }
                 scenario.recreate()
+                if (!DetailsActions.open(rule, DetailsSection.SPEED)) DetailsActions.section(rule, DetailsSection.SPEED)
                 rule.waitUntil(25_000) { visible("1 gap without a current read") && visible("Stop saving speed samples") }
                 assertEquals(first.toString(), rows()?.getJSONArray(0)?.toString())
 

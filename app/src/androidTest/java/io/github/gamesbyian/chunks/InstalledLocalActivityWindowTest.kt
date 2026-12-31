@@ -99,6 +99,7 @@ class InstalledLocalActivityWindowTest {
                     }.getOrDefault(false)
                 }
                 LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
+                DetailsActions.section(rule, DetailsSection.SPEED)
                 LazyComposeActions.activateOnce(rule, hasText("Check Local start conditions") and hasClickAction())
                 val next = "Local activity window opens ${start.plusWeeks(1).toOffsetDateTime()} (UTC)."
                 val report = hasText(next, substring = true)

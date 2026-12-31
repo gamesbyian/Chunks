@@ -97,6 +97,7 @@ class InstalledLocalPayloadTrafficTest {
                     }.getOrDefault(false)
                 }
                 LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
+                DetailsActions.section(rule, DetailsSection.SPEED)
                 assertFalse(visible("Downloaded 0 B (0 bytes)"))
                 activate("Chart cumulative payload traffic")
                 waitFor { visible("Downloaded 0 B (0 bytes)") }
@@ -110,7 +111,7 @@ class InstalledLocalPayloadTrafficTest {
                 waitFor {
                     val downloaded = leecher.status(exact)?.payloadDownloadedBytes ?: 0
                     downloaded >= 16_384 && (seeder.status(exact)?.payloadUploadedBytes ?: 0) >= 16_384 &&
-                        visible("Downloaded ${Units.bytes(downloaded)} ($downloaded bytes)") && visible("Completed.")
+                        visible("Downloaded ${Units.bytes(downloaded)} ($downloaded bytes)")
                 }
 
                 // Pause the only other peer after corroborating both native counters.
@@ -161,6 +162,8 @@ class InstalledLocalPayloadTrafficTest {
                 assertFalse(copied.contains(name) || copied.contains(exact) || copied.contains(root.path))
                 activate("Close payload traffic chart")
                 waitFor { !visible("Copy payload counters") }
+                DetailsActions.dashboard(rule)
+                waitFor { visible("100%") }
             }
         } finally {
             settings.save(originalView)
