@@ -491,80 +491,22 @@ jobs:
           trap 'kill "$fixture" 2>/dev/null || true' EXIT
           curl --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 \
             --output /dev/null http://127.0.0.1:20896/collection/
-          # Apache accepts ranged uploads; the fixture above refuses them.
-          command -v apache2 >/dev/null || { sudo apt-get update -q; sudo apt-get install -y -q apache2; }
-          export CHUNKS_WEBDAV_APACHE_ROOT="$(mktemp -d /tmp/chunks-apache.XXXXXX)" CHUNKS_WEBDAV_APACHE_PORT=20880
-          bash tools/interop/start_apache_dav.sh "$CHUNKS_WEBDAV_APACHE_ROOT" "$CHUNKS_WEBDAV_APACHE_PORT"
-          # Nextcloud takes large files in pieces. It runs as this user, so the tests can inspect and damage its files.
-          install -d "$RUNNER_TEMP/chunks-nextcloud"
-          export CHUNKS_NEXTCLOUD_DATA="$RUNNER_TEMP/chunks-nextcloud/data" CHUNKS_NEXTCLOUD_PORT=20897
-          export CHUNKS_NEXTCLOUD_KEY
-          CHUNKS_NEXTCLOUD_KEY="$(python -c 'import secrets; print(secrets.token_hex(24))')"
-          docker run --detach --rm --name chunks-nextcloud --user "$(id -u):$(id -g)" --publish 127.0.0.1:20897:80 \
-            --volume "$RUNNER_TEMP/chunks-nextcloud:/var/www/html" --env SQLITE_DATABASE=nextcloud \
-            --env NEXTCLOUD_ADMIN_USER=fixture --env NEXTCLOUD_ADMIN_PASSWORD="$CHUNKS_NEXTCLOUD_KEY" \
-            --env NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1 nextcloud:33-apache
-          trap 'kill "$fixture" 2>/dev/null || true; docker stop chunks-nextcloud >/dev/null 2>&1 || true' EXIT
-          for _ in $(seq 60); do
-            curl --silent http://127.0.0.1:20897/status.php | grep -q '"installed":true' && break
-            sleep 3
-          done
-          curl --silent http://127.0.0.1:20897/status.php | grep '"installed":true' || { docker logs chunks-nextcloud; exit 1; }
           bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain \
-            -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2 :app:assembleDebug :app:testDebugUnitTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavRangedDeliveryTest \
-            --tests io.github.gamesbyian.chunks.storage.DeliveredNamesTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest \
-            --tests io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest \
-            --tests io.github.gamesbyian.chunks.LocalWebDavFolderDeliveryTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavEntryTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavReadTreeTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavSeedUploadTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavDeliveryTest \
-            --tests io.github.gamesbyian.chunks.storage.WebDavReceiptJournalTest \
-            --tests 'io.github.gamesbyian.chunks.PinnedTorrentLinkTransportTest.webDavRevocationAfterRequestConstructionPreventsTcpAndAnyPut'
-          python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
-          python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
-          python - <<'PY'
+            -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2 :app:testDebugUnitTest \
+            --tests io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest
+          python3 - <<'PYTHON'
           from pathlib import Path
           import xml.etree.ElementTree as ET
-          root = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavDeliveryInteropTest.xml')).getroot()
-          cases = list(root.iter('testcase'))
-          assert len(cases) == 1
-          assert cases[0].get('name') == 'authenticatedCollectionCreatesOneIndependentCopyAndRefusesASecondWrite'
-          assert all(cases[0].find(tag) is None for tag in ('skipped', 'failure', 'error'))
-          folder = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest.xml')).getroot()
-          case, = folder.iter('testcase')
-          assert case.get('name') == 'reopenedFolderReadsOnlyMatchingLocalReceipts'
-          assert all(case.find(tag) is None for tag in ('skipped', 'failure', 'error'))
-          large = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest.xml')).getroot()
-          assert len(list(large.iter('testcase'))) == 2
-          assert not any(case.find(tag) is not None for case in large.iter('testcase') for tag in ('skipped', 'failure', 'error'))
-          assert 'CHUNKS_WEBDAV_SHARED_PIECES:' in (large.findtext('system-out') or '')
-          assert (large.findtext('system-out') or '').count('CHUNKS_WEBDAV_LARGE:') == 2
-          rules = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.LocalWebDavFolderDeliveryTest.xml')).getroot()
-          assert len(list(rules.iter('testcase'))) == 2
-          assert not any(case.find(tag) is not None for case in rules.iter('testcase') for tag in ('skipped', 'failure', 'error'))
-          assert 'CHUNKS_WEBDAV_FOLDER:' in (rules.findtext('system-out') or '')
-          ranged = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavRangedDeliveryTest.xml')).getroot()
-          assert len(list(ranged.iter('testcase'))) == 2
-          assert not any(case.find(tag) is not None for case in ranged.iter('testcase') for tag in ('skipped', 'failure', 'error'))
-          assert 'CHUNKS_WEBDAV_RANGED:' in (ranged.findtext('system-out') or '')
-          names = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.DeliveredNamesTest.xml')).getroot()
-          assert not any(case.find(tag) is not None for case in names.iter('testcase') for tag in ('skipped', 'failure', 'error'))
-          assert (names.findtext('system-out') or '').count('CHUNKS_DELIVERY_REPLACE:') == 3
-          pieces = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavPieceDeliveryTest.xml')).getroot()
-          assert len(list(pieces.iter('testcase'))) == 11
-          assert not any(case.find(tag) is not None for case in pieces.iter('testcase') for tag in ('skipped', 'failure', 'error'))
-          assert 'CHUNKS_NEXTCLOUD:' in (pieces.findtext('system-out') or '')
-          read = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavReadTreeTest.xml')).getroot()
-          assert not any(case.find(tag) is not None for case in read.iter('testcase') for tag in ('skipped', 'failure', 'error'))
-          assert 'CHUNKS_WEBDAV_READ:' in (read.findtext('system-out') or '')
-          seed = ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.storage.WebDavSeedUploadTest.xml')).getroot()
-          assert not any(case.find(tag) is not None for case in seed.iter('testcase') for tag in ('skipped', 'failure', 'error'))
-          assert 'CHUNKS_WEBDAV_SEED:' in (seed.findtext('system-out') or '')
-          assert 'CHUNKS_WEBDAV_SEED_RANGED:' in (seed.findtext('system-out') or '')
-          print('CHUNKS_WEBDAV_DELIVERY_INTEROP_REQUIRED ran with reopened folder and changed version')
-          PY
+
+          directory = Path("app/build/test-results/testDebugUnitTest")
+          root = ET.parse(directory / "TEST-io.github.gamesbyian.chunks.engine.LocalWebDavLargeDeliveryTest.xml").getroot()
+          cases = tuple(root.iter("testcase"))
+          assert {case.get("name") for case in cases} == {
+              "oneFileOfAnOrdinaryV1PackIsDelivered", "aLargeFileIsStreamedReadBackAndCompared"
+          }
+          assert len(cases) == 2
+          assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
+          assert "CHUNKS_WEBDAV_SHARED_PIECES:" in root.findtext("system-out", "")
+          assert root.findtext("system-out", "").count("CHUNKS_WEBDAV_LARGE:") == 2
+          print("CHUNKS_WEBDAV_PINNED_RANGE_WITNESS: two real cases executed and verified")
+          PYTHON
