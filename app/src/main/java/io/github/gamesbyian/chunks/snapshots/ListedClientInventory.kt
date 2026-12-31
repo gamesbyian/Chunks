@@ -75,18 +75,23 @@ internal suspend fun captureListedInventory(
     roster: InventoryRoster, chosen: Map<String, String>?, at: Instant,
     current: () -> Boolean, progress: (Int, Int) -> Unit = { _, _ -> }
 ): SnapshotInventoryCaptureV1.Capture {
-    suspend fun read() = roster.read().also {
-        require(it.size <= SnapshotInventoryCaptureV1.MAX_LISTED && current())
+    suspend fun selectedRows(): List<InventoryEntry> {
+        val rows = roster.read()
+        require(rows.size <= SnapshotInventoryCaptureV1.MAX_LISTED && current())
+        return if (chosen == null) rows else rows.filter { it.hash in chosen }
     }
-    // The snapshot file is ordered by hash. A client may list the same jobs in any order.
-    val before = read().sortedBy { it.hash }
-    val rows = if (chosen == null) before else before.filter { chosen[it.hash] == it.name }.also {
-        require(chosen.isNotEmpty() && it.size == chosen.size)
-    }
-    if (rows.size > SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS) throw TooManyForOneSnapshot(rows.size)
+
+    val before = selectedRows()
+    if (chosen != null) require(chosen.isNotEmpty() && before.size == chosen.size && before.all { chosen[it.hash] == it.name })
+    if (before.size > SnapshotInventoryCaptureV1.MAX_CLIENT_TRANSFERS) throw TooManyForOneSnapshot(before.size)
+    val expected = before.associateBy { it.hash }
+    require(expected.size == before.size)
+
+    // Keep the file and the proof request in hash order, independent of the client's list order.
+    val rows = before.sortedBy { it.hash }
     val proven = roster.proven(rows.map { it.hash }) { done -> progress(done, rows.size) }
-    val after = read().associate { it.hash to it.name }
-    require(rows.all { after[it.hash] == it.name } && (chosen != null || after.size == rows.size))
+    val after = selectedRows()
+    require(after.size == before.size && after.associateBy { it.hash } == expected)
     val capture = SnapshotInventoryCaptureV1.listed(roster.source, rows, proven, at)
     require(chosen == null || capture.omitted.isEmpty())
     return capture
