@@ -135,7 +135,7 @@ class LocalTransferCountersEngineTest {
                 delay(80)
             }
         }
-        val rows = requireNotNull(report.await())
+        val rows = requireNotNull(report.await()).lines().toList()
         assertEquals(78, rows.size)
         assertEquals(57, rows.indexOf(LocalSessionStatistics.REQUEST_HEADING))
         assertEquals(32, rows.indexOf(LocalSessionStatistics.TRANSPORT_HEADING))
@@ -210,7 +210,7 @@ class LocalTransferCountersEngineTest {
 
         // Each session has one job. Compare the separate session stats alert
         // with the known wire fixture after the real payload has been flushed.
-        val rows = kotlinx.coroutines.runBlocking { requireNotNull(leecher.sessionStatistics?.read()) }
+        val rows = kotlinx.coroutines.runBlocking { requireNotNull(leecher.sessionStatistics?.read()).lines().toList() }
         fun counter(label: String) = rows.single { it.startsWith("$label · ") }.substringAfter(" · ").toLong()
         val failed = counter("Failed hash check bytes")
         assertTrue("Session failure bytes must have arrived on the wire", failed in pieceSize.toLong()..badSent.get())
