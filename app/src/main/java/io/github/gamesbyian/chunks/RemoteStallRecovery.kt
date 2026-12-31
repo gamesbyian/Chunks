@@ -52,6 +52,7 @@ import io.github.gamesbyian.chunks.rpc.lifecycleState
 import io.github.gamesbyian.chunks.rpc.stoppedByError
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.recordedRule
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -102,7 +103,8 @@ internal data class RemoteStallWatch(
     /** The person also allowed this in background checks, which the client's own background automation must allow too. */
     val background: Boolean = false,
     /** Both digests of a v2 or hybrid job, whose [hash] is only the short name its client lists it by. */
-    val full: String? = null
+    val full: String? = null,
+    val consent: UUID? = null
 ) {
     enum class State { WATCHING, SENDING, DONE, REFUSED, UNCONFIRMED }
     init {
@@ -123,8 +125,13 @@ internal class RemoteStallStore(context: Context) {
     /** Null when the saved watches cannot be read: then none may act. */
     fun read(): List<RemoteStallWatch>? = synchronized(LOCK) {
         try {
-            JSONArray(prefs.getString(K_WATCHES, null) ?: return@synchronized emptyList())
-                .let { a -> (0 until a.length()).map { decode(a.getJSONObject(it)) } }
+            val array = JSONArray(prefs.getString(K_WATCHES, null) ?: return@synchronized emptyList())
+            require(array.length() <= MAX)
+            List(array.length()) { decode(array.getJSONObject(it)) }.also { watches ->
+                require(watches.distinctBy { it.profileId to it.hash }.size == watches.size)
+                val tokens = watches.mapNotNull { it.consent }
+                require(tokens.toSet().size == tokens.size)
+            }
         } catch (_: Exception) { null }
     }
 
@@ -138,7 +145,7 @@ internal class RemoteStallStore(context: Context) {
         else rows.filterNot { it === old }.let { kept ->
             val oldest = if (kept.size < MAX) null else kept.filter { it.finished }.minByOrNull { it.actedAt }
             kept.filterNot { it === oldest }
-        } + watch
+        } + watch.copy(consent = UUID.randomUUID())
     }
 
     fun replace(expected: RemoteStallWatch, next: RemoteStallWatch): Boolean = change { rows ->
@@ -165,18 +172,23 @@ internal class RemoteStallStore(context: Context) {
     /** Null forgets it. Records of watches that ended go with the next write. */
     fun keepBackgroundEvidence(watch: RemoteStallWatch, evidence: RemoteStallRecovery.Evidence?): Unit = synchronized(LOCK) {
         val old = seen()
-        val live = read().orEmpty().filter { !it.finished && it.background }.map(::key)
-        val progress = evidence?.progress
-        if (progress == null && !old.has(key(watch))) return@synchronized
+        val live = read()?.filter { !it.finished && it.background } ?: return@synchronized
+        val watchKey = key(watch)
+        val progress = evidence?.progress.takeIf { watch in live }
+        if (progress == null && !old.has(watchKey)) return@synchronized
         val next = JSONObject()
-        live.filter { it != key(watch) }.forEach { k -> old.optJSONObject(k)?.let { next.put(k, it) } }
-        if (progress != null) next.put(key(watch), JSONObject().put("s", progress.state.name).put("since", evidence.since)
+        for (record in live) {
+            val entry = key(record)
+            if (entry != watchKey) old.optJSONObject(entry)?.let { next.put(entry, it) }
+        }
+        if (progress != null && evidence != null) next.put(watchKey, JSONObject().put("s", progress.state.name).put("since", evidence.since)
             .put("last", evidence.last).apply { progress.done?.let { put("d", it) }; progress.total?.let { put("t", it) } })
         prefs.edit().putString(K_SEEN, next.toString()).commit()
     }
 
     private fun seen() = try { JSONObject(prefs.getString(K_SEEN, null) ?: "{}") } catch (_: Exception) { JSONObject() }
-    private fun key(watch: RemoteStallWatch) = "${watch.profileId} ${watch.hash}"
+    // The prior schema can retain its consent, but its unscoped clock evidence starts fresh.
+    private fun key(watch: RemoteStallWatch) = watch.consent?.toString() ?: "legacy:${watch.profileId} ${watch.hash}"
 
     fun forget(watch: RemoteStallWatch): Boolean = change { rows -> (rows - watch).takeIf { it.size != rows.size } }
 
@@ -199,11 +211,12 @@ internal class RemoteStallStore(context: Context) {
         val revision = MutableStateFlow(0L)
 
         private fun encode(w: RemoteStallWatch) = JSONObject().put("p", w.profileId).put("b", w.binding).put("h", w.hash)
-            .put("a", w.action.name).put("n", w.runs).put("t", w.actedAt).put("s", w.state.name).put("g", w.background).putOpt("f", w.full)
+            .put("a", w.action.name).put("n", w.runs).put("t", w.actedAt).put("s", w.state.name).put("g", w.background).putOpt("f", w.full).putOpt("c", w.consent?.toString())
 
         private fun decode(o: JSONObject) = RemoteStallWatch(o.getString("p"), o.getString("b"), o.getString("h"),
             RemoteStallAction.valueOf(o.getString("a")), o.getInt("n"), o.getLong("t"), RemoteStallWatch.State.valueOf(o.getString("s")),
-            o.optBoolean("g"), o.opt("f") as? String)
+            o.optBoolean("g"), o.opt("f") as? String,
+            if (o.has("c")) UUID.fromString(o.get("c") as String) else null)
     }
 }
 
@@ -221,8 +234,11 @@ internal object RemoteStallRecovery {
     internal data class Progress(val state: ClientRunState, val done: Long?, val total: Long?)
     data class Evidence internal constructor(internal val progress: Progress?, val since: Long, val last: Long)
 
-    private val seen = ConcurrentHashMap<Pair<String, String>, Evidence>()
-    fun evidence(watch: RemoteStallWatch): Evidence? = seen[watch.profileId to watch.hash]?.takeIf { it.progress != null }
+    private data class LiveEvidence(val watch: RemoteStallWatch, val reading: Evidence)
+
+    private val seen = ConcurrentHashMap<Pair<String, String>, LiveEvidence>()
+    fun evidence(watch: RemoteStallWatch): Evidence? =
+        seen[watch.profileId to watch.hash]?.takeIf { it.watch == watch }?.reading?.takeIf { it.progress != null }
 
     /** Null unless the client itself shows a running download that receives nothing or, for [RemoteStallAction.RESTART], an error. */
     private fun stalled(row: ClientTorrent, action: RemoteStallAction): Progress? {
@@ -258,7 +274,12 @@ internal object RemoteStallRecovery {
         var sent = false
         ProtocolOperationReceipts.install(context)
         val ops = operations()
-        val rows = ops.client.torrents().associateBy { it.hash.lowercase() }
+        val watched = watches.mapTo(HashSet()) { it.hash }
+        val rows = HashMap<String, ClientTorrent?>()
+        for (row in ops.client.torrents()) {
+            val hash = row.hash.lowercase()
+            if (hash in watched) rows[hash] = if (hash in rows) null else row
+        }
         // The time since boot means nothing to a check that may run in another process or after a restart.
         val now = if (background) clock() else elapsed()
         val maximumGap = if (background) MAX_BACKGROUND_GAP_MS else MAX_GAP_MS
@@ -266,22 +287,29 @@ internal object RemoteStallRecovery {
             if (!ownerCurrent()) return@withContext sent
             val key = profileId to watch.hash
             val row = rows[watch.hash]
+            if (row == null && watch.hash in rows) {
+                seen.remove(key)
+                if (background) store.keepBackgroundEvidence(watch, null)
+                continue
+            }
             // Another account, or a job that is gone or finished: this consent no longer has a subject.
             if (watch.binding != binding || row == null ||
-                watch.full != null && row.reportedBep52?.identity?.storedIdentity() != watch.full ||
+                row.reportedBep52?.identity?.storedIdentity() != watch.full ||
                 row.totalBytes?.let { it > 0 && row.completedBytes == it } == true) {
                 seen.remove(key)
                 store.forget(watch)
                 continue
             }
             val progress = stalled(row, watch.action)
-            val before = if (background) store.backgroundEvidence(watch) else seen[key]
+            val before = if (background) store.backgroundEvidence(watch)
+                else seen[key]?.takeIf { it.watch == watch }?.reading
             val since = if (before == null || before.progress != progress || now - before.last !in 0..maximumGap) now else before.since
-            Evidence(progress, since, now).let { if (background) store.keepBackgroundEvidence(watch, it) else seen[key] = it }
+            val observed = Evidence(progress, since, now)
+            if (background) store.keepBackgroundEvidence(watch, observed) else seen[key] = LiveEvidence(watch, observed)
             if (progress == null || now - since < WINDOW_MS || clock() < watch.readyAt) continue
             val job = row.reportedBep52
-            val lease = reserve(job?.receiptHash ?: watch.hash) ?: continue
             val exact = if (job == null) ops else ClientOperations(QBittorrentReportedClient(ops.client as? QBittorrentClient ?: continue, job))
+            val lease = reserve(job?.receiptHash ?: watch.hash) ?: continue
             if (lease.use { act(store, exact, watch, progress, ownerCurrent, elapsed, clock) }) sent = true
             seen.remove(key)
             store.keepBackgroundEvidence(watch, null)

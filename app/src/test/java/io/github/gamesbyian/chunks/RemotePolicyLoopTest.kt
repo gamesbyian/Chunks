@@ -10,6 +10,8 @@ import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -33,15 +35,14 @@ import org.robolectric.annotation.Config
 class RemotePolicyLoopTest {
     private val requests = CopyOnWriteArrayList<String>()
 
-    /** Milliseconds every reply is held before it is sent (a slow server). */
-    @Volatile private var stallMillis = 0L
+    @Volatile private var replyGate: CountDownLatch? = null
 
     private fun withRemote(block: (RTorrentRemote) -> Unit) {
         val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
         http.createContext("/RPC2") { exchange ->
             val xml = exchange.requestBody.bufferedReader().use { it.readText() }
             requests += Regex("<methodName>([^<]+)</methodName>").find(xml)?.groupValues?.get(1).orEmpty()
-            if (stallMillis > 0) Thread.sleep(stallMillis)
+            if (replyGate?.await(15, TimeUnit.SECONDS) == false) return@createContext
             val reply = ("<methodResponse><params><param><value><array><data></data></array></value></param>" +
                 "</params></methodResponse>").toByteArray()
             exchange.sendResponseHeaders(200, reply.size.toLong())
@@ -134,33 +135,26 @@ class RemotePolicyLoopTest {
         assertEquals("a revoked owner sends no RPC", emptyList<String>(), requests.toList())
     }
 
-    /**
-     * A2611-06 measurement: cancelling the loop while a policy read is in flight. The adapter call
-     * is blocking inside `withContext(Dispatchers.IO)`, so the loop returns only once that read
-     * ends (bounded in production by the RPC read timeout), and it sends nothing after the
-     * cancellation. Recorded, not changed: interrupting an in-flight write would turn a known
-     * outcome into an uncertain one.
-     */
-    @Test fun cancellingDuringAnInFlightReadWaitsForThatReadAndSendsNothingAfterwards() = withRemote { remote ->
-        stallMillis = 1_500
+    @Test fun cancellingAnInFlightReadSettlesBeforeTheServerReplyAndDoesNotSendAgain() = withRemote { remote ->
+        val held = CountDownLatch(1)
+        replyGate = held
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         assertTrue(RemoteSeeding.EnforcementSwitch(context).set(requireNotNull(RemoteSeeding.environmentOf(remote)), true))
         val scope = requireNotNull(RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(remote.addAccountScope()))
         val host = Host(remote) { }
-        var sentAtCancel = -1
-        val elapsed = runBlocking {
-            val loop = launch(kotlinx.coroutines.Dispatchers.Default) {
-                runRemotePolicyLoop(context, host, remote, remote.addAccountScope(), scope, tickMillis = 40)
+        try {
+            runBlocking {
+                val loop = launch(kotlinx.coroutines.Dispatchers.Default) {
+                    runRemotePolicyLoop(context, host, remote, remote.addAccountScope(), scope, tickMillis = 40)
+                }
+                withTimeout(5_000) { while (requests.isEmpty()) delay(5) }
+                val sentAtCancel = requests.toList()
+                withTimeout(5_000) { loop.cancelAndJoin() }
+                assertEquals("the read settles while the server is still holding its reply", 1L, held.count)
+                assertEquals("no RPC after cancellation", sentAtCancel, requests.toList())
             }
-            withTimeout(5_000) { while (requests.isEmpty()) delay(5) }   // a read is now in flight
-            sentAtCancel = requests.size
-            val started = System.nanoTime()
-            loop.cancelAndJoin()
-            (System.nanoTime() - started) / 1_000_000
+        } finally {
+            held.countDown()
         }
-        println("CHUNKS_COST policy-loop cancel-latency-ms=$elapsed stall-ms=$stallMillis")
-        assertTrue("the blocking read is waited for, not abandoned: $elapsed ms", elapsed >= 1_000)
-        assertTrue("bounded by that one read: $elapsed ms", elapsed < 4_000)
-        assertEquals("no RPC after cancellation", sentAtCancel, requests.size)
     }
 }
