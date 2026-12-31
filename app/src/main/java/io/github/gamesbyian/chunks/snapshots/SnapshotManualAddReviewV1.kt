@@ -9,7 +9,7 @@ import java.util.Locale
  * an actual destination and separately confirms Add.
  */
 internal object SnapshotManualAddReviewV1 {
-    fun prepare(
+    fun prepareDocument(
         verified: SnapshotManifestV1.Verified,
         reviewedEntry: SnapshotRestorePreviewV1.Entry,
         frozenTargetHashes: List<String>,
@@ -17,7 +17,7 @@ internal object SnapshotManualAddReviewV1 {
         frozenGeneration: Long,
         currentGeneration: Long,
         completeFreshTarget: Boolean
-    ): ByteArray {
+    ): SnapshotVerifiedTorrentDocumentV1.Prepared {
         require(completeFreshTarget && frozenGeneration == currentGeneration &&
             frozenTargetHashes == currentTargetHashes) {
             "Local inventory changed after snapshot comparison; reopen the archive"
@@ -38,8 +38,7 @@ internal object SnapshotManualAddReviewV1 {
         require(matched.recovery == SnapshotManifestV1.Recovery.METAINFO) {
             "Original complete torrent definition is absent"
         }
-        return SnapshotVerifiedTorrentDocumentV1
-            .prepare(verified, reviewedEntry.infoHashV1).copyVerifiedBytes()
+        return SnapshotVerifiedTorrentDocumentV1.prepare(verified, reviewedEntry.infoHashV1)
     }
 
     /**

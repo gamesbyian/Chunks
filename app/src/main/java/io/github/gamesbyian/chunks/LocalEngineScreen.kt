@@ -3544,7 +3544,7 @@ SettingsCard {
                     }
                 }
             },
-            onReviewOneRestore = { verified, entry, frozen, generation ->
+            onReviewOneRestore = { verified, original, frozen, generation ->
                 check(!busy && sourceReadJob == null) { "Another source review is in progress" }
                 initialTorrentUri?.let(onTorrentConsumed)
                 // Assemble a canonical source fingerprint off the Compose lane.
@@ -3555,8 +3555,6 @@ SettingsCard {
                     try {
                         androidx.compose.runtime.snapshotFlow { busy }.first { !it }
                         val draft = withContext(Dispatchers.IO) {
-                            val original = SnapshotVerifiedTorrentDocumentV1.prepare(
-                                verified, entry.infoHashV1)
                             LocalSnapshotStoppedRestoreDraft(
                                 original,
                                 SnapshotManifestV1.definitionArchiveFingerprint(verified),

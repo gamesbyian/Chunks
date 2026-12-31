@@ -14,7 +14,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.nio.charset.StandardCharsets
 
 /** UI-only pending review. Never persists a raw file, historical Place or passkey. */
@@ -41,15 +40,14 @@ internal fun LocalSnapshotStoppedRestoreReview(
     onConfirm: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val preview = TorrentMetainfoReader.preview(draft.original.bytes)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (draft.recoveryOnly) "Check previous stopped restore"
                 else "Confirm one stopped snapshot restore",
                 style = MaterialTheme.typography.titleMedium)
-            Text("Original: " + preview.name)
-            Text("Exact infohash: " + preview.infoHashV1,
+            Text("Original: " + draft.original.originalName)
+            Text("Exact infohash: " + draft.original.infoHashV1,
                 style = MaterialTheme.typography.bodySmall)
             Text("New local destination: " + selectedPlace)
             if (draft.recoveryOnly) {
