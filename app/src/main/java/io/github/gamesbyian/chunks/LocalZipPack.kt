@@ -100,7 +100,7 @@ internal object LocalZipPack {
 
     /** What saving gives one file its receipt: this transfer, its exact ZIPs in order and their bytes. */
     fun groupId(context: Context, hash: String, place: String, full: TorrentIdentity?, files: List<LocalTransferFile>, hashes: List<String>) =
-        LocalZipTransferExtraction.digest("local-zip-pack-v1", context.packageName, full?.encode() ?: hash, place,
+        archiveReceiptId("local-zip-pack-v1", context.packageName, full?.encode() ?: hash, place,
             *files.flatMap { listOf(it.index.toString(), it.path) }.toTypedArray(), *hashes.toTypedArray())
 
     fun current(engine: LocalTorrentEngine, pack: LocalArchiveRoot.ZipPack): Boolean {

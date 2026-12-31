@@ -6,10 +6,8 @@ import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.PublicationAlreadyRecorded
-import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.security.MessageDigest
 
 /** Publish one exact previously verified member through the owned Downloads journal. */
 internal object LocalSevenZipDownloadsPublication {
@@ -278,20 +276,9 @@ internal object LocalSevenZipDownloadsPublication {
     fun groupId(
         context: Context, review: LocalSevenZipInventory.Review, group: SevenZipVolumeReview.Group, hashes: List<String>
     ): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        fun record(value: String) {
-            val bytes = value.toByteArray(Charsets.UTF_8)
-            digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
-            digest.update(bytes)
-        }
-        listOf("local-sevenzip-group-v1", context.packageName, review.full?.encode() ?: review.hash, review.place,
-            group.path).forEach(::record)
-        group.files.zip(hashes).forEach { (file, hash) ->
-            record(file.index.toString())
-            record(file.path)
-            record(hash)
-        }
-        return digest.digest().take(16).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+        val digest = ArchiveReceiptDigest("local-sevenzip-group-v1", context.packageName,
+            review.full?.encode() ?: review.hash, review.place, group.path)
+        return finishVolumeReceipt(digest, group, hashes)
     }
 
     /**
@@ -344,19 +331,20 @@ internal object LocalSevenZipDownloadsPublication {
         context: Context, review: LocalSevenZipInventory.Review, group: SevenZipVolumeReview.Group,
         member: LocalArchiveOutputManifest.Member, hashes: List<String>
     ): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        fun record(value: String) {
-            val bytes = value.toByteArray(Charsets.UTF_8)
-            digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
-            digest.update(bytes)
+        val digest = ArchiveReceiptDigest("local-sevenzip-downloads-v1", context.packageName,
+            review.full?.encode() ?: review.hash, review.place, group.path, member.path, member.size.toString(), member.sha256)
+        return finishVolumeReceipt(digest, group, hashes)
+    }
+
+    private fun finishVolumeReceipt(
+        digest: ArchiveReceiptDigest, group: SevenZipVolumeReview.Group, hashes: List<String>
+    ): String {
+        for (index in 0 until minOf(group.files.size, hashes.size)) {
+            val file = group.files[index]
+            digest.field(file.index.toString())
+            digest.field(file.path)
+            digest.field(hashes[index])
         }
-        listOf("local-sevenzip-downloads-v1", context.packageName, review.full?.encode() ?: review.hash, review.place, group.path,
-            member.path, member.size.toString(), member.sha256).forEach(::record)
-        group.files.zip(hashes).forEach { (file, hash) ->
-            record(file.index.toString())
-            record(file.path)
-            record(hash)
-        }
-        return digest.digest().take(16).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+        return digest.finish()
     }
 }

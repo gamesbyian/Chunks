@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.model.RarVolumeCandidates
+import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import androidx.test.core.app.ApplicationProvider
 import java.security.MessageDigest
@@ -244,6 +245,22 @@ class LocalArchiveAutomaticSettingsTest {
         assertTrue(settings.setApproved(hash, place, token, false))
         assertTrue(settings.approved(hash, place, replacement))
         assertTrue(settings.setApproved(hash, place, replacement, false))
+    }
+
+    @Test fun sevenZipReceiptsKeepThePreviousExactUtf8Framing() {
+        val packageContext = object : ContextWrapper(context) {
+            override fun getPackageName() = "io.github.gamesbyian.chunks"
+        }
+        val group = SevenZipVolumeReview.Group("series.7z", listOf(
+            LocalTransferFile(0, "Series.7z.001", 1L, 1L, true),
+            LocalTransferFile(3, "Series.7z.002", 1L, 1L, true)
+        ), consecutive = true)
+        val review = LocalSevenZipInventory.Review("f".repeat(40), token, "/storage/東京", listOf(group))
+        val member = LocalArchiveOutputManifest.Member("season/Épisode.srt", 123, "a".repeat(64))
+
+        assertEquals("b979233b02ec9446f1cda6a9a199c38d",
+            LocalSevenZipDownloadsPublication.operationId(packageContext, review, group, member,
+                listOf("b".repeat(64), "c".repeat(64))))
     }
 
     @Test fun oneLocatorDoesNotShareConsentOrCompletedOperations() {

@@ -20,10 +20,8 @@ import io.github.gamesbyian.chunks.storage.PublicationAlreadyRecorded
 import java.io.Closeable
 import java.io.File
 import java.io.InputStream
-import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.security.MessageDigest
 
 /**
  * A complete ZIP inside a Local transfer, saved member by member to Downloads/Chunks Exports.
@@ -888,7 +886,7 @@ internal object LocalZipTransferExtraction {
                 root.memberId(context, verified.hashes, { group }, plain,
                     onlyMember = root is LocalArchiveRoot.Rar && byArchive[member.archives]?.size == 1)
             } else {
-                digest("local-zip-downloads-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
+                archiveReceiptId("local-zip-downloads-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
                     verified.file.index.toString(), verified.file.path, verified.zipSha256,
                     member.path, member.size.toString(), member.sha256, *member.archives.toTypedArray())
             }
@@ -897,16 +895,6 @@ internal object LocalZipTransferExtraction {
 
     /** The whole ZIP's group record key, re-derived by cleanup from freshly hashed bytes. */
     fun groupId(context: Context, reviewed: Review, file: LocalTransferFile, zipSha256: String): String =
-        digest("local-zip-group-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
+        archiveReceiptId("local-zip-group-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
             file.index.toString(), file.path, zipSha256)
-
-    internal fun digest(vararg values: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        for (value in values) {
-            val bytes = value.toByteArray(Charsets.UTF_8)
-            digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
-            digest.update(bytes)
-        }
-        return digest.digest().take(16).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
-    }
 }
