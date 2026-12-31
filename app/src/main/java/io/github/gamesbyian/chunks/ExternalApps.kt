@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -34,8 +36,12 @@ import kotlinx.coroutines.withContext
  * Chunks or from the internet, and only for an app that already answered a query for one kind of file.
  */
 internal object AppIcons {
-    private const val KEPT = 24
-    private val kept = LruCache<String, Bitmap>(KEPT)
+    private const val MIN_ENTRY_BYTES = 64 * 1024
+    private const val MAX_CACHE_BYTES = 24 * MIN_ENTRY_BYTES
+    private val kept = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
+        // Keep at most 24 entries, with fewer when larger icons use more memory.
+        override fun sizeOf(key: String, value: Bitmap) = maxOf(MIN_ENTRY_BYTES, value.allocationByteCount)
+    }
 
     /** Off main. Null when the app is gone or has no usable icon. An updated app is read again. */
     fun read(context: Context, app: ComponentName, px: Int): Bitmap? = try {
@@ -80,14 +86,17 @@ internal object AppIcons {
 /** [app]'s own icon in its Chunks outline. Its name always stands beside it, so it is not read aloud. */
 @Composable
 internal fun AppMark(app: ComponentName, size: Dp = 40.dp, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
+    val context = LocalContext.current.applicationContext
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val icon by produceState<Bitmap?>(null, app, px) { value = withContext(Dispatchers.IO) { AppIcons.read(context, app, px) } }
-    val outline = AppIcons.outline(app)
+    val icon = key(context, app, px) {
+        produceState<ImageBitmap?>(null) {
+            value = withContext(Dispatchers.IO) { AppIcons.read(context, app, px)?.asImageBitmap() }
+        }.value
+    }
+    val outline = remember(app.packageName) { AppIcons.outline(app) }
     Box(modifier.size(size).clip(outline).background(ChunksColors.Muted).border(1.dp, ChunksColors.Outline, outline)
         .testTag("app-mark"), contentAlignment = Alignment.Center) {
-        val shown = icon
-        if (shown == null) ChunksGlyph(R.drawable.chunks_glyph_browse_file, size * .55f, tint = ChunksColors.TextSecondary)
-        else Image(shown.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize())
+        if (icon == null) ChunksGlyph(R.drawable.chunks_glyph_browse_file, size * .55f, tint = ChunksColors.TextSecondary)
+        else Image(icon, contentDescription = null, modifier = Modifier.fillMaxSize())
     }
 }
