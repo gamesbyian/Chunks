@@ -3,6 +3,15 @@
 # Safe output only: never echo the installed path, local path or adb diagnostics.
 set -euo pipefail
 
+package=""
+if [[ "${1:-}" == --package ]]; then
+  package="${2:-}"
+  if [[ "$#" -ne 4 || ! "$package" =~ ^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$ ]]; then
+    printf '%s\n' 'CHUNKS_INSTALLED_APK: invalid-invocation' >&2
+    exit 64
+  fi
+  set -- "$3" "$package" "$4"
+fi
 if [[ "$#" -ne 3 ]]; then
   printf '%s\n' 'CHUNKS_INSTALLED_APK: invalid-invocation' >&2
   exit 64
@@ -15,6 +24,16 @@ if [[ ! -s "$expected" || -z "$device_path" || -z "$pull_hint" ||
       "$expected" == "$pull_hint" || "$expected" -ef "$pull_hint" ]]; then
   printf '%s\n' 'CHUNKS_INSTALLED_APK: missing-or-invalid-input' >&2
   exit 1
+fi
+
+if [[ -n "$package" ]]; then
+  if ! package_path="$(timeout --kill-after=2s 15s adb shell pm path "$package" 2>/dev/null)" ||
+     [[ ! "${package_path//$'\r'/}" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]]; then
+    printf '%s\n' 'CHUNKS_INSTALLED_APK: missing-or-ambiguous-base-apk' >&2
+    exit 1
+  fi
+  package_path="${package_path//$'\r'/}"
+  device_path="${package_path#package:}"
 fi
 
 # Own the destination before adb may write, even when a caller supplies an existing path.

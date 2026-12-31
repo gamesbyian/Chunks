@@ -24,16 +24,13 @@ adb install -r "$test_apk" >/dev/null
 package_dump="$(adb shell dumpsys package "$pkg")"
 version="$(sed -n 's/^[[:space:]]*versionName=//p' <<<"$package_dump" | tr -d '\r' | sed -n 1p)"
 test "$version" = "0.1.0-dev+${source_sha:0:12}"
-installed="$(adb shell pm path "$pkg" | sed -n 's/^package://p' | tr -d '\r' | head -1)"
 {
   printf 'CHUNKS_PROTOCOL_SOURCE: commit=%s tree=%s package=%s version=%s\n' "$source_sha" "$source_tree" "$pkg" "$version"
-  bash tools/verify_installed_apk_bytes.sh "$app_apk" "$installed" "$out/installed-pull-tmp.apk"
+  bash tools/verify_installed_apk_bytes.sh --package "$pkg" "$app_apk" "$out/installed-pull-tmp.apk"
 } | tee "$out/installed-identity.txt"
 if [[ "$lane" == deluge-positive || "$lane" == transmission-fault ]]; then
   # The isolated diagnostics bind both installed byte streams independently.
-  test_path="$(adb shell pm path "$pkg.test" | tr -d '\r\n')"
-  [[ "$test_path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]]
-  bash tools/verify_installed_apk_bytes.sh "$test_apk" "${test_path#package:}" "$out/test-pull-tmp.apk" |
+  bash tools/verify_installed_apk_bytes.sh --package "$pkg.test" "$test_apk" "$out/test-pull-tmp.apk" |
     tee "$out/installed-test-identity.txt"
 fi
 proxy_pids=()

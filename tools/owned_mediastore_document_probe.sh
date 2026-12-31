@@ -79,13 +79,8 @@ proof_dir="$(mktemp -d)"
 out="$(mktemp)"
 trap 'rm -f "$out" "$proof_dir/installed.apk"; rmdir "$proof_dir"' EXIT
 prove_installed_apk() {
-  local package="$1" expected_apk="$2" path proof
-  path="$(timeout 15s adb shell pm path "$package" | tr -d '\r\n')"
-  [[ "$path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]] || {
-    echo 'CHUNKS_OWNED_DOCS: no unique installed APK path' >&2
-    return 1
-  }
-  proof="$(timeout 45s bash "$tool_dir/verify_installed_apk_bytes.sh" "$expected_apk" "${path#package:}" "$proof_dir/installed.apk")"
+  local package="$1" expected_apk="$2" proof
+  proof="$(timeout 45s bash "$tool_dir/verify_installed_apk_bytes.sh" --package "$package" "$expected_apk" "$proof_dir/installed.apk")"
   printf 'package=%s %s\n' "$package" "$proof"
 }
 prove_installed_apk "$pkg" "$app"
