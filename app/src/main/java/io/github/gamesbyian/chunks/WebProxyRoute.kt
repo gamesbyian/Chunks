@@ -230,6 +230,8 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
     fun lease(): Lease = Lease(this, generation, parent?.lease())
 
     class Lease(private val traffic: WebTraffic, private val revision: Long, private val inherited: Lease?) {
+        fun belongsTo(traffic: WebTraffic): Boolean = this.traffic == traffic
+
         fun current(): Boolean = !traffic.failed && revision == traffic.generation && inherited?.current() != false
         fun route(): WebProxyRoute? = try {
             check(current())

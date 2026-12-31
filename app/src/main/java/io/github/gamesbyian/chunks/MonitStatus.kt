@@ -8,9 +8,11 @@ import java.net.URI
 /** Monit 5.34.3 text status filters to one service. Its XML output ignores that filter. */
 internal class MonitStatus(
     resolve: ((String) -> List<InetAddress>)? = null,
-    transport: TorrentLinkTransport? = null
+    transport: TorrentLinkTransport? = null,
+    reviewedRoute: WebTraffic.Lease? = null
 ) {
-    private val route = defaultTorrentLinkRoute(WebTraffic.MONIT, resolve = resolve, transport = transport)
+    private val route = defaultTorrentLinkRoute(WebTraffic.MONIT,
+        resolve = resolve, transport = transport, reviewed = reviewedRoute)
 
     enum class Check { Process, System, Filesystem, Network }
 

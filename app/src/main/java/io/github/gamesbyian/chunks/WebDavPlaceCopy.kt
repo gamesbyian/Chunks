@@ -82,7 +82,7 @@ internal fun CopyToDav(source: LocalWebDavDelivery.Source, origin: String, recei
                 if (checked == null) {
                     val target = withContext(Dispatchers.IO) {
                         val job = currentCoroutineContext()
-                        WebDavDelivery(WebTraffic.DAV_RELAY).inspect(place) { job.isActive && active() }
+                        WebDavDelivery(WebTraffic.DAV_RELAY, route).inspect(place) { job.isActive && active() }
                     }
                     if (active()) {
                         destination = target

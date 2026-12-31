@@ -55,7 +55,8 @@ class WebTrafficTest {
         val updated = route.replace("1081", "1082")
         assertTrue(traffic.save(before, route))
         try {
-            val paired = defaultTorrentLinkRoute(traffic, HomeServices.Use.SOURCES)
+            val reviewed = traffic.lease()
+            val paired = defaultTorrentLinkRoute(traffic, HomeServices.Use.SOURCES, reviewed = reviewed)
             val uri = URI("https://feeds.example/read")
             val pins = paired.resolve(uri.host)
             assertEquals("93.184.216.34", pins.single().hostAddress)
@@ -65,6 +66,15 @@ class WebTrafficTest {
                 paired.transport.get(uri, pins, 1_000)
             }
             assertEquals(SOURCE_AUTHORITY_CHANGED, refused.message)
+            // Building the transport after review loses authority must not adopt the replacement route.
+            val late = defaultTorrentLinkRoute(traffic, HomeServices.Use.SOURCES, reviewed = reviewed)
+            assertThrows(UnknownHostException::class.java) { late.resolve(uri.host) }
+            assertEquals(SOURCE_AUTHORITY_CHANGED, assertThrows(TorrentLinkTransportRefusal::class.java) {
+                late.transport.get(uri, pins, 1_000)
+            }.message)
+            assertThrows(IllegalArgumentException::class.java) {
+                defaultTorrentLinkRoute(WebTraffic.DAV_QUOTA, reviewed = reviewed)
+            }
         } finally {
             assertTrue(traffic.save(traffic.raw(), before))
         }

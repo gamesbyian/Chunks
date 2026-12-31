@@ -70,7 +70,7 @@ internal fun AtomDeliveryPanel(selection: AtomDelivery.ReviewedRevision, enabled
                     TransferPrivacyPolicyStore.revision == revision
                 if (plan == null) {
                     review = withContext(Dispatchers.IO) {
-                        val inspected = WebDavDelivery(WebTraffic.DAV_ATOM).inspect(requireNotNull(place), ::active)
+                        val inspected = WebDavDelivery(WebTraffic.DAV_ATOM, route).inspect(requireNotNull(place), ::active)
                         AtomDelivery.review(selection, inspected)
                     }
                     message = if (review == null) "Reload and review the saved entries again." else null
