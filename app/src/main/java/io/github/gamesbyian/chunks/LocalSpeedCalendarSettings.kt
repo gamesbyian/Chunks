@@ -30,6 +30,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
 import java.time.DayOfWeek
 import java.time.LocalTime
@@ -46,6 +49,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LocalSpeedPolicySettings() {
     val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var calendarOpen by remember { mutableStateOf(false) }
     var networkOpen by remember { mutableStateOf(false) }
     val observing = calendarOpen || networkOpen
@@ -54,11 +58,13 @@ internal fun LocalSpeedPolicySettings() {
 
     fun read(): LocalSpeedStatus = LocalEngineHolder.readSpeedStatus(context, showNetwork)
 
-    LaunchedEffect(context, observing, networkOpen) {
+    LaunchedEffect(context, lifecycle, observing, networkOpen) {
         if (!observing) return@LaunchedEffect
-        while (true) {
-            status = withContext(Dispatchers.IO) { read() }
-            delay(2000)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                status = withContext(Dispatchers.IO) { read() }
+                delay(2000)
+            }
         }
     }
     SpeedPolicyToggle("Speed calendar…", "Hide speed calendar", calendarOpen) { calendarOpen = !calendarOpen }

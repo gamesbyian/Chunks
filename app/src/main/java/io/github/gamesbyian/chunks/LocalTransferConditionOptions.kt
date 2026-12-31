@@ -26,6 +26,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -43,31 +46,44 @@ import java.util.Locale
 @Composable
 internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visible: Boolean = true) {
     val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     var saved by remember(context) { mutableStateOf<LocalTransferConditions?>(null) }
-    var observed by remember(context) { mutableStateOf<Pair<DeviceTransferConditions, Instant>?>(null) }
+    val savedConditions = saved
     var attemptedRead by remember(context) { mutableStateOf(false) }
     var proposed by remember(context) { mutableStateOf<LocalTransferConditions?>(null) }
+    val observedPolicy = savedConditions?.takeIf { it.enabled }
+    val observe = observedPolicy != null || proposed?.activityWindow != null
+    var observed by remember(context, observedPolicy, observe) {
+        mutableStateOf<Pair<DeviceTransferConditions?, Instant>?>(null)
+    }
     var message by remember(context) { mutableStateOf<String?>(null) }
     var saving by remember(context) { mutableStateOf(false) }
-    LaunchedEffect(context, visible) {
+    LaunchedEffect(context, lifecycle, visible) {
         if (!visible) return@LaunchedEffect
-        saved = withContext(Dispatchers.IO) {
-            try {
-                LocalTransferConditionStore(context).read()
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                null
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            saved = withContext(Dispatchers.IO) {
+                try {
+                    LocalTransferConditionStore(context).read()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
             }
-        }
-        attemptedRead = true
-        while (true) {
-            observed = withContext(Dispatchers.IO) { DeviceTransferConditions.read(context) to Instant.now() }
-            delay(3_000)
+            attemptedRead = true
         }
     }
-    val savedConditions = saved
+    LaunchedEffect(context, lifecycle, visible, observedPolicy, observe) {
+        if (!visible || !observe) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val conditions = observedPolicy?.let { withContext(Dispatchers.IO) { it.observeDevice(context) } }
+                observed = conditions to Instant.now()
+                delay(3_000)
+            }
+        }
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Transfer conditions", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
@@ -100,8 +116,10 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visibl
             val editable = proposed == null && !saving
             val at = observed?.second
             val status = if (!savedConditions.enabled) "Automatic pause is off." else observed?.let { (conditions, instant) ->
-                val unmet = savedConditions.unmet(conditions, instant)
-                if (unmet.isEmpty()) "Current conditions are met." else "Waiting for " + unmet.joinToString(", ") + "."
+                conditions?.let {
+                    val unmet = savedConditions.unmet(it, instant)
+                    if (unmet.isEmpty()) "Current conditions are met." else "Waiting for " + unmet.joinToString(", ") + "."
+                }
             }
             val confirmed = transferConditionValues(savedConditions)
             val copied = confirmed.ifEmpty { listOfNotNull(status) }
