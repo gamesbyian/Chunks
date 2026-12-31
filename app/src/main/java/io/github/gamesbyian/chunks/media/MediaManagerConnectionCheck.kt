@@ -12,6 +12,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONArray
 import org.json.JSONException
@@ -50,11 +51,14 @@ internal sealed interface MediaManagerCheckResult {
 
 /** A foreground read of one explicitly selected response after rechecking the service and API key. */
 internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, private val http: ServiceHttp = managerHttp(kind)) {
-    suspend fun read(address: String, apiKey: String): MediaManagerCheckResult = read(address, apiKey, library = false)
+    suspend fun read(address: String, apiKey: String, current: () -> Boolean = { true }): MediaManagerCheckResult =
+        read(address, apiKey, library = false, current = current)
 
-    suspend fun readLibraryFolders(address: String, apiKey: String): MediaManagerCheckResult = read(address, apiKey, library = true)
+    suspend fun readLibraryFolders(address: String, apiKey: String): MediaManagerCheckResult =
+        read(address, apiKey, library = true) { true }
 
-    private suspend fun read(address: String, apiKey: String, library: Boolean): MediaManagerCheckResult {
+    private suspend fun read(address: String, apiKey: String, library: Boolean,
+                             current: () -> Boolean): MediaManagerCheckResult {
         val base = normalServiceBase(address) ?: return MediaManagerCheckResult.Refused.ADDRESS
         val key = apiKey.trim().takeIf(API_KEY::matches) ?: return MediaManagerCheckResult.Refused.KEY
         val invalid = if (library) MediaManagerCheckResult.Refused.LIBRARY_RECEIPT else MediaManagerCheckResult.Refused.RECEIPT
@@ -63,8 +67,11 @@ internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, p
         val signedHeaders = publicHeaders + ("X-Api-Key" to key)
         return try {
             suspend fun get(uri: URI, headers: Map<String, String>): Pair<Int, ByteArray> {
-                currentCoroutineContext().ensureActive()
-                return runInterruptible(Dispatchers.IO) { http.get(uri, headers) }
+                val operation = currentCoroutineContext()
+                operation.ensureActive()
+                return runInterruptible(Dispatchers.IO) {
+                    http.get(uri, headers) { operation.isActive && current() }
+                }.also { if (!current()) throw IOException("The manager review changed") }
             }
             val anonymous = get(statusUri, publicHeaders).first
             when (anonymous) {

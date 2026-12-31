@@ -174,7 +174,7 @@ internal class MediaManagerImport(
         io { receipts.lookup(receipt) }.let { (present, id) -> if (present) return Outcome.AlreadyRequested(id) }
         if (!current()) return Outcome.Refused("The handoff changed.")
         // The same authenticated identity check as the connection check, immediately before the write.
-        when (val checked = MediaManagerConnectionCheck(kind, http).read(base, key)) {
+        when (val checked = MediaManagerConnectionCheck(kind, http).read(base, key, current)) {
             is MediaManagerCheckResult.Checked -> Unit
             is MediaManagerCheckResult.Refused -> return refused(checked)
             else -> return refused(MediaManagerCheckResult.Refused.RECEIPT)
@@ -230,7 +230,7 @@ internal class MediaManagerImport(
         if (status != 201 && status != 200) return Outcome.Uncertain
         val accepted = command(bytes, path) ?: return Outcome.Uncertain
         io { receipts.record(receipt, accepted.id) }
-        return follow(base, key, receipt, path, accepted.id)
+        return follow(base, key, receipt, path, accepted.id, current)
     }
 
     /** Read one previously acknowledged automatic scan. Never settle or release the import claim here. */
@@ -286,10 +286,11 @@ internal class MediaManagerImport(
     }
 
     /** Even a terminal POST response needs a separate read before it can settle a claim. */
-    private suspend fun follow(base: String, key: String, receipt: String, path: String, id: Long): Outcome {
+    private suspend fun follow(base: String, key: String, receipt: String, path: String, id: Long,
+                               current: () -> Boolean): Outcome {
         repeat(polls.coerceAtLeast(1)) { index ->
             if (index > 0) delay(pollDelayMs)
-            val observed = readCommand(base, key, id, path) ?: return Outcome.Uncertain
+            val observed = readCommand(base, key, id, path, current) ?: return Outcome.Uncertain
             if (observed.state !in ACTIVE || index + 1 >= polls) {
                 settle(receipt, id, observed.state)
                 return Outcome.Observed(id, observed.state, observed.message)
@@ -306,13 +307,17 @@ internal class MediaManagerImport(
     /** Receipt records touch storage; never on the caller's (UI) thread. */
     private suspend fun <T> io(block: () -> T): T = kotlinx.coroutines.withContext(Dispatchers.IO) { block() }
 
-    private suspend fun get(uri: URI, key: String): Pair<Int, ByteArray>? = try {
-        currentCoroutineContext().ensureActive()
-        runInterruptible(Dispatchers.IO) { http.get(uri, signed(key)) }
+    private suspend fun get(uri: URI, key: String, current: () -> Boolean = { true }): Pair<Int, ByteArray>? = try {
+        val operation = currentCoroutineContext()
+        operation.ensureActive()
+        runInterruptible(Dispatchers.IO) {
+            http.get(uri, signed(key)) { operation.isActive && current() }
+        }.takeIf { current() }
     } catch (_: IOException) { null }
 
-    private suspend fun readCommand(base: String, key: String, id: Long, path: String): ScanObservation? {
-        val (status, bytes) = get(URI("$base/api/v3/command/$id"), key) ?: return null
+    private suspend fun readCommand(base: String, key: String, id: Long, path: String,
+                                    current: () -> Boolean = { true }): ScanObservation? {
+        val (status, bytes) = get(URI("$base/api/v3/command/$id"), key, current) ?: return null
         if (status != 200) return null
         return command(bytes, path)?.takeIf { it.id == id }
     }
