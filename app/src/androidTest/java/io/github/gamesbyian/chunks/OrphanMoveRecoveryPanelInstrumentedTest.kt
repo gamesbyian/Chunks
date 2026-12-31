@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -64,8 +65,9 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
         onChanged: () -> Unit
     ) {
         val digest = TransferMoveStore.scopeDigest(serverAliasScope)
-        val records = rememberMoveJournal(store, direction, digest)
-        OrphanMoveRecoveryPanel(store, direction, digest, records, visibleSourceHashes, enabled, observeSource, onChanged)
+        val journal = remember { store }
+        val records = rememberMoveJournal(journal, direction, digest)
+        OrphanMoveRecoveryPanel(journal, direction, digest, records, visibleSourceHashes, enabled, observeSource, onChanged)
     }
 
     @Test fun noTorrentMutationAndTwoIndependentAbsenceReadsBeforeJournalCleanup() {
