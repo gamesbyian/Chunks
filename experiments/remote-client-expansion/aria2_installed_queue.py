@@ -126,14 +126,20 @@ def exercise(daemon, command):
             "max-connection-per-server", "bt-request-peer-speed-limit",
             "bt-max-open-files", "lowest-speed-limit", "max-file-not-found", "stream-piece-selector", "min-split-size",
             "seed-ratio", "seed-time")
-    def settings():
-        options = daemon.rpc("getGlobalOption")
-        return {key: options[key] for key in keys}
-
     initial = dict(zip(keys, ("5", "0", "0", "0", "0", "55", "5", "5", "0", "60", "60",
                               "60", "60", "0", "true", "true", "1", "51200", "100", "0", "0",
                               "default", "20971520", "0", "20"), strict=True))
-    assert settings() == initial
+    newer = ("bt-require-crypto", "bt-min-crypto-level", "enable-peer-exchange",
+             "bt-enable-lpd", "bt-prioritize-piece", "bt-tracker-interval", "file-allocation")
+    keys += newer
+
+    def settings():
+        options = daemon.rpc("getGlobalOption")
+        return {key: options.get(key, "") if key == "bt-prioritize-piece" else options[key] for key in keys}
+
+    observed = settings()
+    assert all(observed[key] == value for key, value in initial.items())
+    initial = observed
     targets = {key: "7" for key in keys}
     targets.update({key: "65537" for key in (*keys[1:5], "bt-request-peer-speed-limit")})
     targets["max-concurrent-downloads"] = "3"
@@ -141,6 +147,15 @@ def exercise(daemon, command):
     targets.update({"bt-max-open-files": "64", "lowest-speed-limit": "65537", "min-split-size": "3145728"})
     targets.update({"bt-stop-timeout": "65537", "enable-http-keep-alive": "false",
                     "ftp-reuse-connection": "false", "seed-ratio": "655.37", "seed-time": "65537"})
+    for key in ("bt-require-crypto", "enable-peer-exchange", "bt-enable-lpd"):
+        targets[key] = {"true": "false", "false": "true"}[initial[key]]
+    for key, choices in (
+        ("bt-min-crypto-level", ("plain", "arc4")),
+        ("bt-prioritize-piece", ("", "head", "tail", "head,tail")),
+        ("file-allocation", ("none", "prealloc", "trunc", "falloc")),
+    ):
+        targets[key] = next(choice for choice in choices if choice != initial[key])
+    targets["bt-tracker-interval"] = "65537"
     edits = [(key, value) for key in keys for value in (targets[key], initial[key])]
     changes = []
     selections = []

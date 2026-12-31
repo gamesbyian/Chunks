@@ -115,6 +115,7 @@ class InstalledAria2QueueTest {
             return rule.onNode(shown).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
         }
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
+        LazyComposeActions.activateOnce(rule, hasTestTag(ConnectionTool.OTHER_CLIENTS.tag) and hasClickAction())
         press("Review aria2 queue")
         LazyComposeActions.replaceText(rule, hasText("HTTPS RPC address"), "http://127.0.0.1:19097/jsonrpc")
         LazyComposeActions.replaceText(rule, hasText("RPC secret token"), credential)
@@ -150,6 +151,8 @@ class InstalledAria2QueueTest {
         press("Close aria2 queue")
         assertEquals(before, profiles.list().map { it.id })
 
+        LazyComposeActions.activateOnce(rule, hasText("Connections") and hasClickAction() and
+            !hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
         // Leave the form on the selected backend while the native checks run.
         // No credentials are entered and no profile exists until the explicit Connect below.
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_ADD))
@@ -192,6 +195,7 @@ class InstalledAria2QueueTest {
                     field == Aria2Limit.CONCURRENT -> 3L
                     field.isSwitch -> 1L - original[field]
                     field == Aria2Limit.OPEN_FILES -> 64L
+                    field == Aria2Limit.SELECTOR -> 3L
                     field.choices != null -> field.range.first { it != original[field] }
                     field == Aria2Limit.MIN_SPLIT -> 3145728L
                     field.range.last >= 65537L -> 65537L
