@@ -43,7 +43,7 @@ internal fun LocalFolderDeliveryPanel(transfer: LocalTransferStatus) {
     val owner = transfer.seedingIdentity() ?: return
     val app = LocalContext.current.applicationContext
     // Both say whether a chosen folder is still needed when a delivery ends.
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app); RemoteStandingCopies.load(app) } }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { FolderDeliveryTreeGrants.loadOwners(app) } }
     key(owner, transfer.addedAtEpochMillis) {
         val rule = LocalFolderDeliveries.rules[owner]
         Column(Modifier.fillMaxWidth().testTag(FOLDER_DELIVERY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -397,12 +397,6 @@ internal fun ChooseDeliveryFolder(chosen: SafRoute?, tag: String, change: (SafRo
     if (missing) Text("This device has no folder picker.", color = MaterialTheme.colorScheme.error)
 }
 
-/** Keeps access to a picked folder. False when its app does not allow that. */
-internal fun keepDeliveryFolder(context: android.content.Context, chosen: SafRoute): Boolean = try {
-    context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(chosen.tree), SafRoute.FLAGS)
-    true
-} catch (_: SecurityException) { false }
-
 @Composable
 private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
     val app = LocalContext.current.applicationContext
@@ -440,10 +434,9 @@ private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
             folder.trim(), conditions.unmetered, conditions.charging, files = files, plex = plex)
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
-                val kept = keepDeliveryFolder(app, place)
-                val confirmed = kept && try { LocalFolderDeliveries.confirm(app, rule, "", false) } catch (_: java.io.IOException) { false }
-                if (kept && !confirmed) LocalFolderDeliveries.releaseTree(app, rule.route)
-                confirmed
+                FolderDeliveryTreeGrants.confirm(app, place) {
+                    try { LocalFolderDeliveries.confirm(app, rule, "", false) } catch (_: java.io.IOException) { false }
+                }
             }
             if (!saved) message = "Chunks could not keep access to this folder. Nothing was copied."
             else if (complete) LocalEngineService.start(app)

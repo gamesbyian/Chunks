@@ -181,7 +181,7 @@ internal object RemoteStandingCopies {
         // These still need the saved password to remove an unfinished file.
         RemoteFolderCopies.copies.values.filter { it.standing == id }.forEach { RemoteFolderCopies.forget(context, it.owner) }
         endPasswords(context, id)
-        LocalFolderDeliveries.releaseTree(context, rule.target)
+        FolderDeliveryTreeGrants.release(context, rule.target)
         return true
     }
 

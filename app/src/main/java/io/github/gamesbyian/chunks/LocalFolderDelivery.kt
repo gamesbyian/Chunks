@@ -104,10 +104,8 @@ internal object LocalFolderDeliveries {
     private val held = HashSet<String>()
     @Volatile private var loaded = false
 
-    /** Whether a delivery or standing rule still needs access to this Android folder. Until both were read, yes. */
-    internal fun usesTree(tree: String): Boolean = !loaded || StandingFolderDeliveries.usesTree(tree) || RemoteFolderCopies.usesTree(tree) ||
-        RemoteStandingCopies.usesTree(tree) ||
-        rules.values.any { SafRoute.of(it.route)?.tree == tree }
+    /** Whether this roster needs the tree, including while its saved owners are unknown. */
+    internal fun usesTree(tree: String): Boolean = !loaded || rules.values.any { SafRoute.of(it.route)?.tree == tree }
     @androidx.annotation.VisibleForTesting
     internal var keys: SealingKeys = AndroidKeystoreSealingKeys("chunks_folder_delivery_v1")
     @androidx.annotation.VisibleForTesting
@@ -266,20 +264,7 @@ internal object LocalFolderDeliveries {
         retryAt.remove(owner)
         held.remove(owner)
         sent.remove(owner)
-        rules.remove(owner)?.let { releaseTree(context, it.route) }
-    }
-
-    /** Gives an Android folder back once nothing uses it. */
-    internal fun releaseTree(context: Context, route: String) {
-        val tree = SafRoute.of(route)?.tree ?: return
-        if (usesTree(tree)) return
-        try {
-            context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(tree),
-                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        } catch (_: SecurityException) {
-            // Android already took the access back.
-        }
-        AndroidTreeReadGrants.releaseUnused(context, android.net.Uri.parse(tree))
+        rules.remove(owner)?.let { FolderDeliveryTreeGrants.release(context, it.route) }
     }
 
     /**
@@ -446,10 +431,7 @@ internal object LocalFolderDeliveryRunner {
 
     fun observe(context: Context, engine: LocalTorrentEngine, inventory: List<LocalTransferStatus>, observationCurrent: () -> Boolean) {
         val app = context.applicationContext
-        LocalFolderDeliveries.load(app)
-        StandingFolderDeliveries.load(app)
-        RemoteFolderCopies.load(app)
-        RemoteStandingCopies.load(app)
+        FolderDeliveryTreeGrants.loadOwners(app)
         val arming = StandingFolderDeliveries.due(inventory)
         if ((!arming && LocalFolderDeliveries.rules.values.none { it.unfinished }) || !active.compareAndSet(false, true)) return
         executor.execute {

@@ -63,7 +63,7 @@ internal fun RemoteStandingCopySection(sources: (android.content.Context) -> Lis
     var issue by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(adding) {
         known = withContext(Dispatchers.IO) {
-            StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app); RemoteStandingCopies.load(app)
+            FolderDeliveryTreeGrants.loadOwners(app)
             try { sources(app) } catch (_: Exception) { emptyList() }
         }
     }
@@ -182,8 +182,8 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
         busy = true
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
-                (place == null || keepDeliveryFolder(app, place)) && RemoteStandingCopies.add(app, rule, source.mapping, typed, typedThere).also {
-                    if (!it) LocalFolderDeliveries.releaseTree(app, rule.target)
+                FolderDeliveryTreeGrants.confirm(app, place) {
+                    RemoteStandingCopies.add(app, rule, source.mapping, typed, typedThere)
                 }
             }
             busy = false
