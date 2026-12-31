@@ -125,6 +125,23 @@ class SensitiveActionConfirmationTest {
         assertTrue(asked.isEmpty())
     }
 
+    @Test fun anEarlierCredentialPromptCannotAuthorizeNewPrivacyRequirements() {
+        lock(a)
+        SensitiveActionConfirmation.prompt = { _: Activity, _, method, finished ->
+            asked += method
+            held = finished
+        }
+        var changed = 0
+        rule.runOnUiThread {
+            SensitiveActionConfirmation.request(rule.activity, "Delete", a) { changed++ }
+            assertTrue(store.setMethod(a, TransferUnlockMethod.STRONG_BIOMETRIC_ONLY, authenticatedForChange = true))
+            requireNotNull(held)(true)
+        }
+
+        assertEquals(listOf(TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK), asked)
+        assertEquals(0, changed)
+    }
+
     @Test fun aSecondRequestWhileOneIsShownRunsNothing() {
         lock(a)
         SensitiveActionConfirmation.prompt = { _: Activity, _, _, finished -> held = finished }
