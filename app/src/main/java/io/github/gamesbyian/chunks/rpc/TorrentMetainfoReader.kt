@@ -438,8 +438,13 @@ object TorrentMetainfoReader {
      * Only the Local engine's verified registration accepts a hybrid. Every remote
      * submission boundary re-runs the strict v1 [preview], which still refuses it.
      */
-    fun reviewForAdd(bytes: ByteArray): TorrentMetainfoPreview =
-        previewForV1Intake(bytes) ?: hybridPreview(bytes, inspectV2(bytes))
+    fun reviewForAdd(bytes: ByteArray): TorrentMetainfoPreview {
+        previewForV1Intake(bytes)?.let { return it }
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        val checked = inspectCheckedV2(reader, reader.readRoot())
+        val hybrid = requireNotNull(checked.hybrid) { V2_ONLY_ADD_REFUSED }
+        return hybrid.copy(v2InfoHash = checked.layout.identity.v2)
+    }
 
     private fun previewForV1Intake(bytes: ByteArray): TorrentMetainfoPreview? {
         val reader = Reader(bytes)
@@ -448,19 +453,13 @@ object TorrentMetainfoReader {
         return if (info["meta version"] == null) reader.previewV1(root) else null
     }
 
-    private fun hybridPreview(bytes: ByteArray, definition: TorrentV2Definition): TorrentMetainfoPreview {
-        require(definition.identity.v1 != null) { V2_ONLY_ADD_REFUSED }
-        val root = Reader(bytes).readRoot()
-        val info = root["info"] as Map<*, *>
-        return v1Preview(root, info, definition.identity).copy(v2InfoHash = requireNotNull(definition.identity.v2))
-    }
-
-    /** Only explicit Local file intake can mint this review. Other clients keep their existing gates. */
+    /** Only explicit Local file intake can mint a pure-v2 review. */
     internal fun reviewLocalFile(bytes: ByteArray): LocalMetainfoPreview {
         previewForV1Intake(bytes)?.let { return it }
-        val definition = inspectV2(bytes)
-        if (definition.identity.v1 != null) return hybridPreview(bytes, definition)
-        val root = Reader(bytes, canonicalBinaryKeys = true).readRoot()
+        val reader = Reader(bytes, canonicalBinaryKeys = true)
+        val root = reader.readRoot()
+        val (definition, hybrid) = inspectCheckedV2(reader, root)
+        if (hybrid != null) return hybrid.copy(v2InfoHash = definition.identity.v2)
         val info = root["info"] as Map<*, *>
         val files = definition.files.map { TorrentMetainfoFile(definition.declaredBackingPath(it), it.length, false) }
         val size = files.fold(0L) { sum, file -> Math.addExact(sum, file.sizeBytes) }
@@ -496,7 +495,12 @@ object TorrentMetainfoReader {
         return inspectV2(reader, reader.readRoot())
     }
 
-    private fun inspectV2(reader: Reader, root: Map<String, Any>): TorrentV2Definition {
+    private fun inspectV2(reader: Reader, root: Map<String, Any>): TorrentV2Definition =
+        inspectCheckedV2(reader, root).layout
+
+    private data class CheckedV2(val layout: TorrentV2Definition, val hybrid: TorrentMetainfoPreview?)
+
+    private fun inspectCheckedV2(reader: Reader, root: Map<String, Any>): CheckedV2 {
         val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
         require(info["meta version"] == 2L) { "Expected BitTorrent metainfo version 2" }
         val name = cleanPart(info["name"])
@@ -517,7 +521,7 @@ object TorrentMetainfoReader {
         if (v1 != null) {
             TorrentV2Layout.requireHybridMatch(name, v1, info, definition.files)
         }
-        return definition
+        return CheckedV2(definition, v1)
     }
 
     private fun v1Preview(root: Map<*, *>, info: Map<*, *>, identity: TorrentIdentity): TorrentMetainfoPreview {

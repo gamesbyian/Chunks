@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.model.TransferDisplayNames
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -102,11 +103,12 @@ internal object SnapshotManifestV1 {
         val restorableCount: Int get() = manifest.items.count {
             it.recovery == Recovery.METAINFO || it.recovery == Recovery.MAGNET
         }
-        fun originalDefinition(row: Bep52Inventory): ByteArray {
+        fun originalDefinition(row: Bep52Inventory): ByteArray = checkedDefinition(row).second
+
+        fun checkedDefinition(row: Bep52Inventory): Pair<LocalMetainfoPreview, ByteArray> {
             require(row.hasDefinition && manifest.bep52.singleOrNull { it.identity == row.identity } == row)
             val bytes = requireNotNull(verifiedMetainfo(requireNotNull(row.identity.v2)))
-            verifyDefinition(row, bytes)
-            return bytes
+            return verifyDefinition(row, bytes) to bytes
         }
 
         val inventoryOnlyCount: Int get() = manifest.bep52.count { !it.hasDefinition } + manifest.items.count {
@@ -296,12 +298,13 @@ internal object SnapshotManifestV1 {
         return alias
     }
 
-    private fun verifyDefinition(row: Bep52Inventory, bytes: ByteArray) {
+    private fun verifyDefinition(row: Bep52Inventory, bytes: ByteArray): LocalMetainfoPreview {
         val preview = try { TorrentMetainfoReader.reviewLocalFile(bytes) }
         catch (failure: Exception) { throw IllegalArgumentException("Invalid BEP 52 definition", failure) }
         require(preview.identity == row.identity && preview.name == row.originalName) {
             "Snapshot BEP 52 identity or original name mismatch"
         }
+        return preview
     }
 
     private fun verify(

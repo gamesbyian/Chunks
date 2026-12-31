@@ -5,7 +5,6 @@ import io.github.gamesbyian.chunks.rpc.RemoteAddOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.StoppedRemoteAddPlan
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -95,12 +94,11 @@ internal class SnapshotRemoteDefinitionRestore(
                 val original = SnapshotVerifiedTorrentDocumentV1.prepare(archive, hash)
                 remaining -= original.byteCount
                 require(remaining >= 0)
-                val preview = TorrentMetainfoReader.preview(original.copyVerifiedBytes())
                 val magnet = "magnet:?xt=urn:btih:$hash"
                 val plan = if (selectedPlace == null)
                     StoppedRemoteAddPlan.fromMagnetAtRemoteDefault(magnet, place)
                 else StoppedRemoteAddPlan.fromMagnet(magnet, place)
-                val directory = if (preview.files.isNotEmpty()) place.trimEnd('/') + "/" + original.originalName else place
+                val directory = if (original.multiFile) place.trimEnd('/') + "/" + original.originalName else place
                 Review(this@SnapshotRemoteDefinitionRestore,
                     SnapshotRestoreOnceV1.itemArchiveFingerprint(archiveKey, hash),
                     original, observed, plan, directory, recoveryOnly)
@@ -199,10 +197,7 @@ internal class SnapshotRemoteDefinitionRestore(
             val original = withContext(Dispatchers.Default) {
                 SnapshotVerifiedTorrentDocumentV1.prepare(archive, hash)
             }
-            val fileLayout = withContext(Dispatchers.Default) {
-                TorrentMetainfoReader.preview(original.copyVerifiedBytes())
-            }
-            val expected = if (fileLayout.files.isNotEmpty())
+            val expected = if (original.multiFile)
                 place.trimEnd('/') + "/" + original.originalName else place
             expectedPlaces[hash] = expected
             val review = Review(this@SnapshotRemoteDefinitionRestore,

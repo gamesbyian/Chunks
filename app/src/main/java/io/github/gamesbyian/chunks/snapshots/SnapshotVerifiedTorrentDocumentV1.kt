@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 
 /**
@@ -8,15 +9,13 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
  * a torrent engine's backing files. Does not create an import or Add action.
  */
 internal object SnapshotVerifiedTorrentDocumentV1 {
-    private val hashPattern = Regex("[0-9a-f]{40}")
-    private const val MAX_TORRENT_BYTES = SnapshotArchiveV1.MAX_TORRENT_BYTES
-
     data class Prepared(
         val infoHashV1: String,
         val originalName: String,
         /** Deliberately avoids leaking private torrent names as document names. */
         val suggestedFilename: String,
         val bytes: ByteArray,
+        val multiFile: Boolean,
         private val originalDigest: String = SnapshotArchiveV1.digest(bytes)
     ) {
         val byteCount: Int get() = bytes.size
@@ -35,17 +34,7 @@ internal object SnapshotVerifiedTorrentDocumentV1 {
         source: SnapshotManifestV1.Verified,
         infoHashV1: String
     ): Prepared {
-        require(hashPattern.matches(infoHashV1)) { "Invalid v1 torrent identity" }
-        val item = source.manifest.items.singleOrNull { it.infoHashV1 == infoHashV1 }
-            ?: throw IllegalArgumentException("Torrent is absent from this archive")
-        require(item.recovery == SnapshotManifestV1.Recovery.METAINFO) {
-            "This item has no complete original torrent definition"
-        }
-        val frozen = source.verifiedMetainfo(infoHashV1)
-            ?: throw IllegalArgumentException("Verified torrent definition missing")
-        require(frozen.isNotEmpty() && frozen.size <= MAX_TORRENT_BYTES) {
-            "Torrent definition is empty or too large"
-        }
+        val (item, frozen) = source.originalV1Definition(infoHashV1)
         val parsed = try {
             TorrentMetainfoReader.preview(frozen)
         } catch (invalid: Exception) {
@@ -60,21 +49,40 @@ internal object SnapshotVerifiedTorrentDocumentV1 {
             infoHashV1,
             item.originalName,
             "chunks-" + infoHashV1.take(12) + ".torrent",
-            frozen
+            frozen,
+            multiFile = parsed.files.isNotEmpty()
         )
     }
 }
 
+private val v1Hash = Regex("[0-9a-f]{40}")
+
+private fun SnapshotManifestV1.Verified.originalV1Definition(
+    hash: String
+): Pair<SnapshotManifestV1.Item, ByteArray> {
+    require(v1Hash.matches(hash)) { "Invalid v1 torrent identity" }
+    val item = manifest.items.singleOrNull { it.infoHashV1 == hash }
+        ?: throw IllegalArgumentException("Torrent is absent from this archive")
+    require(item.recovery == SnapshotManifestV1.Recovery.METAINFO) {
+        "This item has no complete original torrent definition"
+    }
+    val bytes = verifiedMetainfo(hash)
+        ?: throw IllegalArgumentException("Verified torrent definition missing")
+    require(bytes.size in 1..SnapshotArchiveV1.MAX_TORRENT_BYTES) {
+        "Torrent definition is empty or too large"
+    }
+    return item to bytes
+}
+
 internal fun SnapshotManifestV1.Verified.addSource(
     hash: String, row: SnapshotManifestV1.Bep52Inventory?
-): Pair<io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview, ByteArray> {
-    val bytes = if (row == null) SnapshotVerifiedTorrentDocumentV1.prepare(this, hash).copyVerifiedBytes()
-    else {
+): Pair<LocalMetainfoPreview, ByteArray> {
+    if (row != null) {
         require(hash == row.identity.v2)
-        originalDefinition(row)
+        return checkedDefinition(row)
     }
-    val preview = TorrentMetainfoReader.reviewLocalFile(bytes)
-    if (row == null) require(preview.v2InfoHash == null && preview.infoHashV1 == hash)
-    else require(preview.identity == row.identity)
+    val (item, bytes) = originalV1Definition(hash)
+    val preview = TorrentMetainfoReader.preview(bytes)
+    require(preview.infoHashV1 == hash && preview.name == item.originalName)
     return preview to bytes
 }

@@ -41,7 +41,7 @@ class SnapshotRestoreOnceV1Test {
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
         val parsed = TorrentMetainfoReader.preview(bytes)
         return SnapshotVerifiedTorrentDocumentV1.Prepared(
-            parsed.infoHashV1, parsed.name, "private-document-name.torrent", bytes)
+            parsed.infoHashV1, parsed.name, "private-document-name.torrent", bytes, multiFile = parsed.files.isNotEmpty())
     }
 
     private class FakeTarget : SnapshotRestoreOnceV1.LocalTarget {

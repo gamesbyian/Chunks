@@ -21,7 +21,7 @@ class SnapshotLocalBatchRestoreV1Test {
             .toByteArray(Charsets.UTF_8)
         val hash = TorrentMetainfoReader.preview(bytes).infoHashV1
         return SnapshotVerifiedTorrentDocumentV1.Prepared(
-            hash, name, "chunks-" + hash.take(12) + ".torrent", bytes)
+            hash, name, "chunks-" + hash.take(12) + ".torrent", bytes, multiFile = false)
     }
 
     private class Store : SnapshotRestoreJournalV1.Store {
