@@ -34,28 +34,31 @@ internal object FolderDeliveryTreeGrants {
             confirmed = retained && commit()
             return confirmed
         } finally {
-            synchronized(confirming) {
+            val releasedWrite = synchronized(confirming) {
                 val active = confirming.getValue(tree)
                 if (active == 1) confirming.remove(tree) else confirming[tree] = active - 1
-                if (retained && !confirmed) releaseIfUnused(context, tree)
+                retained && !confirmed && releaseWriteIfUnused(context, tree)
             }
+            if (releasedWrite) AndroidTreeReadGrants.releaseUnused(context, tree)
         }
     }
 
     fun release(context: Context, route: String) {
         val tree = SafRoute.of(route)?.tree?.let(Uri::parse) ?: return
-        synchronized(confirming) { releaseIfUnused(context, tree) }
+        val releasedWrite = synchronized(confirming) { releaseWriteIfUnused(context, tree) }
+        if (releasedWrite) AndroidTreeReadGrants.releaseUnused(context, tree)
     }
 
-    private fun releaseIfUnused(context: Context, tree: Uri) {
+    /** Caller holds the confirmation monitor. Read-grant owners are consulted after releasing it. */
+    private fun releaseWriteIfUnused(context: Context, tree: Uri): Boolean {
         val key = tree.toString()
         if (tree in confirming || LocalFolderDeliveries.usesTree(key) || StandingFolderDeliveries.usesTree(key) ||
-            RemoteFolderCopies.usesTree(key) || RemoteStandingCopies.usesTree(key)) return
+            RemoteFolderCopies.usesTree(key) || RemoteStandingCopies.usesTree(key)) return false
         try {
             context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         } catch (_: SecurityException) {
             // Android already took the access back.
         }
-        AndroidTreeReadGrants.releaseUnused(context, tree)
+        return true
     }
 }
