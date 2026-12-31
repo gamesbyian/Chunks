@@ -8,10 +8,8 @@ import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.PublicationAlreadyRecorded
 import java.io.File
-import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.security.MessageDigest
 
 /** Local-only transaction for one reviewed document in Downloads/Chunks Exports.
  * The caller supplies fresh approval for that exact output target. The worker
@@ -281,21 +279,14 @@ internal object LocalRarDownloadsExtraction {
         context: Context, review: LocalArchiveInventory.Review, candidate: RarVolumeCandidates.Candidate,
         hashes: List<String>
     ): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        fun record(value: String) {
-            val data = value.toByteArray(Charsets.UTF_8)
-            digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(data.size).array())
-            digest.update(data)
+        val digest = ArchiveReceiptDigest("local-rar-downloads-v1", context.packageName,
+            review.full?.encode() ?: review.infoHash, review.savePath)
+        for (index in 0 until minOf(candidate.volumes.size, hashes.size)) {
+            val file = candidate.volumes[index].file
+            digest.field(file.index.toString())
+            digest.field(file.path)
+            digest.field(hashes[index])
         }
-        record("local-rar-downloads-v1")
-        record(context.packageName)
-        record(review.full?.encode() ?: review.infoHash)
-        record(review.savePath)
-        candidate.volumes.zip(hashes).forEach { (volume, hash) ->
-            record(volume.file.index.toString())
-            record(volume.file.path)
-            record(hash)
-        }
-        return digest.digest().toHexString(0, 16)
+        return digest.finish()
     }
 }

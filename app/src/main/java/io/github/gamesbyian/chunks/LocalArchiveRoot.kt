@@ -76,7 +76,7 @@ internal sealed interface LocalArchiveRoot {
         override fun groupId(context: Context, hashes: List<String>) = LocalZipPack.groupId(context, hash, place, full, files, hashes)
         override fun memberId(context: Context, hashes: List<String>, groupId: () -> String,
                               member: LocalArchiveOutputManifest.Member, onlyMember: Boolean) =
-            LocalZipTransferExtraction.digest("local-zip-pack-member-v1", groupId(), member.path, member.size.toString(), member.sha256)
+            archiveReceiptId("local-zip-pack-member-v1", groupId(), member.path, member.size.toString(), member.sha256)
     }
 
     /** A ZIP cut into volumes. They are joined into one private copy, which is then read as any ZIP is. */
@@ -91,11 +91,11 @@ internal sealed interface LocalArchiveRoot {
             it.token == token && it.place == place && it.full == full && files in it.splits
         } == true
         override fun groupId(context: Context, hashes: List<String>) =
-            LocalZipTransferExtraction.digest("local-split-zip-v1", context.packageName, full?.encode() ?: hash, place,
+            archiveReceiptId("local-split-zip-v1", context.packageName, full?.encode() ?: hash, place,
                 *files.flatMap { listOf(it.index.toString(), it.path) }.toTypedArray(), *hashes.toTypedArray())
         override fun memberId(context: Context, hashes: List<String>, groupId: () -> String,
                               member: LocalArchiveOutputManifest.Member, onlyMember: Boolean) =
-            LocalZipTransferExtraction.digest("local-split-zip-member-v1", groupId(), member.path, member.size.toString(), member.sha256)
+            archiveReceiptId("local-split-zip-member-v1", groupId(), member.path, member.size.toString(), member.sha256)
     }
 
     companion object {
