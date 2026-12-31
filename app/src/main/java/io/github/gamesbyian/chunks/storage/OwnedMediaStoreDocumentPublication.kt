@@ -263,22 +263,31 @@ internal object OwnedMediaStoreDocumentPublication {
             if (!OsConstants.S_ISREG(stat.st_mode) ||
                 stat.st_size != expectedSize)
                 throw IOException("MediaStore reopened object type or physical length disagrees")
-            val digest = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(CHUNK)
-            var done = 0L
-            while (done < expectedSize) {
-                if (cancelled()) throw IOException("MediaStore readback was cancelled")
-                val count = Os.pread(descriptor.fileDescriptor, buffer, 0,
-                    minOf(buffer.size.toLong(), expectedSize - done).toInt(), done)
-                if (count <= 0) throw IOException("MediaStore readback ended unexpectedly")
-                digest.update(buffer, 0, count)
-                done += count
-            }
-            val extra = Os.pread(descriptor.fileDescriptor, buffer, 0, 1, done)
-            if (cancelled()) throw IOException("MediaStore readback was cancelled")
-            if (extra != 0 || hex(digest.digest()) != expectedSha256)
+            if (readDescriptorDigest(descriptor.fileDescriptor, expectedSize, cancelled) != expectedSha256)
                 throw IOException("Independent MediaStore readback did not match original bytes")
         }
+    }
+
+    /** Hash the exact bytes of an already identified descriptor without changing its file offset. */
+    internal fun readDescriptorDigest(
+        descriptor: java.io.FileDescriptor, expectedSize: Long, cancelled: () -> Boolean = { false }
+    ): String {
+        require(expectedSize >= 0)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(expectedSize.coerceIn(1L, CHUNK.toLong()).toInt())
+        var position = 0L
+        while (position < expectedSize) {
+            if (cancelled()) throw IOException("MediaStore readback was cancelled")
+            val requested = minOf(buffer.size.toLong(), expectedSize - position).toInt()
+            val count = Os.pread(descriptor, buffer, 0, requested, position)
+            if (count !in 1..requested) throw IOException("MediaStore readback ended unexpectedly")
+            digest.update(buffer, 0, count)
+            position += count
+        }
+        val extra = Os.pread(descriptor, buffer, 0, 1, position)
+        if (cancelled()) throw IOException("MediaStore readback was cancelled")
+        if (extra != 0) throw IOException("Independent MediaStore readback did not match original bytes")
+        return hex(digest.digest())
     }
 
     fun publish(
