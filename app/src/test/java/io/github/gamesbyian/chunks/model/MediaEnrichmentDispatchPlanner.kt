@@ -1,8 +1,6 @@
 package io.github.gamesbyian.chunks.model
 
-/** Explicit scheduling source; simply opening transfer details cannot create a request. */
-enum class MediaLookupOrigin { USER_REQUEST, CONSENTED_BACKGROUND_ENRICHMENT }
-
+// Historical scheduling model. Live requests use MediaEnrichmentService and its inventory owner.
 data class MediaLookupIntent(
     val key: MediaMetadataCacheKey,
     val origin: MediaLookupOrigin,

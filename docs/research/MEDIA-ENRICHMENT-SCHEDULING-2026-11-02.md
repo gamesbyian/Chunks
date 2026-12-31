@@ -1,6 +1,8 @@
 # Offline-first metadata dispatch planning (2026-11-02)
 
-**Status:** pure Kotlin scheduling-policy model merged via [#1070](https://github.com/gamesbyian/Chunks/pull/1070), with a follow-up scheduling-correctness regression. No active provider HTTP calls, no Android service, no scheduled/background work, no release obligation. Uses the versioned typed cache key and `FETCH_ELIGIBLE` outcome merged via [#1053](https://github.com/gamesbyian/Chunks/pull/1053).
+**2026-12-31 disposition:** the prototype and its exact witnesses live in the JVM test source set. Live media work uses `MediaInventoryEnrichmentSession`, `TransferMediaController` and `MediaEnrichmentService` for lifecycle, request admission, rate policy and cache settlement.
+
+**Original status:** pure Kotlin scheduling-policy model merged via [#1070](https://github.com/gamesbyian/Chunks/pull/1070), with a follow-up scheduling-correctness regression. No active provider HTTP calls, no Android service, no scheduled/background work, no release obligation. Uses the versioned typed cache key and `FETCH_ELIGIBLE` outcome merged via [#1053](https://github.com/gamesbyian/Chunks/pull/1053).
 
 `MediaEnrichmentDispatchPlanner` maps already-authorized queued typed entity IDs, per-provider budgets, cache decisions and explicit device conditions to a *deterministic suggestion to send*, **not to a network operation**. The caller constructs intents only from user-requested enrichment or previously consented asynchronous inventory work. Opening Similar Transfers or a transfer-details pane never produces intents. The host must atomically reserve each selected request before issuing real HTTP, persist authoritative quota and negative-cache receipts, cancel on consent revocation/lock, retry only after confirmed provider conditions and never expose remote paths or tracker credentials.
 
