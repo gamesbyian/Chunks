@@ -79,10 +79,10 @@ internal object RemoteStandingCopies {
 
     @Synchronized fun load(context: Context) {
         if (loaded) return
-        loaded = true
         val stored = file(context)
         rules = if (!stored.baseFile.exists() && !File(stored.baseFile.path + ".bak").exists()) emptyList()
             else runCatching { decode(JSONObject(String(stored.readFully(), Charsets.UTF_8))) }.getOrNull()
+        loaded = true
     }
 
     /** Bind older permissions to their existing route before its mapping can change. */

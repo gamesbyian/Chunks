@@ -51,7 +51,6 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.schmizz.sshj.userauth.UserAuthException
-import org.json.JSONObject
 
 /**
  * Copies the files found in a server transfer's mapped folder to one new folder chosen on this device, or on an SFTP or
@@ -66,7 +65,7 @@ internal object RemoteFolderCopies {
     var copies by mutableStateOf<Map<String, LocalFolderDeliveries.Rule>>(emptyMap())
         private set
     val copied = mutableStateMapOf<String, Long>()
-    private var loaded = false
+    @Volatile private var loaded = false
     /** The running or waiting copy of each owner, by its rule's own ID, so an ended run cannot clear a newer one. */
     private class Run(val id: String, val settled: CompletableJob?)
     private val running = HashMap<String, Run>()
@@ -89,12 +88,12 @@ internal object RemoteFolderCopies {
 
     @Synchronized fun load(context: Context) {
         if (loaded) return
-        loaded = true
         copies = directory(context).listFiles().orEmpty().filter { it.name.endsWith(".json") }.mapNotNull { stored ->
-            runCatching { LocalFolderDeliveries.decode(JSONObject(String(AtomicFile(stored).readFully(), Charsets.UTF_8))) }.getOrNull()
+            LocalFolderDeliveries.readSavedRule(stored)
                 ?.takeIf { it.owner == stored.name.removeSuffix(".json") }
                 ?.let { if (it.phase == LocalFolderDeliveries.Phase.SENDING) it.copy(phase = LocalFolderDeliveries.Phase.RETRY, note = INTERRUPTED) else it }
         }.associateBy { it.owner }
+        loaded = true
     }
 
     @androidx.annotation.VisibleForTesting

@@ -14,6 +14,9 @@ import io.github.gamesbyian.chunks.storage.SftpReadPlace
 import io.github.gamesbyian.chunks.storage.WritableTreeProvider
 import java.io.File
 import java.util.Random
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
@@ -106,6 +109,30 @@ class RemoteStandingCopiesTest {
 
     private fun map(tree: String): RemotePathRule = RemotePathRule("/data", tree, RemotePathRule.Proof("a".repeat(40), 1, 1, 1))
         .also { assertTrue(RemotePathRuleStore(app).add("studio", it)) }
+
+    @Test fun pendingRestoreKeepsTheTreeUntilTheSavedOwnersAreKnown() {
+        val restoreStarted = CountDownLatch(1)
+        val mayRead = CountDownLatch(1)
+        val emptyDirectory = temp.newFolder("delayed-restore")
+        val context = object : android.content.ContextWrapper(app) {
+            override fun getNoBackupFilesDir(): File {
+                restoreStarted.countDown()
+                check(mayRead.await(10, TimeUnit.SECONDS))
+                return emptyDirectory
+            }
+        }
+        val tree = "content://provider/tree/still-owned"
+        val restore = FutureTask { RemoteStandingCopies.load(context) }
+        Thread(restore).start()
+        try {
+            assertTrue(restoreStarted.await(3, TimeUnit.SECONDS))
+            assertTrue(RemoteStandingCopies.usesTree(tree))
+        } finally {
+            mayRead.countDown()
+            restore.get(10, TimeUnit.SECONDS)
+        }
+        assertFalse(RemoteStandingCopies.usesTree(tree))
+    }
 
     @Test fun legacyStandingPermissionKeepsItsOriginalRouteAcrossReplacementAndRestart() {
         val mapping = map("content://server/tree")

@@ -36,7 +36,10 @@ internal data class SafRoute(val tree: String, val label: String) {
 
         /** The name the folder's app shows for the chosen folder. */
         fun label(resolver: ContentResolver, tree: Uri): String = runCatching {
-            resolver.openableDocumentName(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)))
+            val document = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            resolver.query(document, arrayOf(Document.COLUMN_DISPLAY_NAME), null as android.os.Bundle?, null)?.use { rows ->
+                if (rows.moveToFirst()) rows.openableName() else null
+            }
         }.getOrNull()?.filterNot(Char::isISOControl)?.take(200)?.ifBlank { null } ?: "Chosen folder"
     }
 }

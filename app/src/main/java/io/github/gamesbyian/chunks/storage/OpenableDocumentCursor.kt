@@ -34,7 +34,7 @@ private inline fun <T> ContentResolver.openableRow(
     return cursor?.use { if (it.moveToFirst()) read(it) else null }
 }
 
-private fun Cursor.openableName(): String? {
+internal fun Cursor.openableName(): String? {
     val index = getColumnIndex(OpenableColumns.DISPLAY_NAME)
     return if (index >= 0) getString(index) else null
 }
