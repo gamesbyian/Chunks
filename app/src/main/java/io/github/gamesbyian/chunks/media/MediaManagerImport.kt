@@ -11,6 +11,7 @@ import java.io.IOException
 import java.net.URI
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
@@ -185,52 +186,52 @@ internal class MediaManagerImport(
             .put("importMode", "Copy")
             .apply { if (hash != null) put("downloadClientId", hash.uppercase(Locale.ROOT)) }
             .toString().toByteArray(Charsets.UTF_8)
-        if (!io { receipts.claim(receipt) }) {
-            val (present, id) = io { receipts.lookup(receipt) }
-            return if (present) Outcome.AlreadyRequested(id) else Outcome.Refused(NOT_RECORDED)
-        }
+        var claimed = false
+        var possiblySent = false
         try {
-            currentCoroutineContext().ensureActive()
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            io { receipts.releaseUnsent(receipt) }
-            throw cancel
-        }
-        // Identity checks and the durable claim can outlive a saved client or rule.
-        if (!current()) {
-            io { receipts.releaseUnsent(receipt) }
-            return Outcome.Refused("The handoff changed.")
-        }
-        onDispatch()
-        val execution = currentCoroutineContext()
-        val reply = try {
-            runInterruptible(Dispatchers.IO) {
-                http.postJson(URI("$base/api/v3/command"), signed(key), body) { execution.isActive && current() }
+            if (!io { receipts.claim(receipt).also { claimed = it } }) {
+                val (present, id) = io { receipts.lookup(receipt) }
+                return if (present) Outcome.AlreadyRequested(id) else Outcome.Refused(NOT_RECORDED)
             }
-        } catch (notSent: ServiceRequestNotSent) {
-            io { receipts.releaseUnsent(receipt) }
-            return when (notSent.problem) {
-                ServiceHttpProblem.INVALID_ADDRESS -> refused(MediaManagerCheckResult.Refused.ADDRESS)
-                ServiceHttpProblem.PRIVATE_ADDRESS -> Outcome.Refused(
-                    "That ${kind.title} address is on a private network or this device. Check Home services access.")
-                else -> Outcome.Refused(notSent.message ?: MediaManagerCheckResult.Refused.REACHABILITY.message(kind))
+            val execution = currentCoroutineContext()
+            execution.ensureActive()
+            if (!current()) return Outcome.Refused("The handoff changed.")
+            onDispatch()
+            possiblySent = true
+            val reply = try {
+                runInterruptible(Dispatchers.IO) {
+                    http.postJson(URI("$base/api/v3/command"), signed(key), body) { execution.isActive && current() }
+                }
+            } catch (notSent: ServiceRequestNotSent) {
+                possiblySent = false
+                return when (notSent.problem) {
+                    ServiceHttpProblem.INVALID_ADDRESS -> refused(MediaManagerCheckResult.Refused.ADDRESS)
+                    ServiceHttpProblem.PRIVATE_ADDRESS -> Outcome.Refused(
+                        "That ${kind.title} address is on a private network or this device. Check Home services access.")
+                    else -> Outcome.Refused(notSent.message ?: MediaManagerCheckResult.Refused.REACHABILITY.message(kind))
+                }
+            } catch (_: IOException) {
+                return Outcome.Uncertain
             }
-        } catch (_: IOException) {
-            return Outcome.Uncertain
-        }
-        val (status, bytes) = reply
-        if (status in 300..399 || status in 400..499 && status != 408 && status != 409 && status != 429) {
-            // A definite refusal before acceptance: the manager queued nothing.
-            io { receipts.releaseUnsent(receipt) }
-            return when (status) {
-                in 300..399 -> refused(MediaManagerCheckResult.Refused.REDIRECT)
-                401, 403 -> refused(MediaManagerCheckResult.Refused.AUTHORIZATION)
-                else -> Outcome.Refused(MediaManagerCheckResult.Refused.RECEIPT.message(kind), item = true)
+            val (status, bytes) = reply
+            if (status in 300..399 || status in 400..499 && status != 408 && status != 409 && status != 429) {
+                // A definite refusal before acceptance: the manager queued nothing.
+                possiblySent = false
+                return when (status) {
+                    in 300..399 -> refused(MediaManagerCheckResult.Refused.REDIRECT)
+                    401, 403 -> refused(MediaManagerCheckResult.Refused.AUTHORIZATION)
+                    else -> Outcome.Refused(MediaManagerCheckResult.Refused.RECEIPT.message(kind), item = true)
+                }
+            }
+            if (status != 201 && status != 200) return Outcome.Uncertain
+            val accepted = command(bytes, path) ?: return Outcome.Uncertain
+            kotlinx.coroutines.withContext(NonCancellable + Dispatchers.IO) { receipts.record(receipt, accepted.id) }
+            return follow(base, key, receipt, path, accepted.id, current)
+        } finally {
+            if (claimed && !possiblySent) kotlinx.coroutines.withContext(NonCancellable + Dispatchers.IO) {
+                receipts.releaseUnsent(receipt)
             }
         }
-        if (status != 201 && status != 200) return Outcome.Uncertain
-        val accepted = command(bytes, path) ?: return Outcome.Uncertain
-        io { receipts.record(receipt, accepted.id) }
-        return follow(base, key, receipt, path, accepted.id, current)
     }
 
     /** Read one previously acknowledged automatic scan. Never settle or release the import claim here. */

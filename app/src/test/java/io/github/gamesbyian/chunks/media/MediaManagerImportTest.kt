@@ -108,6 +108,19 @@ class MediaManagerImportTest {
         assertEquals(1, fake.posts.size)
     }
 
+    @Test fun cancellationBeforeDispatchReleasesOnlyTheUnsentClaim() = runBlocking {
+        val fake = Fake(MediaManagerKind.SONARR)
+        val importer = adapter(fake)
+        val failure = runCatching {
+            importer.request("https://manager.example", key, path, null,
+                onDispatch = { throw kotlinx.coroutines.CancellationException("fixture left before dispatch") })
+        }.exceptionOrNull()
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+        assertTrue(fake.posts.isEmpty())
+        assertTrue(importer.request("https://manager.example", key, path, null) is MediaManagerImport.Outcome.Observed)
+        assertEquals(1, fake.posts.size)
+    }
+
     @Test fun aSecondRequestForTheSameFolderIsNeverSentAndCheckIsReadOnly() = runBlocking {
         val fake = Fake(MediaManagerKind.SONARR)
         val adapter = adapter(fake)
