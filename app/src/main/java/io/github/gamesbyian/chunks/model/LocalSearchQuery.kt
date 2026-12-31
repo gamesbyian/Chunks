@@ -7,6 +7,11 @@ import java.util.Locale
 internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
     enum class Domain(val maxEdits: Int) { FILES(1), TRANSFERS(2), OPTIONS(3) }
 
+    /** A fixed options label, alias list or description reused across query edits. */
+    class OptionsText(val text: String) {
+        internal val tokens = tokenize(text, Domain.OPTIONS)
+    }
+
     private val literal = rawQuery.trim()
     val isBlank: Boolean get() = literal.isEmpty()
     private val normalized = normalize(literal)
@@ -15,7 +20,7 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
     private val terms = if (approximate) {
         words.findAll(normalized).map { match ->
             val word = match.value
-            val exact = exactWord(word)
+            val exact = exactWord(word, domain)
             val budget = if (exact) 0 else when (word.length) {
                 in 4..7 -> 1
                 in 8..12 -> 2
@@ -33,22 +38,21 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         val candidates = fields.filterNotNull()
         if (extensions.isNotEmpty() && (extensions.size != 1 ||
                 candidates.none { fileExtension(normalize(it)) == extensions.single() })) return null
+        return score(candidates) { candidates.flatMap { tokenize(it, domain) } }
+    }
+
+    fun cost(vararg fields: OptionsText): Int? =
+        score(fields.map { it.text }) { fields.flatMap { it.tokens } }
+
+    private inline fun score(candidates: List<String>, candidatesTokens: () -> List<Token>): Int? {
+        if (isBlank) return 0
         if (candidates.any { it.equals(literal, ignoreCase = true) }) return 0
         if (candidates.any { it.startsWith(literal, ignoreCase = true) }) return 1
         val literalSubstringAllowed = domain != Domain.OPTIONS || terms.none { it.word.length <= 3 }
         if (literalSubstringAllowed && candidates.any { it.contains(literal, ignoreCase = true) }) return 2
         if (terms.isEmpty()) return null
 
-        val tokens = candidates.flatMap { field ->
-            val value = normalize(field)
-            val suffix = fileExtension(value)
-            words.findAll(value).map { match ->
-                val word = match.value
-                Token(word, exactWord(word) ||
-                    (suffix == word && match.range.last == value.lastIndex &&
-                        (domain == Domain.FILES || word in knownExtensions)))
-            }.toList()
-        }
+        val tokens = candidatesTokens()
         var cost = 3
         var distance: EditDistance? = null
         for (term in terms) {
@@ -65,8 +69,8 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         return cost
     }
 
-    fun matchesAlias(aliases: String): Boolean =
-        terms.size == 1 && words.findAll(normalize(aliases)).any { it.value == normalized }
+    fun matchesAlias(aliases: OptionsText): Boolean =
+        terms.size == 1 && aliases.tokens.any { it.word == normalized }
 
     /**
      * Readable authorized fields can match approximately. An identity-shaped
@@ -100,12 +104,8 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         return if (fuzzyCost <= term.edits) 2 + fuzzyCost else NO_MATCH
     }
 
-    private fun exactWord(word: String): Boolean =
-        word.any(Char::isDigit) || (domain == Domain.FILES && word in knownExtensions) ||
-            (word.length in hashLengths && hashPattern.matches(word))
-
     private data class Term(val word: String, val exact: Boolean, val edits: Int)
-    private data class Token(val word: String, val exact: Boolean)
+    internal data class Token(val word: String, val exact: Boolean)
 
     /** Adjacent transposition (optimal string alignment), restricted to cells within the edit budget. */
     private class EditDistance(width: Int) {
@@ -165,6 +165,21 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         )
 
         private fun normalize(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+
+        private fun exactWord(word: String, domain: Domain): Boolean =
+            word.any(Char::isDigit) || (domain == Domain.FILES && word in knownExtensions) ||
+                (word.length in hashLengths && hashPattern.matches(word))
+
+        private fun tokenize(field: String, domain: Domain): List<Token> {
+            val value = normalize(field)
+            val suffix = fileExtension(value)
+            return words.findAll(value).map { match ->
+                val word = match.value
+                Token(word, exactWord(word, domain) ||
+                    (suffix == word && match.range.last == value.lastIndex &&
+                        (domain == Domain.FILES || word in knownExtensions)))
+            }.toList()
+        }
 
         private fun fileExtension(value: String): String? {
             val leaf = value.fileLabelLeaf()
