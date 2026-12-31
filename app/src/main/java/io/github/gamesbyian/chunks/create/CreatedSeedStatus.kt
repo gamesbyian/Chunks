@@ -42,7 +42,7 @@ internal fun createdSeedReading(engine: LocalTorrentEngine, seed: CreateSeedCopy
     val original = seed.registration
     if (original.infoHash != seed.identity.legacyLocator() ||
         original.verifiedV2Identity != seed.identity.takeIf { it.v2 != null }) return null
-    val row = engine.status(original.infoHash) ?: return null
+    val row = engine.status(original.infoHash, readAvailability = false) ?: return null
     if (row.identityUnresolved || !row.metadataKnown || row.infoHash != original.infoHash ||
         row.nativeReviewToken != original.nativeReviewToken || row.savePath != original.savePath ||
         row.verifiedV2Identity != original.verifiedV2Identity || !engine.registrationCurrent(original)) return null
