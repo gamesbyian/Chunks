@@ -169,9 +169,26 @@ function offerQr(s, code) {
   } else ui.qrStatus.textContent = 'Too large for QR. Use the code or .torrent instead.'
 }
 
+function offerDefinition(s) {
+  return s.offerDownload('definition', new Blob([s.plan.bytes], { type: 'application/x-bittorrent' }))
+}
+
+function offerVerifiedPayload(s, data, digest) {
+  if (!keepSession(s)) return false
+  if (s.expected && s.expected !== digest) {
+    stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
+    return false
+  }
+  s.digest = digest
+  ui.save.href = s.offerDownload('payload', new Blob([data], { type: 'application/octet-stream' }))
+  ui.saveDefinition.href = offerDefinition(s)
+  ui.save.hidden = ui.saveDefinition.hidden = false
+  showDigest(digest)
+  return true
+}
+
 function offerSharing(s, file, code) {
-  const { plan } = s
-  ui.download.href = s.offerDownload('definition', new Blob([plan.bytes], { type: 'application/x-bittorrent' }))
+  ui.download.href = offerDefinition(s)
   ui.generated.value = code
   try {
     s.definitionLinkForSharing = definitionLink(location.href, code)
@@ -310,10 +327,9 @@ ui.review.onclick = async () => {
       if (session !== s) return
       recovered = 'Pieces used per copy in selection order: ' + result.used.join(', ') + '. '
       recoveredData = result.data
-      original = new Blob([recoveredData], { type: 'application/octet-stream' })
     }
     if (offline || ui.role.value === 'seed') {
-      if (original?.size !== length) throw new Error()
+      if (!recoveredData && original?.size !== length) throw new Error()
       const data = recoveredData ?? new Uint8Array(await original.arrayBuffer())
       s.digest = await verify(s.plan, data, () => ownsSession(s))
       if (!offline) s.data = data
@@ -323,6 +339,7 @@ ui.review.onclick = async () => {
     }
     if (session !== s) return
     if (offline) {
+      if (recoveredData) original = new Blob([recoveredData], { type: 'application/octet-stream' })
       showDigest(s.digest)
       offerSharing(s, original, toCode(s.plan))
       if (repairing) {
@@ -441,7 +458,6 @@ function directCandidate(s) {
 ui.disconnect.onclick = () => {
   const s = session
   if (!s?.hasDownload('payload') || !s.client || s.client.destroyed || s.disconnecting) return
-  s.disconnecting = true
   ui.disconnect.hidden = true
   report('Closing peer and tracker connections…')
   s.disconnect().then(() => {
@@ -519,15 +535,9 @@ ui.completeLocal.onclick = async () => {
         'Check another copy here. Reconnecting clears offline additions.')
     }
     s.offline = null
-    if (s.expected && s.expected !== result.digest)
-      return stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
-    s.digest = result.digest
-    ui.save.href = s.offerDownload('payload', new Blob([result.data], { type: 'application/octet-stream' }))
-    ui.saveDefinition.href = s.offerDownload('definition', new Blob([s.plan.bytes], { type: 'application/x-bittorrent' }))
-    ui.save.hidden = ui.saveDefinition.hidden = false
+    if (!offerVerifiedPayload(s, result.data, result.digest)) return
     ui.summary.hidden = ui.finishLocal.hidden = true
     s.partial = s.tracker = null
-    showDigest(s.digest)
     report('Verified ' + s.plan.length + ' bytes without reconnecting. ' +
       (s.expected ? 'Expected SHA-256 matched. ' : '') + 'Save before the original session expires.')
   } catch {
@@ -646,12 +656,9 @@ ui.start.onclick = async () => {
         try {
           const data = new Uint8Array(await torrent.files[0].arrayBuffer())
           if (!keepSession(s)) return
-          s.digest = await verify(s.plan, data, () => ownsSession(s))
-          if (!keepSession(s)) return
-          if (s.expected && s.expected !== s.digest)
-            return stop('File SHA-256 mismatch. Downloads blocked. Peers may have received pieces.')
-          showDigest(s.digest)
-          if (s.connected && performance.now() < s.expires && !document.hidden) {
+          const digest = await verify(s.plan, data, () => ownsSession(s))
+          if (!offerVerifiedPayload(s, data, digest)) return
+          if (s.connected) {
             const receipt = {
               format: 'chunks-browser-connection-v1',
               transport: 'WebRTC',
@@ -667,9 +674,7 @@ ui.start.onclick = async () => {
             )
             ui.receiptPanel.hidden = false
           }
-          ui.save.href = s.offerDownload('payload', new Blob([data], { type: 'application/octet-stream' }))
-          ui.saveDefinition.href = s.offerDownload('definition', new Blob([bytes], { type: 'application/x-bittorrent' }))
-          ui.save.hidden = ui.disconnect.hidden = ui.saveDefinition.hidden = false
+          ui.disconnect.hidden = false
           s.stopReporting()
           report('Verified ' + length + ' bytes. ' +
             (s.partial ? 'Reused ' + byteCount(s.partial.reused, 'local') + '. ' : '') +

@@ -36,6 +36,10 @@ export class PeerSession {
     this.#report = undefined
   }
 
+  get disconnecting() {
+    return this.#disconnecting !== undefined
+  }
+
   disconnect() {
     if (this.#disconnecting) return this.#disconnecting
     if (!this.client || this.client.destroyed) return Promise.resolve()
