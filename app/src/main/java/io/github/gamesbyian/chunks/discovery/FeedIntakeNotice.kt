@@ -28,7 +28,6 @@ internal object FeedIntakeNotice {
         try {
             val manager = context.getSystemService(NotificationManager::class.java)
             AppNoticeChannel.FEEDS.register(manager)
-                .apply { description = "Transfers that your feed rules added" })
             val unread = manager.activeNotifications.firstOrNull { it.id == ID }?.notification?.extras
             val added = (unread?.getInt(ADDED) ?: 0) + if (confirmed) 1 else 0
             val unconfirmed = (unread?.getInt(UNCONFIRMED) ?: 0) + if (confirmed) 0 else 1
