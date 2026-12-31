@@ -218,12 +218,7 @@ internal object LocalPinnedPayloadRead {
             val bytes = object : io.github.gamesbyian.chunks.engine.PieceBytes(expected.size) {
                 override fun read(offset: Long, into: ByteArray, at: Int, length: Int) {
                     require(offset >= 0 && length >= 0 && offset <= size - length)
-                    var done = 0
-                    while (done < length) {
-                        val n = android.system.Os.pread(fd, into, at + done, length - done, offset + done)
-                        if (n <= 0 || n > length - done) throw IOException("Incomplete piece read")
-                        done += n
-                    }
+                    PinnedRegularFile.readExactly(fd, offset, into, at, length)
                 }
             }
             val value = use(bytes, result.sha256)
@@ -244,12 +239,7 @@ internal object LocalPinnedPayloadRead {
         fun next(at: Int): T {
             if (at == files.size) return use(PinnedFiles { file, offset, into, count ->
                 if (offset < 0 || count < 0 || offset > files[file].second.size - count) throw IOException("Range outside the reviewed file")
-                var done = 0
-                while (done < count) {
-                    val n = android.system.Os.pread(open[file], into, done, count - done, offset + done)
-                    if (n <= 0 || n > count - done) throw IOException("Incomplete range read")
-                    done += n
-                }
+                PinnedRegularFile.readExactly(open[file], offset, into, 0, count)
             })
             val (file, expected) = files[at]
             return readPinned(root, file, expected.size, 0, cancelled, false, {}, expected) { fd, _ ->
@@ -293,12 +283,7 @@ internal object LocalPinnedPayloadRead {
         consume: (InputStream, String) -> T
     ): T = readPinned(sourceRoot, file, expectedLength, 0, cancelled, false, {}) { fd, result ->
         proof?.verify(file, expectedLength, result.sha256, cancelled) { position, block, count ->
-            var read = 0
-            while (read < count) {
-                val n = android.system.Os.pread(fd, block, read, count - read, position + read)
-                if (n <= 0 || n > count - read) throw IOException("Incomplete piece read")
-                read += n
-            }
+            PinnedRegularFile.readExactly(fd, position, block, 0, count)
         }
         ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd)).use { input ->
             consume(input, result.sha256)
@@ -313,12 +298,7 @@ internal object LocalPinnedPayloadRead {
         val content = object : io.github.gamesbyian.chunks.storage.SftpDelivery.Content {
             override fun size() = expectedLength
             override fun read(offset: Long, into: ByteArray, length: Int) {
-                var done = 0
-                while (done < length) {
-                    val n = android.system.Os.pread(fd, into, done, length - done, offset + done)
-                    if (n <= 0 || n > length - done) throw IOException("Incomplete source read")
-                    done += n
-                }
+                PinnedRegularFile.readExactly(fd, offset, into, 0, length)
             }
         }
         proof?.verify(file, expectedLength, result.sha256, cancelled) { position, block, count ->

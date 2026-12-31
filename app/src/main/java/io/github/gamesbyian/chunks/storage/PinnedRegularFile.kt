@@ -21,6 +21,19 @@ internal object PinnedRegularFile {
     inline fun <T> inspect(file: File, read: (FileDescriptor, StructStat) -> T): T =
         open(file, closeAfterRead = true, read)
 
+    /** Fill one range through the caller's descriptor without changing its stream offset. */
+    fun readExactly(fd: FileDescriptor, position: Long, target: ByteArray, offset: Int, length: Int) {
+        require(offset in 0..target.size && length in 0..target.size - offset)
+        require(position in 0..Long.MAX_VALUE - length)
+        var done = 0
+        while (done < length) {
+            val remaining = length - done
+            val count = Os.pread(fd, target, offset + done, remaining, position + done)
+            if (count !in 1..remaining) throw IOException("Source ended or stopped making progress")
+            done += count
+        }
+    }
+
     /** Read exactly one file through a borrowed descriptor without moving its offset. */
     inline fun forEachExactChunk(
         fd: FileDescriptor, length: Long, buffer: ByteArray, cancelled: () -> Boolean,
