@@ -217,14 +217,6 @@
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
-  "kind": "broad-catch",
-  "fingerprint": "a1f540da727ea0439cc3f179",
-  "count": 1,
-  "disposition": "SAFE-NONSUSPEND",
-  "reason": "RemoteCredentialLock.saveVerifiedPairIfCurrent and RemoteRememberChoice.declineIfCurrent are plain funs."
- },
- {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
   "kind": "runCatching",
   "fingerprint": "2b50aedf385d4bfad386ecc5",
   "count": 1,

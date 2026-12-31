@@ -334,10 +334,9 @@ internal fun ChunksApp(
     val context = LocalContext.current
     val savedConnections = rememberSavedRemoteProfiles(credentialChanges) ?: return
     val vault = savedConnections.vault
-    val profileRoster = savedConnections.rTorrentStore
-    var remembered by savedConnections.remembered
-    var savedProfiles by savedConnections.rTorrent
-    var savedProtocolProfiles by savedConnections.protocols
+    val remembered by savedConnections.remembered
+    val savedProfiles by savedConnections.rTorrent
+    val savedProtocolProfiles by savedConnections.protocols
     var credentialNotice by savedConnections.notice
     // The optional backend choice persists as nonsecret UI state; a password,
     // accepted read, client transport or authentication ticket never does.
@@ -370,7 +369,7 @@ internal fun ChunksApp(
     // would disable legitimate read-only reconnect after ordinary process death.
     var explicitDisconnectSuppressed by rememberSaveable { mutableStateOf(savedConnections.signedOut) }
     val reconnect = remoteSession.reconnect
-    var savedLoginPresent by savedConnections.hasSaved
+    val savedLoginPresent by savedConnections.hasSaved
     val hasSavedRemoteForWelcome = savedLoginPresent || remembered != null ||
         savedProfiles.isNotEmpty() || savedProtocolProfiles.isNotEmpty()
     // A2611-02: the authenticated session, its inventory, fences and readback
@@ -1285,67 +1284,19 @@ internal fun ChunksApp(
                             }
                             // Signing in again never moves the current screen.
                         }
-                        // A successful authenticated Connect is the only time
-                        // the default-on vault may save fresh credentials.
-                        // Failures never persist an unverified password.
-                        val retained = withContext(Dispatchers.IO) {
-                            try {
-                                if (saveThisLogin) {
-                                    RemoteCredentialLock.saveVerifiedPairIfCurrent(
-                                        vault, profileRoster, verifiedSettings,
-                                        credentialTicket, preferredConnectionName
-                                    )
-                                } else {
-                                    // A superseded or canceled Connect must not
-                                    // erase a newer account's saved credentials.
-                                    // Hold the same monitor across the epoch
-                                    // check and the destructive opt-out.
-                                    RemoteRememberChoice.declineIfCurrent(
-                                        vault, credentialTicket
-                                    )
-                                }
-                            } catch (_: Exception) { false }
-                        }
-                        // IO can outlive a UI session change. Never write a
-                        // stale Connect's notice/profile state over a new
-                        // authenticated session or a disconnected form.
-                        if (remoteFence.current(ticket) && server === candidate &&
-                            credentialChanges.isLatest(connectedUiRevision)) {
-                            val refreshed = withContext(Dispatchers.IO) { profileRoster.list() }
-                            // Either IO may suspend; do not let this
-                            // Connect overwrite a subsequent Forget or
-                            // another authenticated screen's state.
-                            if (remoteFence.current(ticket) && server === candidate &&
-                                credentialChanges.isLatest(connectedUiRevision)) {
-                                savedProfiles = refreshed
-                                // Only a confirmed paired save makes this draft safe
-                                // to refill/reconnect after recreation. A full roster,
-                                // failed vault commit or in-flight IO may leave the
-                                // previous account in the vault.
-                                if (saved == null || !connectionDraftEdited) connectionDraftEdited = !(retained && saveThisLogin)
-                                if (retained && saveThisLogin) remembered = verifiedSettings
-                                savedLoginPresent = vault.hasSavedLogin() || refreshed.isNotEmpty()
-                                credentialNotice = when {
-                                    !retained -> "Connected, but login remembering settings could not be saved. " +
-                                        "Confirm the preference before restarting."
-                                    !saveThisLogin -> "Connected without remembering credentials. Your opt-out persists across restarts."
-                                    else -> null
-                                }
-                                // Do not retain another copy in the screen field.
-                                if (saved == null || !connectionDraftEdited) secret.clear()
-                                val verifiedId = io.github.gamesbyian.chunks.model
-                                    .EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
-                                val savedName = refreshed.firstOrNull {
-                                    it.id == verifiedId
-                                }?.label
-                                // Never resurrect a dismissed acknowledgement,
-                                // and never call a pending save "saved".
-                                connectionUi.verifiedConnectionNotice?.let { existing ->
-                                    connectionUi.verifiedConnectionNotice = existing.copy(
-                                        label = savedName ?: existing.label,
-                                        saved = retained && saveThisLogin && savedName != null
-                                    )
-                                }
+                        val settlement = savedConnections.settleVerifiedRTorrent(
+                            verifiedSettings, credentialTicket, preferredConnectionName, saveThisLogin, connectedUiRevision
+                        ) { remoteFence.current(ticket) && server === candidate }
+                        if (settlement != null) {
+                            if (saved == null || !connectionDraftEdited)
+                                connectionDraftEdited = !(settlement.persisted && saveThisLogin)
+                            // Do not retain another copy in the screen field.
+                            if (saved == null || !connectionDraftEdited) secret.clear()
+                            connectionUi.verifiedConnectionNotice?.let { existing ->
+                                connectionUi.verifiedConnectionNotice = existing.copy(
+                                    label = settlement.savedLabel ?: existing.label,
+                                    saved = settlement.persisted && saveThisLogin && settlement.savedLabel != null
+                                )
                             }
                         }
                     }
@@ -1362,10 +1313,7 @@ internal fun ChunksApp(
                         else ConnectionDiagnostics()
                     }
                 } finally {
-                    if (remoteFence.current(ticket) && server == null) loading = false
-                    // On success, the session is no longer in the connection UI,
-                    // but the busy indicator must also return to idle.
-                    if (remoteFence.current(ticket) && server != null) loading = false
+                    if (remoteFence.current(ticket)) loading = false
                 }
             }
         }
@@ -2183,8 +2131,7 @@ internal fun ChunksApp(
                         check(inventoryAccount === inventoryOwner && RemoteCredentialLock.current(ticket))
                         val profile = roster?.firstOrNull { it.id == inventoryOwner.id }
                         if (roster != null && profile != null) {
-                            savedProtocolProfiles = roster
-                            savedLoginPresent = true
+                            savedConnections.publishVerifiedProtocols(roster)
                             "BiglyBT · " + profile.label + " · Saved connection"
                         } else "BiglyBT · Connected but this login could not be saved"
                     }
@@ -2388,7 +2335,7 @@ internal fun ChunksApp(
                                 }
                                 val id = verified.read.environment.value
                                 if (roster != null) {
-                                    savedProtocolProfiles = roster
+                                    savedConnections.publishVerifiedProtocols(roster)
                                     transientReadOnlyProfile = null
                                     connectWitness?.mark(TypedConnectStageWitness.Phase.SAVED_PUBLISHED)
                                 } else {
@@ -2403,8 +2350,6 @@ internal fun ChunksApp(
                                 endpoint = config.credentials.endpoint
                                 secret.clear()
                                 connectionUi.delugeDaemonHostId = config.delugeDaemonHostId.orEmpty()
-                                savedLoginPresent = vault.hasSavedLogin() || savedProfiles.isNotEmpty() ||
-                                    savedProtocolProfiles.isNotEmpty()
                                 credentialNotice = when {
                                     roster != null -> null
                                     saveThisLogin -> "Connected, but this login could not be saved. " +
