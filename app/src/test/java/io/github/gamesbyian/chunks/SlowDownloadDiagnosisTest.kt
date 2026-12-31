@@ -19,6 +19,8 @@ import io.github.gamesbyian.chunks.model.TrackerFacts
 import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -267,6 +269,32 @@ class SlowDownloadDiagnosisTest {
         rule.waitUntil(5_000) {
             rule.onAllNodesWithText("Results from the last check.", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test fun cancellingTheCheckRetiresBothOptionalReads() {
+        val started = AtomicInteger()
+        val retired = AtomicInteger()
+        suspend fun hold(): Nothing {
+            started.incrementAndGet()
+            try {
+                awaitCancellation()
+            } finally {
+                retired.incrementAndGet()
+            }
+        }
+        rule.setContent {
+            ChunksTheme {
+                Surface {
+                    SlowDownloadDiagnosisSection(detail(1_000), readReported = { hold() }, readFreeSpace = { hold() })
+                }
+            }
+        }
+
+        rule.onNodeWithText("Diagnose").performClick()
+        rule.waitUntil(5_000) { started.get() == 2 }
+        rule.onNodeWithText("Cancel check").performClick()
+        rule.waitUntil(5_000) { retired.get() == 2 }
+        rule.onNodeWithText("Check cancelled. Nothing was changed.").assertExists()
     }
 
     @Test fun withoutEnoughCurrentReadsTheCheckStopsAndSaysSo() {
