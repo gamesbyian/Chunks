@@ -6,6 +6,9 @@ import io.github.gamesbyian.chunks.DeviceTransferConditions
 
 import io.github.gamesbyian.chunks.CompletionHours
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
+import io.github.gamesbyian.chunks.DispatchPreference
+import io.github.gamesbyian.chunks.decodeDispatchIds
+import io.github.gamesbyian.chunks.encodeDispatchIds
 import io.github.gamesbyian.chunks.retainDispatches
 
 import io.github.gamesbyian.chunks.WebTraffic
@@ -233,33 +236,31 @@ internal object FeedAutoIntake {
     class Store(context: Context) {
         private val prefs = context.applicationContext.getSharedPreferences("chunks_feed_auto_intake_v1", Context.MODE_PRIVATE)
 
+        private val savedRules = DispatchPreference(prefs, K_RULES, "{}") { source ->
+            val json = JSONObject(source)
+            json.keys().asSequence().associateWith { id -> decodeRule(id, json.getJSONObject(id)) }
+        }
+        private val savedJournal = DispatchPreference(prefs, K_JOURNAL, "[]") { source ->
+            val json = JSONArray(source)
+            List(json.length()) { index -> decodeRecord(json.getJSONObject(index)) }
+        }
+        private val savedDispatches = DispatchPreference(prefs, K_SENT, "{}") { source ->
+            decodeDispatchIds(source, ::isIdentity)
+        }
+
         /** Null when any stored rule cannot be read. */
         fun rulesOrNull(): Map<String, Rule>? = synchronized(LOCK) {
-            if (recoveryRules != null) return@synchronized null
-            try {
-                val json = JSONObject(prefs.getString(K_RULES, "{}") ?: "{}")
-                json.keys().asSequence().toList().associateWith { id -> decodeRule(id, json.getJSONObject(id)) }
-            } catch (_: Exception) { null }
+            if (recoveryRules == null) savedRules.read() else null
         }
 
         fun rules(): Map<String, Rule> = rulesOrNull().orEmpty()
 
         /** Null when any stored record cannot be read. */
-        fun journalOrNull(): List<Record>? = synchronized(LOCK) {
-            try {
-                val json = JSONArray(prefs.getString(K_JOURNAL, "[]") ?: "[]")
-                (0 until json.length()).map { decodeRecord(json.getJSONObject(it)) }
-            } catch (_: Exception) { null }
-        }
+        fun journalOrNull(): List<Record>? = synchronized(LOCK) { savedJournal.read() }
 
         fun journal(): List<Record> = journalOrNull().orEmpty()
 
-        private fun sentOrNull(): Map<String, List<String>>? = try {
-            val json = JSONObject(prefs.getString(K_SENT, "{}") ?: "{}")
-            json.keys().asSequence().toList().associateWith { id ->
-                json.getJSONArray(id).let { a -> (0 until a.length()).map { a.getString(it).also { h -> require(isIdentity(h)) } } }
-            }
-        } catch (_: Exception) { null }
+        private fun sentOrNull(): Map<String, List<String>>? = savedDispatches.read()
 
         /** Everything readable. Otherwise nothing is sent and only [reset] changes the store. */
         fun readable(): Boolean = synchronized(LOCK) { rulesOrNull() != null && journalOrNull() != null && sentOrNull() != null }
@@ -327,7 +328,7 @@ internal object FeedAutoIntake {
             val settled = current.filter { !it.state.open }
             val next = listOf(record) + open + settled.take(maxOf(0, MAX_JOURNAL - open.size - 1))
             sent[record.feedId] = listOf(record.hash) + sent[record.feedId].orEmpty()
-            write { putString(K_JOURNAL, encodeJournal(next)).putString(K_SENT, encodeSent(sent)) } &&
+            write { putString(K_JOURNAL, encodeJournal(next)).putString(K_SENT, encodeDispatchIds(sent)) } &&
                 journalOrNull()?.any { it.key == record.key } == true
         }
 
@@ -357,7 +358,7 @@ internal object FeedAutoIntake {
             val current = journalOrNull() ?: return@synchronized false
             val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
             sent[record.feedId] = sent[record.feedId].orEmpty().filter { it != record.hash }
-            write { putString(K_JOURNAL, encodeJournal(current.filter { it.key != record.key })).putString(K_SENT, encodeSent(sent)) }
+            write { putString(K_JOURNAL, encodeJournal(current.filter { it.key != record.key })).putString(K_SENT, encodeDispatchIds(sent)) }
         }
 
         /**
@@ -369,7 +370,7 @@ internal object FeedAutoIntake {
             val sent = retained(current) ?: return@synchronized false
             write {
                 putString(K_JOURNAL, encodeJournal(current.filter { (!includeLocal && it.profileId == "local") || (it.state.open && !includeUnconfirmed) }))
-                    .putString(K_SENT, encodeSent(sent))
+                    .putString(K_SENT, encodeDispatchIds(sent))
             }
         }
 
@@ -412,12 +413,6 @@ internal object FeedAutoIntake {
         fun fullHistories(): Set<String> = synchronized(LOCK) {
             val records = journalOrNull() ?: return@synchronized emptySet()
             retained(records)?.filterValues { it.size >= MAX_DISPATCHES }?.keys.orEmpty()
-        }
-
-        private fun encodeSent(sent: Map<String, List<String>>): String {
-            val json = JSONObject()
-            sent.forEach { (id, hashes) -> if (hashes.isNotEmpty()) json.put(id, JSONArray(hashes)) }
-            return json.toString()
         }
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
