@@ -199,17 +199,14 @@ internal fun typedRemoveTargets(
     profiles: List<CombinedReadOnlyProtocolProfile>, labels: Map<EnvironmentId, String>,
     ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
     registration: (CombinedReadOnlyProtocolProfile) -> CombinedReadOnlyProtocolListing? = { null }
-): Map<EnvironmentId, TypedRemoveTarget> = profiles.mapNotNull { profile ->
-    val typed = profile.operations
-    val listed = registration(profile)
-    val create: suspend (String) -> ClientOperations? = when {
-        listed != null -> { hash -> profile.freshRegistration(listed, hash) }
-        typed != null -> { _ -> typed() }
-        else -> return@mapNotNull null
+): Map<EnvironmentId, TypedRemoveTarget> = buildMap {
+    for ((environment, profile) in profiles.uniqueRowsBy { it.environment }) {
+        if (profile == null) continue
+        val create = profile.lifecycleOperations(registration(profile)) ?: continue
+        val label = labels[environment]?.removePrefix("Remote · ") ?: profile.label
+        put(environment, TypedRemoveTarget(label, create) { ownerCurrent(profile) })
     }
-    profile.environment to TypedRemoveTarget(labels[profile.environment]?.removePrefix("Remote · ") ?: profile.label,
-        create) { ownerCurrent(profile) }
-}.toMap()
+}
 
 /** A separate consent for removing the selected jobs; nothing is sent until it is confirmed. */
 @Composable

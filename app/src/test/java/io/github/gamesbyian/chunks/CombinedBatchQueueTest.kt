@@ -92,6 +92,18 @@ class CombinedBatchQueueTest {
         assertTrue(sent.isEmpty())
     }
 
+    @Test fun ambiguousSavedProfilesCannotSupplyLifecycleOrRemoveAuthority() {
+        val profile = CombinedReadOnlyProtocolProfile("a".repeat(64),
+            io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, "First", 1,
+            operations = { error("Do not open a connection to an ambiguous owner") }) {
+            error("Do not inspect an ambiguous owner")
+        }
+        val candidates = listOf(profile, profile.copy(label = "Second", verifiedAtMillis = 2))
+        assertTrue(combinedTypedLifecycle(candidates, emptyList(), ProtocolOperationReceiptOwner(),
+            { true }).isEmpty())
+        assertTrue(typedRemoveTargets(candidates, emptyMap(), { true }).isEmpty())
+    }
+
     @Test fun aRemoveBatchHoldsASharedClientOnceAndReleasesItOnlyWhenHeld() = runBlocking {
         for (free in listOf(true, false)) {
             var begun = 0

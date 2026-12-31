@@ -29,12 +29,12 @@ internal class RegisteredClientFiles private constructor(
             if (listing == null || listing.witness != profile.identityWitness) return null
             val read = when (profile.backend) {
                 RemoteBackendKind.ARIA2 -> listing.ariaRegistration?.let { registration ->
-                    val rows = registration.snapshot.torrents.uniqueSearchRows { it.infoHash }
+                    val rows = registration.snapshot.torrents.uniqueRowsBy { it.infoHash }
                     val lookup: (String) -> RegisteredClientFiles? = { hash -> rows[hash]?.let { aria2(registration, it) } }
                     lookup
                 }
                 RemoteBackendKind.BIGLYBT -> listing.biglyReports?.let { reports ->
-                    val rows = reports.snapshot.jobs.uniqueSearchRows { it.catalogIdentity?.v1 }
+                    val rows = reports.snapshot.jobs.uniqueRowsBy { it.catalogIdentity?.v1 }
                     val lookup: (String) -> RegisteredClientFiles? = { hash -> rows[hash]?.let { biglyBt(reports, it) } }
                     lookup
                 }
@@ -68,13 +68,5 @@ internal class RegisteredClientFiles private constructor(
                     if (!file.wanted) ClientFilePriority.SKIP else file.priority ?: throw IOException("Unknown BiglyBT file priority"))
             } }) { ClientOperations(BiglyBtLifecycleClient(reports, job)) }
         }
-    }
-}
-
-/** Keep one owner per key. A null slot records an ambiguous key, including three or more occurrences. */
-internal fun <K : Any, V : Any> Iterable<V>.uniqueSearchRows(keyOf: (V) -> K?): Map<K, V?> = buildMap {
-    for (row in this@uniqueSearchRows) {
-        val key = keyOf(row) ?: continue
-        put(key, if (key in this) null else row)
     }
 }

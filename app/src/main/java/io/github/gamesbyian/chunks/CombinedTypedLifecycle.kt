@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.LifecycleReply
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.model.UnifiedBatchLifecycle
@@ -30,9 +32,17 @@ import kotlinx.coroutines.withContext
 internal fun typedLifecycleAdapter(
     clientId: String, rows: List<UnifiedTransferObservation>, receipts: ProtocolOperationReceiptOwner,
     createOperations: suspend (hash: String) -> ClientOperations?, ownerCurrent: () -> Boolean
+) = typedLifecycleAdapter(
+    clientId, rows.asSequence().filter { it.key.environment.value == clientId }.asIterable()
+        .uniqueRowsBy { it.key.infoHash }, receipts, createOperations, ownerCurrent
+)
+
+private fun typedLifecycleAdapter(
+    clientId: String, rowsByHash: Map<String, UnifiedTransferObservation?>, receipts: ProtocolOperationReceiptOwner,
+    createOperations: suspend (hash: String) -> ClientOperations?, ownerCurrent: () -> Boolean
 ) = UnifiedBatchLifecycle.Adapter { hash, start ->
     withContext(Dispatchers.IO) {
-        val row = rows.singleOrNull { it.key.environment.value == clientId && it.key.infoHash == hash }
+        val row = rowsByHash[hash]
         if (row == null || !ownerCurrent()) return@withContext LifecycleReply.REFUSED
         val read = readClient { createOperations(hash) }
         val operations = read.value
@@ -128,7 +138,7 @@ internal val CombinedProtocolSources.registration: (CombinedReadOnlyProtocolProf
  * aria2 and BiglyBT bind each change to one complete read of their queue, which every
  * earlier change in a batch retires. Read again, and answer only for the listed registration.
  */
-internal suspend fun CombinedReadOnlyProtocolProfile.freshRegistration(
+private suspend fun CombinedReadOnlyProtocolProfile.freshRegistration(
     listed: CombinedReadOnlyProtocolListing, hash: String
 ): ClientOperations? {
     val fresh = inspect()
@@ -141,6 +151,15 @@ internal suspend fun CombinedReadOnlyProtocolProfile.freshRegistration(
     return before.sameJobIn(now, hash)?.let { ClientOperations(BiglyBtLifecycleClient(now, it)) }
 }
 
+/** Resolve the addressed job afresh when a protocol binds writes to its latest registration roster. */
+internal fun CombinedReadOnlyProtocolProfile.lifecycleOperations(
+    listed: CombinedReadOnlyProtocolListing?
+): (suspend (String) -> ClientOperations?)? {
+    if (listed != null) return { hash -> freshRegistration(listed, hash) }
+    val connected = operations ?: return null
+    return { connected() }
+}
+
 /**
  * Adapters for the selected saved clients whose everyday Start/Stop is offered in Details.
  * aria2 and BiglyBT read their registration and whole queue again for every job. A Start that
@@ -148,27 +167,29 @@ internal suspend fun CombinedReadOnlyProtocolProfile.freshRegistration(
  */
 internal fun combinedTypedLifecycle(
     profiles: List<CombinedReadOnlyProtocolProfile>,
-    sources: List<io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot>,
+    sources: List<EnvironmentTransferSnapshot>,
     receipts: ProtocolOperationReceiptOwner, ownerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
     registration: (CombinedReadOnlyProtocolProfile) -> CombinedReadOnlyProtocolListing? = { null }
-): Map<io.github.gamesbyian.chunks.model.EnvironmentId, UnifiedBatchLifecycle.Adapter> {
-    val rows = sources.flatMap { it.transfers }
-    return profiles.mapNotNull { profile ->
-        val listed = registration(profile)
-        val create: suspend (String) -> ClientOperations? = when {
-            listed != null -> { hash -> profile.freshRegistration(listed, hash) }
-            profile.backend in typedLifecycleBackends && profile.operations != null -> { _ -> profile.operations.invoke() }
-            else -> return@mapNotNull null
+): Map<EnvironmentId, UnifiedBatchLifecycle.Adapter> {
+    val sourcesByEnvironment = sources.groupBy { it.environment }
+    return buildMap {
+        for ((environment, profile) in profiles.uniqueRowsBy { it.environment }) {
+            if (profile == null) continue
+            val listed = registration(profile)
+            if (listed == null && profile.backend !in typedLifecycleBackends) continue
+            val create = profile.lifecycleOperations(listed) ?: continue
+            val rows = sourcesByEnvironment[environment].orEmpty().asSequence()
+                .flatMap { it.transfers.asSequence() }.asIterable().uniqueRowsBy { it.key.infoHash }
+            put(environment, typedLifecycleAdapter(profile.id, rows, receipts, create) { ownerCurrent(profile) })
         }
-        profile.environment to typedLifecycleAdapter(profile.id, rows, receipts, create) { ownerCurrent(profile) }
-    }.toMap()
+    }
 }
 
 /** The connected, unlocked saved clients among [environments] that can be started and stopped from the list. */
 internal fun typedLifecycleProfiles(
     profiles: List<CombinedReadOnlyProtocolProfile>,
-    allowed: Set<io.github.gamesbyian.chunks.model.EnvironmentId>,
-    environments: Set<io.github.gamesbyian.chunks.model.EnvironmentId>,
+    allowed: Set<EnvironmentId>,
+    environments: Set<EnvironmentId>,
     registration: (CombinedReadOnlyProtocolProfile) -> CombinedReadOnlyProtocolListing? = { null }
 ) = profiles.filter {
     it.environment in allowed && it.environment in environments &&
