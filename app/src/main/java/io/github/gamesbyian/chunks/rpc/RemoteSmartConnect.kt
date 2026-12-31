@@ -1,15 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.net.URI
-import java.net.UnknownHostException
-import java.net.ConnectException
-import java.net.SocketTimeoutException
-import java.net.SocketException
-import java.io.EOFException
-import java.net.NoRouteToHostException
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import javax.net.ssl.SSLException
 
 /**
  * Bounded, same-origin, read-only discovery for rTorrent XML-RPC gateways.
@@ -24,6 +17,12 @@ import javax.net.ssl.SSLException
  */
 object RemoteSmartConnect {
     private val exactPathCharacters = Regex("[A-Za-z0-9._~%/-]+")
+    private val legacyHttpFailures = listOf(
+        "429" to Category.RATE_LIMIT,
+        "407" to Category.PROXY,
+        "5\\d{2}" to Category.SERVICE,
+        "(?:401|403)" to Category.AUTH
+    ).map { (status, category) -> Regex("(?i)HTTP(?:/\\d+(?:\\.\\d+)?)?\\s+$status(?:\\D|$)") to category }
 
     data class Candidate(val endpoint: String, val description: String)
     data class Verified<T>(
@@ -262,41 +261,14 @@ object RemoteSmartConnect {
                 return Verified(credentials, result, candidate.description, attempted)
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
+                val stage = TransportFailure.stageOf(failure)
                 val category = when {
                     failure is RemoteIdentityUnverified -> Category.IDENTITY
-                    failure is SSLException -> Category.TLS
-                    // Connection resets and prematurely truncated response
-                    // streams do not prove the current RPC path is wrong.
-                    // Never let them trigger another credential-bearing path probe.
-                    failure is UnknownHostException || failure is ConnectException ||
-                        failure is SocketTimeoutException || failure is SocketException ||
-                        failure is EOFException || failure is NoRouteToHostException -> Category.NETWORK
-                    failure is IOException &&
-                        Regex("(?i)HTTP(?:/\\d+(?:\\.\\d+)?)?\\s+429(?:\\D|$)")
-                            .containsMatchIn(failure.message.orEmpty()) -> Category.RATE_LIMIT
-                    failure is IOException &&
-                        Regex("(?i)HTTP(?:/\\d+(?:\\.\\d+)?)?\\s+407(?:\\D|$)")
-                            .containsMatchIn(failure.message.orEmpty()) -> Category.PROXY
-                    // A reverse-proxy 5xx is not evidence that its path is
-                    // wrong. Trying sibling mounts could target a different
-                    // tenant and multiply credential-bearing requests.
-                    failure is IOException &&
-                        Regex("(?i)HTTP(?:/\\d+(?:\\.\\d+)?)?\\s+5\\d{2}(?:\\D|$)")
-                            .containsMatchIn(failure.message.orEmpty()) -> Category.SERVICE
-                    failure is IOException &&
-                        Regex("(?i)HTTP(?:/\\d+(?:\\.\\d+)?)?\\s+(?:401|403)(?:\\D|$)")
-                            .containsMatchIn(failure.message.orEmpty()) ->
-                        Category.AUTH
-                    failure is IOException && (failure.message.orEmpty().contains("authentication challenge", true) ||
-                            failure.message.orEmpty().contains("authentication required", true) ||
-                            failure.message.orEmpty().contains("authentication identity", true) ||
-                            failure.message.orEmpty().contains("Digest", true)) ->
-                        Category.AUTH
-                    // A real HTTP 404 is the one safe signal that this
-                    // candidate URL has no gateway. RPC faults, malformed
-                    // responses and arbitrary IO failures are ambiguous and
-                    // must not trigger another credential-bearing path probe.
-                    failure is RpcHttpStatusException && failure.status == 404 -> Category.ENDPOINT
+                    failure is RpcHttpStatusException -> observedHttpCategory(failure.status)
+                    stage == TransportFailure.Stage.TLS_CERTIFICATE ||
+                        stage == TransportFailure.Stage.TLS_CHANGED || stage == TransportFailure.Stage.TLS -> Category.TLS
+                    stage != TransportFailure.Stage.UNKNOWN -> Category.NETWORK
+                    failure is IOException -> legacyIoCategory(failure.message.orEmpty())
                     else -> Category.PROTOCOL
                 }
                 attempts += Attempt(candidate.description, path, when (category) {
@@ -313,10 +285,30 @@ object RemoteSmartConnect {
                 if (category != Category.ENDPOINT)
                     throw ConnectionFailed(category, attempted, attempts,
                         if (category == Category.NETWORK || category == Category.TLS)
-                            TransportFailure.stageOf(failure).takeIf { it != TransportFailure.Stage.UNKNOWN }
+                            stage.takeIf { it != TransportFailure.Stage.UNKNOWN }
                         else null)
             }
         }
         throw ConnectionFailed(Category.ENDPOINT, attempted, attempts)
+    }
+
+    // Only an observed 404 authorizes another credential-bearing RPC path probe.
+    private fun observedHttpCategory(status: Int): Category = when (status) {
+        401, 403 -> Category.AUTH
+        404 -> Category.ENDPOINT
+        407 -> Category.PROXY
+        429 -> Category.RATE_LIMIT
+        in 500..599 -> Category.SERVICE
+        else -> Category.PROTOCOL
+    }
+
+    private fun legacyIoCategory(message: String): Category {
+        legacyHttpFailures.firstOrNull { (pattern, _) -> pattern.containsMatchIn(message) }
+            ?.let { return it.second }
+        return if (message.contains("authentication challenge", true) ||
+            message.contains("authentication required", true) ||
+            message.contains("authentication identity", true) ||
+            message.contains("Digest", true)) Category.AUTH
+        else Category.PROTOCOL
     }
 }
