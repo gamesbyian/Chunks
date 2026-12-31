@@ -17,13 +17,15 @@ internal fun defaultTorrentLinkRoute(
     traffic: WebTraffic,
     use: HomeServices.Use? = null,
     resolve: ((String) -> List<InetAddress>)? = null,
-    transport: TorrentLinkTransport? = null
+    transport: TorrentLinkTransport? = null,
+    reviewed: WebTraffic.Lease? = null
 ): TorrentLinkRoute {
+    require(reviewed?.belongsTo(traffic) != false)
     if (resolve != null && transport != null) return TorrentLinkRoute(resolve, transport)
     torrentLinkRouteOverride()?.let {
         return TorrentLinkRoute(resolve ?: it.resolve, transport ?: it.transport)
     }
-    val lease = traffic.lease()
+    val lease = reviewed ?: traffic.lease()
     return TorrentLinkRoute(
         resolve ?: lease.resolver(::resolveBySystem),
         transport ?: PinnedTorrentLinkTransport(routeLease = lease, homeUse = use)

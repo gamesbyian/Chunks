@@ -510,7 +510,8 @@ jobs:
             sleep 3
           done
           curl --silent http://127.0.0.1:20897/status.php | grep '"installed":true' || { docker logs chunks-nextcloud; exit 1; }
-          bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain :app:assembleDebug :app:testDebugUnitTest \
+          bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain \
+            -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2 :app:assembleDebug :app:testDebugUnitTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavFolderInteropTest \
             --tests io.github.gamesbyian.chunks.storage.WebDavRangedDeliveryTest \
             --tests io.github.gamesbyian.chunks.storage.DeliveredNamesTest \

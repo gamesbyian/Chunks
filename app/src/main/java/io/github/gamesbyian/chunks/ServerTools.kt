@@ -144,10 +144,10 @@ private fun ServerToolsDialog(label: String, account: String?, current: () -> Bo
                                     val job = currentCoroutineContext()
                                     val valid = { job.isActive && active() && route.current() }
                                     check(valid())
-                                    if (monitor) MonitStatus().read(endpoint, process, user, secret, check, valid)
+                                    if (monitor) MonitStatus(reviewedRoute = route).read(endpoint, process, user, secret, check, valid)
                                     else {
                                         val place = requireNotNull(WebDavPlace.review(endpoint, user, secret))
-                                        val quota = WebDavDelivery(WebTraffic.DAV_QUOTA).quota(place, valid)
+                                        val quota = WebDavDelivery(WebTraffic.DAV_QUOTA, route).quota(place, valid)
                                         "Provider report for ${place.collection}\nUsed: ${quota.used?.let { "$it bytes" } ?: "unknown"}" +
                                             "\nAvailable: ${quota.available?.let { "$it bytes" } ?: "unknown"}"
                                     }
