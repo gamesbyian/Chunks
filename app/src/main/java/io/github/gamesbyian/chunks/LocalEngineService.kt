@@ -189,11 +189,12 @@ class LocalEngineService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+
     override fun onCreate() {
         super.onCreate()
-        val manager = getSystemService(NotificationManager::class.java)
-        AppNoticeChannel.STATUS.register(manager)
-        AppNoticeChannel.ensureLocalEvents(manager)
+        AppNoticeChannel.STATUS.register(notifications)
+        AppNoticeChannel.ensureLocalEvents(notifications)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -425,27 +426,21 @@ class LocalEngineService : Service() {
                 lease.deadline = deadline
                 activeLease = lease
             } else activeLease = null
-            when (poll) {
+            val statusText = when (poll) {
                 LocalServicePoll.Idle -> {
                     stopping = true
                     finish()
+                    return@post
                 }
-                is LocalServicePoll.Waiting -> getSystemService(NotificationManager::class.java).notify(
-                    NOTIFICATION_ID, notification("Waiting to retry " + poll.count +
-                        (if (poll.count == 1) " transfer" else " transfers") + " after an error"))
-                LocalServicePoll.Delivering -> getSystemService(NotificationManager::class.java).notify(
-                    NOTIFICATION_ID, notification("Delivering finished files"))
-                LocalServicePoll.Unavailable ->
-                    getSystemService(NotificationManager::class.java).notify(
-                        NOTIFICATION_ID, notification("Transfer status unavailable; checking again")
-                    )
-                is LocalServicePoll.Active -> {
-                    val text = poll.count.toString() +
-                        (if (poll.count == 1) " transfer" else " transfers") +
-                        " running · " + poll.averagePercent + "% average"
-                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
-                }
+                is LocalServicePoll.Waiting -> "Waiting to retry " + poll.count +
+                    (if (poll.count == 1) " transfer" else " transfers") + " after an error"
+                LocalServicePoll.Delivering -> "Delivering finished files"
+                LocalServicePoll.Unavailable -> "Transfer status unavailable; checking again"
+                is LocalServicePoll.Active -> poll.count.toString() +
+                    (if (poll.count == 1) " transfer" else " transfers") +
+                    " running · " + poll.averagePercent + "% average"
             }
+            notifications.notify(NOTIFICATION_ID, notification(statusText))
         }
     }
 
@@ -476,59 +471,20 @@ class LocalEngineService : Service() {
     /** A dismissible notice that outlives the ongoing notification removed by finish(). */
     private fun postTimeoutNotice(summary: LocalServiceTimeoutNotice.PauseSummary) {
         val policy = privacyMode()
-        val text = LocalServiceTimeoutNotice.text(summary, policy)
-        try {
-            getSystemService(NotificationManager::class.java).notify(LocalServiceTimeoutNotice.NOTIFICATION_ID,
-                Notification.Builder(this, AppNoticeChannel.PROBLEMS.id)
-                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle(LocalServiceTimeoutNotice.TITLE)
-                    .setContentText(text)
-                    .setStyle(Notification.BigTextStyle().bigText(text))
-                    .setVisibility(if (policy == TransferLockMode.NEVER)
-                        Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_SECRET)
-                    .setAutoCancel(true)
-                    .setContentIntent(openApp)
-                    .build())
-        } catch (_: RuntimeException) {
-            // Transfers are already paused; a notification failure must not undo that.
-        }
+        postNotice(LocalServiceTimeoutNotice.NOTIFICATION_ID, LocalServiceTimeoutNotice.TITLE,
+            LocalServiceTimeoutNotice.text(summary, policy), visibility = visibility(policy),
+            icon = android.R.drawable.stat_sys_download_done)
     }
 
     /** Counts and sizes only: no transfer names, whatever the privacy mode. */
     private fun postSpaceHoldNotice(result: LocalSpaceGuard.TickResult) {
-        val text = LocalSpaceGuardText.notice(result.newlyHeld, result.freeBytes, result.limitHeld)
-        try {
-            getSystemService(NotificationManager::class.java).notify(LocalSpaceGuardText.NOTIFICATION_ID,
-                Notification.Builder(this, AppNoticeChannel.PROBLEMS.id)
-                    .setSmallIcon(android.R.drawable.stat_sys_warning)
-                    .setContentTitle(LocalSpaceGuardText.TITLE)
-                    .setContentText(text)
-                    .setStyle(Notification.BigTextStyle().bigText(text))
-                    .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    .setAutoCancel(true)
-                    .setContentIntent(openApp)
-                    .build())
-        } catch (_: RuntimeException) {
-            // The hold itself is already recorded and shown in Options.
-        }
+        postNotice(LocalSpaceGuardText.NOTIFICATION_ID, LocalSpaceGuardText.TITLE,
+            LocalSpaceGuardText.notice(result.newlyHeld, result.freeBytes, result.limitHeld))
     }
 
     private fun postDataLimitNotice(result: LocalDataBudget.TickResult) {
-        val text = LocalDataBudgetText.notice(result.newlyHeld, result.usage?.usedBytes, result.limitBytes)
-        try {
-            getSystemService(NotificationManager::class.java).notify(LocalDataBudgetText.NOTIFICATION_ID,
-                Notification.Builder(this, AppNoticeChannel.PROBLEMS.id)
-                    .setSmallIcon(android.R.drawable.stat_sys_warning)
-                    .setContentTitle(LocalDataBudgetText.TITLE)
-                    .setContentText(text)
-                    .setStyle(Notification.BigTextStyle().bigText(text))
-                    .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    .setAutoCancel(true)
-                    .setContentIntent(openApp)
-                    .build())
-        } catch (_: RuntimeException) {
-            // The hold itself is already recorded and shown in Options.
-        }
+        postNotice(LocalDataBudgetText.NOTIFICATION_ID, LocalDataBudgetText.TITLE,
+            LocalDataBudgetText.notice(result.newlyHeld, result.usage?.usedBytes, result.limitBytes))
     }
 
     private fun postConditionsNotice(outcome: LocalConditionPauses.Receipt) {
@@ -538,31 +494,40 @@ class LocalEngineService : Service() {
             outcome.uncertain > 0 -> "A pause could not be confirmed. Check Transfers on this device."
             else -> "Transfer conditions paused activity. Check Transfers to resume when ready."
         }
-        getSystemService(NotificationManager::class.java).notify(CONDITIONS_NOTICE_ID,
-            Notification.Builder(this, AppNoticeChannel.STATUS.id)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle("Local transfer conditions")
-                .setContentText(text)
-                .setVisibility(if (mode == TransferLockMode.NEVER) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_SECRET)
-                .setAutoCancel(true)
-                .setOnlyAlertOnce(true)
-                .setContentIntent(openApp)
-                .build())
+        postNotice(CONDITIONS_NOTICE_ID, "Local transfer conditions", text, channel = AppNoticeChannel.STATUS,
+            visibility = visibility(mode), expanded = false, onlyAlertOnce = true)
     }
 
     private fun postWatchdogNotice() {
-        val manager = getSystemService(NotificationManager::class.java)
-        if (stopping || privacyMode() != TransferLockMode.NEVER || !manager.areNotificationsEnabled() ||
-            !AppNoticeChannel.canPostLocalEvent(manager, AppNoticeChannel.PROBLEMS)) return
-        manager.notify(WATCHDOG_NOTICE_ID, Notification.Builder(this, AppNoticeChannel.PROBLEMS.id)
-            .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle("Chunks stopped retrying")
-            .setContentText("Open Transfers on this device for the reason.")
-            .setVisibility(Notification.VISIBILITY_SECRET)
-            .setAutoCancel(true)
-            .setContentIntent(openApp)
-            .build())
+        if (stopping || privacyMode() != TransferLockMode.NEVER || !notifications.areNotificationsEnabled() ||
+            !AppNoticeChannel.canPostLocalEvent(notifications, AppNoticeChannel.PROBLEMS)) return
+        postNotice(WATCHDOG_NOTICE_ID, "Chunks stopped retrying", "Open Transfers on this device for the reason.",
+            visibility = Notification.VISIBILITY_SECRET, expanded = false)
     }
+
+    private fun postNotice(
+        id: Int, title: String, text: String, channel: AppNoticeChannel = AppNoticeChannel.PROBLEMS,
+        visibility: Int = Notification.VISIBILITY_PRIVATE, icon: Int = android.R.drawable.stat_sys_warning,
+        expanded: Boolean = true, onlyAlertOnce: Boolean = false
+    ) {
+        try {
+            val notice = Notification.Builder(this, channel.id)
+                .setSmallIcon(icon)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setVisibility(visibility)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(onlyAlertOnce)
+                .setContentIntent(openApp)
+            if (expanded) notice.setStyle(Notification.BigTextStyle().bigText(text))
+            notifications.notify(id, notice.build())
+        } catch (_: RuntimeException) {
+            // A platform notification error cannot undo an already-settled operation.
+        }
+    }
+
+    private fun visibility(mode: TransferLockMode): Int =
+        if (mode == TransferLockMode.NEVER) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_SECRET
 
     private fun privacyMode(): TransferLockMode = try {
         privacyPolicy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
@@ -577,8 +542,7 @@ class LocalEngineService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Chunks on this device")
             .setContentText(LocalServicePrivacyPolicy.notificationText(policy, text))
-            .setVisibility(if (policy == TransferLockMode.NEVER)
-                Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_SECRET)
+            .setVisibility(visibility(policy))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openApp)
