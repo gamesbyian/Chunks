@@ -60,6 +60,26 @@ class TransferActionLogTest {
     @Before fun install() { before = TransferActionLog.sink; TransferActionLog.sink = sink }
     @After fun restore() { engines.close(); TransferActionLog.sink = before }
 
+    @Test fun aLateReadbackCannotReleaseLaterCommandCoverageOrSettleAnotherSink() {
+        val before = TransferActionLog.begin("late-readback-fixture", hash, TransferActionKind.START)
+        before.settled(TransferActionResult.UNCERTAIN)
+        val later = TransferActionLog.begin("late-readback-fixture", hash, TransferActionKind.STOP)
+        val secondSink = Memory()
+        TransferActionLog.sink = secondSink
+        try {
+            before.settled(TransferActionResult.FOUND_PRESENT)
+            TransferActionLog.finished("late-readback-fixture", hash, TransferActionKind.STOP, TransferActionResult.VERIFIED)
+            assertTrue(secondSink.rows.isEmpty())
+            later.settled(TransferActionResult.VERIFIED)
+            TransferActionLog.finished("late-readback-fixture", hash, TransferActionKind.STOP, TransferActionResult.VERIFIED)
+            assertEquals(1, secondSink.rows.size)
+            assertEquals(listOf(TransferActionResult.UNCERTAIN, TransferActionResult.FOUND_PRESENT), sink.rows[0].results)
+            assertEquals(listOf(TransferActionResult.VERIFIED), sink.rows[1].results)
+        } finally {
+            later.settled(TransferActionResult.VERIFIED)
+        }
+    }
+
     @Test fun theRealEngineReportsEachCommandOnceWithItsOrigin() {
         DesktopLibtorrent.ensureLoaded()
         val src = File(temp.newFolder("src"), "payload").apply { mkdirs() }
