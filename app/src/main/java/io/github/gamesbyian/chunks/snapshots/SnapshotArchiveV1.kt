@@ -11,7 +11,6 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -99,31 +98,34 @@ internal object SnapshotArchiveV1 {
     private fun writeArchive(manifestJson: ByteArray, metainfoByHash: Map<String, ByteArray>, output: OutputStream) {
         checkManifest(manifestJson)
         require(metainfoByHash.size <= MAX_TORRENTS) { "Too many torrent definitions" }
-        val members = linkedMapOf(MANIFEST_NAME to manifestJson.copyOf())
-        for ((originalHash, bytes) in metainfoByHash.entries.sortedBy { it.key }) {
-            val hash = originalHash.lowercase(Locale.ROOT)
-            require(identity.matches(hash) && originalHash == hash) {
-                "Noncanonical torrent identity"
-            }
+        val inputMembers = linkedMapOf(MANIFEST_NAME to manifestJson)
+        var remaining = MAX_TOTAL_UNCOMPRESSED - manifestJson.size
+        for ((hash, bytes) in metainfoByHash.entries.sortedBy { it.key }) {
+            require(identity.matches(hash)) { "Noncanonical torrent identity" }
             require(bytes.isNotEmpty() && bytes.size <= MAX_TORRENT_BYTES) {
                 "Torrent metadata is empty or too large"
             }
-            require(members.put("torrents/$hash.torrent", bytes.copyOf()) == null) {
+            remaining -= bytes.size
+            require(remaining >= 0) { "Snapshot payload is too large" }
+            require(inputMembers.put("torrents/$hash.torrent", bytes) == null) {
                 "Duplicate metainfo identity"
             }
         }
-        require(members.values.sumOf { it.size.toLong() } <= MAX_TOTAL_UNCOMPRESSED) {
-            "Snapshot payload is too large"
-        }
+        // Own the bytes used by both the receipt and the ZIP writer after admitting the total size.
+        val members = inputMembers.mapValues { (_, bytes) -> bytes.copyOf() }
         val checksums = receipt(members, members.mapValues { (_, bytes) -> digest(bytes) })
+        require(checksums.size <= remaining) { "Snapshot payload is too large" }
         ZipOutputStream(BoundedArchiveOutput(output)).use { zip ->
-            for ((path, bytes) in members + (CHECKSUM_NAME to checksums)) {
-                val entry = ZipEntry(path).apply { time = 0L }
-                zip.putNextEntry(entry)
-                zip.write(bytes)
-                zip.closeEntry()
-            }
+            for ((path, bytes) in members) writeMember(zip, path, bytes)
+            writeMember(zip, CHECKSUM_NAME, checksums)
         }
+    }
+
+    private fun writeMember(zip: ZipOutputStream, path: String, bytes: ByteArray) {
+        val entry = ZipEntry(path).apply { time = 0L }
+        zip.putNextEntry(entry)
+        zip.write(bytes)
+        zip.closeEntry()
     }
 
     private class BoundedArchiveOutput(private val output: OutputStream) : OutputStream() {
@@ -156,14 +158,14 @@ internal object SnapshotArchiveV1 {
     internal fun readBoundedMember(
         input: InputStream,
         individualLimit: Int,
-        remainingTotal: Long
+        remainingTotal: Long,
+        buffer: ByteArray
     ): ByteArray {
         require(individualLimit in 1..MAX_TORRENT_BYTES &&
             remainingTotal in 0L..MAX_TOTAL_UNCOMPRESSED) {
             "Invalid snapshot member read budget"
         }
         val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
         var noProgress = 0
         while (true) {
             val read = input.read(buffer)
@@ -232,6 +234,7 @@ internal object SnapshotArchiveV1 {
     private fun readContents(input: InputStream, finishInput: () -> Unit): Contents {
         val members = linkedMapOf<String, ByteArray>()
         var expandedBytes = 0L
+        val memberBuffer = ByteArray(8192)
         ZipInputStream(input).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
@@ -249,7 +252,7 @@ internal object SnapshotArchiveV1 {
                     else -> MAX_TORRENT_BYTES
                 }
                 val bytes = readBoundedMember(zip, individualLimit,
-                    MAX_TOTAL_UNCOMPRESSED - expandedBytes)
+                    MAX_TOTAL_UNCOMPRESSED - expandedBytes, memberBuffer)
                 expandedBytes += bytes.size.toLong()
                 members[name] = bytes
                 zip.closeEntry()

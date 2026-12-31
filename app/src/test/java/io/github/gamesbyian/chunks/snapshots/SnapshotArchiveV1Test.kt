@@ -132,7 +132,17 @@ class SnapshotArchiveV1Test {
             mapOf(hash to ByteArray(SnapshotArchiveV1.MAX_TORRENT_BYTES + 1))) }
     }
 
+    @Test fun rejectAggregatePayloadEvenWhenEachDefinitionFits() {
+        val block = ByteArray(SnapshotArchiveV1.MAX_TORRENT_BYTES)
+        val definitions = (1..7).associate { it.toString().padStart(40, '0') to block }
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            SnapshotArchiveV1.encode(manifest, definitions)
+        }
+        assertEquals("Snapshot payload is too large", failure.message)
+    }
+
     @Test fun boundedArchiveMemberReaderNeverSpinsOnZeroProgress() {
+        val buffer = ByteArray(8)
         val stuck = object : java.io.InputStream() {
             var attempts = 0
             override fun read(): Int = -1
@@ -142,19 +152,19 @@ class SnapshotArchiveV1Test {
             }
         }
         expectRejected {
-            SnapshotArchiveV1.readBoundedMember(stuck, 1024, 1024L)
+            SnapshotArchiveV1.readBoundedMember(stuck, 1024, 1024L, buffer)
         }
         assertEquals("16 tolerated empty polls then fail closed", 17, stuck.attempts)
         val original = "a verified snapshot ZIP member".toByteArray()
         assertArrayEquals(original, SnapshotArchiveV1.readBoundedMember(
-            ByteArrayInputStream(original), original.size, original.size.toLong()))
+            ByteArrayInputStream(original), original.size, original.size.toLong(), buffer))
         expectRejected {
             SnapshotArchiveV1.readBoundedMember(
-                ByteArrayInputStream(original), 10, original.size.toLong())
+                ByteArrayInputStream(original), 10, original.size.toLong(), buffer)
         }
         expectRejected {
             SnapshotArchiveV1.readBoundedMember(
-                ByteArrayInputStream(original), original.size, 5L)
+                ByteArrayInputStream(original), original.size, 5L, buffer)
         }
     }
 
