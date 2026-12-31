@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import java.util.PriorityQueue
 import org.json.JSONObject
 
 /** The daemon's configured management preference is distinct from a job's current state. */
@@ -15,39 +16,58 @@ internal data class DelugeQueueActivity private constructor(private val rows: Li
     fun pressure(hash: String, limits: NativeQueue): Boolean {
         val target = rows.single { it.locator == hash }
         require(target.state == "Paused")
-        val active = rows.filter { it.state != "Paused" }
+        var active = 0
+        var relevant = 0
+        for (row in rows) if (row.state != "Paused") {
+            active++
+            if (row.finished == target.finished) relevant++
+        }
         fun full(limit: NativeQueue.Limit, count: Int) = limit.limited && count >= limit.slots
-        return full(requireNotNull(limits.total), active.size) ||
-            full(if (target.finished) limits.seeds else limits.downloads, active.count { it.finished == target.finished })
+        return full(requireNotNull(limits.total), active) ||
+            full(if (target.finished) limits.seeds else limits.downloads, relevant)
     }
 
     override fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
         if (reviewed.queueing != null || reviewed.total == null || reviewed.checking != null ||
             ClientQueueEditor.representable(reviewed, field, target) != null) return null
+        val counts = mutableMapOf<String, Int>()
+        val examples = PriorityQueue(previewCount, previewOrder.reversed())
+        var automatic = 0
+        for (row in rows) {
+            counts[row.state] = (counts[row.state] ?: 0) + 1
+            if (row.automatic) automatic++
+            if (examples.size < previewCount) examples.add(row)
+            else if (previewOrder.compare(row, examples.element()) < 0) {
+                examples.remove()
+                examples.add(row)
+            }
+        }
         return buildList {
             add("Observed on Deluge · ${rows.size} transfers")
             for (state in states) {
-                val count = rows.count { it.state == state }
+                val count = counts[state] ?: 0
                 if (count > 0 || state in listOf("Downloading", "Seeding", "Queued")) add("$state · $count")
             }
-            add("Automatic management configured · ${rows.count { it.automatic }}")
+            add("Automatic management configured · $automatic")
             add("Download and seed limits interact with the overall limit. Deluge may pause or admit jobs. " +
                 "Slow or manually managed transfers may be exempt. Reported states do not establish slot use.")
             if (target == QueueTarget.Slots(0)) add("Zero is a numeric limit. Unlimited is a separate choice.")
-            val ordered = rows.sortedWith(compareBy<Row> { it.state == "Paused" }
-                .thenBy { if (it.position < 0) Long.MAX_VALUE else it.position })
-            ordered.take(12).forEach { row ->
+            examples.sortedWith(previewOrder).forEach { row ->
                 val group = if (row.state == "Queued") {
                     if (row.finished) "Queued, reported finished" else "Queued, reported unfinished"
                 } else row.state
                 val management = if (row.automatic) "automatic" else "manual"
                 add("$group · $management · ${row.name}")
             }
-            if (rows.size > 12) add("Showing 12 of ${rows.size} transfers. All are checked again before Apply.")
+            if (rows.size > previewCount) add("Showing $previewCount of ${rows.size} transfers. All are checked again before Apply.")
         }
     }
 
     companion object {
+        private const val previewCount = 12
+        private val previewOrder = compareBy<Row> { it.state == "Paused" }
+            .thenBy { if (it.position < 0) Long.MAX_VALUE else it.position }
+            .thenBy { it.locator }
         private val states = listOf("Downloading", "Seeding", "Queued", "Checking", "Paused", "Moving", "Error")
         fun read(roster: JSONObject): DelugeQueueActivity {
             require(roster.length() <= ReviewedQueueRoster.MAX_ROWS)

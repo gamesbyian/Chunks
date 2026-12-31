@@ -36,6 +36,18 @@ class DelugeQueueActivityTest {
         }
     }
 
+    @Test fun boundedPreviewKeepsClientOrderAndStableTies() {
+        val json = roster(15)
+        for (i in 1..15) json.getJSONObject(key(i)).put("queue", 15 - i)
+        json.getJSONObject(key(15)).put("state", "Paused")
+        json.getJSONObject(key(13)).put("queue", 1)
+        val activity = DelugeQueueActivity.read(json)
+        val preview = requireNotNull(activity.preview(QueueField.TOTAL, QueueTarget.Slots(0), queue))
+        val names = preview.filter { " · Job " in it }.map { it.substringAfterLast("Job ").toInt() }
+        assertEquals(listOf(13, 14) + (12 downTo 3).toList(), names)
+        assertTrue("Showing 12 of 15 transfers. All are checked again before Apply." in preview)
+    }
+
     @Test fun malformedOrAmbiguousReportsCannotAuthorizeSettings() {
         for ((key, value) in listOf("queue" to 0.5, "time_added" to 0, "name" to "hide\nrow",
                 "is_finished" to "false", "is_auto_managed" to 1, "state" to "Unknown")) {

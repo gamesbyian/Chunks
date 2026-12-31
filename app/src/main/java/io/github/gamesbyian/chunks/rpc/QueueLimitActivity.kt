@@ -20,7 +20,7 @@ internal data class QBittorrentQueueActivity private constructor(private val row
 
     private data class Row(val locator: String, val added: Long, val state: String, val forced: Boolean,
         val priority: Long, val name: String) {
-        val group get() = when (state) {
+        val group = when (state) {
             "downloading", "stalledDL", "forcedDL" -> Group.DOWNLOAD
             "uploading", "stalledUP", "forcedUP" -> Group.SEED
             "queuedDL" -> Group.WAIT_DOWNLOAD
@@ -35,27 +35,47 @@ internal data class QBittorrentQueueActivity private constructor(private val row
     fun pressure(hash: String, limits: NativeQueue): Boolean {
         val target = rows.single { it.locator == hash }
         require(target.group == Group.STOPPED)
-        val active = rows.filter { it.group !in setOf(Group.WAIT_DOWNLOAD, Group.WAIT_SEED, Group.STOPPED) }
         val seed = target.state.endsWith("UP")
         val cap = if (seed) limits.seeds else limits.downloads
         val field = if (seed) QueueField.SEEDS else QueueField.DOWNLOADS
-        return active.any { it.group == Group.OTHER } ||
-            limits.total?.let { it.limited && active.size >= it.slots } == true ||
-            cap.limited && active.count { it.group.field == field } >= cap.slots
+        var active = 0
+        var relevant = 0
+        for (row in rows) {
+            when (row.group) {
+                Group.WAIT_DOWNLOAD, Group.WAIT_SEED, Group.STOPPED -> continue
+                Group.OTHER -> return true
+                else -> Unit
+            }
+            active++
+            if (row.group.field == field) relevant++
+        }
+        return limits.total?.let { it.limited && active >= it.slots } == true || cap.limited && relevant >= cap.slots
     }
 
     override fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
         if (reviewed.queueing == null || ClientQueueEditor.representable(reviewed, field, target) != null) return null
         val enabled = if (field == QueueField.QUEUEING) (target as QueueTarget.Switch).on else reviewed.queueing
-        val relevant = rows.filter { it.group.field == field ||
-            (field.isSwitch || field.thresholdKey != null || field == QueueField.TOTAL) && it.group != Group.STOPPED }
+        val counts = IntArray(Group.entries.size)
+        val examples = ArrayList<Row>(8)
+        val broad = field.isSwitch || field.thresholdKey != null || field == QueueField.TOTAL
+        var relevant = 0
+        var forced = 0
+        for (row in rows) {
+            counts[row.group.ordinal]++
+            if (row.forced) forced++
+            if (row.group.field == field || broad && row.group != Group.STOPPED) {
+                relevant++
+                if (examples.size < 8) examples.add(row)
+            }
+        }
         return buildList {
             add("Observed on qBittorrent · ${rows.size} transfers")
             for (group in Group.entries) {
-                val count = rows.count { it.group == group }
-                if (count > 0 || group in listOf(Group.DOWNLOAD, Group.SEED, Group.CHECK)) add("${group.label} · $count")
+                val count = counts[group.ordinal]
+                if (count > 0 || group == Group.DOWNLOAD || group == Group.SEED || group == Group.CHECK)
+                    add("${group.label} · $count")
             }
-            add("Forced across these groups · ${rows.count { it.forced }}")
+            add("Forced across these groups · $forced")
             add("These are reported states, including stalled jobs. Forced and slow transfers may not count against slots.")
             when {
                 field.thresholdKey != null && reviewed.exemptSlow == false ->
@@ -64,8 +84,8 @@ internal data class QBittorrentQueueActivity private constructor(private val row
                 !enabled -> add("With queueing off, download, seed and overall limits do not restrict activity.")
                 else -> add("Download and seed limits apply alongside the overall limit. qBittorrent decides which jobs wait or resume.")
             }
-            relevant.take(8).forEach { add("${it.group.label}${if (it.forced) " (forced)" else ""} · ${it.name}") }
-            if (relevant.size > 8) add("Showing 8 of ${relevant.size} related transfers.")
+            examples.forEach { add("${it.group.label}${if (it.forced) " (forced)" else ""} · ${it.name}") }
+            if (relevant > 8) add("Showing 8 of $relevant related transfers.")
         }
     }
 

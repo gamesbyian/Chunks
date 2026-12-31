@@ -12,15 +12,15 @@ internal data class TransmissionQueueActivity private constructor(private val ro
     override fun preview(field: QueueField, target: QueueTarget, reviewed: NativeQueue): List<String>? {
         if (field == QueueField.EXEMPT_SLOW || field == QueueField.STALLED_MINUTES) {
             if (reviewed.stalledMinutes == null || ClientQueueEditor.representable(reviewed, field, target) != null) return null
-            val involved = rows.filter { it.status in 3..6 }
+            val (count, involved) = sample(3..6)
             return buildList {
                 add("Stalled interval · ${reviewed.stalledMinutes} minutes")
                 if (target is QueueTarget.Minutes) add(if (reviewed.exemptSlow == true)
                     "A shorter interval may free slots sooner. A longer interval can delay waiting jobs."
                     else "Exemption is off. The interval takes effect only if exemption is enabled.")
-                add("Waiting or active downloads and seeds · ${involved.size}")
-                involved.take(8).forEach { add("Queue position ${it.position + 1} · ${it.name}") }
-                if (involved.size > 8) add("Showing 8 of ${involved.size} jobs in native queue order.")
+                add("Waiting or active downloads and seeds · $count")
+                involved.forEach { add("Queue position ${it.position + 1} · ${it.name}") }
+                if (count > 8) add("Showing 8 of $count jobs in native queue order.")
             }
         }
         val mode = when (field) {
@@ -40,23 +40,30 @@ internal data class TransmissionQueueActivity private constructor(private val ro
             is QueueTarget.Slots -> target.count
             is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> return null
         }
-        val relevant = if (after > before) rows.filter { it.status == mode.second }
-            else rows.filter { it.status == mode.second + 1 }
+        if (after == before) return listOf("The reviewed ${mode.first} limit is already set.")
+        val state = if (after > before) mode.second else mode.second + 1
+        val (count, relevant) = sample(state..state)
         return buildList {
-            if (after == before) {
-                add("The reviewed ${mode.first} limit is already set.")
-                return@buildList
-            }
             if (after > before) {
-                add("Waiting for a ${mode.first} slot · ${relevant.size}")
+                add("Waiting for a ${mode.first} slot · $count")
                 add("Transmission can start eligible waiting jobs when slots become available.")
             } else {
-                add("Active ${mode.first} jobs in this read · ${relevant.size}")
+                add("Active ${mode.first} jobs in this read · $count")
                 add("A lower limit can hold jobs. Transmission chooses which jobs run.")
             }
-            relevant.take(8).forEach { row -> add("Queue position ${row.position + 1} · ${row.name}") }
-            if (relevant.size > 8) add("Showing 8 of ${relevant.size} jobs in native queue order.")
+            relevant.forEach { row -> add("Queue position ${row.position + 1} · ${row.name}") }
+            if (count > 8) add("Showing 8 of $count jobs in native queue order.")
         }
+    }
+
+    private fun sample(states: IntRange): Pair<Int, List<Row>> {
+        val examples = ArrayList<Row>(8)
+        var count = 0
+        for (row in rows) if (row.status in states) {
+            count++
+            if (examples.size < 8) examples.add(row)
+        }
+        return count to examples
     }
 
     override fun toString() = "Transmission queue activity (redacted)"
