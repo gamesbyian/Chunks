@@ -153,8 +153,11 @@ internal object RuTorrentFileManager {
             else -> RemoteFolderCreateCapability.Reason.CANNOT_VERIFY
         }
         if (reason != null) return Configuration.Rejected(reason)
-        val response = runCatching { ExactRpcJson.objectBody(result.body) }.getOrNull()
-            ?: return Configuration.Rejected(RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
+        val response = try {
+            ExactRpcJson.objectBody(result.body)
+        } catch (_: IOException) {
+            return Configuration.Rejected(RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
+        }
         if (response.has("error") || response.has("errcode"))
             return Configuration.Rejected(RemoteFolderCreateCapability.Reason.CANNOT_VERIFY)
         val fileRoot = (response.opt("homedir") as? String)?.let(RuTorrentDirectoryListing::canonical)
