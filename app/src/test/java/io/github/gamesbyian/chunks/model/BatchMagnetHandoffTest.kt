@@ -65,6 +65,15 @@ class BatchMagnetHandoffTest {
         assertNull(BatchMagnetHandoff.prepare(available, emptyList(), false))
     }
 
+    @Test fun theRenderedBatchCarriesOnlyItsCheckedLocalRegistrations() {
+        val identity = TorrentIdentity(null, v2)
+        val row = BatchMagnetHandoff.Row(identity.encode(), "Names stay in the review", identity, "registration")
+        val review = requireNotNull(BatchMagnetHandoff.prepare(available + row, listOf(h1, row.infoHash), false))
+        assertEquals(listOf(row), review.localRows)
+        assertEquals(2, review.exported)
+        assertFalse(String(review.bytes).contains("registration"))
+    }
+
     @Test fun capPreservesAllAcceptedItemsAndDoesNotTruncateSilently() {
         val rows = (0 until 512).map { index ->
             BatchMagnetHandoff.Row(index.toString(16).padStart(40, '0'), "Title $index")

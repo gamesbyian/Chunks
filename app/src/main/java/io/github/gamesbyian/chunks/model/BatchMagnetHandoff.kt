@@ -23,7 +23,8 @@ internal object BatchMagnetHandoff {
         val selected: Int,
         val exported: Int,
         val unsupported: Int,
-        val containsTitles: Boolean
+        val containsTitles: Boolean,
+        val localRows: List<Row>
     )
 
     /**
@@ -37,13 +38,17 @@ internal object BatchMagnetHandoff {
         includeOriginalTitles: Boolean
     ): Prepared? {
         if (selectedHashes.isEmpty() || selectedHashes.size > MAX_ITEMS) return null
-        val selected = selectedHashes.map { it.lowercase(Locale.ROOT) }
-        if (selected.toSet().size != selected.size) return null
-        val selectedSet = selected.toSet()
-        val matches = available.filter { it.infoHash.lowercase(Locale.ROOT) in selectedSet }
-        if (matches.size != selectedSet.size) return null
-        if (matches.map { it.infoHash.lowercase(Locale.ROOT) }.toSet().size != matches.size)
-            return null
+        val selected = selectedHashes.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+        if (selected.size != selectedHashes.size) return null
+        val remaining = selected.toMutableSet()
+        val matches = ArrayList<Row>(selected.size)
+        for (row in available) {
+            val key = row.infoHash.lowercase(Locale.ROOT)
+            if (key !in selected) continue
+            if (!remaining.remove(key)) return null
+            matches.add(row)
+        }
+        if (remaining.isNotEmpty()) return null
         val magnets = ArrayList<String>()
         var unsupported = 0
         for (row in matches) {
@@ -68,6 +73,7 @@ internal object BatchMagnetHandoff {
         if (magnets.isEmpty()) return null
         val bytes = (magnets.joinToString("\n", postfix = "\n")).toByteArray(Charsets.UTF_8)
         if (bytes.size !in 1..MAX_BYTES) return null
-        return Prepared(bytes, selected.size, magnets.size, unsupported, includeOriginalTitles)
+        return Prepared(bytes, selected.size, magnets.size, unsupported, includeOriginalTitles,
+            matches.filter { it.localIdentity != null })
     }
 }
