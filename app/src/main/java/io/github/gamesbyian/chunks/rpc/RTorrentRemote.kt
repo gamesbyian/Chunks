@@ -177,22 +177,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         if (acceptedReadChallenge) RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED
         else RemoteReadAuthEvidence.NO_READ_CHALLENGE
     private val endpoint: URI = URI(RemoteEndpointHints.rpcAddress(auth.endpoint)).also { uri ->
-        require(uri.scheme?.lowercase() == "https" ||
-            (uri.scheme?.lowercase() == "http" && uri.host in listOf("localhost", "127.0.0.1", "[::1]"))) {
-            "Use an HTTPS reverse proxy to connect securely to rTorrent"
-        }
-        require(!uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null) {
-            "Invalid rTorrent endpoint"
-        }
-        // Stored/explicit RemoteCredentials can bypass Smart Connect. Refuse
-        // paths that a reverse proxy might decode into a different RPC mount,
-        // even after a second or third percent-decoding pass. Benign %20 and
-        // %25 in hosted account names remain valid.
-        val rawPath = uri.rawPath.orEmpty()
-        val encodedSeparatorOrControl = Regex("(?i)%(?:25)*(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)")
-        val dotTraversalSegment = Regex("(?i)(?:^|/)(?:\\.|%(?:25)*2e){1,2}(?:/|$)")
-        require(!encodedSeparatorOrControl.containsMatchIn(rawPath) &&
-            !dotTraversalSegment.containsMatchIn(rawPath)) {
+        // Stored and explicit RemoteCredentials can bypass Smart Connect.
+        require(RemoteEndpointHints.stableMountPath(uri.rawPath.orEmpty())) {
             "Ambiguous or unsafe rTorrent RPC path; use an exact unencoded server mount"
         }
     }
