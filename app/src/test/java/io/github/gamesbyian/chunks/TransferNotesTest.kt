@@ -334,6 +334,12 @@ class TransferNotesTest {
         assertEquals(baseline, requireNotNull(folder.list()).toSet())
 
         assertTrue(store.setSharingAllowed(remote, true))
+        val current = java.util.concurrent.atomic.AtomicBoolean(true)
+        assertFalse(shareReviewedTransferNote(context, remote, hash, note, store, current = current::get,
+            prepare = { ctx, name, bytes -> prepare(ctx, name, bytes).also { current.set(false) } }
+        ) { fail("A replaced Details owner entered Android handoff") })
+        assertEquals(baseline, requireNotNull(folder.list()).toSet())
+
         val cancelled = async {
             shareReviewedTransferNote(context, remote, hash, note, store, prepare = { ctx, name, bytes ->
                 prepare(ctx, name, bytes).also { cancel() }

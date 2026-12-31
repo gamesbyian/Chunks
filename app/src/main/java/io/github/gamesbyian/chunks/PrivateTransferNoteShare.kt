@@ -35,6 +35,7 @@ internal suspend fun shareReviewedTransferNote(
     hash: String,
     saved: String,
     store: TransferNotesStore,
+    current: () -> Boolean = { true },
     prepare: (Context, String, ByteArray) -> OwnedDiagnosticExportProvider.PreparedExport = { ctx, name, bytes ->
         OwnedDiagnosticExportProvider.prepare(ctx, name, bytes)
     },
@@ -42,13 +43,13 @@ internal suspend fun shareReviewedTransferNote(
 ): Boolean {
     var revision: Long? = null
     return shareReviewedPrivateDocument(context, "transfer-note.txt",
-        { store.reviewedShareBytes(scope, hash, saved) },
+        { if (current()) store.reviewedShareBytes(scope, hash, saved) else null },
         reviewStillCurrent = {
             val exact = store.reviewedNoteExportRevision(scope, hash, saved)
             revision = exact
             exact != null
         },
-        prepare = prepare, mayHandoff = { revision == TransferNotesStore.exportRevision.value }, handoff = handoff)
+        prepare = prepare, mayHandoff = { current() && revision == TransferNotesStore.exportRevision.value }, handoff = handoff)
 }
 
 /** The caller displays only a confirmed saved note under the exact unlocked owner. */
@@ -145,7 +146,13 @@ internal fun PrivateTransferNoteShare(scope: String, hash: String, saved: String
                     working = true
                     coroutine.launch {
                         try {
-                            val shared = shareReviewedTransferNote(context, scope, hash, saved, store) { uri ->
+                            fun current(): Boolean {
+                                val owner = latestCopyOwner
+                                if (!review) return false
+                                if (copyOwner == null) return owner == null
+                                return owner?.let { it.generation == copyOwner.generation && it.current() } == true
+                            }
+                            val shared = shareReviewedTransferNote(context, scope, hash, saved, store, current = ::current) { uri ->
                                 OwnedDiagnosticShare.openChooser(context, uri, "text/plain", "transfer note")
                             }
                             if (!shared) {

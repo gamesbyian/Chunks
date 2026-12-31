@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.exports.shareReviewedPrivateDocument
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -174,9 +173,8 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
                                 fun sameReview() = store.annotationReviewStillCurrent(scope, hash, shown, export.second)
                                 shareReviewedPrivateDocument(context, "transfer-annotations.json",
                                     { export.first.takeIf { sameReview() }?.toByteArray(Charsets.UTF_8) },
-                                    reviewStillCurrent = ::sameReview) { uri ->
-                                    if (!current() || TransferNotesStore.exportRevision.value != export.second)
-                                        throw IOException("Annotation review expired")
+                                    reviewStillCurrent = ::sameReview,
+                                    mayHandoff = { current() && TransferNotesStore.exportRevision.value == export.second }) { uri ->
                                     OwnedDiagnosticShare.openChooser(context, uri, "application/json", "transfer annotations")
                                 }
                             }
