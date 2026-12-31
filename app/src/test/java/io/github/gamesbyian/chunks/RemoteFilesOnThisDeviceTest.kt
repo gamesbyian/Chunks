@@ -272,7 +272,7 @@ class RemoteFilesOnThisDeviceTest {
         var admitted by mutableStateOf<Boolean?>(true)
         var requests = 0
         var matched: MatchedRunDocument? = null
-        shadowOf(context.contentResolver).registerInputStream(picked, bytes.inputStream())
+        TestDocuments.register(picked, bytes)
         rule.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                 ChunksTheme {

@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -120,7 +121,9 @@ class QBittorrentRegistrationPanelTest {
                 }
             }
         }
-        fun has(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        // A part's read is an icon button in Details, so its words are the button's spoken name.
+        fun has(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() ||
+            compose.onAllNodesWithContentDescription(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         fun open(section: DetailsSection) { compose.runOnIdle { nav.show(section) }; compose.waitForIdle() }
         compose.waitForIdle()
         assertEquals(listOf(true, true), listOf(has("Start"), has("Recheck")))

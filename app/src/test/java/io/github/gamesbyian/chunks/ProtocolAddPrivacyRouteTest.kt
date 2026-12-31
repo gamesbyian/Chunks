@@ -84,6 +84,7 @@ class ProtocolAddPrivacyRouteTest {
             verifiedProtocolProfileId.value = profile.id
         }
         rule.setContent { ChunksTheme { ChunksApp(owner, remote) } }
+        rule.awaitAppShell()
         rule.waitUntil(10_000) {
             rule.onAllNodesWithTag(ChunksSemantics.FOOTER_ADD).fetchSemanticsNodes().size == 1
         }

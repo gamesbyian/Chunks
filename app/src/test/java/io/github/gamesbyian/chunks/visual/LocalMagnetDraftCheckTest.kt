@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.hasTestTag
 import io.github.gamesbyian.chunks.ChunksSemantics
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.MainActivity
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,9 +33,11 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi", shadows = [io.github.gamesbyian.chunks.InertMagnifier::class])
 class LocalMagnetDraftCheckTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
 
     private val field get() = rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
 

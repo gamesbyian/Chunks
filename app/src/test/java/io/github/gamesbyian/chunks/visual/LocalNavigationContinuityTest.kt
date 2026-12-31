@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import androidx.compose.ui.test.onNodeWithTag
 import io.github.gamesbyian.chunks.ChunksSemantics
 import androidx.compose.ui.test.hasSetTextAction
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.MainActivity
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +30,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class LocalNavigationContinuityTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
     private fun enterExplicitDeviceView() {
         rule.runOnIdle {
             io.github.gamesbyian.chunks.CombinedViewPreferences(rule.activity).save(
@@ -36,6 +40,7 @@ class LocalNavigationContinuityTest {
                         setOf(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL))))
         }
         rule.activityRule.scenario.recreate()
+        rule.awaitAppShell()
         rule.waitUntil(20_000) {
             rule.onAllNodesWithText("Search names or hashes").fetchSemanticsNodes().isNotEmpty()
         }

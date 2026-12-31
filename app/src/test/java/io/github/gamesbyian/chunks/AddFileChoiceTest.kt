@@ -10,7 +10,6 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.onAllNodesWithText
-import org.robolectric.Shadows.shadowOf
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.snapshots.SnapshotAddDraft
@@ -140,7 +139,7 @@ class AddFileChoiceTest {
         assertNull(checked.choicesFor(PendingLocalAdd(sameHash, altered)))
         val uri = android.net.Uri.parse("content://fixture/files.chunksnap")
         val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
-        shadowOf(resolver).registerInputStream(uri, encoded.inputStream())
+        TestDocuments.register(uri, encoded)
         var request = -1
         val registry = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {

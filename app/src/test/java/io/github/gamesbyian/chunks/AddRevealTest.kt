@@ -161,9 +161,9 @@ class AddRevealTest {
         rows = rows.filter { it.hash != hash(12) }
         show()
         added(12)
-        rule.mainClock.advanceTimeBy(6_000)
+        // Stepped, so that the write above reaches composition before the effect's own clock is judged.
+        until("the list is read again") { reads >= 2 }
         assertFalse("not taken for a filter", there("filter-tooltip"))
-        assertTrue(reads >= 2)
         rule.runOnUiThread { rows = (0 until 30).map { row(it) } }
         until("the card is pointed at") { there("just-added") }
     }

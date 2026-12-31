@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import androidx.compose.ui.test.onNodeWithTag
 import io.github.gamesbyian.chunks.ChunksSemantics
 import androidx.compose.ui.semantics.getOrNull
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.performTextReplacement
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.MainActivity
+import org.junit.Before
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +36,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w320dp-h700dp-xxhdpi", fontScale = 2.0f)
 class LocalAddLargeTextAuditTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
 
     private val field get() = rule.onNodeWithTag(ChunksSemantics.ADD_SOURCE_FIELD)
 

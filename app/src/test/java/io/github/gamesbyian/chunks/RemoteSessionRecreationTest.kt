@@ -75,6 +75,7 @@ class RemoteSessionRecreationTest {
         owner: LocalAddAttemptOwner = LocalAddAttemptOwner()
     ) {
         restoration.setContent { ChunksTheme { ChunksApp(owner, session) } }
+        rule.awaitAppShell()
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS), scrollToTarget = false)
         rule.openConnectionFormIfNeeded(allowConnected = false)
         rule.onNodeWithText("Seedbox hostname, ruTorrent URL or RPC address").performTextInput(endpoint)
@@ -95,6 +96,7 @@ class RemoteSessionRecreationTest {
         assertTrue("connected to an exact account", scope.isNotEmpty())
 
         restoration.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
         rule.waitForIdle()
 
         assertSame("the same live session, not a new login", remote, session.server.value)
@@ -122,6 +124,7 @@ class RemoteSessionRecreationTest {
             io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.onForeground()
         }
         restoration.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
         rule.waitForIdle()
         assertEquals(record, owner.postAdd.remoteFor(session.server.value, session.aliasScope.value))
         assertNotNull("the focused key is shown for this exact session",
@@ -201,6 +204,7 @@ class RemoteSessionRecreationTest {
         val reads = requests.count { it == "d.multicall2" }
 
         restoration.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
 
         assertSame("the readback gate is retained with the session", gate, session.mutationGate)
         rule.waitUntil(15_000) { requests.count { it == "d.multicall2" } > reads && gate.canStart }
@@ -309,6 +313,7 @@ class RemoteSessionRecreationTest {
         rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).performClick()
         assertTrue("a read is in flight", held.await(15, java.util.concurrent.TimeUnit.SECONDS))
         restoration.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
         rule.waitForIdle()
         val reads = requests.count { it == "d.multicall2" }
         // The disposed composition's read now completes into a cancelled coroutine.

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -11,6 +12,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.MainActivity
 import io.github.gamesbyian.chunks.OptionsCategory
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +26,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w412dp-h2600dp-xhdpi")
 class SecondaryScreensRenderTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
 
     @Test fun nestedOptionsPages() = capture("")
 

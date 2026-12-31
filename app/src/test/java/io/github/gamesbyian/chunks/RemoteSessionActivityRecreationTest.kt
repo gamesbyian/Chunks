@@ -36,6 +36,7 @@ class RemoteSessionActivityRecreationTest {
     private lateinit var fixture: com.sun.net.httpserver.HttpServer
 
     @Before fun startFixture() {
+        rule.awaitAppShell()
         fixture = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
         fixture.createContext("/RPC2") { exchange ->
             val body = exchange.requestBody.bufferedReader().use { it.readText() }
@@ -75,6 +76,7 @@ class RemoteSessionActivityRecreationTest {
         val connects = requests.count { it == "system.client_version" }
 
         rule.activityRule.scenario.recreate()
+        rule.awaitAppShell()
         rule.waitForIdle()
 
         val after = owner()

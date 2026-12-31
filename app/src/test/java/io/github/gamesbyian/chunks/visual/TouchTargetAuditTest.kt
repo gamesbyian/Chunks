@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import androidx.compose.ui.test.onNodeWithTag
 import io.github.gamesbyian.chunks.ChunksSemantics
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import io.github.gamesbyian.chunks.CombinedServerSource
 import io.github.gamesbyian.chunks.CombinedTransfersScreen
 import io.github.gamesbyian.chunks.MainActivity
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import org.junit.Before
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,9 +61,11 @@ internal fun SemanticsNodeInteractionsProvider.smallTouchTargets(density: Float)
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi", shadows = [io.github.gamesbyian.chunks.InertMagnifier::class])
 class LocalTouchTargetAuditTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
 
     @Test fun everyLocalScreenActionHasA48dpTarget() {
         rule.waitForIdle()
@@ -73,6 +77,9 @@ class LocalTouchTargetAuditTest {
         rule.onNodeWithText("Save speed limits").performScrollTo()
         rule.waitForIdle()
         small += rule.smallTouchTargets(density)
+        // The test clock hardly moves between injected taps, so without this the in-place text selection
+        // reads this tap as the second of a double tap on the same spot and selects the tab's word.
+        rule.mainClock.advanceTimeBy(1_000)
         rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()
         rule.onNodeWithTag(io.github.gamesbyian.chunks.OptionsCategory.ABOUT.tag).performScrollTo().performClick()
         rule.onNodeWithText("More local tools").performScrollTo().performClick()

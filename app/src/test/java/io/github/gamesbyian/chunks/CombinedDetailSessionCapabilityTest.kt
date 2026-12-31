@@ -74,7 +74,8 @@ class CombinedDetailSessionCapabilityTest {
         val secondStarted = AtomicInteger(0)
         val server = mutableStateOf(source(first) {
             firstStarted.incrementAndGet()
-            firstReply.await().also { firstResponded.set(true) }
+            // Finished either way: the old panel's read may be cancelled with it or answer late.
+            try { firstReply.await() } finally { firstResponded.set(true) }
         })
         rule.setContent {
             ChunksTheme { Surface {

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import io.github.gamesbyian.chunks.openConnectionFormIfNeeded
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -20,6 +21,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentLinkedQueue
+import org.junit.Before
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -39,6 +41,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w320dp-h700dp-xxhdpi", fontScale = 2.0f)
 class OptionsSettingSearchTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
     private var server: ServerSocket? = null
     private val methods = ConcurrentLinkedQueue<String>()
 

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
@@ -19,6 +20,7 @@ import io.github.gamesbyian.chunks.ChunksSemantics
 import io.github.gamesbyian.chunks.MainActivity
 import io.github.gamesbyian.chunks.LazyComposeActions
 import io.github.gamesbyian.chunks.OptionsCategory
+import org.junit.Before
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -33,6 +35,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi", fontScale = 1.0f)
 class OptionsCategoriesNavigationTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
 
     private fun openOptions() {
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_OPTIONS),

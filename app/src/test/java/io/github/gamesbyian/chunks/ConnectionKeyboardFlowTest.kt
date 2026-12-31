@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.input.ImeAction
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +51,8 @@ class ConnectionKeyboardFlowTest {
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class ConnectionScreenImeTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
 
     @Test fun addressAndUsernameOfferNext() {
         rule.waitForIdle()

@@ -25,7 +25,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -57,7 +56,7 @@ class SnapshotMatchingDocumentTest {
         }
         fun pick(label: String, filename: String, bytes: ByteArray) {
             val uri = Uri.parse("content://fixture/$filename")
-            shadowOf(resolver).registerInputStream(uri, bytes.inputStream())
+            io.github.gamesbyian.chunks.TestDocuments.register(uri, bytes)
             request = -1
             rule.onNodeWithText(label).performScrollTo().performClick()
             rule.runOnIdle { TransferPrivacyRuntime.onBackground() }

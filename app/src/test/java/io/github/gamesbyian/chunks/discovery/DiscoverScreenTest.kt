@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import android.app.NotificationManager
 import android.content.ClipboardManager
 import androidx.compose.ui.semantics.SemanticsActions
@@ -767,6 +768,8 @@ class DiscoverSearchTest {
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class DiscoverRouteTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
 
     @Test fun discoverIsReachableFromOptionsAndStartsOff() {
         rule.onNodeWithTag(ChunksSemantics.FOOTER_OPTIONS).performClick()

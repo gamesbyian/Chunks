@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import androidx.compose.ui.test.onNodeWithTag
 import io.github.gamesbyian.chunks.ChunksSemantics
 import androidx.compose.ui.test.hasSetTextAction
@@ -36,6 +37,7 @@ class LocalAddDraftContinuityTest {
     private lateinit var previousMediaSettings: MediaPrivacySettings
 
     @Before fun establishOfferedArtworkFixture() {
+        rule.awaitAppShell()
         // This test requires the Add control to be offered. Prior tests may
         // have turned collection/display off in persistent preferences.
         val media = ChunksMedia.get(rule.activity)
