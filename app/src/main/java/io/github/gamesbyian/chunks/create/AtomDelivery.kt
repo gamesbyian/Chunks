@@ -26,7 +26,7 @@ internal class AtomDelivery private constructor(
             val name = "chunks-$digest.atom"
         }
 
-        private val payload by lazy { Payload(PublicShareAtom.encode(entries)) }
+        private val payload by lazy { Payload(PublicShareManifest.collectionBytes(entries, PublicShareExportFormat.ATOM)) }
         val count = entries.size
         val name get() = payload.name
 
