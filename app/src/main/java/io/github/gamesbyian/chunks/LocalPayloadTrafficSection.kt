@@ -76,19 +76,27 @@ internal fun LocalPayloadTrafficSection(
                 val latest = displayed.lastOrNull()
                 if (latest == null) Text("Waiting for the first counter sample.")
                 else {
-                    val lines = listOf(
-                        "Observed ${outcomeTime(latest.at)}",
-                        "Downloaded ${Units.bytes(latest.downloaded)} (${latest.downloaded} bytes)",
-                        "Uploaded ${Units.bytes(latest.uploaded)} (${latest.uploaded} bytes)"
-                    )
-                    SelectableDetailText(owner, latest) { Column { lines.forEach { Text(it) } } }
-                    if (current && foreground) CopyDetailValue(owner, "Copy payload counters", lines.joinToString("\n"))
+                    val lines = remember(latest) {
+                        listOf(
+                            "Observed ${outcomeTime(latest.at)}",
+                            "Downloaded ${Units.bytes(latest.downloaded)} (${latest.downloaded} bytes)",
+                            "Uploaded ${Units.bytes(latest.uploaded)} (${latest.uploaded} bytes)"
+                        )
+                    }
+                    val copyOwner = owner.takeIf { current && foreground }
+                    SelectableDetailText(copyOwner, latest) { Column { lines.forEach { Text(it) } } }
+                    if (copyOwner != null) {
+                        val exact = remember(lines) { lines.joinToString("\n") }
+                        CopyDetailValue(copyOwner, "Copy payload counters", exact)
+                    }
                 }
-                val gaps = displayed.drop(1).count { it.gap }
-                val resets = displayed.count { it.reset }
                 if (displayed.size >= 2) {
-                    val typical = history.typicalIntervalMillis()?.let { " About every ${it / 1_000} s." }.orEmpty()
-                    val summary = "${displayed.size} samples.$typical $gaps observation gaps, $resets counter drops."
+                    val summary = remember(displayed) {
+                        val gaps = (1 until displayed.size).count { displayed[it].gap }
+                        val resets = displayed.count { it.reset }
+                        val typical = history.typicalIntervalMillis?.let { " About every ${it / 1_000} s." }.orEmpty()
+                        "${displayed.size} samples.$typical $gaps observation gaps, $resets counter drops."
+                    }
                     LocalPayloadTrafficChart(displayed, summary)
                     Text(summary)
                     Text("Solid line: downloaded. Dashed line: uploaded. Shading: gap. A counter drop starts a new line.",
@@ -109,12 +117,14 @@ private fun LocalPayloadTrafficChart(samples: List<LocalPayloadTrafficHistory.Sa
     val gap = MaterialTheme.colorScheme.surfaceVariant
     val start = samples.first().at
     val span = (samples.last().at - start).coerceAtLeast(1L)
-    val peak = samples.maxOf { maxOf(it.downloaded, it.uploaded) }.coerceAtLeast(1L)
+    val peak = remember(samples) { samples.maxOf { maxOf(it.downloaded, it.uploaded) }.coerceAtLeast(1L) }
     val dashed = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) }
     Canvas(Modifier.fillMaxWidth().height(96.dp).semantics { contentDescription = "Payload traffic chart. $summary" }) {
         fun x(at: Long) = ((at - start).toDouble() / span * size.width).toFloat()
         fun y(value: Long) = size.height - (value.toDouble() / peak * size.height).toFloat()
-        samples.zipWithNext().forEach { (before, after) ->
+        for (index in 1 until samples.size) {
+            val before = samples[index - 1]
+            val after = samples[index]
             val left = x(before.at)
             val right = x(after.at)
             if (after.gap) drawRect(gap, Offset(left, 0f), Size(right - left, size.height))

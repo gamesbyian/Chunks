@@ -19,6 +19,8 @@ internal class LocalPayloadTrafficHistory {
 
     private val points = ArrayDeque<Sample>()
     private var paused = false
+    var typicalIntervalMillis: Long? = null
+        private set
     var clockChanged = false
         private set
 
@@ -34,24 +36,17 @@ internal class LocalPayloadTrafficHistory {
             clockChanged = true
         }
         if (previous != null && at - previous.at < MIN_INTERVAL_MILLIS) return false
-        val typicalInterval = typicalIntervalMillis()
         val gap = previous != null && (paused || at - previous.at >
-            (typicalInterval?.times(3) ?: INITIAL_GAP_MILLIS))
+            (typicalIntervalMillis?.times(3) ?: INITIAL_GAP_MILLIS))
         val reset = previous != null && (counter.downloaded < previous.downloaded || counter.uploaded < previous.uploaded)
         points.addLast(Sample(at, counter.downloaded, counter.uploaded, gap, reset))
         while (points.size > MAX_SAMPLES || at - points.first().at > RETENTION_MILLIS) points.removeFirst()
+        typicalIntervalMillis = typicalTrafficSpacing(points, Sample::at, Sample::gap)
         paused = false
         return true
     }
 
     fun snapshot(): List<Sample> = points.toList()
-
-    fun typicalIntervalMillis(): Long? {
-        val intervals = points.zipWithNext().mapNotNull { (before, after) ->
-            (after.at - before.at).takeUnless { after.gap }
-        }.sorted()
-        return intervals.getOrNull(intervals.size / 2)
-    }
 
     companion object {
         private const val MIN_INTERVAL_MILLIS = 1_000L

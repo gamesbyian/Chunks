@@ -62,19 +62,6 @@ class TransferSpeedHistory(
         const val GAP_FACTOR = 3L
         const val MIN_GAP_MILLIS = 10_000L
 
-        private fun typicalInterval(samples: List<SpeedSample>): Long? {
-            if (samples.size < 2) return null
-            val deltas = LongArray(samples.size - 1)
-            var count = 0
-            for (i in 1 until samples.size) {
-                if (!samples[i].startsAfterGap) deltas[count++] = samples[i].atEpochMillis - samples[i - 1].atEpochMillis
-            }
-            if (count == 0) return null
-            deltas.sort(0, count)
-            return deltas[count / 2]
-        }
-
-        /** Indices i where the spacing between samples i-1 and i is a gap. */
         private fun gapStarts(samples: List<SpeedSample>, typicalInterval: Long?): Set<Int> {
             val typical = typicalInterval ?: Long.MAX_VALUE
             val threshold = maxOf(typical.coerceAtMost(Long.MAX_VALUE / GAP_FACTOR) * GAP_FACTOR, MIN_GAP_MILLIS)
@@ -110,7 +97,7 @@ class TransferSpeedHistory(
         }
 
         internal fun project(samples: List<SpeedSample>): SpeedHistoryProjection {
-            val interval = typicalInterval(samples)
+            val interval = typicalTrafficSpacing(samples, SpeedSample::atEpochMillis, SpeedSample::startsAfterGap)
             val gaps = gapStarts(samples, interval)
             val down = summarizeRates(samples) { it.downloadBytesPerSecond }
             val up = summarizeRates(samples) { it.uploadBytesPerSecond }
