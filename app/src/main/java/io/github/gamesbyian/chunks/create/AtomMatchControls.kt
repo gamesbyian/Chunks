@@ -14,12 +14,12 @@ import java.time.Instant
 private enum class HistoryAction { LOAD, SAVE, FORGET, IDLE }
 
 @Composable
-internal fun AtomMatchControls(url: String, expected: () -> ByteArray?, enabled: Boolean,
+internal fun AtomMatchControls(url: String, expectedDigest: () -> String?, enabled: Boolean,
                                checked: Pair<String, Instant>?, current: () -> Boolean) {
     if (publicAtomAddress(url) == null) return
     val context = LocalContext.current.applicationContext
     val active by rememberUpdatedState(current)
-    val bytes by rememberUpdatedState(expected)
+    val expected by rememberUpdatedState(expectedDigest)
     var previous by remember(url) { mutableStateOf<Instant?>(null) }
     var message by remember(url, checked) { mutableStateOf("") }
     var action by remember(url, checked) { mutableStateOf(HistoryAction.LOAD) }
@@ -28,8 +28,7 @@ internal fun AtomMatchControls(url: String, expected: () -> ByteArray?, enabled:
         val operation = action
         val last = previous
         val result = withContext(Dispatchers.IO) {
-            val digest = bytes()?.let { io.github.gamesbyian.chunks.storage.sha256(it) }
-                ?: return@withContext null
+            val digest = expected() ?: return@withContext null
             val folder = context.noBackupFilesDir
             if (!active()) return@withContext null
             val ok = when (operation) {

@@ -3,10 +3,12 @@ package io.github.gamesbyian.chunks.create
 import java.io.ByteArrayInputStream
 import java.time.Instant
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -102,6 +104,24 @@ class PublicShareCollectionStoreTest {
         assertNull(store.reviewedBytes(snapshot, setOf(item.shareId), PublicShareExportFormat.ATOM))
         assertFalse(store.current(snapshot))
         assertEquals(1, disk.commits)
+    }
+
+    @Test fun reviewedAtomReusesItsExactBytesAndRefusesAChangedSavedRevision() {
+        val disk = Storage()
+        val store = store(disk)
+        val item = entry(2, hybrid = true)
+        assertEquals(PublicShareCollectionStore.Result.VERIFIED,
+            store.addNew(requireNotNull(store.observe()), item) { true })
+        val snapshot = requireNotNull(store.observe())
+        val revision = requireNotNull(AtomDelivery.ReviewedRevision.select(store, snapshot, setOf(item.shareId)))
+        val first = requireNotNull(revision.currentPayload())
+        assertSame(first, revision.currentPayload())
+        assertArrayEquals(item.bytes(PublicShareExportFormat.ATOM), first.bytes)
+        assertEquals("chunks-${first.digest}.atom", revision.name)
+        disk.cache = null
+        assertTrue(revision.current())
+        assertNull(revision.currentPayload())
+        assertFalse(revision.current())
     }
 
     @Test fun staleEditorsCannotReplaceRemoveOrExportAndRevisionPreservesIdentityAndBystanders() {

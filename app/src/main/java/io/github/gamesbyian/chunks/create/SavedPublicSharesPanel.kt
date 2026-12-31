@@ -168,13 +168,16 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                     latestCurrent() && expanded && observed === snapshot &&
                         mode == ShareCollectionMode.EXPORT && store.current(snapshot)
                 }
-                AtomDeliveryPanel(store, snapshot, selected, !busy) {
-                    latestCurrent() && expanded && observed === snapshot &&
-                        mode == ShareCollectionMode.EXPORT && store.current(snapshot)
+                val atom = remember(store, snapshot, selected) {
+                    AtomDelivery.ReviewedRevision.select(store, snapshot, selected)
                 }
-                HostedAtomPanel(!busy, { store.reviewedBytes(snapshot, selected, PublicShareExportFormat.ATOM) }) {
-                    latestCurrent() && expanded && observed === snapshot &&
-                        mode == ShareCollectionMode.EXPORT && store.current(snapshot)
+                if (atom != null) {
+                    val atomCurrent = {
+                        latestCurrent() && expanded && observed === snapshot &&
+                            mode == ShareCollectionMode.EXPORT && store.current(snapshot)
+                    }
+                    AtomDeliveryPanel(atom, !busy, atomCurrent)
+                    HostedAtomPanel(!busy, atom, current = atomCurrent)
                 }
                 Text("This creates a new read-only manifest for Android sharing. Availability and hosting are unverified.")
                 for (format in PublicShareExportFormat.entries) {
@@ -189,7 +192,10 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                             scope.launch {
                                 try {
                                     val handedOff = shareReviewedPrivateDocument(context, format.fileName,
-                                        { store.reviewedBytes(snapshot, ids, format) },
+                                        {
+                                            if (format == PublicShareExportFormat.ATOM) atom?.currentPayload()?.bytes
+                                            else store.reviewedBytes(snapshot, ids, format)
+                                        },
                                         reviewStillCurrent = { store.reviewStillCurrent(snapshot) }) { uri ->
                                         check(latestCurrent() && expanded && observed === snapshot &&
                                             mode == ShareCollectionMode.EXPORT && selected == ids && store.current(snapshot))
