@@ -562,7 +562,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/model/TransferActionLog.kt",
   "kind": "broad-catch",
-  "fingerprint": "0ec9bce38422f98ddbca06db",
+  "fingerprint": "25aefb42362fe4e4c0fd1240",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Settles the batch record as uncertain and rethrows every failure, cancellation included. Settling does not suspend."
@@ -570,7 +570,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/model/TransferActionLog.kt",
   "kind": "broad-catch",
-  "fingerprint": "46b8b07053294a96d6729a91",
+  "fingerprint": "f60e7b6247be421ff1fe32e1",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Every failure, cancellation included, is rethrown unchanged after the command's record is marked unconfirmed."
