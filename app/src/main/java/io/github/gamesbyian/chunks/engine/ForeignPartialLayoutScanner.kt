@@ -162,8 +162,4 @@ internal object ForeignPartialLayoutScanner {
         val control = dir.resolve(name + Kind.ARIA2_CONTROL.suffix)
         return control.readPayloadAttributes()?.takeIf { it.isRegularFile }?.size()
     }
-
- catch (_: NoSuchFileException) {
-        null
-    }
 }
