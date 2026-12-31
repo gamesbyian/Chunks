@@ -51,8 +51,9 @@ internal object WebDavRetrieval {
         // Room for the rest of this file and for the copy published from it.
         if (stage.parentFile?.let { it.usableSpace > record.size - stage.length() + record.size } != true) return false
         if (LocalWebDavDelivery.localDigest(source, current) != record.digest) return false
+        val journal = LocalWebDavReceiptJournal(context)
         fun saved() = current() && LocalWebDavDelivery.matches(source) &&
-            record in LocalWebDavReceiptJournal(context).verified(source.scope, place.place.scope) && current()
+            journal.hasVerifiedReceipt(source.scope, place.place.scope, record) && current()
         if (!saved()) return false
         // The receipt check is not repeated for every block; [current] is.
         val result = try {
@@ -102,8 +103,8 @@ internal object WebDavRetrieval {
         val local = LocalWebDavDelivery.read(source, current) ?: return null
         if (local.sha256 != record.digest || local.captured.size.toLong() != record.size || !current()) return null
         if (java.nio.file.Files.isSymbolicLink(stage.toPath())) return null
-        if (!LocalWebDavDelivery.matches(source) || record !in LocalWebDavReceiptJournal(context).verified(
-                source.scope, place.place.scope) || !current()) return null
+        if (!LocalWebDavDelivery.matches(source) || !LocalWebDavReceiptJournal(context).hasVerifiedReceipt(
+                source.scope, place.place.scope, record) || !current()) return null
         val bytes = ByteArray(local.captured.size)
         val priorBytes = RandomAccessFile(stage, "rw").use { cache ->
             // Recovery after a lost PUT can leave the original receipt without a validator.

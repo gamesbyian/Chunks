@@ -301,7 +301,7 @@ internal object LocalWebDavDelivery {
         if (!to.place.relayDestination() || from.place.sameFolder(to.place) ||
             source.size != record.size || !current()) return refused
         fun active() = current() && matches(source) &&
-            record in journal.verified(source.scope, from.place.scope) && current()
+            journal.hasVerifiedReceipt(source.scope, from.place.scope, record) && current()
         if (!active()) return refused
         if (journal.hasDelivery(source.scope, to.place.scope)) {
             // No further attempt can use what a cut-off copy to this folder left behind.
@@ -608,6 +608,17 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
         records(source, place).verified.sortedBy { it.name }
     }
 
+    fun hasVerifiedReceipt(source: String, place: String, expected: Pending): Boolean = synchronized(monitor) {
+        expected in records(source, place).verified
+    }
+
+    /** Check the original pending row and any missing-only constraint in one durable observation. */
+    fun matchesDeliveryReview(source: String, place: String, expected: Pending?, missingOnly: Boolean): Boolean =
+        synchronized(monitor) {
+            val history = records(source, place)
+            history.pending.singleOrNullChecked() == expected && (!missingOnly || history.verified.isEmpty())
+        }
+
     data class Review(val pending: Pending?, val verified: List<Pending>)
 
     fun review(source: String, place: String): Review = synchronized(monitor) {
@@ -628,8 +639,7 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
     fun compare(source: String, place: String, selected: List<Pending>, current: () -> Boolean,
                 read: (Pending) -> Readback): List<Readback>? {
         if (!current() || selected.size !in 1..5 || selected.distinctBy { it.id }.size != selected.size) return null
-        val saved = verified(source, place)
-        if (!saved.containsAll(selected)) return null
+        if (!synchronized(monitor) { records(source, place).verified.containsAll(selected) }) return null
         val results = mutableListOf<Readback>()
         for (row in selected) {
             if (!current()) return null
