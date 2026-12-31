@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.rpc.StoppedRemoteAddPlan
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** Restores one original definition at a reviewed rTorrent Place, using the ordinary stopped Add. */
@@ -62,34 +63,49 @@ internal class SnapshotRemoteDefinitionRestore(
         comparedHashes: List<String>,
         recoveryOnly: Boolean,
         selectedPlace: String? = null
-    ): Review? = readOrNull {
+    ): Review? = reviewDefinitions(archive, listOf(hash), comparedHashes, recoveryOnly, selectedPlace)?.singleOrNull()
+
+    /** One complete inventory and destination observation for the read-only batch review. */
+    internal suspend fun reviewDefinitions(
+        archive: SnapshotManifestV1.Verified,
+        hashes: List<String>,
+        comparedHashes: List<String>,
+        recoveryOnly: Boolean,
+        selectedPlace: String?,
+        maxDefinitionBytes: Long = SnapshotArchiveV1.MAX_TORRENT_BYTES.toLong()
+    ): List<Review>? = readOrNull {
         if (!stillCurrent() || !authenticated()) return@readOrNull null
         val observed = remote.listCompleteSessionTransfers().restoreInventory()?.hashes ?: return@readOrNull null
         if (SnapshotTargetInventory.read(comparedHashes)?.hashes != observed ||
-            (!recoveryOnly && hash in observed)) return@readOrNull null
+            (!recoveryOnly && hashes.any { it in observed })) return@readOrNull null
         if (!recoveryOnly && remote.probe().advertisedMethods?.contains("load.raw_verbose") != true)
             return@readOrNull null
         // A user-picked destination is never trusted from text or old browse state.
-        // Establish a fresh root and exact folder on this authenticated mount.
-        // Recovery remains read-only even if the folder plugin later disappears:
-        // its independently observed stopped job and journal prove the Place.
+        // Recovery needs only the Place and its independently observed stopped job.
         val place = selectedPlace ?: remote.defaultDirectory() ?: return@readOrNull null
         if (selectedPlace != null && !recoveryOnly &&
             !SnapshotRemotePlaceProbe.confirm(place, remote::browseDirectories))
             return@readOrNull null
         withContext(Dispatchers.Default) {
-            val original = SnapshotVerifiedTorrentDocumentV1.prepare(archive, hash)
-            val preview = TorrentMetainfoReader.preview(original.copyVerifiedBytes())
-            val magnet = "magnet:?xt=urn:btih:$hash"
-            val plan = if (selectedPlace == null)
-                StoppedRemoteAddPlan.fromMagnetAtRemoteDefault(magnet, place)
-            else StoppedRemoteAddPlan.fromMagnet(magnet, place)
-            val directory = if (preview.files.isNotEmpty()) place.trimEnd('/') + "/" + original.originalName else place
             val archiveKey = SnapshotManifestV1.definitionArchiveFingerprint(archive)
-            Review(this@SnapshotRemoteDefinitionRestore,
-                SnapshotRestoreOnceV1.itemArchiveFingerprint(archiveKey, hash),
-                original, observed, plan, directory, recoveryOnly)
-        }.takeIf { stillCurrent() }
+            var remaining = maxDefinitionBytes
+            hashes.map { hash ->
+                ensureActive()
+                check(stillCurrent() && authenticated())
+                val original = SnapshotVerifiedTorrentDocumentV1.prepare(archive, hash)
+                remaining -= original.byteCount
+                require(remaining >= 0)
+                val preview = TorrentMetainfoReader.preview(original.copyVerifiedBytes())
+                val magnet = "magnet:?xt=urn:btih:$hash"
+                val plan = if (selectedPlace == null)
+                    StoppedRemoteAddPlan.fromMagnetAtRemoteDefault(magnet, place)
+                else StoppedRemoteAddPlan.fromMagnet(magnet, place)
+                val directory = if (preview.files.isNotEmpty()) place.trimEnd('/') + "/" + original.originalName else place
+                Review(this@SnapshotRemoteDefinitionRestore,
+                    SnapshotRestoreOnceV1.itemArchiveFingerprint(archiveKey, hash),
+                    original, observed, plan, directory, recoveryOnly)
+            }
+        }.takeIf { stillCurrent() && authenticated() }
     }
 
     suspend fun restore(review: Review, confirmed: Boolean): Outcome {

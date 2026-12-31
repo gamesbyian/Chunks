@@ -71,7 +71,7 @@ internal class SnapshotRemoteBatchStoppedRestore(
 
     companion object {
         const val MAX_ITEMS = 32
-        private const val MAX_TOTAL_METAINFO_BYTES = 24 * 1024 * 1024
+        private const val MAX_TOTAL_METAINFO_BYTES = 24L * 1024 * 1024
         private val v1 = Regex("[0-9a-f]{40}")
     }
 
@@ -98,28 +98,13 @@ internal class SnapshotRemoteBatchStoppedRestore(
                     it.infoHashV1 in selected
             } != selected.size) return@readOrNull null
 
-        val initial = currentRoster() ?: return@readOrNull null
-        if (SnapshotTargetInventory.read(comparedHashes)?.hashes != initial) return@readOrNull null
         val scope = remote.addAccountScope()
-
-        // Freeze and validate ALL originals, capability and destination before
-        // any durable journal is opened or any remote write is reachable.
-        val reviews = ArrayList<SnapshotRemoteDefinitionRestore.Review>(selected.size)
-        var total = 0L
-        for (hash in selected) {
-            if (!stillCurrent() || !authenticated() ||
-                remote.addAccountScope() != scope) return@readOrNull null
-            val review = one.review(
-                archive, hash, comparedHashes, recoveryOnly = false,
-                selectedPlace = selectedPlace) ?: return@readOrNull null
-            if (hash in initial || review.frozenHashes != initial) return@readOrNull null
-            total += review.original.copyVerifiedBytes().size
-            if (total > MAX_TOTAL_METAINFO_BYTES || (reviews.isNotEmpty() &&
-                    (review.place != reviews.first().place ||
-                        review.serverDefault != reviews.first().serverDefault)))
-                return@readOrNull null
-            reviews += review
-        }
+        // Verify every original before opening any journal. The same read-only
+        // inventory, capability and destination bracket the whole proposal.
+        val reviews = one.reviewDefinitions(archive, selected, comparedHashes, recoveryOnly = false,
+            selectedPlace = selectedPlace, maxDefinitionBytes = MAX_TOTAL_METAINFO_BYTES) ?: return@readOrNull null
+        val initial = reviews.first().frozenHashes
+        if (remote.addAccountScope() != scope) return@readOrNull null
 
         // Reject known pending writes ANYWHERE in the proposed set before
         // submitting item one. Opening absent journals only creates REVIEW.
