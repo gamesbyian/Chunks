@@ -77,7 +77,8 @@ class InstalledLocalPayloadTrafficTest {
         }
 
         try {
-            assertTrue(settings.save(UnifiedTransferQuery()))
+            settings.save(UnifiedTransferQuery())
+            assertEquals(UnifiedTransferQuery(), settings.load())
             seeder.start()
             seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 64 * 1024))
             assertTrue(seeder.addStoppedChecked(torrent.torrent, seedRoot) is LocalAddResult.AddedStopped)
