@@ -87,7 +87,9 @@ internal fun MultiJobTasksPanel(
     }
     allowed.filter { it.archived == archived }.forEach { task ->
         key(task.id) {
-            val proposed = if (jobs.isNotEmpty() && jobs.size == selected.size) task.attach(jobs, owners) else null
+            val proposed = remember(task, jobs, owners, selected.size) {
+                if (jobs.isNotEmpty() && jobs.size == selected.size) task.attach(jobs, owners) else null
+            }
             TaskReadout(task, proposed, sources, labels, !busy, store, { current() && !busy && records === before }, { if (current()) open(it) }) { replacement ->
                 save(before.mapNotNull { if (it.id == task.id) replacement?.copy(updatedAt = System.currentTimeMillis()) else it })
             }
@@ -111,7 +113,6 @@ private fun TaskReadout(
     replace: (MultiJobTask?) -> Unit
 ) {
     var details by remember { mutableStateOf(false) }
-    val actions = if (details) rememberTaskActions(task) else emptyMap()
     var remove by remember(task) { mutableStateOf(false) }
     OutlinedButton(onClick = { details = !details }) { Text(task.title) }
     Text("${task.jobs.count { it.verifiedAt != null }}/${task.jobs.size} jobs with data receipts • " +
@@ -137,6 +138,7 @@ private fun TaskReadout(
         Text("Progress comparisons and edits are paused. Resuming keeps your saved position. Transfers continue independently.")
         return
     }
+    val actions = rememberTaskActions(task)
     val observed = remember(sources, task.jobs, proposed?.jobs) {
         val keys = (proposed?.jobs ?: task.jobs).mapTo(HashSet()) { it.key }
         observeTaskJobs(sources, keys)
@@ -184,9 +186,10 @@ private fun TaskReadout(
     val remaining = remember(task) { task.remainingIndices() }
     var outstanding by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf((task.decisionIndex ?: task.checkpoint?.job ?: 0) / 10) }
-    val indices = if (outstanding) remaining else task.jobs.indices.toList()
+    val indices = if (outstanding) remaining else remember(task.jobs.size) { task.jobs.indices.toList() }
     val last = (indices.size - 1).coerceAtLeast(0) / 10
     val shown = page.coerceAtMost(last)
+    val pageIndices = indices.subList(shown * 10, minOf((shown + 1) * 10, indices.size))
     task.decision?.let { point ->
         val step = requireNotNull(task.decisionStep)
         val index = requireNotNull(task.decisionIndex)
@@ -209,11 +212,11 @@ private fun TaskReadout(
         }
     }
     task.checkpoint?.let { point ->
-        if (point.job !in indices.drop(shown * 10).take(10)) {
+        if (point.job !in pageIndices) {
             TextButton({ outstanding = false; page = point.job / 10 }) { Text("Return to saved position") }
         }
     }
-    for (index in indices.drop(shown * 10).take(10)) {
+    for (index in pageIndices) {
         val job = task.jobs[index]
         val row = observed[job.key]?.row
         Text("${index + 1}. ${labels[job.key.environment].orEmpty()} • " +
