@@ -308,7 +308,7 @@ internal object LocalFolderDeliveries {
 }
 
 /** The same native Add, wherever its files have been moved since. */
-private fun Rule.owns(row: LocalTransferStatus) =
+internal fun Rule.owns(row: LocalTransferStatus) =
     row.seedingIdentity() == owner && row.addedAtEpochMillis == added
 
 /** One delivery at a time, on its own lane, driven by the same accepted Local observations as automatic extraction. */
