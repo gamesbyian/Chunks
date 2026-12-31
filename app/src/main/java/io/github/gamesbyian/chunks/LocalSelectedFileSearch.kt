@@ -51,23 +51,34 @@ internal object LocalSelectedFileSearch {
         }
         // Count complete windows including neighbours before reading. Try every
         // assignment of equal-sized documents, never infer order from the picker.
-        val checks = mutableListOf<Pair<LocalRenamedFileCheck.Review, List<Int>>>()
+        val byLength = inputs.indices.groupBy { inputs[it].second.size }
+        val checks = ArrayList<Pair<LocalRenamedFileCheck.Review, IntArray>>(MAX_PAIRS)
         var budget = MAX_PASS
         for (review in reviews) {
+            if (cancelled()) return null
             val window = review.window
-            val lengths = listOf(window.length) + window.siblings.map { it.fileLength }
-            var assignments = listOf(emptyList<Int>())
-            for (length in lengths) {
-                val candidates = inputs.indices.filter { inputs[it].second.size == length }
-                assignments = assignments.flatMap { prefix ->
-                    candidates.filterNot { it in prefix }.map { prefix + it }
+            val candidates = List(window.siblings.size + 1) { index ->
+                val length = if (index == 0) window.length else window.siblings[index - 1].fileLength
+                byLength[length].orEmpty()
+            }
+            if (candidates.any { it.isEmpty() }) continue
+            val assignment = IntArray(candidates.size)
+            fun addAssignments(slot: Int, used: Int): Boolean {
+                if (slot == candidates.size) {
+                    if (checks.size >= MAX_PAIRS || window.spanLength > budget) return false
+                    checks += review to assignment.copyOf()
+                    budget -= window.spanLength
+                    return true
                 }
+                for (input in candidates[slot]) {
+                    val bit = 1 shl input
+                    if ((used and bit) != 0) continue
+                    assignment[slot] = input
+                    if (!addAssignments(slot + 1, used or bit)) return false
+                }
+                return true
             }
-            for (assignment in assignments) {
-                if (checks.size >= MAX_PAIRS || window.spanLength > budget) return null
-                checks += review to assignment
-                budget -= window.spanLength
-            }
+            if (!addAssignments(0, 0)) return null
         }
         val matches = mutableListOf<LocalFileReattachment.Offer>()
         val copyFolder = LocalFoundFileCopy.newFolder()
