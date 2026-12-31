@@ -34,7 +34,7 @@ internal class SavedRemoteProfiles private constructor(
     private val context: Context,
     private val edits: RemoteCredentialActionQueue,
     val vault: RememberedRemoteLogin,
-    val rTorrentStore: RememberedRemoteProfileRoster,
+    private val rTorrentStore: RememberedRemoteProfileRoster,
     private val protocolStore: RememberedRemoteProtocolProfiles
 ) {
     val remembered = mutableStateOf<RemoteCredentials?>(null)
@@ -42,33 +42,81 @@ internal class SavedRemoteProfiles private constructor(
     val protocols = mutableStateOf<List<RememberedRemoteProtocolProfiles.Profile>>(emptyList())
     val protocolsById by derivedStateOf { protocols.value.associateBy { it.id } }
     val remembering = mutableStateOf(false)
-    val hasSaved = mutableStateOf(false)
+    private var hasStoredRTorrent by mutableStateOf(false)
+    private var hasStoredProtocols by mutableStateOf(false)
+    val hasSaved = derivedStateOf { hasStoredRTorrent || hasStoredProtocols }
     val notice = mutableStateOf<String?>(null)
     var signedOut = false
         private set
 
+    private data class RTorrentRoster(
+        val profiles: List<RememberedRemoteProfileRoster.Profile>,
+        val hasLegacy: Boolean, val unavailable: Boolean
+    )
+
     private data class Roster(
-        val rTorrent: List<RememberedRemoteProfileRoster.Profile>,
+        val rTorrent: RTorrentRoster,
         val protocols: List<RememberedRemoteProtocolProfiles.Profile>,
         val remembering: Boolean,
-        val hasLegacy: Boolean,
-        val unavailable: Boolean
-    ) {
-        val hasSaved: Boolean get() = hasLegacy || rTorrent.isNotEmpty() || protocols.isNotEmpty() || unavailable
+        val protocolsUnavailable: Boolean
+    )
+
+    private fun readRTorrentRoster(): RTorrentRoster {
+        val legacy = vault.hasSavedLogin()
+        val profiles = rTorrentStore.list()
+        return RTorrentRoster(profiles, legacy, rTorrentStore.unreadable)
     }
 
     private fun readRoster(): Roster = synchronized(RemoteCredentialLock.monitor) {
         val remember = vault.rememberingEnabled()
-        val legacy = vault.hasSavedLogin()
-        val rTorrent = rTorrentStore.list()
+        val rTorrent = readRTorrentRoster()
         val protocols = protocolStore.list()
-        Roster(rTorrent, protocols, remember, legacy, rTorrentStore.unreadable || protocolStore.unreadable)
+        Roster(rTorrent, protocols, remember, protocolStore.unreadable)
+    }
+
+    private fun publishRTorrent(roster: RTorrentRoster) {
+        rTorrent.value = roster.profiles
+        hasStoredRTorrent = roster.hasLegacy || roster.profiles.isNotEmpty() || roster.unavailable
+    }
+
+    fun publishVerifiedProtocols(profiles: List<RememberedRemoteProtocolProfiles.Profile>) {
+        protocols.value = profiles
+        hasStoredProtocols = profiles.isNotEmpty()
     }
 
     private fun publishRoster(roster: Roster) {
-        rTorrent.value = roster.rTorrent
+        publishRTorrent(roster.rTorrent)
         protocols.value = roster.protocols
-        hasSaved.value = roster.hasSaved
+        hasStoredProtocols = roster.protocols.isNotEmpty() || roster.protocolsUnavailable
+    }
+
+    data class VerifiedRTorrentSave(val persisted: Boolean, val savedLabel: String?)
+
+    /** Settle one verified Connect and publish its confirmed roster while the UI still owns it. */
+    suspend fun settleVerifiedRTorrent(
+        credentials: RemoteCredentials, ticket: Long, label: String?,
+        remember: Boolean, editRevision: Long, current: () -> Boolean
+    ): VerifiedRTorrentSave? {
+        val (persisted, roster) = withContext(Dispatchers.IO) {
+            synchronized(RemoteCredentialLock.monitor) {
+                val persisted = writeSafely {
+                    if (remember) RemoteCredentialLock.saveVerifiedPairIfCurrent(vault, rTorrentStore, credentials, ticket, label)
+                    else RemoteRememberChoice.declineIfCurrent(vault, ticket)
+                }
+                persisted to readRTorrentRoster()
+            }
+        }
+        if (!current() || !edits.isLatest(editRevision)) return null
+        publishRTorrent(roster)
+        if (persisted && remember) remembered.value = credentials
+        notice.value = when {
+            !persisted -> "Connected, but login remembering settings could not be saved. Confirm the preference before restarting."
+            !remember -> "Connected without remembering credentials. Your opt-out persists across restarts."
+            else -> null
+        }
+        val scope = RemoteVerifiedUiIdentity.aliasScopeOf(credentials)
+        val verifiedId = EnvironmentSnapshots.serverIdOfAliasScope(scope)?.value
+        return VerifiedRTorrentSave(persisted, roster.profiles.firstOrNull { it.id == verifiedId }?.label)
     }
 
     suspend fun reload() {
@@ -228,9 +276,10 @@ internal class SavedRemoteProfiles private constructor(
                     val login = owner.vault.load()
                     owner.remembering.value = roster.remembering
                     owner.signedOut = owner.vault.signedOut()
-                    owner.remembered.value = login ?: roster.rTorrent.firstOrNull()?.credentials
+                    owner.remembered.value = login ?: roster.rTorrent.profiles.firstOrNull()?.credentials
                     owner.publishRoster(roster)
-                    if (roster.unavailable || (roster.hasLegacy && login == null)) {
+                    if (roster.rTorrent.unavailable || roster.protocolsUnavailable ||
+                        (roster.rTorrent.hasLegacy && login == null)) {
                         owner.notice.value = "Some saved connections could not be opened. Their saved records were kept."
                     }
                     owner
