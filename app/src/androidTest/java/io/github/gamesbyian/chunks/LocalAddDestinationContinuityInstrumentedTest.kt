@@ -76,6 +76,7 @@ class LocalAddDestinationContinuityInstrumentedTest {
         val oldRoot = prefs.getString("resolved-root", null)
         try {
             rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
+            AddFormActions.source(rule)
             LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD),
                 "magnet:?xt=urn:btih:" + "b".repeat(40))
             rule.waitUntil(20_000) {
