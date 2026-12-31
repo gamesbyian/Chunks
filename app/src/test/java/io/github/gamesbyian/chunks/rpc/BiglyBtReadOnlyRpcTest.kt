@@ -215,9 +215,13 @@ class BiglyBtReadOnlyRpcTest {
         assertEquals(1, pieces.nextGapPage(0))
         assertEquals(listOf(67), pieces.positions(1, false))
         assertEquals(listOf(65, 66, 68, 69, 70, 71, 72, 73), pieces.positions(1, true))
-        val max = ReportedPieceLayout.read(65536, 16384) { it != 65535 }
-        assertEquals(1023, max.nextGapPage(0))
-        assertEquals(listOf(65536), max.positions(max.lastPage, false))
+        val count = ReportedPieceMap.MAX_PIECES
+        val packed = ByteArray(count / 8) { 0xff.toByte() }.apply { this[lastIndex] = 0x7f }
+        val max = ReportedPieceLayout.fromLowBits(count, 16384, packed)
+        packed.fill(0)
+        assertEquals(count - 1, max.present)
+        assertEquals(max.lastPage, max.nextGapPage(0))
+        assertEquals(listOf(count), max.positions(max.lastPage, false))
     }
 
     @Test fun pieceReviewReadsTheExactJobAndKeepsMissingPresenceDistinctFromZero() = runBlocking {
@@ -227,11 +231,17 @@ class BiglyBtReadOnlyRpcTest {
         val client = adapter(calls, inventory = inventory,
             selected = { tag -> pieceRoster(source, if (tag == 5) "AA==" else "BQ==") })
         val exact = client.inspectPieces(client.inspect().jobs.single())
-        assertEquals(ReportedPieceLayout(4, 256, "1010"), exact)
+        assertEquals(4, exact.total)
+        assertEquals(256L, exact.nominalPieceBytes)
+        assertEquals(2, exact.present)
+        assertEquals(listOf(1, 3), exact.positions(0, true))
+        assertEquals(listOf(2, 4), exact.positions(0, false))
         assertEquals(3, calls.count { it == "torrent-get" })
         val stopped = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "") })
-        assertEquals(ReportedPieceLayout(4, 256, null),
-            stopped.inspectPieces(stopped.inspect().jobs.single()))
+        val unavailable = stopped.inspectPieces(stopped.inspect().jobs.single())
+        assertEquals(4, unavailable.total)
+        assertEquals(256L, unavailable.nominalPieceBytes)
+        assertEquals(null, unavailable.present)
         val empty = adapter(mutableListOf(), inventory = inventory, selected = { pieceRoster(source, "AA==") })
         assertEquals(0, empty.inspectPieces(empty.inspect().jobs.single()).present)
     }
