@@ -94,20 +94,16 @@ internal class LocalScreenObservationPump<T>(
 internal class LocalScreenObservationRevision {
     private var revision = 0L
     private var commandPending = false
-    private var awaitingReadback = false
     private var freshObservation: CompletableDeferred<Unit>? = null
     /** Compose-observable mirror of [blocksMutations], so controls re-enable when it clears. */
     private val blocking = androidx.compose.runtime.mutableStateOf(false)
 
-    private fun publish() { blocking.value = commandPending || awaitingReadback }
-
     @Synchronized fun beginMutation(): Boolean {
-        if (commandPending || awaitingReadback) return false
+        if (freshObservation != null) return false
         commandPending = true
-        awaitingReadback = true
         freshObservation = CompletableDeferred()
         ++revision
-        publish()
+        blocking.value = true
         return true
     }
 
@@ -115,22 +111,22 @@ internal class LocalScreenObservationRevision {
         if (commandPending) {
             commandPending = false
             ++revision
-            publish()
         }
     }
 
     @Synchronized fun snapshot(): Long = revision
 
     /** Null means the list read failed, not an authoritative empty inventory. */
-    @Synchronized fun <T> acceptObservation(sampleRevision: Long, list: List<T>?): Boolean {
-        if (commandPending || sampleRevision != revision) return false
-        if (list != null) {
-            awaitingReadback = false
-            val accepted = freshObservation
+    fun <T> acceptObservation(sampleRevision: Long, list: List<T>?): Boolean {
+        val accepted = synchronized(this) {
+            if (commandPending || sampleRevision != revision) return false
+            if (list == null) return true
+            val waiting = freshObservation
             freshObservation = null
-            publish()
-            accepted?.complete(Unit)
+            blocking.value = false
+            waiting
         }
+        accepted?.complete(Unit)
         return true
     }
 
@@ -144,7 +140,7 @@ internal class LocalScreenObservationRevision {
         true
     } == true
 
-    @Synchronized fun blocksMutations(): Boolean = commandPending || awaitingReadback
+    @Synchronized fun blocksMutations(): Boolean = freshObservation != null
 
     /**
      * Read-only: a sample taken at [sampleRevision] is still current (no
