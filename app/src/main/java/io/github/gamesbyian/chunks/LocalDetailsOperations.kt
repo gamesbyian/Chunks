@@ -46,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The exact-identity engine calls canonical local Details may make; production uses [LocalTorrentEngine]. */
 internal interface LocalDetailsPort {
@@ -989,17 +990,23 @@ internal fun localDeleteBackingText(observation: LocalDeleteDataPreview?): Strin
     }
 
 /** Bounded, suspending wait for the asynchronous native deletion's independent readback (never a retry). */
-internal suspend fun awaitDeleteReadback(receipt: LocalDeleteDataReceipt, timeoutMs: Long = 15_000L): LocalDeleteDataReadback {
-    if (receipt.dispatch !in setOf(LocalDeleteDataDispatch.REQUESTED, LocalDeleteDataDispatch.UNCERTAIN) ||
-        receipt.nativeCompletion == null) return LocalDeleteDataReadback.UNAVAILABLE
-    val deadline = System.nanoTime() + timeoutMs * 1_000_000
-    var value = receipt.payloadReadback()
-    while (value == LocalDeleteDataReadback.UNAVAILABLE && System.nanoTime() < deadline) {
-        delay(150)
-        value = receipt.payloadReadback()
-    }
+internal suspend fun awaitDeleteReadback(
+    receipt: LocalDeleteDataReceipt, timeoutMs: Long = 15_000L
+): LocalDeleteDataReadback = withContext(Dispatchers.IO) {
+    val settled = receipt.nativeCompletion ?: return@withContext LocalDeleteDataReadback.UNAVAILABLE
+    if (receipt.dispatch != LocalDeleteDataDispatch.REQUESTED && receipt.dispatch != LocalDeleteDataDispatch.UNCERTAIN)
+        return@withContext LocalDeleteDataReadback.UNAVAILABLE
+    val value = withTimeoutOrNull(timeoutMs) {
+        if (settled.await() == null) return@withTimeoutOrNull LocalDeleteDataReadback.UNAVAILABLE
+        var observed = receipt.payloadReadback()
+        while (observed == LocalDeleteDataReadback.UNAVAILABLE) {
+            delay(150)
+            observed = receipt.payloadReadback()
+        }
+        observed
+    } ?: receipt.payloadReadback()
     if (value == LocalDeleteDataReadback.ABSENT) receipt.volumeAfter = LocalDeleteSpace.volume(receipt.targets)
-    return value
+    value
 }
 
 // One wording for the device screen and canonical Details.
