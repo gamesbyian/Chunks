@@ -928,6 +928,26 @@ class FeedAutoIntakeTest {
         assertEquals(State.ADDED, store.journal().single().state)
     }
 
+    @Test fun dispatchReadsFollowOtherStoreWritesAndRefuseAnUnreadableReplacement() {
+        val other = FeedAutoIntake.Store(context)
+        val id = hash(12)
+        assertFalse(store.has(feed.id, id))
+        assertTrue(other.begin(FeedAutoIntake.Record(FeedAutoIntake.recordKey(feed.id, id),
+            feed.id, "client-1", id, State.UNCERTAIN, now, started = false)))
+        assertTrue(store.has(feed.id, id))
+        assertTrue(other.clear(includeUnconfirmed = true))
+        assertTrue(store.journal().isEmpty())
+        assertTrue(store.has(feed.id, id))
+
+        val prefs = context.getSharedPreferences("chunks_feed_auto_intake_v1", 0)
+        assertTrue(prefs.edit().putString("sent", "[]").commit())
+        assertTrue(store.has(feed.id, hash(13)))
+        assertFalse(store.readable())
+        assertTrue(prefs.edit().putString("sent", "{}").commit())
+        assertTrue(store.readable())
+        assertFalse(store.has(feed.id, id))
+    }
+
     @Test fun anUnreadableJournalBlocksDispatchUntilForgotten() {
         val client = Client()
         entries = emptyList()

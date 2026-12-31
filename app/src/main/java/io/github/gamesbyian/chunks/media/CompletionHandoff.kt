@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
+import io.github.gamesbyian.chunks.DispatchPreference
+import io.github.gamesbyian.chunks.decodeDispatchIds
+import io.github.gamesbyian.chunks.encodeDispatchIds
 import io.github.gamesbyian.chunks.retainDispatches
 
 import android.content.Context
@@ -255,38 +258,16 @@ internal object CompletionHandoff {
 
         // SharedPreferences remains the authority. Reuse a decode only after reading the exact
         // current preference value, including during checks against changes from another Store.
-        private val savedRules = SavedJson(K_RULES, "[]") { source ->
+        private val savedRules = DispatchPreference(prefs, K_RULES, "[]") { source ->
             val json = JSONArray(source)
             (0 until json.length()).map { decodeRule(json.getJSONObject(it)) }
         }
-        private val savedJournal = SavedJson(K_JOURNAL, "[]") { source ->
+        private val savedJournal = DispatchPreference(prefs, K_JOURNAL, "[]") { source ->
             val json = JSONArray(source)
             (0 until json.length()).map { decodeRecord(json.getJSONObject(it)) }
         }
-        private val savedDispatches = SavedJson(K_SENT, "{}") { source ->
-            val json = JSONObject(source)
-            json.keys().asSequence().associateWith { id ->
-                json.getJSONArray(id).let { a ->
-                    (0 until a.length()).map { a.getString(it).also { hash -> require(validRecordId(hash)) } }
-                }
-            }
-        }
-
-        private inner class SavedJson<T : Any>(
-            private val key: String, private val empty: String, private val decode: (String) -> T
-        ) {
-            private var source: String? = null
-            private var value: T? = null
-
-            fun read(): T? = try {
-                val latest = prefs.getString(key, empty) ?: empty
-                if (latest != source) {
-                    val decoded = decode(latest)
-                    source = latest
-                    value = decoded
-                }
-                value
-            } catch (_: Exception) { null }
+        private val savedDispatches = DispatchPreference(prefs, K_SENT, "{}") { source ->
+            decodeDispatchIds(source, ::validRecordId)
         }
 
         fun rulesOrNull(): List<Rule>? = synchronized(LOCK) { savedRules.read() }
@@ -391,7 +372,7 @@ internal object CompletionHandoff {
             if (open.size >= MAX_OPEN) return@synchronized false
             val next = listOf(record) + open + current.filter { !it.state.open }.take(maxOf(0, MAX_JOURNAL - open.size - 1))
             sent[record.ruleId] = listOf(record.hash) + sent[record.ruleId].orEmpty()
-            write { putString(K_JOURNAL, encodeJournal(next)).putString(K_SENT, encodeSent(sent)) }
+            write { putString(K_JOURNAL, encodeJournal(next)).putString(K_SENT, encodeDispatchIds(sent)) }
         }
 
         fun settle(key: String, state: State, at: Long, commandId: Long?, scanBinding: String? = null): Boolean = synchronized(LOCK) {
@@ -423,7 +404,7 @@ internal object CompletionHandoff {
             val current = journalOrNull() ?: return@synchronized false
             val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
             sent[record.ruleId] = sent[record.ruleId].orEmpty().filter { it != record.hash }
-            write { putString(K_JOURNAL, encodeJournal(current.filter { it.key != record.key })).putString(K_SENT, encodeSent(sent)) }
+            write { putString(K_JOURNAL, encodeJournal(current.filter { it.key != record.key })).putString(K_SENT, encodeDispatchIds(sent)) }
         }
 
         /** Remove finished records, or with [includeUnconfirmed] all, of [rules] or of every rule. Sent hashes stay, so nothing is resent. */
@@ -434,7 +415,7 @@ internal object CompletionHandoff {
             write {
                 putString(K_JOURNAL, encodeJournal(current.filter { it.device != device || rules != null && it.ruleId !in rules ||
                     it.state.open && !includeUnconfirmed }))
-                    .putString(K_SENT, encodeSent(sent))
+                    .putString(K_SENT, encodeDispatchIds(sent))
             }
         }
 
@@ -514,10 +495,6 @@ internal object CompletionHandoff {
             retained(records)?.filterValues { it.size >= MAX_DISPATCHES }?.keys.orEmpty()
         }
 
-        private fun encodeSent(sent: Map<String, List<String>>) = JSONObject().apply {
-            sent.forEach { (id, hashes) -> if (hashes.isNotEmpty()) put(id, JSONArray(hashes)) }
-        }.toString()
-
         internal companion object {
             /** Persisted alias; changing it strands every saved manager key. */
             const val ALIAS = "chunks_completion_handoff_key_v1"
@@ -570,7 +547,15 @@ internal object CompletionHandoff {
             val torrentClient = client()
             val listed = torrentClient.torrents()
             if (!ownerCurrent()) return 0
-            val completeNow = listed.filter { complete(it, torrentClient.kind) }
+            val completeNow by lazy(LazyThreadSafetyMode.NONE) { listed.filter { complete(it, torrentClient.kind) } }
+            val listedHashes by lazy(LazyThreadSafetyMode.NONE) {
+                buildSet {
+                    for (row in listed) {
+                        add(row.hash)
+                        add(row.recordId)
+                    }
+                }
+            }
             var attempted = 0
             for (rule in eligible) {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
@@ -657,7 +642,6 @@ internal object CompletionHandoff {
                     }
                 }
                 // Known = complete jobs the client still lists that were known or handled; removed jobs drop out.
-                val listedHashes = listed.flatMap { listOf(it.hash, it.recordId) }.toHashSet()
                 val nextKnown = (known.filter { it in listedHashes } + handled).distinct()
                 val failures = if (issue != null) rule.failures + 1 else 0
                 val delay = if (issue != null) minOf(MAX_RETRY_MS, RETRY_MS shl minOf(failures - 1, 6)) else 0
