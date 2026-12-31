@@ -19,10 +19,8 @@ adb install --no-incremental -r -t "$dir/app.apk" | grep -Fx Success
 adb install --no-incremental -r -t "$dir/test.apk" | grep -Fx Success
 {
   printf 'source_sha=%s\nsource_tree=%s\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})"
-  app_path="$(adb shell pm path "$pkg" | sed -n 's/^package://p' | tr -d '\r')"
-  test_path="$(adb shell pm path "$pkg.test" | sed -n 's/^package://p' | tr -d '\r')"
-  bash tools/verify_installed_apk_bytes.sh "$dir/app.apk" "$app_path" "$RUNNER_TEMP/cross-seed-app.apk"
-  bash tools/verify_installed_apk_bytes.sh "$dir/test.apk" "$test_path" "$RUNNER_TEMP/cross-seed-test.apk"
+  bash tools/verify_installed_apk_bytes.sh --package "$pkg" "$dir/app.apk" "$RUNNER_TEMP/cross-seed-app.apk"
+  bash tools/verify_installed_apk_bytes.sh --package "$pkg.test" "$dir/test.apk" "$RUNNER_TEMP/cross-seed-test.apk"
 } | tee "$out/installed-identity.txt"
 
 # Keep the isolated native capability probe off normal app regression runs.

@@ -22,11 +22,8 @@ app=app/build/outputs/apk/debug/app-debug.apk
 test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb install -r "$app" >/dev/null
 adb install -r "$test_apk" >/dev/null
-app_path="$(adb shell pm path "$pkg" | sed -n 's/^package://p' | tr -d '\r' | head -1)"
-test_path="$(adb shell pm path "$pkg.test" | sed -n 's/^package://p' | tr -d '\r' | head -1)"
-[[ -n "$app_path" && -n "$test_path" ]] || { echo "CHUNKS_RESUME_DEATH: missing-package" >&2; exit 1; }
-bash tools/verify_installed_apk_bytes.sh "$app" "$app_path" "$out/installed-app.apk" | tee "$out/installed-apk-identity.txt"
-bash tools/verify_installed_apk_bytes.sh "$test_apk" "$test_path" "$out/installed-test.apk" | tee -a "$out/installed-apk-identity.txt"
+bash tools/verify_installed_apk_bytes.sh --package "$pkg" "$app" "$out/installed-app.apk" | tee "$out/installed-apk-identity.txt"
+bash tools/verify_installed_apk_bytes.sh --package "$pkg.test" "$test_apk" "$out/installed-test.apk" | tee -a "$out/installed-apk-identity.txt"
 class=io.github.gamesbyian.chunks.engine.LocalPartialResumeProcessDeathInstrumentedTest
 runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
 adb logcat -c || true

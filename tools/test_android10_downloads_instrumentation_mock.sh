@@ -222,7 +222,7 @@ refuse_before_tests env MOCK_VERSION=secret-fixture-sentinel
 grep -Fxq 'CHUNKS_ANDROID10_APK: unexpected-installed-version' "$temp/rejected.log"
 for apk_path_control in MISSING SPLIT; do
   refuse_before_tests env "MOCK_APK_PATH_$apk_path_control=1"
-  grep -Fxq 'CHUNKS_ANDROID10_APK: missing-or-ambiguous-base-apk' "$temp/rejected.log"
+  grep -Fxq 'CHUNKS_INSTALLED_APK: missing-or-ambiguous-base-apk' "$temp/rejected.log"
 done
 refuse_before_tests env MOCK_APK_MISMATCH=1
 grep -Fxq 'CHUNKS_INSTALLED_APK: byte-mismatch' "$temp/rejected.log"

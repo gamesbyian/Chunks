@@ -97,14 +97,8 @@ if [[ "$version" != "0.1.0-dev+${source_sha:0:12}" ]]; then
   echo 'CHUNKS_ANDROID10_APK: unexpected-installed-version' >&2
   exit 1
 fi
-if ! package_path="$(timeout 15s adb shell pm path "$pkg" 2>/dev/null)" ||
-   [[ ! "${package_path//$'\r'/}" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]]; then
-  echo 'CHUNKS_ANDROID10_APK: missing-or-ambiguous-base-apk' >&2
-  exit 1
-fi
-package_path="${package_path//$'\r'/}"
 if ! apk_receipt="$(timeout --kill-after=5s 90s bash tools/verify_installed_apk_bytes.sh \
-    "$app_apk" "${package_path#package:}" "$scratch/installed.apk")"; then
+    --package "$pkg" "$app_apk" "$scratch/installed.apk")"; then
   echo 'CHUNKS_ANDROID10_APK: byte-proof-failed' >&2
   exit 1
 fi

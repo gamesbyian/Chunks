@@ -28,16 +28,14 @@ printf 'CHUNKS_RUNTIME: api=%s abi=x86_64 image_revision=%s commit=%s tree=%s ru
     | tee "$out/installed-identity.txt"
 
 install_and_verify() {
-    local package="$1" apk="$2" reply path identity
+    local package="$1" apk="$2" reply identity
     reply="$(timeout --kill-after=5s 120s adb install "$apk" 2>&1)" || return 1
     [[ "$(grep -Fxc Success <<< "${reply//$'\r'/}")" == 1 ]] || return 1
     if grep -qiE '(^|[[:space:]])Failure|INSTALL_(FAILED|PARSE_FAILED)_' <<< "$reply"; then
         return 1
     fi
-    path="$(timeout 15s adb shell pm path "$package" | tr -d '\r\n')" || return 1
-    [[ "$path" =~ ^package:/data/app/[a-zA-Z0-9_./+=~-]+/base\.apk$ ]] || return 1
     identity="$(timeout --kill-after=5s 90s bash tools/verify_installed_apk_bytes.sh \
-        "$apk" "${path#package:}" "$scratch/installed.apk")" || return 1
+        --package "$package" "$apk" "$scratch/installed.apk")" || return 1
     printf 'package=%s %s\n' "$package" "$identity" | tee -a "$out/installed-identity.txt"
 }
 

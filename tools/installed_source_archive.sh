@@ -21,14 +21,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk >/dev/null
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk >/dev/null
 
 # Both deployed APKs must byte-match the ones produced from this exact tree.
-app_path="$(adb shell pm path io.github.gamesbyian.chunks | sed -n 's/^package://p' | tr -d '\r' | head -1)"
-test_path="$(adb shell pm path io.github.gamesbyian.chunks.test | sed -n 's/^package://p' | tr -d '\r' | head -1)"
-[[ -n "$app_path" && -n "$test_path" ]] || {
-  echo "CHUNKS_SOURCE_ARCHIVE_INSTALLED: missing-package" >&2
-  exit 1
-}
 bash tools/verify_installed_apk_bytes.sh \
-  app/build/outputs/apk/debug/app-debug.apk "$app_path" "$out/installed-app.apk" \
+  --package io.github.gamesbyian.chunks app/build/outputs/apk/debug/app-debug.apk "$out/installed-app.apk" \
   | tee "$out/installed-apk-identity.txt"
 bash tools/verify_installed_apk_bytes.sh \
   app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
