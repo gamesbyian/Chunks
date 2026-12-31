@@ -423,11 +423,10 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
                                open: (MappingCheck.Found) -> Unit) {
     var query by remember(files) { mutableStateOf("") }
     var start by remember(files, query) { mutableStateOf(0) }
-    val paths = remember(files) { files.map { it.path } }
     if (copyOwner != null && query.isEmpty()) MappedChecksumTools(files, copyOwner)
     if (files.size > 1) ClearableTransferSearchField(query, { query = it.take(256) },
         "Search mapped files", semanticTag = "$REMOTE_PATHS_TAG.search")
-    val matches = rememberMatchingFileIndices(paths, query)
+    val matches = rememberMatchingFileIndices(files, query) { it.path }
     val feedback = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     if (matches == null) {
         Text("Searching mapped files…", modifier = feedback)
