@@ -55,7 +55,9 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
             val name = path.last()
             val suffix = "/" + path.joinToString("/")
             return sequence {
-                yieldAll(byPathName[name].orEmpty().asSequence().filter { it.id.endsWith(suffix) })
+                val exactPaths = byPathName[name].orEmpty().asSequence().filter { it.id.endsWith(suffix) }
+                yieldAll(exactPaths.filter { it.name == name })
+                yieldAll(exactPaths.filterNot { it.name == name })
                 yieldAll(byReportedName[name].orEmpty().asSequence().filterNot { it.id.endsWith(suffix) })
                 yieldAll(ordered.asSequence().filterNot { it.name == name || it.id.endsWith(suffix) })
             }
