@@ -32,6 +32,21 @@ internal object FolderDelivery {
             }
         }
 
+        /** Complete source evidence when the destination already holds a joined private upload. */
+        fun completeDigest(checkActive: () -> Unit): String {
+            checkActive()
+            if (digest != null && count < size) {
+                val buffer = ByteArray(minOf(size - count, 64L * 1024).toInt())
+                while (count < size) {
+                    checkActive()
+                    val limit = minOf(size - count, buffer.size.toLong()).toInt()
+                    if (read(buffer, 0, limit) !in 1..limit) throw IOException("The file was not read completely")
+                }
+                checkActive()
+            }
+            return sha256()
+        }
+
         fun sha256(): String {
             val learned = digest ?: return known
             if (count != size) throw IOException("The file was not read completely")

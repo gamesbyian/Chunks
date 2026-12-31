@@ -68,6 +68,7 @@ internal class WebDavPieceUpload(
             }
         }
         val each = pieceSize(size)
+        val prefixBuffer by lazy(LazyThreadSafetyMode.NONE) { ByteArray(64 * 1024) }
         var continued = false
         var sent = false
         var at = 0L
@@ -75,10 +76,10 @@ internal class WebDavPieceUpload(
             active()
             val length = minOf(size - at, each)
             val number = at / each + 1
-            val name = "%05d".format(java.util.Locale.ROOT, number)
+            val name = number.toString().padStart(5, '0')
             val old = held[number]
             if (old != null && old.size == length) {
-                skip(input, length)
+                readPrefix(input, length, prefixBuffer)
                 continued = true
             } else {
                 // An interrupted piece is sent again from its start.
@@ -137,8 +138,8 @@ internal class WebDavPieceUpload(
         return true
     }
 
-    private fun skip(input: InputStream, length: Long) {
-        val block = ByteArray(64 * 1024)
+    /** Consume retained piece bytes through the source digest stream. */
+    private fun readPrefix(input: InputStream, length: Long, block: ByteArray) {
         var left = length
         while (left > 0) {
             active()
