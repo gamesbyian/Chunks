@@ -16,17 +16,6 @@ import io.github.gamesbyian.chunks.routing.canonicalHost
  * one Add submission then re-checks capability, folder and state.
  */
 internal object SmartRoutingAddSuggestion {
-    data class Candidate(
-        val environmentId: String,
-        val label: String,
-        /** Authenticated live session (Local: engine running). */
-        val live: Boolean,
-        /** This environment can accept this kind of source now. */
-        val acceptsAdd: Boolean,
-        /** A default or chosen Save to folder is known for it. */
-        val placeKnown: Boolean
-    )
-
     data class Suggestion(
         val environmentId: String,
         val label: String,
@@ -57,7 +46,7 @@ internal object SmartRoutingAddSuggestion {
         policy: SmartRoutingPolicyStore.Policy?,
         sourceTitle: String?,
         fileNames: List<String>,
-        candidates: List<Candidate>,
+        candidates: List<SmartRoutingPreview.Destination>,
         trackerHosts: List<String>? = null,
         sizeBytes: Long? = null,
         sourcePresent: Boolean = !sourceTitle.isNullOrBlank(),
@@ -85,21 +74,16 @@ internal object SmartRoutingAddSuggestion {
     private fun evaluate(
         policy: SmartRoutingPolicyStore.Policy,
         observation: SmartRoutingPreview.Observation,
-        candidates: List<Candidate>
+        candidates: List<SmartRoutingPreview.Destination>,
+        allowFallback: Boolean = true
     ): Result {
-        val byId = candidates.groupBy { it.environmentId }
-        val destinations = candidates.map {
-            SmartRoutingPreview.Destination(it.environmentId, it.live, it.acceptsAdd, it.placeKnown)
-        }.distinctBy { it.environmentId }
-        // Two candidates claiming the same ID are ambiguous: never usable.
-        val safe = destinations.filter { (byId[it.environmentId]?.size ?: 0) == 1 }
-        val decision = observation.decide(policy.ruleOrder, safe, fallbackEnvironmentId = policy.fallbackEnvironmentId)
+        val fallback = if (allowFallback) policy.fallbackEnvironmentId else null
+        val decision = observation.decide(policy.ruleOrder, candidates, fallbackEnvironmentId = fallback)
         return when (decision.outcome) {
             SmartRoutingPreview.Outcome.PROPOSED -> {
-                val id = requireNotNull(decision.proposedEnvironmentId)
-                val label = byId[id]?.singleOrNull()?.label ?: return Result.Ask("ambiguous-target")
+                val target = requireNotNull(decision.destination)
                 val rule = policy.rules.firstOrNull { it.id == decision.ruleId }
-                Result.Suggested(Suggestion(id, label, decision.ruleId, rule?.kind, decision.classification.confidence,
+                Result.Suggested(Suggestion(target.environmentId, target.label, decision.ruleId, rule?.kind, decision.classification.confidence,
                     rule?.conditions?.size ?: 0))
             }
             SmartRoutingPreview.Outcome.TARGET_UNAVAILABLE,
@@ -121,12 +105,12 @@ internal object SmartRoutingAddSuggestion {
         session: io.github.gamesbyian.chunks.rpc.ClientSessionInfo?,
         magnetSource: Boolean,
         startNow: Boolean
-    ): Candidate {
+    ): SmartRoutingPreview.Destination {
         val caps = session?.capabilities.orEmpty()
         val sourceOk = if (magnetSource) io.github.gamesbyian.chunks.rpc.ClientCapability.ADD_MAGNET in caps
             else io.github.gamesbyian.chunks.rpc.ClientCapability.ADD_TORRENT_FILE in caps
         val startOk = startNow || io.github.gamesbyian.chunks.rpc.ClientCapability.ADD_STOPPED in caps
-        return Candidate(environmentId, label, live = session != null,
+        return SmartRoutingPreview.Destination(environmentId, live = session != null, label = label,
             acceptsAdd = sourceOk && startOk,
             // Use the same path contract as the actual Add review.
             placeKnown = session?.defaultDownloadDirectory?.let { directory ->
@@ -164,18 +148,18 @@ internal object SmartRoutingAddSuggestion {
         originalName: String?,
         metadataPending: Boolean?,
         currentEnvironmentId: String,
-        targets: List<Candidate>,
+        targets: List<SmartRoutingPreview.Destination>,
         /** The job's own file paths when already read (read-only); empty = name only. */
         fileNames: List<String> = emptyList(),
         sizeBytes: Long? = null,
         /** Null when nobody read it: a rule that asks then stays undecided. */
         privateTorrent: Boolean? = null
     ): Suggestion? {
-        if (policy?.leaveInPlace == true || metadataPending == true || originalName.isNullOrBlank() ||
+        if (policy == null || !policy.enabled || policy.rules.isEmpty() || policy.leaveInPlace ||
+            metadataPending == true || originalName.isNullOrBlank() ||
             (metadataPending == null && fileNames.isEmpty())) return null
-        val here = Candidate(currentEnvironmentId, "current", live = true, acceptsAdd = true, placeKnown = true)
-        val result = evaluate(policy?.copy(fallback = RoutingFallback.Ask), originalName, fileNames,
-            targets.filter { it.environmentId != currentEnvironmentId } + here, sizeBytes = sizeBytes, privateTorrent = privateTorrent)
+        val reviewed = evidence(originalName, fileNames, null, sizeBytes, null, privateTorrent)
+        val result = evaluate(policy, SmartRoutingPreview.Observation(reviewed), targets, allowFallback = false)
         val suggestion = (result as? Result.Suggested)?.suggestion ?: return null
         return suggestion.takeIf { it.environmentId != currentEnvironmentId }
     }
@@ -205,7 +189,7 @@ internal object SmartRoutingAddSuggestion {
             policy == null || !policy.applies -> Result.Disabled
             title.isBlank() -> Result.NoSource
             else -> {
-                val candidates = targets.map { (id, label) -> Candidate(id, label, live = true, acceptsAdd = true, placeKnown = true) }
+                val candidates = targets.map { (id, label) -> SmartRoutingPreview.Destination(id, true, true, true, label) }
                 evaluate(policy, observation, candidates)
             }
         }
@@ -244,7 +228,8 @@ internal object SmartRoutingAddSuggestion {
         // Only rule identity matters here. Configured clients are labelled below without a live probe.
         val winner = observation.select(policy.ruleOrder).match?.index
         val category = observation.classification
-        return policy.ruleOrder.entries.drop(start).take(8).map { (i, rule) ->
+        val entries = policy.ruleOrder.entries
+        return entries.subList(start, minOf(start + 8, entries.size)).map { (i, rule) ->
             val result = if (i == winner) "First match" else {
                 val trial = observation.assess(rule)
                 when {

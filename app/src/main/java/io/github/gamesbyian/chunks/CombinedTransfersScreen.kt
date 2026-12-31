@@ -1413,8 +1413,8 @@ internal fun CombinedTransfersScreen(
                 targets.map { target ->
                     // Catalog snapshots already fence old reads by exact profile,
                     // authenticated identity, privacy and freshness.
-                    io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.Candidate(
-                        target.id, target.label,
+                    io.github.gamesbyian.chunks.model.SmartRoutingPreview.Destination(
+                        target.id, label = target.label,
                         live = routingSnapshots[EnvironmentId(target.id)]
                             ?.canClaimCompleteLiveInventory == true,
                         acceptsAdd = true, placeKnown = true

@@ -105,12 +105,12 @@ internal class LateRoute(
             val policy = snapshot.policy
             if (!policy.enabled || policy.leaveInPlace || policy.rules.distinctBy { it.id }.size != policy.rules.size)
                 return emptyList()
-            return policy.rules.sortedByDescending { it.priority }.takeWhile { rule ->
+            return policy.ruleOrder.entries.asSequence().map { it.value }.takeWhile { rule ->
                 rule.conditions.all(::knownLater)
             }.filter { rule ->
                 // A kind that no file name can prove at 90% would wait for nothing.
                 rule.targetEnvironmentId == target && rule.kind?.let { SmartRoutingPreview.highestConfidence(it) >= 90 } == true
-            }
+            }.toList()
         }
     }
 }

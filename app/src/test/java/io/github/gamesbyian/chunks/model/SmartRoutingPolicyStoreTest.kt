@@ -42,7 +42,7 @@ class SmartRoutingPolicyStoreTest {
         assertEquals(SmartRoutingPolicyStore.Save.SAVED, SmartRoutingPolicyStore(app).save(0L, policy))
         val restored = (SmartRoutingPolicyStore(app).read() as SmartRoutingPolicyStore.Read.Ready).policy
         assertEquals(policy, restored)
-        val target = SmartRoutingAddSuggestion.Candidate(aliceId, "Studio", true, true, true)
+        val target = SmartRoutingPreview.Destination(aliceId, true, true, true, "Studio")
         fun suggest(p: SmartRoutingPolicyStore.Policy) = SmartRoutingAddSuggestion.moveSuggestion(p, episode.title,
             false, "local", listOf(target), episode.fileNames)
         assertNull(suggest(restored))
@@ -55,7 +55,7 @@ class SmartRoutingPolicyStoreTest {
             0L, SmartRoutingPolicyStore.Policy()), store.read())
         val result = store.preview(episode, listOf(local, alice))
         assertEquals(SmartRoutingPreview.Outcome.ASK, result.outcome)
-        assertNull(result.proposedEnvironmentId)
+        assertNull(result.destination?.environmentId)
         assertEquals("smart-routing-disabled", result.reason)
         assertEquals(SmartRoutingPreview.Outcome.PROPOSED,
             store.preview(episode, listOf(local), explicitEnvironmentId = "local").outcome)
@@ -71,7 +71,7 @@ class SmartRoutingPolicyStoreTest {
         assertEquals(SmartRoutingPolicyStore.Read.Ready(1L, policy), reopened.read())
         val chosen = reopened.preview(episode, listOf(local, alice))
         assertEquals(SmartRoutingPreview.Outcome.PROPOSED, chosen.outcome)
-        assertEquals(aliceId, chosen.proposedEnvironmentId)
+        assertEquals(aliceId, chosen.destination?.environmentId)
         assertEquals("tv", chosen.ruleId)
         val stored = preferences.all.values.single().toString()
         assertFalse(stored.contains("https://host.invalid"))
@@ -87,11 +87,11 @@ class SmartRoutingPolicyStoreTest {
             rules = listOf(first, second))
         assertEquals(SmartRoutingPolicyStore.Save.SAVED, store.save(0L, policy))
         assertEquals(aliceId, store.preview(episode, listOf(alice, local))
-            .proposedEnvironmentId)
+            .destination?.environmentId)
         assertEquals(SmartRoutingPolicyStore.Save.SAVED, store.save(1L,
             policy.copy(rules = listOf(second, first))))
         assertEquals("local", SmartRoutingPolicyStore(app)
-            .preview(episode, listOf(alice, local)).proposedEnvironmentId)
+            .preview(episode, listOf(alice, local)).destination?.environmentId)
     }
 
     @Test fun changedSavedRevisionCannotSilentlyOverwriteOtherEditors() {
@@ -121,7 +121,7 @@ class SmartRoutingPolicyStoreTest {
         val automatic = store.preview(episode, listOf(alice, inaccessible, local))
         assertEquals(SmartRoutingPreview.Outcome.TARGET_UNAVAILABLE, automatic.outcome)
         assertEquals("exact", automatic.ruleId)
-        assertNull(automatic.proposedEnvironmentId)
+        assertNull(automatic.destination?.environmentId)
         assertEquals(SmartRoutingPreview.Outcome.EXPLICIT_TARGET_UNAVAILABLE,
             store.preview(episode, listOf(alice, inaccessible, local),
                 explicitEnvironmentId = spacedAliceId).outcome)
@@ -156,7 +156,7 @@ class SmartRoutingPolicyStoreTest {
             "targetEnvironmentId":"$aliceId"}]}""").commit())
         val store = SmartRoutingPolicyStore(app)
         val prior = store.read() as SmartRoutingPolicyStore.Read.Ready
-        assertEquals(aliceId, store.preview(episode, listOf(alice, local)).proposedEnvironmentId)
+        assertEquals(aliceId, store.preview(episode, listOf(alice, local)).destination?.environmentId)
         val rule = SmartRoutingPreview.Rule("sample", 2, null, 60, aliceId, listOf(
             RoutingCondition.Extension("iso"), RoutingCondition.Folder("Images"),
             RoutingCondition.TrackerHost("tracker.example"), RoutingCondition.MinimumBytes(1024)))
@@ -166,10 +166,10 @@ class SmartRoutingPolicyStoreTest {
         val reopened = SmartRoutingPolicyStore(app)
         assertEquals(next, (reopened.read() as SmartRoutingPolicyStore.Read.Ready).policy)
         val image = SmartRoutingPreview.Evidence("Image", listOf("Images/sample.iso"), setOf("tracker.example"), 2048)
-        assertEquals(aliceId, reopened.preview(image, listOf(alice, local)).proposedEnvironmentId)
+        assertEquals(aliceId, reopened.preview(image, listOf(alice, local)).destination?.environmentId)
         assertEquals(SmartRoutingPreview.Outcome.TARGET_UNAVAILABLE,
-            reopened.preview(image, listOf(alice.copy(verifiedPlace = false), local)).outcome)
-        assertEquals("local", reopened.preview(image.copy(sizeBytes = null), listOf(alice, local)).proposedEnvironmentId)
+            reopened.preview(image, listOf(alice.copy(placeKnown = false), local)).outcome)
+        assertEquals("local", reopened.preview(image.copy(sizeBytes = null), listOf(alice, local)).destination?.environmentId)
         val unknown = SmartRoutingPreview.decide(image.copy(trackerHosts = null), listOf(rule), listOf(alice, local))
         assertEquals(SmartRoutingPreview.Outcome.ASK, unknown.outcome)
         assertEquals(setOf(RoutingEvidenceField.TRACKERS), unknown.missingEvidence)
@@ -177,7 +177,7 @@ class SmartRoutingPolicyStoreTest {
 
     @Test fun anUnnamedValidatedMagnetCanUseTheFallbackButAnEmptyDraftCannot() {
         val policy = SmartRoutingPolicyStore.Policy(enabled = true, fallback = RoutingFallback.Target(EnvironmentId(aliceId)))
-        val target = SmartRoutingAddSuggestion.Candidate(aliceId, "Exact client", true, true, true)
+        val target = SmartRoutingPreview.Destination(aliceId, true, true, true, "Exact client")
         assertEquals(SmartRoutingAddSuggestion.Result.NoSource,
             SmartRoutingAddSuggestion.evaluate(policy, null, emptyList(), listOf(target)))
         val result = SmartRoutingAddSuggestion.evaluate(policy, null, emptyList(), listOf(target), sourcePresent = true)
@@ -258,7 +258,7 @@ class SmartRoutingPolicyStoreTest {
 
         fun decide(e: SmartRoutingPreview.Evidence, r: SmartRoutingPreview.Rule = rule) = SmartRoutingPreview.decide(e, listOf(r), listOf(alice, local))
         val known = SmartRoutingPreview.Evidence("Album", privateTorrent = true)
-        assertEquals(aliceId, decide(known).proposedEnvironmentId)
+        assertEquals(aliceId, decide(known).destination?.environmentId)
         assertNull(decide(known.copy(privateTorrent = false)).ruleId)
         assertNull(decide(known.copy(title = "Album SAMPLE disc")).ruleId)
         assertEquals(setOf(RoutingEvidenceField.PRIVACY), decide(known.copy(privateTorrent = null)).missingEvidence)

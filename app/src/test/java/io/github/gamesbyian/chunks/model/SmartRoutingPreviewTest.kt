@@ -112,13 +112,13 @@ class SmartRoutingPreviewTest {
         val result = SmartRoutingPreview.decide(evidence, rules, listOf(local, server))
         assertEquals(Outcome.PROPOSED, result.outcome)
         assertEquals("b", result.ruleId)
-        assertEquals(server.environmentId, result.proposedEnvironmentId)
+        assertEquals(server.environmentId, result.destination?.environmentId)
         assertTrue(result.reason.contains("review-required"))
         // Reordering saved rules intentionally changes an equal-priority winner.
         val reordered = SmartRoutingPreview.decide(evidence, rules.reversed(),
             listOf(server, local))
         assertEquals("a", reordered.ruleId)
-        assertEquals(local.environmentId, reordered.proposedEnvironmentId)
+        assertEquals(local.environmentId, reordered.destination?.environmentId)
         // Reordering only destination inventory does not change a rule.
         assertEquals(result, SmartRoutingPreview.decide(evidence, rules,
             listOf(server, local)))
@@ -132,7 +132,7 @@ class SmartRoutingPreviewTest {
             listOf(inaccessible, local))
         assertEquals(Outcome.TARGET_UNAVAILABLE, result.outcome)
         assertEquals("highest", result.ruleId)
-        assertNull(result.proposedEnvironmentId)
+        assertNull(result.destination?.environmentId)
         assertEquals(Outcome.TARGET_UNAVAILABLE, SmartRoutingPreview.decide(
             evidence, listOf(rule("missing", 100, Kind.TV, "rtorrent:unknown")),
             listOf(local)).outcome)
@@ -145,8 +145,8 @@ class SmartRoutingPreviewTest {
             listOf(local, server), explicitEnvironmentId = local.environmentId)
         assertEquals(Outcome.PROPOSED, chosen.outcome)
         assertNull(chosen.ruleId)
-        assertEquals(local.environmentId, chosen.proposedEnvironmentId)
-        val missingPlace = local.copy(verifiedPlace = false)
+        assertEquals(local.environmentId, chosen.destination?.environmentId)
+        val missingPlace = local.copy(placeKnown = false)
         assertEquals(Outcome.EXPLICIT_TARGET_UNAVAILABLE, SmartRoutingPreview.decide(
             evidence, rules, listOf(missingPlace, server),
             explicitEnvironmentId = local.environmentId).outcome)

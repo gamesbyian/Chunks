@@ -20,6 +20,7 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
+import io.github.gamesbyian.chunks.model.SmartRoutingPreview
 import io.github.gamesbyian.chunks.rpc.LateRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -154,6 +155,10 @@ internal object StandingRoutes {
         val route = state.routes.singleOrNull { it.targetId == targetId && it.targetBinding == binding } ?: return
         val policy = policies.read() as? SmartRoutingPolicyStore.Read.Ready ?: return
         if (!applies(route, policy)) return
+        // An earlier rule for a different client must still take precedence in this preflight.
+        val configuredTargets = policy.policy.rules.map { it.targetEnvironmentId }.distinct().map {
+            SmartRoutingPreview.Destination(it, live = true, acceptsAdd = true, placeKnown = true)
+        }
         for (magnet in state.magnets) {
             // An unreadable list could hide a copy that was already sent.
             val earlier = grants.read() ?: return
@@ -166,10 +171,7 @@ internal object StandingRoutes {
             }
             if (!row.metadataKnown || !row.stopped || row.stopsAfterCheck) continue
             val files = engine.files(magnet.hash)?.takeIf { it.isNotEmpty() } ?: continue
-            // Every rule's client counts as available here, so an earlier rule for another client still decides first.
-            val first = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, row.name, false, "local",
-                policy.policy.rules.mapNotNull { it.targetEnvironmentId }.distinct().map {
-                    SmartRoutingAddSuggestion.Candidate(it, "", live = true, acceptsAdd = true, placeKnown = true) },
+            val first = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, row.name, false, "local", configuredTargets,
                 files.map { it.path }, files.sumOf { it.sizeBytes },
                 // Preparing the copy refuses a private one, whichever rule was chosen here.
                 privateTorrent = false)

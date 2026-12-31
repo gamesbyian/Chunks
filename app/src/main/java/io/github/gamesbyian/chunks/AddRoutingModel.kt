@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
+import io.github.gamesbyian.chunks.model.SmartRoutingPreview
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 
@@ -60,13 +61,13 @@ internal object AddRouting {
         magnetSource: Boolean,
         startNow: Boolean,
         localPlaceKnown: Boolean = false
-    ): List<SmartRoutingAddSuggestion.Candidate> = buildList {
-        add(SmartRoutingAddSuggestion.Candidate(EnvironmentSnapshots.LOCAL.value, "This device", true, true, localPlaceKnown))
+    ): List<SmartRoutingPreview.Destination> = buildList {
+        add(SmartRoutingPreview.Destination(EnvironmentSnapshots.LOCAL.value, true, true, localPlaceKnown, "This device"))
         val writable = protocolProfiles.filter { it.addOperations != null }
         val roster = listOfNotNull(connectedRTorrentId) + writable.map { it.id }
         connectedRTorrentId?.let {
-            add(SmartRoutingAddSuggestion.Candidate(it,
-                accountLabel(it, rTorrentLabel ?: "rTorrent", "rTorrent", roster), live = rTorrentLive,
+            add(SmartRoutingPreview.Destination(it,
+                label = accountLabel(it, rTorrentLabel ?: "rTorrent", "rTorrent", roster), live = rTorrentLive,
                 acceptsAdd = true, placeKnown = rTorrentPlaceKnown))
         }
         writable.forEach {
