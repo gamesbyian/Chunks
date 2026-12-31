@@ -86,6 +86,28 @@ class RemotePathMappingTest {
         assertTrue(result.matches.isEmpty() && !result.exhausted)
     }
 
+    @Test fun recoveryKeepsReviewBudgetAndUniqueSourcesForALargeEqualSizeRoster() = runBlocking {
+        val layout = (0 until 512).map { listOf("disc", "track-$it") to 53L }
+        val candidates = layout.map { (path, size) ->
+            val id = "/root/" + path.joinToString("/")
+            MappedTree.Node(id, "reported alias", false, size, id, null)
+        } + (0 until 2_000).map {
+            val id = "/root/other/file-$it"
+            MappedTree.Node(id, "file-$it", false, 53L, id, null)
+        }
+        var attempts = 0
+        val result = RecoveryMemberChoices(layout, candidates.reversed()).search { members ->
+            assertEquals(layout.size, members.map { it.source.id }.toSet().size)
+            if (++attempts == 1) {
+                assertEquals(layout.map { (path, _) -> "/root/" + path.joinToString("/") },
+                    members.map { it.source.id })
+            }
+            false
+        }
+        assertEquals(64, attempts)
+        assertTrue(result.matches.isEmpty() && result.exhausted)
+    }
+
     private fun torrent(hash: String, total: Long, dir: String?, done: Long = total, state: ClientRunState = ClientRunState.SEEDING) =
         ClientTorrent(hash, "Album", state, total, done, 0, 0, dir)
 
