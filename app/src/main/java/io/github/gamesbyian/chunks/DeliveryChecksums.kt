@@ -10,6 +10,10 @@ import io.github.gamesbyian.chunks.LocalChecksumComparison.State
 import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal.Pending
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 
+private val safeManifestName = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,180}")
+private val savedSha256 = Regex("[a-f0-9]{64}")
+private val suppliedSha256 = Regex("[a-fA-F0-9]{64}")
+
 /** Historical observations only. These tools never establish a new delivery receipt. */
 internal fun deliveryManifest(rows: List<Pending>): String? {
     val first = rows.firstOrNull() ?: return null
@@ -26,19 +30,19 @@ internal fun matchedFolderReceipts(plan: List<DeliveryFolderCheck.Plan>, results
         if (row.reason != null || saved.source != row.member.scope || saved.size != row.member.size) return null
         saved
     }
-    return rows.takeIf { manifestText(it) != null }
+    return rows.takeIf(::validManifestRows)
 }
 
-private fun manifestText(rows: List<Pending>): String? {
-    val first = rows.firstOrNull() ?: return null
-    if (rows.distinctBy { it.name }.size != rows.size) return null
-    val safe = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,180}")
-    if (rows.any {
-            it.place != first.place || !safe.matches(it.name) ||
-                !Regex("[a-f0-9]{64}").matches(it.digest)
-        }) return null
-    return rows.joinToString("\n", postfix = "\n") { "${it.digest}  ${it.name}" }
+private fun validManifestRows(rows: List<Pending>): Boolean {
+    val first = rows.firstOrNull() ?: return false
+    val names = HashSet<String>(rows.size)
+    return rows.all {
+        it.place == first.place && names.add(it.name) && safeManifestName.matches(it.name) && savedSha256.matches(it.digest)
+    }
 }
+
+private fun manifestText(rows: List<Pending>): String? = rows.takeIf(::validManifestRows)
+    ?.joinToString("\n", postfix = "\n") { "${it.digest}  ${it.name}" }
 
 @Composable
 internal fun DeliveryChecksums(rows: List<Pending>, enabled: Boolean, current: () -> Boolean) {
@@ -63,7 +67,8 @@ internal fun FolderChecksumTools(plan: List<DeliveryFolderCheck.Plan>, results: 
         Text("A checksum list needs unique WebDAV names and a match for every shown file.")
         return
     }
-    ChecksumTools(rows, requireNotNull(manifestText(rows)), "these files", true, current)
+    val text = remember(rows) { requireNotNull(manifestText(rows)) }
+    ChecksumTools(rows, text, "these files", true, current)
     val local = remember(plan, results, paths) { checkedLocalPaths(plan, results, paths) }
     if (local != null) PayloadChecksumTools(local, DetailCopyOwner(plan to local, current = current),
         "the ${local.size} shown Local paths",
@@ -110,7 +115,7 @@ internal fun compareManifest(rows: List<Pending>, supplied: String, limit: Int, 
         return listOf("Paste up to $limit characters. Nothing was compared.")
     if (supplied.isBlank()) return emptyList()
     val input = supplied.removeSuffix("\n").removeSuffix("\r")
-    if (LocalChecksumComparison.validLine(input) && Regex("[a-fA-F0-9]{64}").matches(input.trim())) {
+    if (LocalChecksumComparison.validLine(input) && suppliedSha256.matches(input.trim())) {
         return rows.map { describeChecksum(it, input) }
     }
     val parsed = LocalChecksumManifest.parse(input, Algorithm.SHA256, emptyList())

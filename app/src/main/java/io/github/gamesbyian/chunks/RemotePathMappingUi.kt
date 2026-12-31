@@ -502,7 +502,8 @@ private fun MappedChecksumTools(files: List<MappingCheck.Found>, owner: DetailCo
 @Composable
 internal fun PayloadChecksumTools(files: List<LocalChecksumComparison.Row>, owner: DetailCopyOwner,
                                   scope: String, note: String) {
-    val manifest = remember(files) { PayloadChecksums.export(files) } ?: return
+    val review = remember(files) { PayloadChecksums.review(files) } ?: return
+    val manifest = review.text
     val foreground = io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision
     key(owner.generation, foreground, manifest) {
         var expanded by remember { mutableStateOf(false) }
@@ -516,7 +517,7 @@ internal fun PayloadChecksumTools(files: List<LocalChecksumComparison.Row>, owne
             var input by remember { mutableStateOf("") }
             OutlinedTextField(input, { input = it.take(PayloadChecksums.LIMIT + 1) },
                 maxLines = 6, label = { Text("Paste SHA256SUMS with exact relative paths") })
-            val report = remember(input) { PayloadChecksums.compare(files, input) }
+            val report = remember(input, review) { review.compare(input) }
             report.forEachIndexed { index, line ->
                 Text(line, modifier = if (index == 0) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
             }

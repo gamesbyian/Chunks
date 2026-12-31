@@ -23,7 +23,14 @@ internal object PayloadChecksums {
     const val LIMIT = 32768
     private val digest = Regex("[a-f0-9]{64}")
 
-    fun export(files: List<Row>): String? {
+    fun export(files: List<Row>): String? = review(files)?.text
+
+    /** Retain the exact validated output for repeated comparisons in one review. */
+    class Review internal constructor(val text: String, private val files: List<Row>) {
+        fun compare(input: String): List<String> = compareReviewed(files, input)
+    }
+
+    fun review(files: List<Row>): Review? {
         if (files.size !in 1..LocalChecksumManifest.MAX_ROWS) return null
         val result = StringBuilder()
         for (file in files) {
@@ -33,15 +40,22 @@ internal object PayloadChecksums {
         }
         val text = result.toString()
         val parsed = parse(text) as? ReviewResult.Ready ?: return null
-        if (parsed.plan.entries.map { it.row.path } != files.map { it.path }) return null
-        return text
+        if (parsed.plan.entries.size != files.size ||
+            files.indices.any { parsed.plan.entries[it].row != files[it] }) return null
+        return Review(text, files.toList())
     }
 
     private fun parse(input: String) = LocalChecksumManifest.parse(input, Algorithm.SHA256, emptyList())
 
     fun compare(files: List<Row>, input: String): List<String> {
         if (input.length > LIMIT) return listOf("Paste up to $LIMIT characters. Nothing was compared.")
-        if (input.isBlank() || export(files) == null) return emptyList()
+        if (input.isBlank()) return emptyList()
+        return review(files)?.compare(input).orEmpty()
+    }
+
+    private fun compareReviewed(files: List<Row>, input: String): List<String> {
+        if (input.length > LIMIT) return listOf("Paste up to $LIMIT characters. Nothing was compared.")
+        if (input.isBlank()) return emptyList()
         val supplied = when (val result = parse(input)) {
             is ReviewResult.Refused -> return listOf(result.reason)
             is ReviewResult.Ready -> result.plan.entries.associate { it.row.path to it.row.digest }
