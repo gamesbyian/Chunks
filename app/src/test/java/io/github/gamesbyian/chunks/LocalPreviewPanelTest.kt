@@ -63,6 +63,12 @@ class LocalPreviewPanelTest {
         assertEquals("nothing is opened without a grant", 0, opened)
     }
 
+    @Test fun completionPercentRoundsDownWithoutFloatingPointError() {
+        val file = LocalTransferFile(0, "movie.mkv", 100, 29, true)
+        assertEquals(29, file.completionPercent)
+        assertEquals(99, file.copy(sizeBytes = Long.MAX_VALUE, doneBytes = Long.MAX_VALUE - 1).completionPercent)
+    }
+
     @Test fun retainsOnlyTheVisibleRosterAndReportsTheExactRemainder() {
         val extra = (3..26).map {
             LocalTransferFile(it, "show/part-$it.mkv", Long.MAX_VALUE, Long.MAX_VALUE - 1, true)
