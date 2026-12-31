@@ -38,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -771,16 +770,7 @@ internal fun LocalEngineScreen(
     val viewportHeightPx = with(LocalDensity.current) {
         LocalConfiguration.current.screenHeightDp.dp.roundToPx()
     }
-    val showBackToTop by remember(scrollState, viewportHeightPx, transfers.isNotEmpty()) {
-        derivedStateOf {
-            ReturnToTopPolicy.local(
-                scrollPx = scrollState.value,
-                maxScrollPx = scrollState.maxValue,
-                viewportHeightPx = viewportHeightPx,
-                hasTransfers = displayedTransfers.isNotEmpty()
-            )
-        }
-    }
+    val showBackToTop = rememberReturnToTop(scrollState, displayedTransfers.isNotEmpty(), viewportHeightPx)
     val scrollTargets = remember { LocalScrollTargets() }
     val optionsNavigation = rememberLocalOptionsNavigation(
         pane, scrollState, scope, optionsSearchState, optionsCategoryState,
@@ -803,7 +793,7 @@ internal fun LocalEngineScreen(
     val topDocked = returnToTopDocked()
     Box(Modifier.weight(1f).onGloballyPositioned(optionsNavigation::onViewportPlaced)) {
     Column(
-        Modifier.fillMaxSize().returnToTopStrip(topDocked) { showBackToTop }.verticalScroll(scrollState)
+        Modifier.fillMaxSize().returnToTopStrip(topDocked, showBackToTop).verticalScroll(scrollState)
             .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -3832,8 +3822,7 @@ SettingsCard {
         modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked),
         onClick = {
             scope.launch {
-                if (ReturnToTopPolicy.animationsEnabled(context)) scrollState.animateScrollTo(0)
-                else scrollState.scrollTo(0)
+                scrollState.returnToTop(context)
             }
         }
     )

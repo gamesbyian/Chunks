@@ -46,7 +46,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -1084,16 +1083,7 @@ internal fun TransfersScreen(
         batchConfirm = false
     }
     val batchScope = rememberCoroutineScope()
-    val showBackToTop by remember(listState, visible) {
-        derivedStateOf {
-            ReturnToTopPolicy.remote(
-                firstVisibleIndex = listState.firstVisibleItemIndex,
-                firstVisibleOffsetPx = listState.firstVisibleItemScrollOffset,
-                viewportHeightPx = listState.layoutInfo.viewportSize.height,
-                hasTransfers = visible.isNotEmpty()
-            )
-        }
-    }
+    val showBackToTop = rememberReturnToTop(listState, visible.isNotEmpty())
     // A measured Column gives the persistent footer its own layout space.
     // A Box overlay lets LazyColumn scroll buttons behind the footer, where
     // real taps hit + Add instead of a transfer's "More details". Avoid a
@@ -1104,7 +1094,7 @@ internal fun TransfersScreen(
         Box(Modifier.weight(1f)) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().returnToTopStrip(topDocked) { showBackToTop },
+            modifier = Modifier.fillMaxSize().returnToTopStrip(topDocked, showBackToTop),
             // Keep the final transfer reachable above the floating return
             // control, without reserving nonexistent footer space in the list.
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 72.dp),
@@ -1520,8 +1510,7 @@ internal fun TransfersScreen(
             modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked),
             onClick = {
                 topControlScope.launch {
-                    if (ReturnToTopPolicy.animationsEnabled(context)) listState.animateScrollToItem(0)
-                    else listState.scrollToItem(0)
+                    listState.returnToTop(context)
                 }
             }
         )

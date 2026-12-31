@@ -2074,11 +2074,11 @@ internal fun CombinedTransfersScreen(
     Column(Modifier.fillMaxSize()) {
     val activeListState = if (fileMode) fileListState else listState
     val topDocked = returnToTopDocked()
+    val showBackToTop = rememberReturnToTop(
+        activeListState, result.transfers.isNotEmpty() && !firstRunVisible && !checkingFreshLocal, viewportHeightPx
+    )
     ListRefreshBox(listRefresh, Modifier.weight(1f)) {
-        LazyColumn(Modifier.fillMaxSize().returnToTopStrip(topDocked) {
-                result.transfers.isNotEmpty() && !firstRunVisible && !checkingFreshLocal && ReturnToTopPolicy.remote(
-                    activeListState.firstVisibleItemIndex, activeListState.firstVisibleItemScrollOffset, viewportHeightPx.intValue, true)
-            }.testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = "Transfers" }.padding(horizontal = 16.dp)
+        LazyColumn(Modifier.fillMaxSize().returnToTopStrip(topDocked, showBackToTop).testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = "Transfers" }.padding(horizontal = 16.dp)
                 .onSizeChanged { viewportHeightPx.intValue = it.height },
             state = activeListState, contentPadding = PaddingValues(bottom = if (!highlight.room) LIST_END
                 else with(androidx.compose.ui.platform.LocalDensity.current) { viewportHeightPx.intValue.toDp() }.coerceAtLeast(LIST_END)),
@@ -2556,16 +2556,8 @@ internal fun CombinedTransfersScreen(
         // The client chips above are the only list-scope controls.
         } // genuine Welcome/probe has no management chrome or list actions
         }
-        TransferListReturnToTopControl(
-            listState = activeListState,
-            viewportHeightPx = viewportHeightPx,
-            hasTransfers = result.transfers.isNotEmpty() && !firstRunVisible && !checkingFreshLocal,
-            onClick = {
-            batchScope.launch {
-                if (ReturnToTopPolicy.animationsEnabled(context)) activeListState.animateScrollToItem(0)
-                else activeListState.scrollToItem(0)
-            }
-        }, modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked))
+        ReturnToTopControl(showBackToTop, { batchScope.launch { activeListState.returnToTop(context) } },
+            Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked))
         FilterTooltip(highlight)
     } // scroll viewport
     // What a selection offers is docked under the list, so choosing a card never moves the cards.
@@ -2683,8 +2675,7 @@ internal fun CombinedTransfersScreen(
         optionsOpen = disclosures.showingViewOptions,
         onTransfers = {
             batchScope.launch {
-                if (ReturnToTopPolicy.animationsEnabled(context)) activeListState.animateScrollToItem(0)
-                else activeListState.scrollToItem(0)
+                activeListState.returnToTop(context)
             }
         },
         onAdd = { batchScope.launch { listState.scrollToItem(COMBINED_ADD_ITEM_INDEX) } },

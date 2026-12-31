@@ -3,25 +3,21 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -63,9 +59,9 @@ internal fun returnToTopDocked(): Boolean =
     LocalConfiguration.current.screenWidthDp < 380 || LocalDensity.current.fontScale >= 1.5f
 
 /** Leaves that strip free beneath the list, only while the control shows. Read in layout, so it never recomposes the list. */
-internal fun Modifier.returnToTopStrip(docked: Boolean, visible: () -> Boolean): Modifier = if (!docked) this else
+internal fun Modifier.returnToTopStrip(docked: Boolean, visible: State<Boolean>): Modifier = if (!docked) this else
     layout { measurable, constraints ->
-        val height = (constraints.maxHeight - if (visible()) 56.dp.roundToPx() else 0).coerceAtLeast(0)
+        val height = (constraints.maxHeight - if (visible.value) 56.dp.roundToPx() else 0).coerceAtLeast(0)
         val list = measurable.measure(constraints.copy(minHeight = minOf(constraints.minHeight, height), maxHeight = height))
         // Fill the original space: a smaller result would be centred, splitting the strip in two.
         layout(list.width, constraints.maxHeight) { list.place(0, 0) }
@@ -74,34 +70,41 @@ internal fun Modifier.returnToTopStrip(docked: Boolean, visible: () -> Boolean):
 internal fun Modifier.returnToTopMargin(docked: Boolean): Modifier =
     padding(end = 16.dp, bottom = if (docked) 4.dp else 16.dp)
 
-/** Scroll offset changes invalidate this visibility decision inside the overlay. */
+/** The overlay and the docked strip use the same derived visibility. */
 @Composable
-internal fun TransferListReturnToTopControl(
-    listState: LazyListState,
-    viewportHeightPx: IntState,
-    hasTransfers: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier
-) {
-    val visible by remember(listState, viewportHeightPx, hasTransfers) {
-        derivedStateOf {
-            ReturnToTopPolicy.remote(
-                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
-                viewportHeightPx.intValue, hasTransfers
-            )
+internal fun rememberReturnToTop(
+    state: LazyListState, hasTransfers: Boolean, viewport: IntState? = null
+): State<Boolean> = remember(state, hasTransfers, viewport) {
+    derivedStateOf(structuralEqualityPolicy()) {
+        ReturnToTopPolicy.remote(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset,
+            viewport?.intValue ?: state.layoutInfo.viewportSize.height, hasTransfers)
+    }
+}
+
+@Composable
+internal fun rememberReturnToTop(state: ScrollState, hasTransfers: Boolean, viewportHeightPx: Int): State<Boolean> =
+    remember(state, hasTransfers, viewportHeightPx) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            ReturnToTopPolicy.local(state.value, state.maxValue, viewportHeightPx, hasTransfers)
         }
     }
-    ReturnToTopControl(visible, onClick, modifier)
+
+internal suspend fun LazyListState.returnToTop(context: Context) {
+    if (ReturnToTopPolicy.animationsEnabled(context)) animateScrollToItem(0) else scrollToItem(0)
+}
+
+internal suspend fun ScrollState.returnToTop(context: Context) {
+    if (ReturnToTopPolicy.animationsEnabled(context)) animateScrollTo(0) else scrollTo(0)
 }
 
 /** Shared high-contrast, explicitly labelled and 48dp-minimum scroll action. */
 @Composable
 internal fun ReturnToTopControl(
-    visible: Boolean,
+    visible: State<Boolean>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (!visible) return
+    if (!visible.value) return
     BoxWithConstraints(modifier) {
         // A large floating text button can cover the middle of the transfer
         // row below it. At narrow widths and enlarged text, keep its accessible

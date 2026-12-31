@@ -10,6 +10,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -49,7 +50,7 @@ class ReturnToTopOverlayLargeTextTest {
                                 modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)
                                     .heightIn(min = 48.dp)
                             ) { Text("Details") }
-                            ReturnToTopControl(visible = true,
+                            ReturnToTopControl(visible = rememberUpdatedState(true),
                                 onClick = { clicks += "top" },
                                 modifier = Modifier.align(Alignment.BottomEnd)
                                     .padding(end = 16.dp))
