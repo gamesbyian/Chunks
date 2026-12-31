@@ -105,9 +105,17 @@ internal object LocalRetainedFileMap {
      * path, or null for a single file. The pinned native export strips exactly this prefix.
      */
     fun torrentFolder(declared: List<LocalEffectivePayloadRoster.DeclaredFile>): String? {
-        val firsts = declared.filterNot { it.padding }.map { it.path.substringBefore('/', "") }
-        val folder = firsts.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
-        return folder.takeIf { firsts.all { it == folder } }
+        var root: String? = null
+        for (entry in declared) {
+            if (entry.padding) continue
+            val path = entry.path
+            val separator = path.indexOf('/')
+            if (separator <= 0) return null
+            val folder = root
+            if (folder == null) root = path.substring(0, separator)
+            else if (separator != folder.length || !path.startsWith(folder)) return null
+        }
+        return root
     }
 
     /**
@@ -124,6 +132,7 @@ internal object LocalRetainedFileMap {
     private const val ORDER_ID = "chunks-order-id"
     private const val SELECTION_REVIEW = "chunks-review-selection"
     private val orderIdFormat = Regex("[0-9a-f]{32}")
+    private val integerFormat = Regex("-?[1-9][0-9]*")
 
     /** Parse one private snapshot for the extension fields its caller needs. */
     class Fields(private val resume: ByteArray) {
@@ -139,8 +148,10 @@ internal object LocalRetainedFileMap {
         fun matchesMagnetRequest(digest: ByteArray, bareLegacy: Boolean): Boolean {
             val fields = top ?: return false
             val range = fields[MAGNET_REQUEST] ?: return bareLegacy
-            return digest.size == 32 && range.end - range.valueStart == 35 &&
-                resume.copyOfRange(range.valueStart, range.end).contentEquals(string(digest))
+            val start = range.valueStart
+            return digest.size == 32 && range.end - start == 35 &&
+                resume[start] == '3'.code.toByte() && resume[start + 1] == '2'.code.toByte() &&
+                resume[start + 2] == ':'.code.toByte() && digest.indices.all { resume[start + 3 + it] == digest[it] }
         }
 
         fun orderId(): String? {
@@ -181,21 +192,21 @@ internal object LocalRetainedFileMap {
         val values = buildMap {
             if (record != null) {
                 require(record.map.size <= MAX_ENTRIES)
-                put(KEY, encodeRecord(record))
+                put(KEY, encodeRecordParts(record))
             }
-            if (magnetWitness != null) put(MAGNET_REQUEST, string(magnetWitness))
-            if (orderId != null) put(ORDER_ID, string(orderId.toByteArray(Charsets.US_ASCII)))
+            if (magnetWitness != null) put(MAGNET_REQUEST, listOf(string(magnetWitness)))
+            if (orderId != null) put(ORDER_ID, listOf(string(orderId.toByteArray(Charsets.US_ASCII))))
             if (selectionNeedsReview) {
                 val ranges = requestedSelection?.let(LocalMagnetSelection::describe)
-                put(SELECTION_REVIEW, if (ranges == null) "i1e".toByteArray(Charsets.US_ASCII)
-                    else string(ranges.toByteArray(Charsets.US_ASCII)))
+                put(SELECTION_REVIEW, listOf(if (ranges == null) "i1e".toByteArray(Charsets.US_ASCII)
+                    else string(ranges.toByteArray(Charsets.US_ASCII))))
             }
         }
         val keys = values.keys.sorted()
         val encodedKeys = keys.map { string(it.toByteArray(Charsets.US_ASCII)) }
         val length = keys.withIndex().fold(resume.size.toLong()) { size, (index, key) ->
             val old = top[key]
-            size + encodedKeys[index].size + values.getValue(key).size -
+            size + encodedKeys[index].size + values.getValue(key).sumOf { it.size.toLong() } -
                 (if (old == null) 0 else old.end - old.keyStart)
         }
         if (length > Int.MAX_VALUE) return null
@@ -205,11 +216,13 @@ internal object LocalRetainedFileMap {
         var next = 0
         fun writeNext() {
             val key = encodedKeys[next]
-            val value = values.getValue(keys[next++])
+            val fragments = values.getValue(keys[next++])
             key.copyInto(output, destinationOffset = offset)
             offset += key.size
-            value.copyInto(output, destinationOffset = offset)
-            offset += value.size
+            for (fragment in fragments) {
+                fragment.copyInto(output, destinationOffset = offset)
+                offset += fragment.size
+            }
         }
         for ((key, range) in top) {
             if (key in values) continue
@@ -224,7 +237,7 @@ internal object LocalRetainedFileMap {
 
     private fun string(bytes: ByteArray) = "${bytes.size}:".toByteArray(Charsets.US_ASCII) + bytes
 
-    private fun encodeRecord(record: Record): ByteArray {
+    private fun encodeRecordParts(record: Record): List<ByteArray> {
         val out = java.io.ByteArrayOutputStream()
         fun ascii(text: String) = out.write(text.toByteArray(Charsets.US_ASCII))
         // Sorted keys: folderCheck, ids, map, prior, returned, v, verified.
@@ -241,7 +254,11 @@ internal object LocalRetainedFileMap {
             out.write('e'.code)
         }
         ascii("e")
-        record.prior?.let { ascii("5:prior"); out.write(string(it)) }
+        val prior = record.prior
+        val prefix = if (prior == null) null else {
+            ascii("5:prior${prior.size}:")
+            out.toByteArray().also { out.reset() }
+        }
         if (record.returned.isNotEmpty()) {
             ascii("8:returnedl")
             record.returned.sorted().forEach { ascii("i${it}e") }
@@ -249,7 +266,8 @@ internal object LocalRetainedFileMap {
         }
         val version = if (record.returned.isEmpty()) VERSION else RETURN_VERSION
         ascii("1:vi${version}e8:verifiedi${if (record.verified) 1 else 0}ee")
-        return out.toByteArray()
+        val tail = out.toByteArray()
+        return if (prior == null) listOf(tail) else listOf(requireNotNull(prefix), prior, tail)
     }
 
     private fun decodeRecord(bytes: ByteArray, range: Scanner.Range): Record {
@@ -338,7 +356,7 @@ internal object LocalRetainedFileMap {
             while (position < end && bytes[position].toInt() != 'e'.code) position++
             require(position < end && position - start in 1..19) { "bad integer" }
             val text = String(bytes, start, position - start, Charsets.US_ASCII)
-            require(text == "0" || text.matches(Regex("-?[1-9][0-9]*"))) { "bad integer" }
+            require(text == "0" || integerFormat.matches(text)) { "bad integer" }
             position++
             return text.toLong()
         }

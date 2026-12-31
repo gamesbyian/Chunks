@@ -97,6 +97,17 @@ class LocalRetainedFileMapTest {
         assertArrayEquals(amended, LocalRetainedFileMap.amend(amended, orderId = order))
     }
 
+    @Test fun binaryPriorIsCopiedExactlyBetweenCurrentFields() {
+        val previous = byteArrayOf(0, 0x64, 0x65, 0xff.toByte(), 0)
+        val record = LocalRetainedFileMap.Record(mapOf(0 to "a"), false,
+            mapOf(0 to LocalBackingIdentity(1, 2, 3)), previous, setOf(0))
+        val expected = "d22:chunks-effective-filesd3:idslli0ei1ei2ei3eee3:maplli0e1:aee5:prior5:".toByteArray() +
+            previous + "8:returnedli0ee1:vi3e8:verifiedi0eee".toByteArray()
+        val amended = requireNotNull(LocalRetainedFileMap.embed("de".toByteArray(), record))
+        assertArrayEquals(expected, amended)
+        assertArrayEquals(previous, LocalRetainedFileMap.read(amended)?.prior)
+    }
+
     @Test fun aPendingRecordNeedsEveryIdentityAndItsPrior() {
         assertThrows(IllegalArgumentException::class.java) { pending(mapOf(0 to "a", 1 to "b"), mapOf(0 to id0)) }
         assertThrows(IllegalArgumentException::class.java) {
