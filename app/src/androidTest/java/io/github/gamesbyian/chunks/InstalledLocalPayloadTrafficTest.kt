@@ -97,6 +97,7 @@ class InstalledLocalPayloadTrafficTest {
                     }.getOrDefault(false)
                 }
                 LazyComposeActions.activateOnce(rule, details, useUnmergedTree = true)
+                DetailsActions.section(rule, DetailsSection.SPEED)
                 assertFalse(visible("Downloaded 0 B (0 bytes)"))
                 activate("Chart cumulative payload traffic")
                 waitFor { visible("Downloaded 0 B (0 bytes)") }
