@@ -98,6 +98,18 @@ class LocalStartCapacityTest {
         assertTrue(review(limits = caps.copy(downloads = -1, overall = -1)).counts().none { it.binding })
     }
 
+    @Test fun aSelectionCountsUnknownCategoriesOnlyAgainstOverallCapacity() {
+        val unknown = job(7).copy(state = LocalTransferState.UNKNOWN)
+        val checking = job(8).copy(state = LocalTransferState.CHECKING)
+        val excluded = job(9).copy(waitingForSlot = true)
+        val plan = review(roster + listOf(unknown, checking, excluded))
+        val selected = setOf(job(1).infoHash, unknown.infoHash, checking.infoHash, excluded.infoHash)
+        val counts = plan.counts(selected)
+        assertEquals(listOf(4, 1, 1, 7), counts.map { it.observed })
+        assertEquals(listOf(4, 1, 0, 5), counts.map { it.predicted })
+        assertFalse(plan.sufficient(selected))
+    }
+
     @Test fun returnMayRemainActiveAndCannotPromiseRoom() {
         val plan = review()
         val returned = mapOf(job(1).infoHash to Action.RETURN)
