@@ -78,9 +78,18 @@ class MediaTechnicalDetailsTest {
         val black = android.graphics.Bitmap.createBitmap(64, 36, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
         val scene = android.graphics.Bitmap.createBitmap(64, 36, android.graphics.Bitmap.Config.ARGB_8888).apply {
             for (x in 0 until 64) for (y in 0 until 36) setPixel(x, y, android.graphics.Color.rgb(x * 4, y * 7, 128)) }
-        val grabber = io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.FrameGrabber { data, atUs ->
-            val head = ByteArray(16); assertEquals(16, data.readAt(0, head, 0, 16)) // reads through the bounded source
-            times += atUs; if (times.size == 1) black else scene
+        val discarded = ConcurrentLinkedQueue<android.graphics.Bitmap>()
+        val grabber = object : VideoPreviewFrame.FrameGrabber {
+            override fun grab(data: android.media.MediaDataSource, atUs: Long): android.graphics.Bitmap {
+                val head = ByteArray(16)
+                assertEquals(16, data.readAt(0, head, 0, 16))
+                times += atUs
+                return if (times.size == 1) black else scene
+            }
+
+            override fun discard(frame: android.graphics.Bitmap) {
+                discarded.add(frame)
+            }
         }
         rule.setContent { ChunksTheme { Surface { Column(Modifier.verticalScroll(rememberScrollState()).background(ChunksColors.Background).padding(12.dp)) {
             MediaTechnicalDetails("Show.S01E01.mkv", { opens++; ByteArrayMediaByteSource(mkv) }, previewGrabber = grabber)
@@ -91,6 +100,7 @@ class MediaTechnicalDetailsTest {
         rule.onNodeWithText("Generate preview").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Frame at", substring = true).assertExists() }.isSuccess }
         assertEquals("The black first frame is skipped", 2, times.size)
+        assertEquals(listOf(black), discarded.toList())
         rule.onNodeWithText("does not prove the file is complete", substring = true).assertExists()
         assertEquals(2, opens)
     }
