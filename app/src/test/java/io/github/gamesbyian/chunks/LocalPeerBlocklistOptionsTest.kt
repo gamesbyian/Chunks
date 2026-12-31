@@ -15,7 +15,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.storage.sha256
+import java.io.ByteArrayOutputStream
 import java.io.File
+import org.json.JSONObject
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -79,13 +82,53 @@ class LocalPeerBlocklistOptionsTest {
         assertEquals("level1.p2p", provenance.name)
         assertEquals(64, provenance.sourceSha256.length)
         assertEquals(LocalBlocklistStatus.Saved(provenance), store.status())
-        // Flip one byte inside a range: still a well-formed copy, so only its stored checksum can tell.
-        val stored = File(context.filesDir, "peer_blocklist_v1.bin")
-        stored.writeBytes(stored.readBytes().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
+        // Change a syntactically valid range byte and independently keep the original checksum.
+        val stored = File(context.filesDir, "peer_blocklist_v2.bin")
+        stored.writeBytes(stored.readBytes().also { it[it.size - 33] = (it[it.size - 33] + 1).toByte() })
         assertNull("a changed copy is not read back", store.read())
         assertEquals(LocalBlocklistStatus.Damaged, store.status())
         assertTrue(store.clear())
         assertEquals(LocalBlocklistStatus.Empty, store.status())
+    }
+
+    @Test fun oldRangeFileLoadsUntilANewRecordCommitsAndNeverReappearsAfterClear() {
+        val file = File(context.filesDir, "peer_blocklist_v2.bin")
+        val old = File(context.filesDir, "peer_blocklist_v1.bin")
+        val prefs = context.getSharedPreferences("chunks_local_peer_blocklist_v1", 0)
+        val previous = ready("1.2.3.4\n")
+        val ranges = ByteArrayOutputStream().also(previous.list::write).toByteArray()
+        fun writeLegacy() {
+            old.writeBytes(ranges)
+            with(previous.provenance) {
+                assertTrue(prefs.edit().putString("meta", JSONObject()
+                    .put("stored_sha256", sha256(ranges)).put("name", name).put("source_sha256", sourceSha256)
+                    .put("imported_at", importedAtMillis).put("ranges", this.ranges)
+                    .put("v4_addresses", v4Addresses).put("lines", lines).put("skipped", skippedLines)
+                    .put("allow", allowEntries).put("covers_private", coversPrivate).toString()).commit())
+            }
+        }
+        assertTrue(!file.exists() || file.delete())
+        writeLegacy()
+        val store = LocalBlocklistStore(context)
+        assertEquals(previous.provenance, store.read()?.second)
+        assertTrue(store.read()?.first?.covers("1.2.3.4") == true)
+        val replacement = ready("5.6.7.8\n")
+        assertTrue(store.save(replacement.list, replacement.provenance))
+        assertEquals(replacement.provenance, LocalBlocklistStore(context).read()?.second)
+        val staging = File(context.filesDir, "peer_blocklist_v2.bin.new")
+        assertTrue(staging.mkdir())
+        File(staging, "busy").writeText("fixture")
+        try {
+            assertFalse(store.save(previous.list, previous.provenance))
+            assertEquals(replacement.provenance, LocalBlocklistStore(context).read()?.second)
+        } finally {
+            staging.deleteRecursively()
+        }
+        assertTrue(store.clear())
+        writeLegacy()
+        assertEquals(LocalBlocklistStatus.Empty, LocalBlocklistStore(context).status())
+        assertTrue(prefs.edit().clear().commit())
+        old.delete()
     }
 
     @Test fun showsTheListInUseAndRemovesItOnlyWhenAsked() {

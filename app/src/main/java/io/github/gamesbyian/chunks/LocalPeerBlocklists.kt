@@ -4,13 +4,17 @@ import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.engine.deviceCommand
 import android.content.Context
+import android.util.AtomicFile
 import io.github.gamesbyian.chunks.engine.LocalPeerBlocklist
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
-import java.io.ByteArrayOutputStream
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
-import java.io.FileOutputStream
+import java.io.FileNotFoundException
 import java.io.InputStream
 import java.security.DigestInputStream
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import org.json.JSONObject
 
@@ -43,57 +47,105 @@ internal sealed interface LocalBlocklistStatus {
     data class Saved(val provenance: LocalBlocklistProvenance) : LocalBlocklistStatus
 }
 
-/** One private binary copy of the parsed ranges, plus provenance and the copy's own checksum in preferences. */
+/** One checked record owns both the applied ranges and their source review. */
 internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val file = File(context.applicationContext.filesDir, FILE)
+    private val app = context.applicationContext
+    private val file = AtomicFile(File(app.filesDir, FILE))
+    private val legacyPrefs by lazy { app.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    private val legacyFile = File(app.filesDir, LEGACY_FILE)
 
-    override fun read(): Pair<LocalPeerBlocklist, LocalBlocklistProvenance>? =
-        prefs.getString(K_META, null)?.let(::decode)
+    private data class Saved(val list: LocalPeerBlocklist, val provenance: LocalBlocklistProvenance)
+    private data class Record(val saved: Saved?, val checksum: ByteArray)
 
-    fun status(): LocalBlocklistStatus {
-        val json = prefs.getString(K_META, null) ?: return LocalBlocklistStatus.Empty
-        val provenance = decode(json)?.second ?: return LocalBlocklistStatus.Damaged
-        return LocalBlocklistStatus.Saved(provenance)
+    override fun read(): Pair<LocalPeerBlocklist, LocalBlocklistProvenance>? = synchronized(lock) {
+        runCatching { load()?.let { it.list to it.provenance } }.getOrNull()
     }
 
-    private fun decode(json: String): Pair<LocalPeerBlocklist, LocalBlocklistProvenance>? {
-        return try {
-            val meta = JSONObject(json)
-            val bytes = file.readBytes()
-            if (sha256(bytes) != meta.getString("stored_sha256")) return null
-            val list = LocalPeerBlocklist.read(bytes.inputStream()) ?: return null
-            list to LocalBlocklistProvenance(meta.getString("name"), meta.getString("source_sha256"),
-                meta.getLong("imported_at"), meta.getInt("ranges"), meta.getLong("v4_addresses"), meta.getInt("lines"),
-                meta.getInt("skipped"), meta.getInt("allow"), meta.getBoolean("covers_private"))
-        } catch (_: Exception) { null }
+    fun status(): LocalBlocklistStatus = synchronized(lock) {
+        runCatching { load()?.let { LocalBlocklistStatus.Saved(it.provenance) } ?: LocalBlocklistStatus.Empty }
+            .getOrDefault(LocalBlocklistStatus.Damaged)
     }
 
-    override fun save(list: LocalPeerBlocklist, provenance: LocalBlocklistProvenance): Boolean = try {
-        val bytes = ByteArrayOutputStream().also(list::write).toByteArray()
-        val tmp = File(file.parentFile, "$FILE.tmp")
-        FileOutputStream(tmp).use { out -> out.write(bytes); out.fd.sync() }
-        if (!tmp.renameTo(file)) false
-        else prefs.edit().putString(K_META, JSONObject()
-            .put("name", provenance.name).put("source_sha256", provenance.sourceSha256)
-            .put("imported_at", provenance.importedAtMillis).put("ranges", provenance.ranges)
-            .put("v4_addresses", provenance.v4Addresses).put("lines", provenance.lines)
-            .put("skipped", provenance.skippedLines).put("allow", provenance.allowEntries)
-            .put("covers_private", provenance.coversPrivate).put("stored_sha256", sha256(bytes)).toString()).commit()
-    } catch (_: Exception) { false }
-
-    override fun clear(): Boolean {
-        // Forget the provenance first: a leftover ranges file without it is never applied.
-        if (!prefs.edit().remove(K_META).commit()) return false
-        file.delete()
-        return true
+    private fun load(): Saved? = try {
+        readRecord().saved
+    } catch (missing: FileNotFoundException) {
+        if (file.baseFile.exists() || File(app.filesDir, "$FILE.bak").exists()) throw missing
+        readLegacy()
     }
+
+    private fun readRecord(): Record = file.openRead().buffered().use { stream ->
+        val digest = MessageDigest.getInstance("SHA-256")
+        val hashed = DigestInputStream(stream, digest)
+        val input = DataInputStream(hashed)
+        check(input.readInt() == MAGIC)
+        val saved = when (input.readUnsignedByte()) {
+            0 -> null
+            1 -> {
+                val provenance = JSONObject(input.readUTF()).provenance()
+                Saved(requireNotNull(LocalPeerBlocklist.readBody(input)), provenance)
+            }
+            else -> error("Invalid saved blocklist state")
+        }
+        hashed.on(false)
+        val checksum = ByteArray(32).also(input::readFully)
+        check(input.read() == -1 && MessageDigest.isEqual(checksum, digest.digest()))
+        Record(saved, checksum)
+    }
+
+    private fun readLegacy(): Saved? {
+        val meta = legacyPrefs.getString(K_META, null)?.let(::JSONObject) ?: return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        val list = legacyFile.inputStream().use { stream ->
+            requireNotNull(LocalPeerBlocklist.read(DigestInputStream(stream, digest)))
+        }
+        check(digest.digest().toHexString() == meta.getString("stored_sha256"))
+        return Saved(list, meta.provenance())
+    }
+
+    override fun save(list: LocalPeerBlocklist, provenance: LocalBlocklistProvenance): Boolean =
+        replace(Saved(list, provenance))
+
+    override fun clear(): Boolean = replace(null)
+
+    private fun replace(next: Saved?): Boolean = synchronized(lock) {
+        val written = runCatching {
+            val digest = MessageDigest.getInstance("SHA-256")
+            lateinit var checksum: ByteArray
+            file.writeDurableRecord { record ->
+                val hashed = DigestOutputStream(record, digest)
+                val body = DataOutputStream(hashed)
+                body.writeInt(MAGIC)
+                body.writeByte(if (next == null) 0 else 1)
+                if (next != null) {
+                    body.writeUTF(next.provenance.json())
+                    next.list.write(body)
+                }
+                checksum = digest.digest()
+                record.write(checksum)
+            }
+            readRecord().checksum.contentEquals(checksum)
+        }.getOrDefault(false)
+        if (written && legacyPrefs.contains(K_META) && legacyPrefs.edit().remove(K_META).commit()) legacyFile.delete()
+        written
+    }
+
+    private fun JSONObject.provenance() = LocalBlocklistProvenance(
+        getString("name"), getString("source_sha256"), getLong("imported_at"), getInt("ranges"),
+        getLong("v4_addresses"), getInt("lines"), getInt("skipped"), getInt("allow"), getBoolean("covers_private")
+    )
+
+    private fun LocalBlocklistProvenance.json() = JSONObject()
+        .put("name", name).put("source_sha256", sourceSha256).put("imported_at", importedAtMillis)
+        .put("ranges", ranges).put("v4_addresses", v4Addresses).put("lines", lines)
+        .put("skipped", skippedLines).put("allow", allowEntries).put("covers_private", coversPrivate).toString()
 
     companion object {
-        const val PREFS = "chunks_local_peer_blocklist_v1"
-        private const val FILE = "peer_blocklist_v1.bin"
+        private val lock = Any()
+        private const val PREFS = "chunks_local_peer_blocklist_v1"
+        private const val LEGACY_FILE = "peer_blocklist_v1.bin"
+        private const val FILE = "peer_blocklist_v2.bin"
+        private const val MAGIC = 0x43424c32
         private const val K_META = "meta"
-        fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
     }
 }
 
