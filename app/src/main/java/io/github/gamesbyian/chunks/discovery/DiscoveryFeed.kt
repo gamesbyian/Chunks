@@ -174,6 +174,7 @@ object FeedParser {
     }
 
     private fun read(p: XmlPullParser): FeedParse {
+        val dates = FeedDates()
         var feedTitle: String? = null
         var root: String? = null
         val entries = mutableListOf<FeedEntry>()
@@ -200,7 +201,7 @@ object FeedParser {
                     }
                     !inEntry && name == "title" && feedTitle == null && p.depth <= 3 ->
                         feedTitle = clean(text(p), MAX_TITLE)
-                    inEntry -> readEntryField(p, name, ns, draft!!)
+                    inEntry -> readEntryField(p, name, ns, draft!!, dates)
                 }
             } else if (event == XmlPullParser.END_TAG) {
                 val name = p.name.lowercase(Locale.ROOT)
@@ -215,7 +216,7 @@ object FeedParser {
         return FeedParse.Parsed(feedTitle?.takeIf { it.isNotBlank() }, entries, truncated)
     }
 
-    private fun readEntryField(p: XmlPullParser, name: String, ns: String, d: Draft) {
+    private fun readEntryField(p: XmlPullParser, name: String, ns: String, d: Draft, dates: FeedDates) {
         when (name) {
             "title" -> d.title = clean(text(p), MAX_TITLE)
             "link" -> {
@@ -239,7 +240,7 @@ object FeedParser {
             "infohash" -> normalizeHash(text(p))?.let(d.reportedHashes::add)
             "contentlength" -> text(p).trim().toLongOrNull()?.takeIf { it > 0 }?.let { d.size = it }
             "size" -> parseSize(text(p))?.let { d.size = it }
-            "pubdate", "published", "updated", "date" -> if (d.published == null) d.published = parseDate(text(p))
+            "pubdate", "published", "updated", "date" -> if (d.published == null) d.published = dates.parse(text(p))
             // Some indexers state these as plain elements as well as attributes.
             "files" -> if (ns.isEmpty()) ListingTerms.count(text(p))?.takeIf { it > 0 }?.let { d.terms = d.terms.copy(files = it) }
             "grabs" -> if (ns.isEmpty()) ListingTerms.count(text(p))?.let { d.terms = d.terms.copy(grabs = it) }
@@ -364,16 +365,29 @@ object FeedParser {
         return (number * Math.pow(base, power.toDouble())).takeIf { it >= 1.0 && it < Long.MAX_VALUE.toDouble() }?.toLong()
     }
 
-    internal fun parseDate(raw: String): Long? {
-        val v = raw.trim().takeIf { it.isNotEmpty() } ?: return null
-        runCatching { return OffsetDateTime.parse(v).toInstant().toEpochMilli() }
-        for (pattern in listOf("EEE, d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm:ss Z",
-                "EEE, d MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm Z")) {
-            val format = SimpleDateFormat(pattern, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC"); isLenient = false }
-            val position = ParsePosition(0)
-            val date = format.parse(v, position)
-            if (date != null && position.index == v.length) return date.time
+    /** The historical RSS variants retain their exact parsing rules. Mutable parsers belong to one document. */
+    private class FeedDates {
+        private val legacy by lazy(LazyThreadSafetyMode.NONE) {
+            listOf("EEE, d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm:ss Z",
+                "EEE, d MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm Z").map { pattern ->
+                SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+            }
         }
-        return null
+        private val utc by lazy(LazyThreadSafetyMode.NONE) { TimeZone.getTimeZone("UTC") }
+        private val position = ParsePosition(0)
+
+        fun parse(raw: String): Long? {
+            val value = raw.trim().takeIf { it.isNotEmpty() } ?: return null
+            runCatching { return OffsetDateTime.parse(value).toInstant().toEpochMilli() }
+            for (format in legacy) {
+                // A parsed named zone is allowed to change this formatter's calendar.
+                format.timeZone = utc
+                position.index = 0
+                position.errorIndex = -1
+                val date = format.parse(value, position)
+                if (date != null && position.index == value.length) return date.time
+            }
+            return null
+        }
     }
 }
