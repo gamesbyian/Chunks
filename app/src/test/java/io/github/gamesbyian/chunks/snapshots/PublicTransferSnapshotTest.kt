@@ -19,9 +19,15 @@ class PublicTransferSnapshotTest {
             SnapshotManifestV1.Source.BIGLYBT_MAGNET)) {
             suspend fun capture(uri: String) = publicTransferSnapshot(source, hash to job.name, Instant.EPOCH,
                 { assertEquals(hash, it); job }, { ClientAddSource.Magnet(uri) }, { true })
-            val bytes = capture(link)
-            assertArrayEquals(bytes, capture(link))
-            assertFalse(bytes.contentEquals(capture(link.replace("tracker", "changed"))))
+            val reviewed = capture(link)
+            val bytes = reviewed.bytes
+            assertArrayEquals(bytes, capture(link).bytes)
+            val changed = link.replace("tracker", "changed")
+            assertFalse(bytes.contentEquals(capture(changed).bytes))
+            var reads = 0
+            assertTrue(reviewed.matchesSource({ reads++; job }, { ClientAddSource.Magnet(link) }, { true }))
+            assertEquals(2, reads)
+            assertFalse(reviewed.matchesSource({ job }, { ClientAddSource.Magnet(changed) }, { true }))
             val checked = SnapshotManifestV1.decode(bytes)
             assertEquals(source, checked.manifest.source)
             val item = checked.manifest.items.single()
@@ -42,9 +48,9 @@ class PublicTransferSnapshotTest {
         for (source in SnapshotManifestV1.Source.entries.filter { it.publicMagnetOnly }) {
             suspend fun capture(alias: String?) = publicTransferSnapshot(source, hash to job.name, Instant.EPOCH,
                 { job }, { ClientAddSource.Magnet(link) }, { true }, alias)
-            val bytes = capture("Personal label")
-            assertArrayEquals(bytes, capture("Personal label"))
-            assertFalse(bytes.contentEquals(capture(null)))
+            val bytes = capture("Personal label").bytes
+            assertArrayEquals(bytes, capture("Personal label").bytes)
+            assertFalse(bytes.contentEquals(capture(null).bytes))
             assertTrue(runCatching { capture(" bad ") }.isFailure)
             val checked = SnapshotManifestV1.decode(bytes)
             val item = checked.manifest.items.single()
