@@ -18,11 +18,16 @@ internal data class IndexerPage(val page: Int, val category: Int?) {
         return copy(page = page + step).takeIf { it.valid }
     }
 
-    fun request(source: FeedSubscription, words: String): String? {
-        if (!valid || '?' in source.url || '#' in source.url) return null
-        val plain = source.searchUrl(words) ?: return null
+    fun supports(source: FeedSubscription): Boolean =
+        valid && '?' !in source.url && '#' !in source.url && source.canSearch()
+
+    fun request(source: FeedSubscription, query: IndexerQuery): String? {
+        if (!supports(source)) return null
+        val plain = source.searchUrl(query) ?: return null
         return plain + "&limit=50&offset=" + (page - 1) * 50 + (category?.let { "&cat=$it" } ?: "")
     }
+
+    fun request(source: FeedSubscription, words: String): String? = IndexerQuery.read(words)?.let { request(source, it) }
 }
 
 @Composable
@@ -44,7 +49,8 @@ internal fun IndexerPageControls(words: String, sources: List<FeedSubscription>,
         isError = category.isNotEmpty() && category.toIntOrNull() !in 1..99999,
         supportingText = { Text("For example, 2000 for movies or 5000 for TV.") })
     val requested = IndexerPage(page.toIntOrNull() ?: 0, if (category.isEmpty()) null else category.toIntOrNull() ?: 0)
-    val available = requested.valid && sources.isNotEmpty() && sources.all { requested.request(it, words) != null }
+    val query = remember(words) { IndexerQuery.read(words) }
+    val available = query != null && sources.isNotEmpty() && sources.all(requested::supports)
     if (sources.any { '?' in it.url || '#' in it.url })
         Text("Select only indexers without existing URL parameters for a page request.")
     OutlinedButton({ if (available) run(requested) }, enabled = enabled && available, modifier = button) {
