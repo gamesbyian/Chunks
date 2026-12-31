@@ -29,27 +29,43 @@ internal class LocalProgressHistory(
         val metadataKnown: Boolean
     )
 
-    private data class Point(
-        val millis: Long,
-        val verifiedBytes: Long,
-        val peerPayloadBytes: Long,
-        val uploadedBytes: Long
-    ) {
-        fun precedes(other: Point): Boolean =
-            millis < other.millis &&
-                verifiedBytes <= other.verifiedBytes &&
-                peerPayloadBytes <= other.peerPayloadBytes &&
-                uploadedBytes <= other.uploadedBytes
+    private class Point(item: LocalTransferStatus, at: Long) {
+        var millis = at
+            private set
+        var verifiedBytes = item.doneBytes
+            private set
+        var peerPayloadBytes = item.payloadDownloadedBytes
+            private set
+        var uploadedBytes = item.payloadUploadedBytes
+            private set
+
+        fun precedes(item: LocalTransferStatus, at: Long): Boolean =
+            millis < at && verifiedBytes <= item.doneBytes &&
+                peerPayloadBytes <= item.payloadDownloadedBytes && uploadedBytes <= item.payloadUploadedBytes
+
+        fun observe(item: LocalTransferStatus, at: Long) {
+            millis = at
+            verifiedBytes = item.doneBytes
+            peerPayloadBytes = item.payloadDownloadedBytes
+            uploadedBytes = item.payloadUploadedBytes
+        }
     }
 
-    private data class Scope(val identity: TorrentIdentity?, val registration: String, val place: String,
-        val wanted: Long, val phase: LocalTransferState, val waiting: PayloadWaitReason?)
+    private class Window(item: LocalTransferStatus, at: Long) {
+        val first = Point(item, at)
+        val last = Point(item, at)
+        private val identity = item.verifiedV2Identity
+        private val registration = item.nativeReviewToken
+        private val place = item.savePath
+        private val wanted = item.wantedBytes
+        private val phase = item.state
+        private val waiting = item.payloadWaitReason()
 
-    private class Window(
-        var first: Point,
-        var last: Point,
-        val scope: Scope
-    )
+        fun matches(item: LocalTransferStatus): Boolean =
+            identity == item.verifiedV2Identity && registration == item.nativeReviewToken &&
+                place == item.savePath && wanted == item.wantedBytes && phase == item.state &&
+                waiting == item.payloadWaitReason()
+    }
 
     private val history = HashMap<String, Window>()
 
@@ -76,29 +92,23 @@ internal class LocalProgressHistory(
                 history.remove(hash)
                 continue
             }
-            val next = Point(elapsedMs, item.doneBytes,
-                item.payloadDownloadedBytes, item.payloadUploadedBytes)
             val existing = history[hash]
-            val scope = Scope(item.verifiedV2Identity, item.nativeReviewToken, item.savePath,
-                item.wantedBytes, item.state, item.payloadWaitReason())
-            if (existing == null || existing.scope != scope || !existing.last.precedes(next)) {
-                history[hash] = Window(next, next, scope)
+            if (existing == null || !existing.matches(item) || !existing.last.precedes(item, elapsedMs)) {
+                history[hash] = Window(item, elapsedMs)
                 continue
             }
-            if (next.millis - existing.first.millis > horizonMs) {
-                // An old counter sample cannot provide a bounded-rate claim.
-                // Begin a new measured window from this admitted observation.
-                existing.first = next
-                existing.last = next
-                continue
-            }
-            existing.last = next
             val first = existing.first
-            val elapsed = next.millis - first.millis
+            val elapsed = elapsedMs - first.millis
+            existing.last.observe(item, elapsedMs)
+            if (elapsed > horizonMs) {
+                // An old counter sample cannot provide a bounded-rate claim.
+                first.observe(item, elapsedMs)
+                continue
+            }
             if (elapsed < minWindowMs) continue
-            val verifiedGrowth = next.verifiedBytes - first.verifiedBytes
-            val peerGrowth = next.peerPayloadBytes - first.peerPayloadBytes
-            val uploadGrowth = next.uploadedBytes - first.uploadedBytes
+            val verifiedGrowth = item.doneBytes - first.verifiedBytes
+            val peerGrowth = item.payloadDownloadedBytes - first.peerPayloadBytes
+            val uploadGrowth = item.payloadUploadedBytes - first.uploadedBytes
             result[hash] = ObservedDelta(
                 seconds = elapsed / 1_000L,
                 verifiedBytes = verifiedGrowth,
