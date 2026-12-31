@@ -169,7 +169,7 @@ internal class LocalCapacityStartReview(
         }
         if (!verified(plan.target) || plan.limits.sessionHeld)
             return refuse("The target identity or session state needs a fresh review.")
-        val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.activeSlot(it) != null }
+        val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.category(it) != null }
         val eligible = if (knownCategories) plan.eligible.filter { verified(it) && !owner.blocksWrite(receiptKey(it)) } else emptyList()
         val reviewed = LocalStartCapacity(plan.target, plan.roster, plan.limits,
             plan.protected + (plan.eligible - eligible.toSet()).map { it.infoHash } +
@@ -196,9 +196,13 @@ internal class LocalCapacityStartReview(
             fun sameQueue(queued: Boolean): Boolean {
                 if (!allowed()) return false
                 val latest = read(queued) ?: return false
-                return reviewed.matches(latest, emptyMap(), queued) &&
-                    latest.limits.jobs.map { it.registration to it.position } ==
-                        reviewed.limits.jobs.map { it.registration to it.position } &&
+                val expectedQueue = reviewed.limits.jobs
+                val currentQueue = latest.limits.jobs
+                return reviewed.matches(latest, emptyMap(), queued) && currentQueue.size == expectedQueue.size &&
+                    expectedQueue.indices.all {
+                        currentQueue[it].registration == expectedQueue[it].registration &&
+                            currentQueue[it].position == expectedQueue[it].position
+                    } &&
                     (queued || latest.canQueueNext()) && verified(plan.target) &&
                     (eligible + reviewed.waiters).all { verified(it) && !owner.blocksWrite(receiptKey(it)) }
             }

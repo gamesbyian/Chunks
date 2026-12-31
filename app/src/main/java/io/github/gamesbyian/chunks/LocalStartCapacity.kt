@@ -27,9 +27,14 @@ internal class LocalStartCapacity(
             (if (binding) " · full" else if (over) " · over" else "")
     }
 
-    val active = roster.filterNot { it.stopped || it.waitingForSlot }.sortedBy { it.infoHash }
-    val eligible = active.filter { it.infoHash !in protected }
-    private val byEligibleId = eligible.associateBy { it.infoHash }
+    private val byHash by lazy { roster.associateBy { it.infoHash } }
+    val active by lazy { roster.filter(::occupiesSlot).sortedBy { it.infoHash } }
+    val eligible by lazy { active.filter { it.infoHash !in protected } }
+    private val byEligibleId by lazy { eligible.associateBy { it.infoHash } }
+
+    private fun occupiesSlot(row: LocalTransferStatus) = !row.stopped && !row.waitingForSlot
+
+    // A live metadata fetch occupies download capacity even before it can be verified as a payload job.
     fun category(job: LocalTransferStatus) = when (job.state) {
         LocalTransferState.DOWNLOADING, LocalTransferState.DOWNLOADING_METADATA -> Slot.DOWNLOAD
         LocalTransferState.SEEDING, LocalTransferState.FINISHED -> Slot.SEED
@@ -37,13 +42,13 @@ internal class LocalStartCapacity(
         else -> null
     }
 
-    // Match the native magnet handoff. An active metadata fetch occupies download capacity,
-    // but cannot be displaced or verified as a payload job while its identity is unresolved.
-    fun activeSlot(row: LocalTransferStatus) = category(row)
-
-    private val occupied = IntArray(Slot.entries.size).apply {
-        this[Slot.TOTAL.ordinal] = active.size
-        for (row in active) activeSlot(row)?.let { this[it.ordinal]++ }
+    private val occupied by lazy {
+        IntArray(Slot.entries.size).apply {
+            for (row in roster) if (occupiesSlot(row)) {
+                this[Slot.TOTAL.ordinal]++
+                category(row)?.let { this[it.ordinal]++ }
+            }
+        }
     }
 
     fun counts(selected: Set<String> = emptySet()): List<Count> {
@@ -51,7 +56,7 @@ internal class LocalStartCapacity(
             for (row in active) {
                 if (row.infoHash !in selected) continue
                 this[Slot.TOTAL.ordinal]++
-                activeSlot(row)?.let { this[it.ordinal]++ }
+                category(row)?.let { this[it.ordinal]++ }
             }
         }
         val targetSlot = category(target)
@@ -69,7 +74,7 @@ internal class LocalStartCapacity(
     }
 
     private val queueByRegistration by lazy { limits.jobs.associateBy { it.registration } }
-    val waiters = roster.filter { it.waitingForSlot }.sortedBy { queueByRegistration[it.nativeReviewToken]?.position }
+    val waiters by lazy { roster.filter { it.waitingForSlot }.sortedBy { queueByRegistration[it.nativeReviewToken]?.position } }
     val queueLabel get() = if (waiters.isEmpty()) "Queue next" else "Join waiting downloads"
 
     // Manual starts bypass native quotas. Seeds can be displaced at an overall cap.
@@ -162,7 +167,7 @@ internal class LocalStartCapacity(
         }
     }
 
-    private val hasManaged = roster.any { it.automaticallyManaged }
+    private val hasManaged by lazy { roster.any { it.automaticallyManaged } }
 
     fun returnBlock(row: LocalTransferStatus): String? = when {
         row.automaticallyManaged -> "Already automatically managed."
@@ -205,14 +210,17 @@ internal class LocalStartCapacity(
     fun matches(current: LocalStartCapacity, done: Map<String, Action>, queued: Boolean = false): Boolean {
         if (target.infoHash != current.target.infoHash ||
             limits.copy(jobs = emptyList()) != current.limits.copy(jobs = emptyList())) return false
-        val expected = roster.filter { done[it.infoHash] !in setOf(Action.REMOVE, Action.DELETE) }
-        val byHash = current.roster.associateBy { it.infoHash }
-        return expected.size == byHash.size && byHash.size == current.roster.size && expected.all { old ->
-            val row = byHash[old.infoHash] ?: return@all false
+        val actual = current.byHash
+        if (actual.size != current.roster.size) return false
+        var expected = 0
+        for (old in roster) {
             val action = done[old.infoHash]
+            if (action == Action.REMOVE || action == Action.DELETE) continue
+            expected++
+            val row = actual[old.infoHash] ?: return false
             val enrolling = queued && old.infoHash == target.infoHash
             val managed = enrolling || action == Action.RETURN || (old.automaticallyManaged && action != Action.HOLD)
-            row.automaticallyManaged == managed &&
+            val exact = row.automaticallyManaged == managed &&
                 (action == Action.RETURN || row.waitingForSlot == (enrolling || old.waitingForSlot)) &&
                 old.nativeReviewToken.isNotBlank() && old.nativeReviewToken == row.nativeReviewToken &&
                 old.identityUnresolved == row.identityUnresolved &&
@@ -221,7 +229,9 @@ internal class LocalStartCapacity(
                 old.selectionHeld == row.selectionHeld && old.deferredStartNotice == row.deferredStartNotice &&
                 old.metadataKnown == row.metadataKnown && old.uploadOnly == row.uploadOnly &&
                 old.error == row.error && old.stopsAfterCheck == row.stopsAfterCheck &&
-                row.stopped == (!enrolling && old.stopped || done[old.infoHash] == Action.HOLD)
+                row.stopped == (!enrolling && old.stopped || action == Action.HOLD)
+            if (!exact) return false
         }
+        return expected == actual.size
     }
 }
