@@ -335,6 +335,40 @@ class ClientProxyTest {
             assertNull(ProxySignIn.of(user, password))
     }
 
+    @Test fun anUnconfirmedRemovalCannotExposeADirectClientOrPeerRoute() {
+        val values = context.getSharedPreferences("proxy-uncertain-test", 0)
+        var refuseReceipt = false
+        val prefs = object : android.content.SharedPreferences by values {
+            override fun edit(): android.content.SharedPreferences.Editor {
+                val edit = values.edit()
+                return object : android.content.SharedPreferences.Editor by edit {
+                    override fun commit(): Boolean = edit.commit() && !refuseReceipt
+                }
+            }
+        }
+        val owner = object : android.content.ContextWrapper(context) {
+            override fun getApplicationContext(): android.content.Context = this
+            override fun getSharedPreferences(name: String, mode: Int) = prefs
+        }
+        val store = ClientProxyStore(owner)
+        val samePreferences = ClientProxyStore(owner)
+        val account = requireNotNull(ClientAccount.of("https://box.test:9091/x", "user"))
+        val route = requireNotNull(ClientRoute.parse("socks5://127.0.0.1:1080"))
+        assertTrue(store.save(account.origin, route))
+        refuseReceipt = true
+        assertEquals(false, store.remove(account.origin))
+        assertEquals(false, values.contains(account.origin))
+        assertEquals(ClientRouteLookup.Unreadable, samePreferences.lookup(account.origin))
+        assertTrue(samePreferences.covers("box.test"))
+        assertEquals(listOf(account.origin), samePreferences.origins())
+        assertEquals(ClientRouteLookup.None, samePreferences.lookup("https://other.test:9091"))
+
+        refuseReceipt = false
+        assertTrue(samePreferences.remove(account.origin))
+        assertEquals(ClientRouteLookup.None, store.lookup(account.origin))
+        assertEquals(false, store.covers("box.test"))
+    }
+
     @Test fun theFormSavesACheckedProxyForThisServerOnlyAndADamagedRecordIsNotIgnored() {
         val store = ClientProxyStore.shared(context)
         val account = requireNotNull(ClientAccount.of("https://box.test:9091/x", "user"))
