@@ -80,62 +80,86 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val maximumSelectedMiB: Int? = null,
         val hours: CompletionHours? = null
     ) {
+        private enum class Condition { SIZE, HOURS, CHARGING, UNMETERED, WIFI, BATTERY }
+        private val conditions = buildList {
+            if (minimumSelectedMiB != null || maximumSelectedMiB != null) add(Condition.SIZE)
+            if (hours != null) add(Condition.HOURS)
+            if (requireCharging) add(Condition.CHARGING)
+            if (requireUnmetered) add(Condition.UNMETERED)
+            if (requireWifi) add(Condition.WIFI)
+            if (minimumBatteryPercent != null) add(Condition.BATTERY)
+        }
+
         init {
             require(minimumSelectedMiB == null || minimumSelectedMiB > 0)
             require(maximumSelectedMiB == null || maximumSelectedMiB >= (minimumSelectedMiB ?: 1))
             require(!onError || !offerHandoff)
-            require(validName(name) && (match == Match.ALL || hasConditions) &&
+            require(validName(name) && (match == Match.ALL || conditions.isNotEmpty()) &&
                 (minimumBatteryPercent == null || minimumBatteryPercent in 1..100))
         }
 
         enum class Match(val label: String) { ALL("All conditions"), ANY("Any condition"), NONE("No conditions match") }
-        private val hasConditions get() = hours != null || requireCharging || requireUnmetered || requireWifi ||
-            minimumBatteryPercent != null || minimumSelectedMiB != null || maximumSelectedMiB != null
 
-        fun permits(selectedBytes: Long? = null, readConditions: () -> DeviceTransferConditions): Boolean =
-            !hasConditions || evaluate(checks(readConditions(), selectedBytes)) == true
+        fun permits(selectedBytes: Long? = null, readConditions: () -> DeviceTransferConditions): Boolean {
+            var observed: DeviceTransferConditions? = null
+            return evaluateFacts(conditions) { condition ->
+                evidence(condition, selectedBytes) { observed ?: readConditions().also { observed = it } }
+            } == true
+        }
 
         data class Check(val label: String, val confirmed: Boolean?, val observedValue: String? = null,
                          val unknown: String = "Android status unknown")
 
-        fun checks(observed: DeviceTransferConditions, selectedBytes: Long? = null): List<Check> = buildList {
-            // Both bounds form one condition, including in Any and None groups.
-            if (minimumSelectedMiB != null || maximumSelectedMiB != null) {
-                val bytes = selectedBytes?.takeIf { it >= 0 }
-                val range = when {
-                    minimumSelectedMiB == null -> "at most $maximumSelectedMiB MiB"
-                    maximumSelectedMiB == null -> "at least $minimumSelectedMiB MiB"
-                    else -> "$minimumSelectedMiB to $maximumSelectedMiB MiB inclusive"
+        fun checks(observed: DeviceTransferConditions, selectedBytes: Long? = null): List<Check> =
+            conditions.map { condition ->
+                val confirmed = evidence(condition, selectedBytes) { observed }
+                when (condition) {
+                    Condition.SIZE -> {
+                        val range = when {
+                            minimumSelectedMiB == null -> "at most $maximumSelectedMiB MiB"
+                            maximumSelectedMiB == null -> "at least $minimumSelectedMiB MiB"
+                            else -> "$minimumSelectedMiB to $maximumSelectedMiB MiB inclusive"
+                        }
+                        Check("Selected files total $range", confirmed,
+                            selectedBytes?.takeIf { it >= 0 }?.let { "$it bytes" }, "Selection unavailable")
+                    }
+                    Condition.HOURS -> Check("Observed during $hours UTC (end excluded)", confirmed,
+                        observed.utcTime?.let { "$it UTC" }, "Time unknown")
+                    Condition.CHARGING -> Check("Charging", confirmed)
+                    Condition.UNMETERED -> Check("Unmetered connection", confirmed)
+                    Condition.WIFI -> Check("Wi-Fi", confirmed)
+                    Condition.BATTERY -> Check("Battery at $minimumBatteryPercent% or higher", confirmed,
+                        observed.batteryPercent?.let { "$it%" })
                 }
+            }
+
+        private inline fun evidence(
+            condition: Condition, selectedBytes: Long?, observed: () -> DeviceTransferConditions
+        ): Boolean? = when (condition) {
+            // Both bounds form one condition in every match mode.
+            Condition.SIZE -> selectedBytes?.takeIf { it >= 0 }?.let { bytes ->
                 val low = (minimumSelectedMiB ?: 0) * 1048576L
                 val high = maximumSelectedMiB?.times(1048576L) ?: Long.MAX_VALUE
-                add(Check("Selected files total $range", bytes?.let { it in low..high },
-                    bytes?.let { "$it bytes" }, "Selection unavailable"))
+                bytes in low..high
             }
-            hours?.let { window ->
-                add(Check("Observed during $window UTC (end excluded)", observed.utcTime?.let(window::includes),
-                    observed.utcTime?.let { "$it UTC" }, "Time unknown"))
-            }
-            if (requireCharging) add(Check("Charging", observed.charging))
-            if (requireUnmetered) add(Check("Unmetered connection", observed.unmetered))
-            if (requireWifi) add(Check("Wi-Fi", observed.wifi))
-            minimumBatteryPercent?.let { minimum ->
-                val battery = observed.batteryPercent
-                add(Check("Battery at $minimum% or higher", battery?.let { it >= minimum }, battery?.let { "$it%" }))
-            }
+            Condition.HOURS -> observed().utcTime?.let(checkNotNull(hours)::includes)
+            Condition.CHARGING -> observed().charging
+            Condition.UNMETERED -> observed().unmetered
+            Condition.WIFI -> observed().wifi
+            Condition.BATTERY -> observed().batteryPercent?.let { it >= checkNotNull(minimumBatteryPercent) }
         }
 
-        fun evaluate(checks: List<Check>): Boolean? = when (match) {
-            Match.ALL -> when {
-                checks.any { it.confirmed == false } -> false
-                checks.all { it.confirmed == true } -> true
-                else -> null
+        fun evaluate(checks: List<Check>): Boolean? = evaluateFacts(checks, Check::confirmed)
+
+        private inline fun <T> evaluateFacts(items: List<T>, read: (T) -> Boolean?): Boolean? {
+            val requireAll = match == Match.ALL
+            var unknown = false
+            for (item in items) {
+                val fact = read(item)
+                if (fact == null) unknown = true
+                else if (fact != requireAll) return match == Match.ANY
             }
-            Match.ANY, Match.NONE -> when {
-                checks.any { it.confirmed == true } -> match == Match.ANY
-                checks.all { it.confirmed == false } -> match == Match.NONE
-                else -> null
-            }
+            return if (unknown) null else match != Match.ANY
         }
 
         fun conditionReport(checks: List<Check>): List<String> {
