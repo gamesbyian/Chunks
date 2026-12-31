@@ -147,7 +147,7 @@ class LocalCrossClientInteropTest {
                 assertTrue("$added", added is ClientOperationOutcome.Verified)
                 local.observe()
                 assertNull(remote.torrent(hash))
-                val move = ClientJobTransfer(local.ops, local.client, remoteOps, remote, "local", "remote")
+                val move = ClientJobTransfer(local.ops, remoteOps, "local", "remote")
 
                 // Registration: the exact job, in the chosen folder and run state, with none of the payload.
                 val directory = File(payloadDir).canonicalPath
@@ -169,7 +169,7 @@ class LocalCrossClientInteropTest {
                 // Copy retires nothing, and only this Copy's own receipt can.
                 assertNotNull("Copy alone keeps the Local job", local.client.torrent(hash))
                 sourceFilesKept()
-                val other = ClientJobTransfer(local.ops, local.client, remoteOps, remote, "local", "remote")
+                val other = ClientJobTransfer(local.ops, remoteOps, "local", "remote")
                 assertTrue(other.retireSource(hash, copied) is ClientOperationOutcome.Refused)
                 assertNotNull(local.client.torrent(hash))
 
@@ -223,7 +223,7 @@ class LocalCrossClientInteropTest {
 
             // 2. remote → Local job Move: Local downloads every piece from the remote client.
             val local = device("local")
-            val inbound = ClientJobTransfer(remoteOps, remote, local.ops, local.client, "remote-" + kind.name, "local")
+            val inbound = ClientJobTransfer(remoteOps, local.ops, "remote-" + kind.name, "local")
             val copied = inbound.copy(hash, null, startOnTarget = true)
             assertTrue("$copied", copied is ClientJobTransfer.CopyResult.Copied)
             local.observe()
@@ -259,7 +259,7 @@ class LocalCrossClientInteropTest {
             assertTrue(seeder.ops.setStarted(hash, true) is ClientOperationOutcome.Verified)
             seeder.observe()
             assertTrue(remoteRoot.deleteRecursively())
-            val outbound = ClientJobTransfer(seeder.ops, seeder.client, remoteOps, remote, "local", "remote-" + kind.name)
+            val outbound = ClientJobTransfer(seeder.ops, remoteOps, "local", "remote-" + kind.name)
             val back = outbound.copy(hash, File(payloadDir).canonicalPath, startOnTarget = true)
             assertTrue("$back", back is ClientJobTransfer.CopyResult.Copied)
             remoteHasJob = true

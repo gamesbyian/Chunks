@@ -31,7 +31,7 @@ internal suspend fun performJobCopy(
 ): JobCopyAttempt {
     val transfer = try {
         val destination = target.createOperations()
-        ClientJobTransfer(source, source.client, destination, destination.client,
+        ClientJobTransfer(source, destination,
             sourceClientId = sourceClientId, targetClientId = target.id)
     } catch (cancel: CancellationException) {
         throw cancel
