@@ -2,7 +2,8 @@
 // output files, or APK code. The driver prepends the existing FD witness.
 namespace {
 struct Credentials {
-    DecodeCallbacks observed;
+    std::vector<unsigned char> bytes;
+    DecodeCallbacks observed{appendFixtureBytes, &bytes, 0};
     const wchar_t *fixture;
     unsigned requests = 0;
     bool interrupt = false;
@@ -114,6 +115,6 @@ int main(int argc, char **argv) {
     }
     if (exercise(test, single, headers) != 0) return 3;
     // Parent compares bytes only in an anonymous pipe. Never execute any member.
-    const auto &bytes = test.observed.bytes;
+    const auto &bytes = test.bytes;
     return std::fwrite(bytes.data(), 1, bytes.size(), stdout) == bytes.size() ? 0 : 4;
 }

@@ -6,16 +6,23 @@
 #include <iterator>
 #include "../app/src/main/cpp/rar/reviewed_rar_decoder.hpp"
 
+// Only fixed witness fixtures collect output in memory.
+static bool appendFixtureBytes(void *context, const unsigned char *data, size_t count) {
+    auto &bytes = *static_cast<std::vector<unsigned char> *>(context);
+    bytes.insert(bytes.end(), data, data + count);
+    return true;
+}
+
 // Shared fixed-fixture decoder for both disposable transports. Never calls
 // RAR_EXTRACT, never accepts arbitrary members or writes an output path.
 static int decodeFixture(const std::string &directory, size_t limit,
                          std::vector<unsigned char> &decoded) {
     if (limit != 1048 && limit != 1047) return 2;
     const std::string first = directory + "/Verified.part1.rar";
-    DecodeCallbacks w;
+    std::vector<unsigned char> bytes;
+    DecodeCallbacks w(appendFixtureBytes, &bytes, limit);
     w.next.push_back(directory + "/Verified.part2.rar");
     w.nextWide.emplace_back(w.next[0].begin(), w.next[0].end());
-    w.limit = limit;
     RAROpenArchiveDataEx open{};
     open.ArcName = const_cast<char *>(first.c_str());
     open.OpenMode = RAR_OM_EXTRACT;
@@ -60,7 +67,7 @@ static int decodeFixture(const std::string &directory, size_t limit,
     if (RARReadHeaderEx(handle, &end) != ERAR_END_ARCHIVE || w.refused)
         return finish(3);
     if (finish(0) != 0) return 3;
-    decoded = std::move(w.bytes);
+    decoded = std::move(bytes);
     return 0;
 }
 
@@ -90,10 +97,8 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
         (kind == "modern4" ?
             std::vector<std::string>{"rar3-vols.part1.rar", "rar3-vols.part2.rar", "rar3-vols.part3.rar"} :
             std::vector<std::string>{"rar5-vols.part1.rar", "rar5-vols.part2.rar", "rar5-vols.part3.rar"});
-    DecodeCallbacks w;
-    w.limit = limit;
-    w.output = output;
-    w.outputContext = outputContext;
+    std::vector<unsigned char> bytes;
+    DecodeCallbacks w(output ? output : appendFixtureBytes, output ? outputContext : &bytes, limit);
     for (size_t i = 1; i < names.size(); ++i) {
         w.next.push_back(root + "/" + names[i]);
         w.nextWide.emplace_back(w.next.back().begin(), w.next.back().end());
@@ -165,6 +170,6 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
         return finish(3);
     if (finish(0) != 0) return 3;
     if (manifest) *manifest = members.wire();
-    decoded = std::move(w.bytes);
+    decoded = std::move(bytes);
     return 0;
 }
