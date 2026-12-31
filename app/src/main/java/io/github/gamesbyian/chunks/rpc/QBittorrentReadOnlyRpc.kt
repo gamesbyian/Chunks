@@ -242,8 +242,6 @@ internal class QBittorrentReadOnlyRpc(
         val HASH = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
         val SID = Regex("[A-Za-z0-9._~+/=-]{8,256}")
         val PORT_COOKIE = Regex("QBT_SID_(?:[1-9][0-9]{0,4})")
-        val ESCAPED_SEPARATOR = Regex("(?i)%(?:25)*(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)")
-        val DOT_SEGMENT = Regex("(?i)(?:^|/)(?:\\.|%(?:25)*2e){1,2}(?:/|$)")
 
         fun validateRoot(raw: String): URI {
             val uri = try { URI(raw) } catch (_: Exception) {
@@ -258,8 +256,7 @@ internal class QBittorrentReadOnlyRpc(
             require(!uri.host.isNullOrBlank() && uri.userInfo == null &&
                 uri.rawQuery == null && uri.rawFragment == null &&
                 path.startsWith("/") && path.endsWith("/") && path.length in 1..2048 &&
-                !ESCAPED_SEPARATOR.containsMatchIn(path) &&
-                !DOT_SEGMENT.containsMatchIn(path)) {
+                stableRemoteMountPath(path)) {
                 "Invalid or ambiguous qBittorrent web root"
             }
             return uri

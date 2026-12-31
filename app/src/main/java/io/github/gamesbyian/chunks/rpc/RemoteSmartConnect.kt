@@ -133,7 +133,7 @@ object RemoteSmartConnect {
         val path = rpcPath.trim()
         if (path.isEmpty()) return input
         require(path.length <= 512 && path.startsWith("/") && "//" !in path &&
-            RemoteEndpointHints.stableMountPath(path) && exactPathCharacters.matches(path)) {
+            stableRemoteMountPath(path) && exactPathCharacters.matches(path)) {
             "Enter an RPC path that starts with / (for example /RPC2), without spaces, ? or #"
         }
         val raw = input.trim()
@@ -181,7 +181,7 @@ object RemoteSmartConnect {
         val rawPath = suppliedPath.trimEnd('/')
         // Avoid URI normalization/path traversal changing the intended tenant
         // or accidentally selecting a different backend mount.
-        require(RemoteEndpointHints.stableMountPath(rawPath)) {
+        require(stableRemoteMountPath(rawPath)) {
             "Unsafe path segments in endpoint address"
         }
         val entries = linkedMapOf<String, Candidate>()

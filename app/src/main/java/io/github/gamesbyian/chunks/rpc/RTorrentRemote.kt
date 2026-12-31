@@ -176,7 +176,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         else RemoteReadAuthEvidence.NO_READ_CHALLENGE
     private val endpoint: URI = URI(RemoteEndpointHints.rpcAddress(auth.endpoint)).also { uri ->
         // Stored and explicit RemoteCredentials can bypass Smart Connect.
-        require(RemoteEndpointHints.stableMountPath(uri.rawPath.orEmpty())) {
+        require(stableRemoteMountPath(uri.rawPath.orEmpty())) {
             "Ambiguous or unsafe rTorrent RPC path; use an exact unencoded server mount"
         }
     }

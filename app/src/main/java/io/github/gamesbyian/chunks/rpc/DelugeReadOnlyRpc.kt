@@ -290,8 +290,6 @@ internal class DelugeReadOnlyRpc(
         val HASH = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
         val DAEMON_ID = Regex("[A-Za-z0-9._:-]{1,128}")
         val SESSION = Regex("[A-Za-z0-9._~%-]{8,256}")
-        val ESCAPED = Regex("(?i)%(?:25)*(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)")
-        val DOT = Regex("(?i)(?:^|/)(?:\\.|%(?:25)*2e){1,2}(?:/|$)")
 
         fun validateEndpoint(raw: String): URI {
             val uri = try { URI(raw) } catch (_: Exception) {
@@ -306,7 +304,7 @@ internal class DelugeReadOnlyRpc(
             require(!uri.host.isNullOrBlank() && uri.userInfo == null &&
                 uri.rawQuery == null && uri.rawFragment == null &&
                 path.endsWith("/json") && path.length in 5..2048 &&
-                !ESCAPED.containsMatchIn(path) && !DOT.containsMatchIn(path)) {
+                stableRemoteMountPath(path)) {
                 "Invalid or ambiguous Deluge JSON endpoint"
             }
             return uri
