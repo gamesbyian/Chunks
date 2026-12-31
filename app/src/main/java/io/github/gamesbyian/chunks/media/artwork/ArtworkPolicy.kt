@@ -71,6 +71,9 @@ object ArtworkSelector {
         ArtworkRole.BANNER to listOf(ArtworkRole.BANNER, ArtworkRole.POSTER, ArtworkRole.SQUARE),
         ArtworkRole.THUMB to listOf(ArtworkRole.THUMB, ArtworkRole.SQUARE, ArtworkRole.POSTER))
 
+    internal fun supports(offered: ArtworkRole, requested: ArtworkRole): Boolean =
+        offered in fallbacks.getValue(requested)
+
     fun order(candidates: List<ArtworkCandidate>, role: ArtworkRole, providerOrder: List<String> = emptyList()): List<ArtworkCandidate> {
         val roles = fallbacks.getValue(role)
         return candidates.filter { it.role in roles }.distinctBy { it.url }.sortedWith(

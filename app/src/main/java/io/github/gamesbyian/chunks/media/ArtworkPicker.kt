@@ -69,8 +69,9 @@ class ArtworkPicker internal constructor(
 
     /** Adds [image] unless the same picture is already shown under another address. */
     internal fun add(image: ArtworkPickerImage, choose: Boolean = false) {
-        val look = lookOf(image.thumbnail) to image.thumbnail.width.toFloat() / image.thumbnail.height
-        val known = !choose && synchronized(looks) {
+        if (closed) return
+        val look = if (choose) null else lookOf(image.thumbnail) to image.thumbnail.width.toFloat() / image.thumbnail.height
+        val known = look != null && synchronized(looks) {
             looks.any { (bits, ratio) -> java.lang.Long.bitCount(bits xor look.first) <= 2 && kotlin.math.abs(ratio - look.second) < 0.03f }
                 .also { if (!it) looks.add(look) }
         }
@@ -93,9 +94,20 @@ class ArtworkPicker internal constructor(
         fun lookOf(bitmap: Bitmap): Long {
             val small = Bitmap.createScaledBitmap(bitmap, 9, 8, true)
             fun light(x: Int, y: Int): Int = small.getPixel(x, y).let { (it shr 16 and 0xff) * 3 + (it shr 8 and 0xff) * 6 + (it and 0xff) }
-            var bits = 0L
-            for (y in 0 until 8) for (x in 0 until 8) bits = (bits shl 1) or (if (light(x, y) > light(x + 1, y)) 1L else 0L)
-            return bits
+            return try {
+                var bits = 0L
+                for (y in 0 until 8) {
+                    var previous = light(0, y)
+                    for (x in 1..8) {
+                        val next = light(x, y)
+                        bits = (bits shl 1) or (if (previous > next) 1L else 0L)
+                        previous = next
+                    }
+                }
+                bits
+            } finally {
+                if (small !== bitmap) small.recycle()
+            }
         }
     }
 }

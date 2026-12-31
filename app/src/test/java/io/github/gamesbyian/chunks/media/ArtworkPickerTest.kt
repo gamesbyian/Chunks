@@ -78,6 +78,18 @@ class ArtworkPickerTest {
     private fun show(id: String, vararg images: ArtworkCandidate) = MediaCandidate(MediaMetadataCacheKey("tvmaze", "show", id), MediaKind.TV_SERIES,
         "Babylon 5", 1994, artwork = images.toList(), attribution = MediaAttribution("TVmaze", "CC BY-SA", null))
 
+    @Test fun thumbnailSignatureDoesNotReleaseAnAlreadySmallBitmap() {
+        val bitmap = Bitmap.createBitmap(9, 8, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 8) for (x in 0 until 9) {
+            bitmap.setPixel(x, y, if (x % 2 == 0) Color.WHITE else Color.BLACK)
+        }
+
+        assertEquals(0xAAAAAAAAAAAAAAAAuL.toLong(), ArtworkPicker.lookOf(bitmap))
+        assertFalse(bitmap.isRecycled)
+        assertEquals(Color.WHITE, bitmap.getPixel(0, 0))
+        bitmap.recycle()
+    }
+
     @Test fun openingFillsTheGridAndOnlyUseThisImageChangesAnything() {
         serve("a", picture(1)); serve("b", picture(2)); serve("same", picture(2)); serve("w", picture(3, 640, 360))
         val c = controller()
