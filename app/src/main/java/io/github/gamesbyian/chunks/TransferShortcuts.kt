@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.SharedPreferences
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
@@ -15,7 +16,7 @@ internal class TransferShortcuts(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("chunks-transfer-shortcuts-v1", Context.MODE_PRIVATE)
 
-    fun read(): Snapshot? = synchronized(lock) { readLocked() }
+    fun read(): Snapshot? = persistence.read(prefs)
 
     fun setPinned(key: UnifiedTransferKey, pinned: Boolean, authorized: () -> Boolean): Edit = edit { current ->
         when {
@@ -47,45 +48,28 @@ internal class TransferShortcuts(context: Context) {
         else current.copy(pins = current.pins - reviewed.toSet())
     }
 
-    private fun readLocked(): Snapshot? {
-        return try {
-            pendingCommit[prefs] ?: run {
-                val pins = decode(prefs.getString("pins", null), MAX_PINS) ?: return null
-                val recent = decode(prefs.getString("recent", null), MAX_RECENT) ?: return null
-                Snapshot(pins, recent)
-            }
-        } catch (_: ClassCastException) {
-            null
-        }
-    }
-
-    private fun edit(update: (Snapshot) -> Snapshot?): Edit = synchronized(lock) {
-        val current = readLocked() ?: return@synchronized Edit(false, null)
-        val next = update(current) ?: return@synchronized Edit(false, current)
-        // A failed commit can change the preferences cache. Repair both keys from the confirmed
-        // before-image on the next accepted edit. Ordinary edits encode only their changed keys.
-        val repair = prefs in pendingCommit
-        if (next == current && !repair) return@synchronized Edit(true, current)
-        val saved = try {
-            prefs.edit().apply {
-                if (repair || next.pins != current.pins) putString("pins", encode(next.pins))
-                if (repair || next.recent != current.recent) putString("recent", encode(next.recent))
-            }.commit()
-        } catch (_: RuntimeException) { false }
-        if (saved) {
-            pendingCommit.remove(prefs)
-            Edit(true, next)
-        } else {
-            pendingCommit[prefs] = current
-            Edit(false, current)
-        }
+    private fun edit(update: (Snapshot) -> Snapshot?): Edit {
+        val result = persistence.edit(prefs, update)
+        return Edit(result.saved, result.snapshot)
     }
 
     companion object {
         const val MAX_PINS = 24
         const val MAX_RECENT = 12
-        private val lock = Any()
-        private val pendingCommit = java.util.WeakHashMap<android.content.SharedPreferences, Snapshot>()
+        private val persistence = ShortcutPreferences(::read) { before, after ->
+            if (before?.pins != after.pins) putString("pins", encode(after.pins))
+            if (before?.recent != after.recent) putString("recent", encode(after.recent))
+        }
+
+        private fun read(prefs: SharedPreferences): Snapshot? {
+            return try {
+                val pins = decode(prefs.getString("pins", null), MAX_PINS) ?: return null
+                val recent = decode(prefs.getString("recent", null), MAX_RECENT) ?: return null
+                Snapshot(pins, recent)
+            } catch (_: ClassCastException) {
+                null
+            }
+        }
 
         private fun encode(values: List<UnifiedTransferKey>): String =
             values.joinToString("\n") { "${it.environment.value} ${it.storedIdentity()}" }

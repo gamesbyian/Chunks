@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import java.security.MessageDigest
 
@@ -32,39 +33,43 @@ internal class LocalPlaceShortcutStore(context: Context) {
         private const val PINNED = "pinned"
         private const val RECENT = "recent"
         private val FINGERPRINT = Regex("[0-9a-f]{64}")
-        private val lock = Any()
+        private val persistence = ShortcutPreferences(::read) { before, after ->
+            if (before == null || before.pinned != after.pinned) {
+                if (after.pinned == null) remove(PINNED) else putString(PINNED, after.pinned)
+            }
+            if (before?.recent != after.recent) {
+                if (after.recent.isEmpty()) remove(RECENT)
+                else putString(RECENT, JSONArray(after.recent).toString())
+            }
+        }
+
+        private fun read(prefs: SharedPreferences): LocalPlaceShortcuts {
+            val values = prefs.all
+            val pinned = (values[PINNED] as? String)?.takeIf(FINGERPRINT::matches)
+            val packed = values[RECENT] as? String
+            val recent = if (packed != null && packed.length <= MAX_RECENT * 68 + 2) {
+                val array = runCatching { JSONArray(packed) }.getOrNull()
+                if (array != null && array.length() <= MAX_RECENT) {
+                    List(array.length()) { array.optString(it) }.filter(FINGERPRINT::matches).distinct()
+                } else emptyList()
+            } else emptyList()
+            return LocalPlaceShortcuts(pinned, recent)
+        }
     }
 
     private val prefs = context.applicationContext.getSharedPreferences("local-place-shortcuts-v1", Context.MODE_PRIVATE)
 
-    fun read(): LocalPlaceShortcuts = synchronized(lock) { readLocked() }
+    fun read(): LocalPlaceShortcuts = checkNotNull(persistence.read(prefs))
 
-    private fun readLocked(): LocalPlaceShortcuts {
-        val values = prefs.all
-        val pinned = (values[PINNED] as? String)?.takeIf(FINGERPRINT::matches)
-        val packed = values[RECENT] as? String
-        val recent = if (packed != null && packed.length <= MAX_RECENT * 68 + 2) {
-            val array = runCatching { JSONArray(packed) }.getOrNull()
-            if (array != null && array.length() <= MAX_RECENT) {
-                List(array.length()) { array.optString(it) }.filter(FINGERPRINT::matches).distinct()
-            } else emptyList()
-        } else emptyList()
-        return LocalPlaceShortcuts(pinned, recent)
+    fun pin(choice: LocalPlaceChoice?): LocalPlaceShortcuts? = edit { current ->
+        if (choice != null && !choice.verified) null
+        else current.copy(pinned = choice?.let { LocalPlaceShortcuts.key(it.place) })
     }
 
-    fun pin(choice: LocalPlaceChoice?): LocalPlaceShortcuts? = synchronized(lock) {
-        if (choice != null && !choice.verified) return null
-        val current = readLocked()
-        val pinned = choice?.let { LocalPlaceShortcuts.key(it.place) }
-        val edit = prefs.edit()
-        if (pinned == null) edit.remove(PINNED) else edit.putString(PINNED, pinned)
-        if (edit.commit()) current.copy(pinned = pinned) else null
-    }
-
-    fun rememberChoice(choice: LocalPlaceChoice): LocalPlaceShortcuts? = synchronized(lock) {
-        if (!choice.verified) return null
-        val current = readLocked()
+    fun rememberChoice(choice: LocalPlaceChoice): LocalPlaceShortcuts? = edit { current ->
+        if (!choice.verified) return@edit null
         val key = LocalPlaceShortcuts.key(choice.place)
+        if (current.recent.firstOrNull() == key) return@edit current
         val recent = buildList(MAX_RECENT) {
             add(key)
             for (previous in current.recent) {
@@ -72,12 +77,13 @@ internal class LocalPlaceShortcutStore(context: Context) {
                 if (previous != key) add(previous)
             }
         }
-        if (prefs.edit().putString(RECENT, JSONArray(recent).toString()).commit())
-            current.copy(recent = recent) else null
+        current.copy(recent = recent)
     }
 
-    fun clearRecent(): LocalPlaceShortcuts? = synchronized(lock) {
-        val current = readLocked()
-        if (prefs.edit().remove(RECENT).commit()) current.copy(recent = emptyList()) else null
+    fun clearRecent(): LocalPlaceShortcuts? = edit { it.copy(recent = emptyList()) }
+
+    private fun edit(update: (LocalPlaceShortcuts) -> LocalPlaceShortcuts?): LocalPlaceShortcuts? {
+        val result = persistence.edit(prefs, update)
+        return if (result.saved) result.snapshot else null
     }
 }
