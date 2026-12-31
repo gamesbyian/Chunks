@@ -29,13 +29,17 @@ DISCOVERY_COMPARISON_LOG = re.compile(
 )
 
 
-def safe_discovery_comparison_log(lines) -> str | None:
-    latest = None
+def _bounded_log(lines, pattern: re.Pattern[str], limit: int) -> list[str]:
+    recent: deque[str] = deque(maxlen=limit)
     for line in lines:
-        match = DISCOVERY_COMPARISON_LOG.search(line.rstrip("\r\n"))
+        match = pattern.search(line.rstrip("\r\n"))
         if match:
-            latest = match[0]
-    return latest
+            recent.append(match[0])
+    return list(recent)
+
+
+def safe_discovery_comparison_log(lines) -> str | None:
+    return next(iter(_bounded_log(lines, DISCOVERY_COMPARISON_LOG, 1)), None)
 
 
 DISCOVERY_OPEN_LOG = re.compile(
@@ -47,12 +51,7 @@ DISCOVERY_OPEN_LOG = re.compile(
 
 
 def safe_discovery_open_log(lines) -> str | None:
-    latest = None
-    for line in lines:
-        match = DISCOVERY_OPEN_LOG.search(line.rstrip("\r\n"))
-        if match:
-            latest = match[0]
-    return latest
+    return next(iter(_bounded_log(lines, DISCOVERY_OPEN_LOG, 1)), None)
 
 
 COMPOSE_ACTION_LOG = re.compile(
@@ -65,12 +64,7 @@ COMPOSE_ACTION_LOG = re.compile(
 
 
 def safe_compose_action_log(lines) -> list[str]:
-    recent: deque[str] = deque(maxlen=6)
-    for line in lines:
-        match = COMPOSE_ACTION_LOG.search(line.rstrip("\r\n"))
-        if match:
-            recent.append(match[0])
-    return list(recent)
+    return _bounded_log(lines, COMPOSE_ACTION_LOG, 6)
 
 
 STORAGE_CAP_LOG = re.compile(
@@ -81,12 +75,7 @@ STORAGE_CAP_LOG = re.compile(
 
 
 def safe_storage_cap_log(lines) -> list[str]:
-    recent: deque[str] = deque(maxlen=3)
-    for line in lines:
-        match = STORAGE_CAP_LOG.search(line.rstrip("\r\n"))
-        if match:
-            recent.append(match[0])
-    return list(recent)
+    return _bounded_log(lines, STORAGE_CAP_LOG, 3)
 
 
 # Accept only the fixed disposable artwork fields even if logcat prefixes them.
@@ -108,12 +97,7 @@ ARTWORK_LOG = re.compile(
 
 
 def safe_artwork_log(lines) -> list[str]:
-    recent: deque[str] = deque(maxlen=8)
-    for line in lines:
-        match = ARTWORK_LOG.search(line.rstrip("\r\n"))
-        if match:
-            recent.append(match[0])
-    return list(recent)
+    return _bounded_log(lines, ARTWORK_LOG, 8)
 
 
 FOCUS_OWNER_FIELDS = (
@@ -132,12 +116,7 @@ WATCHED_PICKER_FOCUS_OWNER_LOG = re.compile(
 
 
 def safe_focus_owner_log(lines, pattern) -> list[str]:
-    recent: deque[str] = deque(maxlen=4)
-    for line in lines:
-        match = pattern.search(line.rstrip("\r\n"))
-        if match:
-            recent.append(match[0])
-    return list(recent)
+    return _bounded_log(lines, pattern, 4)
 
 
 def safe_clipboard_focus_owner_log(lines) -> list[str]:
@@ -659,8 +638,9 @@ def parse_stream(text: str, *, strict: bool = False) -> list[TestResult]:
 
 def exact_recovery_case_passed(text: str, classname: str, method: str) -> bool:
     """A unique exact executed case plus the existing runner summary control."""
-    if text.splitlines().count("OK (1 test)") != 1 or "AssumptionViolatedException" in text or any(
-            line.startswith("FAILURES") for line in text.splitlines()):
+    lines = text.splitlines()
+    if lines.count("OK (1 test)") != 1 or "AssumptionViolatedException" in text or any(
+            line.startswith("FAILURES") for line in lines):
         return False
     try:
         return parse_stream(text, strict=True) == [TestResult(classname, method, "passed")]
@@ -775,35 +755,21 @@ if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--exact-recovery-case":
         sys.stdin.reconfigure(errors="replace")
         raise SystemExit(0 if exact_recovery_case_passed(sys.stdin.read(), *sys.argv[2:]) else 1)
-    if sys.argv[1:] == ["--safe-artwork-log"]:
+    log_options = {
+        "--safe-artwork-log": safe_artwork_log,
+        "--safe-discovery-comparison-log": safe_discovery_comparison_log,
+        "--safe-discovery-open-log": safe_discovery_open_log,
+        "--safe-compose-action-log": safe_compose_action_log,
+        "--safe-storage-cap-log": safe_storage_cap_log,
+        "--safe-watched-picker-focus-owner-log": safe_watched_picker_focus_owner_log,
+        "--safe-clipboard-focus-owner-log": safe_clipboard_focus_owner_log,
+    }
+    if len(sys.argv) == 2 and sys.argv[1] in log_options:
         sys.stdin.reconfigure(errors="replace")
-        for observation in safe_artwork_log(sys.stdin):
-            print(observation)
-    elif sys.argv[1:] == ["--safe-discovery-comparison-log"]:
-        sys.stdin.reconfigure(errors="replace")
-        observation = safe_discovery_comparison_log(sys.stdin)
-        if observation:
-            print(observation)
-    elif sys.argv[1:] == ["--safe-discovery-open-log"]:
-        sys.stdin.reconfigure(errors="replace")
-        observation = safe_discovery_open_log(sys.stdin)
-        if observation:
-            print(observation)
-    elif sys.argv[1:] == ["--safe-compose-action-log"]:
-        sys.stdin.reconfigure(errors="replace")
-        for observation in safe_compose_action_log(sys.stdin):
-            print(observation)
-    elif sys.argv[1:] == ["--safe-storage-cap-log"]:
-        sys.stdin.reconfigure(errors="replace")
-        for observation in safe_storage_cap_log(sys.stdin):
-            print(observation)
-    elif sys.argv[1:] == ["--safe-watched-picker-focus-owner-log"]:
-        sys.stdin.reconfigure(errors="replace")
-        for observation in safe_watched_picker_focus_owner_log(sys.stdin):
-            print(observation)
-    elif sys.argv[1:] == ["--safe-clipboard-focus-owner-log"]:
-        sys.stdin.reconfigure(errors="replace")
-        for observation in safe_clipboard_focus_owner_log(sys.stdin):
-            print(observation)
+        observations = log_options[sys.argv[1]](sys.stdin)
+        if isinstance(observations, str):
+            print(observations)
+        elif observations:
+            print(*observations, sep="\n")
     else:
         main()
