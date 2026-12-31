@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Extract a *single*, exact-identity-verified v1 torrent definition from an
@@ -25,7 +26,8 @@ internal object SnapshotVerifiedTorrentDocumentV1 {
 
         fun copyVerifiedBytes(): ByteArray = bytes.copyOf().also {
             require(matchesOriginalBytes(it)) {
-                "Original torrent bytes changed after preparation"
+                tr("snapshots.snapshot_verified_torrent_document_v1.original_torrent_bytes_changed_after_preparation",
+                    "Original torrent bytes changed after preparation")
             }
         }
     }
@@ -39,11 +41,13 @@ internal object SnapshotVerifiedTorrentDocumentV1 {
             TorrentMetainfoReader.preview(frozen)
         } catch (invalid: Exception) {
             throw IllegalArgumentException(
-                "Snapshot torrent definition failed independent verification", invalid
+                tr("snapshots.snapshot_verified_torrent_document_v1.snapshot_torrent_definition_failed_independent_verificat",
+                    "Snapshot torrent definition failed independent verification"), invalid
             )
         }
         require(parsed.infoHashV1 == infoHashV1 && parsed.name == item.originalName) {
-            "Torrent name or infohash differs from the verified snapshot"
+            tr("snapshots.snapshot_verified_torrent_document_v1.torrent_name_or_infohash_differs_from_the",
+                "Torrent name or infohash differs from the verified snapshot")
         }
         return Prepared(
             infoHashV1,
@@ -60,16 +64,21 @@ private val v1Hash = Regex("[0-9a-f]{40}")
 private fun SnapshotManifestV1.Verified.originalV1Definition(
     hash: String
 ): Pair<SnapshotManifestV1.Item, ByteArray> {
-    require(v1Hash.matches(hash)) { "Invalid v1 torrent identity" }
+    require(v1Hash.matches(hash)) { tr("snapshots.snapshot_verified_torrent_document_v1.invalid_v1_torrent_identity",
+        "Invalid v1 torrent identity") }
     val item = manifest.items.singleOrNull { it.infoHashV1 == hash }
-        ?: throw IllegalArgumentException("Torrent is absent from this archive")
+        ?: throw IllegalArgumentException(tr("snapshots.snapshot_verified_torrent_document_v1.torrent_is_absent_from_this_archive",
+            "Torrent is absent from this archive"))
     require(item.recovery == SnapshotManifestV1.Recovery.METAINFO) {
-        "This item has no complete original torrent definition"
+        tr("snapshots.snapshot_verified_torrent_document_v1.this_item_has_no_complete_original_torrent",
+            "This item has no complete original torrent definition")
     }
     val bytes = verifiedMetainfo(hash)
-        ?: throw IllegalArgumentException("Verified torrent definition missing")
+        ?: throw IllegalArgumentException(tr("snapshots.snapshot_verified_torrent_document_v1.verified_torrent_definition_missing",
+            "Verified torrent definition missing"))
     require(bytes.size in 1..SnapshotArchiveV1.MAX_TORRENT_BYTES) {
-        "Torrent definition is empty or too large"
+        tr("snapshots.snapshot_verified_torrent_document_v1.torrent_definition_is_empty_or_too_large",
+            "Torrent definition is empty or too large")
     }
     return item to bytes
 }

@@ -10,17 +10,27 @@ import java.io.DataInputStream
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Separately approved, one-shot count-only notices. No external action or recipient is restorable. */
 internal object DurableDownloadNotices {
-    enum class State(val label: String) {
-        WAITING("Waiting"), PAUSED("Paused by you"), CLAIMED("Posting uncertain · will not repeat"), POSTED("Notification submitted"),
-        BLOCKED("Notification blocked"), CONDITIONS("Conditions unmet"), CHANGED("Selection changed"),
-        FINISHED("Completed without a download error"), OUTSIDE("Collection membership missing or unconfirmed")
+    enum class State(private val labelMessage: Message) {
+        WAITING(message("common.waiting", "Waiting")), PAUSED(message("durable_download_notices.paused_by_you", "Paused by you")), CLAIMED(message("durable_download_notices.posting_uncertain_will_not_repeat",
+            "Posting uncertain · will not repeat")), POSTED(message("durable_download_notices.notification_submitted",
+            "Notification submitted")),
+        BLOCKED(message("durable_download_notices.notification_blocked", "Notification blocked")), CONDITIONS(message("durable_download_notices.conditions_unmet", "Conditions unmet")), CHANGED(message("durable_download_notices.selection_changed",
+            "Selection changed")),
+        FINISHED(message("durable_download_notices.completed_without_a_download_error", "Completed without a download error")), OUTSIDE(message("durable_download_notices.collection_membership_missing_or_unconfirmed",
+            "Collection membership missing or unconfirmed"));
+        val label: String get() = labelMessage.text
     }
-    enum class Event(val label: String) {
-        COMPLETE("Selected files verified complete"), FILES("File threshold verified"),
-        FAILURE("Local engine error observed")
+    enum class Event(private val labelMessage: Message) {
+        COMPLETE(message("durable_download_notices.selected_files_verified_complete", "Selected files verified complete")), FILES(message("durable_download_notices.file_threshold_verified",
+            "File threshold verified")),
+        FAILURE(message("durable_download_notices.local_engine_error_observed", "Local engine error observed"));
+        val label: String get() = labelMessage.text
     }
     /** A historical observation, never a ticket to post. No raw registration, path, hash or title. */
     data class Trigger(val event: Event, val registration: String, val armedAt: Long,
@@ -32,10 +42,12 @@ internal object DurableDownloadNotices {
                 else -> verified == 0
             })
         }
-        fun summary() = "Local · ${event.label} · ${java.time.Instant.ofEpochMilli(observedAt)}\n" +
-            "Active rule revision · ${java.time.Instant.ofEpochMilli(armedAt)}\n" +
-            "Observed selection · $selected files" + (if (event == Event.FILES) " · $verified nonempty files verified" else "") +
-            "\nRegistration reference for this rule · ${registration.take(16)}"
+        fun summary() = tr("durable_download_notices.local_active_rule_revision_observed_selection_files",
+            "Local · {eventLabel} · {ofEpochMilli}\nActive rule revision · {ofEpochMilli2}\nObserved selection · {selected} " +
+            "files{detail}\nRegistration reference for this rule · {registration}",
+            event.label, java.time.Instant.ofEpochMilli(observedAt), java.time.Instant.ofEpochMilli(armedAt), selected, (if (event == Event.FILES) tr("durable_download_notices.nonempty_files_verified",
+                " · {verified} nonempty files verified",
+                verified) else ""), registration.take(16))
     }
     data class Entry(val id: UUID, val target: String, val selection: String,
                      val rule: LocalCompletionWatches.Rule, val state: State, val at: Long,
@@ -44,10 +56,14 @@ internal object DurableDownloadNotices {
                      val nickname: String? = null, val either: Boolean = false) {
         init { require(!either || (ratioPercent != null && uploadedMiB != null)) }
         fun uploadSummary(): String? {
-            val goals = listOfNotNull(uploadedMiB?.let { "at least $it MiB uploaded" },
-                ratioPercent?.let { "upload ratio of at least $it%" })
+            val goals = listOfNotNull(uploadedMiB?.let { tr("durable_download_notices.at_least_mib_uploaded",
+                "at least {value} MiB uploaded",
+                it) },
+                ratioPercent?.let { tr("durable_download_notices.upload_ratio_of_at_least", "upload ratio of at least {value}%", it) })
             if (goals.isEmpty()) return null
-            return "Verified completion with " + goals.joinToString(if (either) " or " else " and ")
+            return tr("durable_download_notices.verified_completion_with",
+                "Verified completion with {goals}",
+                goals.joinToString(if (either) " or " else " and "))
         }
         val displayName get() = nickname ?: suggestion(rule.onError, fileCount)
         init { require(nickname == null || validLabel(nickname)) }
@@ -83,9 +99,9 @@ internal object DurableDownloadNotices {
     private const val LIMIT = 32
     private const val FORMAT = 9
     fun suggestion(error: Boolean, count: Int?) = when {
-        error -> "Local download error"
-        count != null -> "Local file milestone"
-        else -> "Local completion"
+        error -> tr("durable_download_notices.local_download_error", "Local download error")
+        count != null -> tr("durable_download_notices.local_file_milestone", "Local file milestone")
+        else -> tr("durable_download_notices.local_completion", "Local completion")
     }
     fun validLabel(value: String) = LocalCompletionWatches.Rule.validName(value) &&
         value.trim() == value && value.none { Character.getType(it) in setOf(
@@ -112,7 +128,7 @@ internal object DurableDownloadNotices {
                     if (format < 3) null else when (input.readUnsignedByte()) {
                         0 -> null
                         1 -> input.readUTF()
-                        else -> error("Unknown collection field")
+                        else -> error(tr("durable_download_notices.unknown_collection_field", "Unknown collection field"))
                     }, if (format < 4) null else input.readInt().takeUnless { it == 0 },
                     if (format < 5) null else input.readInt().takeUnless { it == 0 },
                     if (format < 6) null else input.readInt().takeUnless { it == 0 },
@@ -120,7 +136,7 @@ internal object DurableDownloadNotices {
                         0 -> null
                         1 -> Trigger(Event.valueOf(input.readUTF()), input.readUTF(), input.readLong(),
                             input.readLong(), input.readInt(), input.readInt())
-                        else -> error("Unknown observation")
+                        else -> error(tr("durable_download_notices.unknown_observation", "Unknown observation"))
                     }, if (format < 8) null else input.readUTF().ifEmpty { null },
                     format >= 9 && input.readUnsignedByte().also { require(it in 0..1) } == 1)
             }.also { require(input.read() == -1 && it.distinctBy { item -> item.id }.size == count) }
@@ -234,17 +250,26 @@ internal object DurableDownloadNotices {
         val allowed = LocalCompletionNotices.allowed(context, entry.rule.onError)
         if (!current()) return null
         return buildString {
-            appendLine("Local · ${status.infoHash} · ${observation.selectedFiles.size} selected files · ${status.wantedBytes} bytes")
+            appendLine(tr("durable_download_notices.local_selected_files_bytes",
+                "Local · {infoHash} · {selectedFilesCount} selected files · {wantedBytes} bytes",
+                status.infoHash, observation.selectedFiles.size, status.wantedBytes))
             appendLine(entry.rule.templateDescription(entry.fileCount))
-            if (entry.collection != null) appendLine("Collection membership confirmed")
-            if (entry.fileCount != null) appendLine("${observation.verifiedNonempty} of ${observation.nonemptyFiles} nonempty files verified")
+            if (entry.collection != null) appendLine(tr("durable_download_notices.collection_membership_confirmed",
+                "Collection membership confirmed"))
+            if (entry.fileCount != null) appendLine(tr("durable_download_notices.of_nonempty_files_verified",
+                "{verifiedNonempty} of {nonemptyFiles} nonempty files verified",
+                observation.verifiedNonempty, observation.nonemptyFiles))
             entry.uploadSummary()?.let {
                 appendLine(it)
-                appendLine(if (entry.reached(status)) "Upload condition met on this reading" else "Upload condition pending")
+                appendLine(if (entry.reached(status)) tr("durable_download_notices.upload_condition_met_on_this_reading",
+                    "Upload condition met on this reading") else tr("durable_download_notices.upload_condition_pending",
+                    "Upload condition pending"))
             }
             if (checks.isNotEmpty()) entry.rule.conditionReport(checks).forEach { appendLine(it) }
-            appendLine(if (allowed) "Notification permission available" else "Notification permission unavailable")
-            append("Sample only. Conditions will be checked at the event. No notice saved or sent.")
+            appendLine(if (allowed) tr("durable_download_notices.notification_permission_available", "Notification permission available") else tr("durable_download_notices.notification_permission_unavailable",
+                "Notification permission unavailable"))
+            append(tr("durable_download_notices.sample_only_conditions_will_be_checked_at",
+                "Sample only. Conditions will be checked at the event. No notice saved or sent."))
         }
     }
 

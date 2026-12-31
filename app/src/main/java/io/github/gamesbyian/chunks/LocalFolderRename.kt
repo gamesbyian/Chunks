@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** O103: the folders of a stopped Local transfer that can be renamed in place, and suggested names for them. */
 internal object LocalFolderRenamePlan {
@@ -56,17 +57,22 @@ internal object LocalFolderRenamePlan {
     fun capture(port: LocalDetailsPort?, infoHash: String, owner: LocalFolderOwner? = null): Pair<Review?, String?> {
         val (registration, refusal) = LocalFileRenamePlan.registration(port, infoHash, owner)
         if (port == null || registration == null) return null to refusal
-        val roster = port.files(infoHash) ?: return null to "The transfer's file list is unavailable."
-        if (roster.any { it.registration != registration }) return null to "The file list changed. Review it again."
+        val roster = port.files(infoHash) ?: return null to tr("common.the_transfers_file_list_is_unavailable",
+            "The transfer's file list is unavailable.")
+        if (roster.any { it.registration != registration }) return null to tr("common.the_file_list_changed_review_it_again",
+            "The file list changed. Review it again.")
         val ready = folders(roster)
-        if (ready.isEmpty()) return null to "Only a folder whose files are all complete can be renamed, and there is none."
+        if (ready.isEmpty()) return null to tr("local_folder_rename.only_a_folder_whose_files_are_all",
+            "Only a folder whose files are all complete can be renamed, and there is none.")
         val declared = port.declaredRelinkRoster(registration, roster)?.associate { it.index to it.path }.orEmpty()
         val previous = last[registration.identity to registration.place]
         val choices = ready.entries.take(MAX_LISTED).map { (path, files) ->
             Choice(path, files, listOfNotNull(
-                previous?.takeIf { it.first == path }?.let { "Undo last rename" to it.second },
-                originalName(path, files, declared)?.let { "Use original name" to it },
-                plexName(files)?.let { "Use Plex suggestion (${PlexNameAnalyzer.Bucket.SAFE.label})" to it }
+                previous?.takeIf { it.first == path }?.let { tr("local_folder_rename.undo_last_rename", "Undo last rename") to it.second },
+                originalName(path, files, declared)?.let { tr("common.use_original_name", "Use original name") to it },
+                plexName(files)?.let { tr("local_folder_rename.use_plex_suggestion",
+                    "Use Plex suggestion ({safeLabel})",
+                    PlexNameAnalyzer.Bucket.SAFE.label) to it }
             ).distinctBy { it.second })
         }
         return Review(choices, ready.size, registration) to null
@@ -118,12 +124,17 @@ internal object LocalFolderRenamePlan {
 
     fun message(result: LocalFileRelink): String = when (result) {
         is LocalFileRelink.Relinked -> when {
-            result.verified -> "Folder renamed. Every piece of its files was checked; the transfer can start again."
+            result.verified -> tr("local_folder_rename.folder_renamed_every_piece_of_its_files",
+                "Folder renamed. Every piece of its files was checked; the transfer can start again.")
             result.check == LocalCommandOutcome.VERIFIED ->
-                "Folder renamed, but the check did not verify its files. The transfer stays stopped; use Recheck files."
-            else -> "Folder renamed. The check is still running; the transfer stays stopped until it verifies the files."
+                tr("local_folder_rename.folder_renamed_but_the_check_did_not",
+                    "Folder renamed, but the check did not verify its files. The transfer stays stopped; use Recheck files.")
+            else -> tr("local_folder_rename.folder_renamed_the_check_is_still_running",
+                "Folder renamed. The check is still running; the transfer stays stopped until it verifies the files.")
         }
-        is LocalFileRelink.Refused -> "Folder not renamed: ${result.reason.trimEnd('.')}."
+        is LocalFileRelink.Refused -> tr("local_folder_rename.folder_not_renamed",
+            "Folder not renamed: {trimEnd}.",
+            result.reason.trimEnd('.'))
         is LocalFileRelink.Uncertain -> LocalFileRenamePlan.message(result)
     }
 }
@@ -159,16 +170,17 @@ internal fun LocalFolderRename(infoHash: String, owner: LocalFolderOwner?, engin
         }
         chosen = source?.let { choice to it }
         name = LocalFileRenamePlan.leaf(choice.path)
-        message = problem?.let { "This folder cannot be renamed: $it." }
+        message = problem?.let { tr("local_folder_rename.this_folder_cannot_be_renamed", "This folder cannot be renamed: {value}.", it) }
     }
     fun rename(source: LocalRenameFolderSource, requested: String) = work {
-        message = "Renaming the folder and checking its files…"
+        message = tr("local_folder_rename.renaming_the_folder_and_checking_its_files", "Renaming the folder and checking its files…")
         message = if (!fence.isCurrent(sampledAt) || !fence.beginMutation())
-            "Another change to this device's transfers is in progress. Nothing was renamed."
+            tr("common.another_change_to_this_devices_transfers_is",
+                "Another change to this device's transfers is in progress. Nothing was renamed.")
         else try {
             LocalFolderRenamePlan.message(withContext(Dispatchers.IO) {
                 val port = currentEngine()
-                if (port == null) LocalFileRelink.Refused("The engine is not available")
+                if (port == null) LocalFileRelink.Refused(tr("common.the_engine_is_not_available", "The engine is not available"))
                 else port.renameFolder(source, requested).also {
                     if (it is LocalFileRelink.Relinked) LocalFolderRenamePlan.remember(source, requested)
                 }
@@ -180,7 +192,8 @@ internal fun LocalFolderRename(infoHash: String, owner: LocalFolderOwner?, engin
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag(TAG)) {
         OutlinedButton(onClick = ::begin, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.begin")) {
-            GlyphLabel(R.drawable.chunks_glyph_rename, "Rename a folder on this device…")
+            GlyphLabel(R.drawable.chunks_glyph_rename, tr("local_folder_rename.rename_a_folder_on_this_device",
+                "Rename a folder on this device…"))
         }
         review?.let { reviewed -> FolderChoices(reviewed, chosen?.first, !busy) { choose(reviewed, it) } }
         chosen?.let { (choice, source) ->
@@ -196,7 +209,8 @@ internal fun LocalFolderRename(infoHash: String, owner: LocalFolderOwner?, engin
 @Composable
 internal fun FolderChoices(review: LocalFolderRenamePlan.Review, chosen: LocalFolderRenamePlan.Choice?, enabled: Boolean,
                           choose: (LocalFolderRenamePlan.Choice) -> Unit) {
-    Text("Choose a folder whose files are all complete. It must hold only this transfer's files.",
+    Text(tr("local_folder_rename.choose_a_folder_whose_files_are_all",
+        "Choose a folder whose files are all complete. It must hold only this transfer's files."),
         style = MaterialTheme.typography.bodySmall)
     review.folders.forEachIndexed { index, folder ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -205,11 +219,15 @@ internal fun FolderChoices(review: LocalFolderRenamePlan.Review, chosen: LocalFo
             RadioButton("LocalFolderRename.1", selected = chosen == folder, onClick = null, modifier = Modifier.padding(end = 10.dp))
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.chunks_ic_folder_yellow), null,
                 Modifier.padding(end = 10.dp).size(28.dp))
-            Text(boldLeaf(folder.path, if (folder.files.size == 1) " · 1 file" else " · ${folder.files.size} files"),
+            Text(boldLeaf(folder.path, if (folder.files.size == 1) " · 1 file" else tr("local_folder_rename.files",
+                " · {filesCount} files",
+                folder.files.size)),
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         }
     }
-    if (review.total > review.folders.size) Text("Showing ${review.folders.size} of ${review.total} folders.",
+    if (review.total > review.folders.size) Text(tr("local_folder_rename.showing_of_folders",
+        "Showing {foldersCount} of {total} folders.",
+        review.folders.size, review.total),
         style = MaterialTheme.typography.bodySmall)
 }
 
@@ -217,9 +235,9 @@ internal fun FolderChoices(review: LocalFolderRenamePlan.Review, chosen: LocalFo
 internal fun FolderName(choice: LocalFolderRenamePlan.Choice, name: String, enabled: Boolean, edit: (String) -> Unit,
                        cancel: () -> Unit, rename: () -> Unit) {
     var confirm by remember(choice) { mutableStateOf(false) }
-    val problem = LocalFileRenamePlan.nameProblem(name, LocalFileRenamePlan.leaf(choice.path))?.replace("file name", "folder name")
+    val problem = LocalFileRenamePlan.nameProblem(name, LocalFileRenamePlan.leaf(choice.path), folder = true)
     OutlinedTextField(value = name, onValueChange = edit, enabled = enabled, singleLine = true,
-        label = { Text("New folder name") }, modifier = Modifier.fillMaxWidth().testTag("$TAG.name"))
+        label = { Text(tr("common.new_folder_name", "New folder name")) }, modifier = Modifier.fillMaxWidth().testTag("$TAG.name"))
     choice.suggestions.forEach { (label, suggested) ->
         TextButton(onClick = { edit(suggested) }, enabled = enabled && name != suggested,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("$label · $suggested") }
@@ -228,17 +246,19 @@ internal fun FolderName(choice: LocalFolderRenamePlan.Choice, name: String, enab
     RenameActions(enabled, problem == null, "$TAG.review", { confirm = true }, cancel)
     if (confirm) ReviewableAlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("Rename this folder?") },
+        title = { Text(tr("local_folder_rename.rename_this_folder", "Rename this folder?")) },
         text = {
-            Text("“${choice.path}” becomes “$name” in the same place, with the files inside it unchanged. An existing file or " +
-                "folder with that name is never replaced; nothing changes instead. Afterwards Chunks checks every piece, and the " +
-                "transfer stays stopped until the check passes. Apps that remember the old folder, such as a media library, " +
-                "will see new files.")
+            Text(tr("local_folder_rename.becomes_in_the_same_place_with_the",
+                "“{path}” becomes “{name}” in the same place, with the files inside it unchanged. An existing file or folder with " +
+                "that name is never replaced; nothing changes instead. Afterwards Chunks checks every piece, and the transfer stays " +
+                "stopped until the check passes. Apps that remember the old folder, such as a media library, will see new files.",
+                choice.path, name))
         },
         confirmButton = {
-            TextButton(onClick = { confirm = false; rename() }, modifier = Modifier.testTag("$TAG.confirm")) { Text("Rename folder") }
+            TextButton(onClick = { confirm = false; rename() }, modifier = Modifier.testTag("$TAG.confirm")) { Text(tr("local_folder_rename.rename_folder",
+                "Rename folder")) }
         },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("common.cancel", "Cancel")) } }
     )
 }
 

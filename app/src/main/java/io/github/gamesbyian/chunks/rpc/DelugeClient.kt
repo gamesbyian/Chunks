@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal const val DELUGE_REVIEWED_QUEUE_VERSION = "2.2.0"
 /** Versions whose torrent options, queue and piece reports were reviewed in source and exercised on a real daemon. */
@@ -219,7 +220,8 @@ internal class DelugeClientCore(
     private val nextId = AtomicInteger(10)
 
     init {
-        require(daemonHostId.matches(Regex("[A-Za-z0-9._:-]{1,128}"))) { "Explicit Deluge daemon ID required" }
+        require(daemonHostId.matches(Regex("[A-Za-z0-9._:-]{1,128}"))) { tr("common.explicit_deluge_daemon_id_required",
+            "Explicit Deluge daemon ID required") }
     }
 
     private val legacyPriorities: Boolean
@@ -296,11 +298,12 @@ internal class DelugeClientCore(
         val folder = ClientHashes.requireDirectory(path)
         connect()
         if ("core.get_completion_paths" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("This Deluge cannot list folders")
+            throw ClientRefusedException(tr("rpc.deluge_client.this_deluge_cannot_list_folders", "This Deluge cannot list folders"))
         val result = call("core.get_completion_paths", JSONArray().put(JSONObject()
             .put("completion_text", folder.trimEnd('/') + "/").put("show_hidden_files", false))) as? JSONObject
-            ?: throw java.io.IOException("Deluge did not report folders")
-        val rows = result.optJSONArray("paths") ?: throw java.io.IOException("Deluge did not report folders")
+            ?: throw java.io.IOException(tr("rpc.deluge_client.deluge_did_not_report_folders", "Deluge did not report folders"))
+        val rows = result.optJSONArray("paths") ?: throw java.io.IOException(tr("rpc.deluge_client.deluge_did_not_report_folders",
+            "Deluge did not report folders"))
         return childFolders(folder, (0 until minOf(rows.length(), MAX_CHILD_FOLDERS)).map { rows.opt(it) as? String })
     }
 
@@ -334,7 +337,8 @@ internal class DelugeClientCore(
         val proven = LinkedHashSet<String>()
         val exact = hashes.map(ClientHashes::requireHash)
         val rows = call("core.get_torrents_status", JSONArray().put(JSONObject().put("id", JSONArray(exact)))
-            .put(JSONArray(listOf("num_pieces")))) as? JSONObject ?: throw IOException("Deluge identities unavailable")
+            .put(JSONArray(listOf("num_pieces")))) as? JSONObject ?: throw IOException(tr("rpc.deluge_client.deluge_identities_unavailable",
+                "Deluge identities unavailable"))
         exact.forEachIndexed { index, hash ->
             // Until its metadata arrives, a hybrid job added by its v1 hash looks like a plain one.
             val described = (rows.optJSONObject(hash)?.exactFileInteger("num_pieces") ?: 0L) > 0L
@@ -372,7 +376,8 @@ internal class DelugeClientCore(
         val exact = ClientHashes.requireHash(hash)
         connect()
         val row = readFileRow(exact, listOf("hash", "label"), searchBounded = false)
-        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException("Deluge reported another transfer")
+        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException(tr("rpc.deluge_client.deluge_reported_another_transfer",
+            "Deluge reported another transfer"))
         val label = row.opt("label") as? String ?: return null
         return listOfNotNull(label.takeIf { it.isNotEmpty() })
     }
@@ -391,9 +396,12 @@ internal class DelugeClientCore(
         for (name in (fresh.values + label).distinct()) {
             if (creates && name == label) continue
             val options = call("label.get_options", JSONArray().put(name)) as? JSONObject
-                ?: throw ClientLabelRefusedException("Deluge did not say what that label does, so nothing was changed.")
+                ?: throw ClientLabelRefusedException(tr("rpc.deluge_client.deluge_did_not_say_what_that_label",
+                    "Deluge did not say what that label does, so nothing was changed."))
             if (listOf("apply_max", "apply_queue", "apply_move_completed").any { options.opt(it) != false })
-                throw ClientLabelRefusedException("The label $name also sets limits, queue rules or a folder in Deluge. Change it in Deluge.")
+                throw ClientLabelRefusedException(tr("rpc.deluge_client.the_label_also_sets_limits_queue_rules",
+                    "The label {name} also sets limits, queue rules or a folder in Deluge. Change it in Deluge.",
+                    name))
         }
         if (creates) call("label.add", JSONArray().put(label), mutating = true)
         call("label.set_torrent", JSONArray().put(ClientHashes.requireHash(hash)).put(if (on) label else ""), mutating = true)
@@ -406,13 +414,17 @@ internal class DelugeClientCore(
         val exact = ClientHashes.requireHash(hash)
         connect()
         val row = readFileRow(exact, listOf("hash", "trackers"), searchBounded = false)
-        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException("Deluge reported another transfer")
+        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException(tr("rpc.deluge_client.deluge_reported_another_transfer",
+            "Deluge reported another transfer"))
         val rows = row.optJSONArray("trackers") ?: return null
         val edits = "core.set_torrent_trackers" in daemonMethods.orEmpty()
         return ClientSourceText.list(ClientSourceText.rows(rows) { value ->
-            val tracker = value as? JSONObject ?: throw IOException("Invalid Deluge tracker row")
-            ClientSource(tracker.opt("url") as? String ?: throw IOException("Invalid Deluge tracker row"),
-                (tracker.opt("tier") as? Number)?.toInt() ?: throw IOException("Invalid Deluge tracker row"))
+            val tracker = value as? JSONObject ?: throw IOException(tr("rpc.deluge_client.invalid_deluge_tracker_row",
+                "Invalid Deluge tracker row"))
+            ClientSource(tracker.opt("url") as? String ?: throw IOException(tr("rpc.deluge_client.invalid_deluge_tracker_row",
+                "Invalid Deluge tracker row")),
+                (tracker.opt("tier") as? Number)?.toInt() ?: throw IOException(tr("rpc.deluge_client.invalid_deluge_tracker_row",
+                    "Invalid Deluge tracker row")))
         }, adds = edits, removes = edits, orders = edits)
     }
 
@@ -427,13 +439,15 @@ internal class DelugeClientCore(
     override suspend fun changeSource(
         hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?
     ) {
-        if (kind != ClientSourceKind.TRACKER) throw ClientRefusedException("Deluge does not report web seeds")
+        if (kind != ClientSourceKind.TRACKER) throw ClientRefusedException(tr("rpc.deluge_client.deluge_does_not_report_web_seeds",
+            "Deluge does not report web seeds"))
         require((add == null) != (remove == null))
         connect()
         val list = JSONArray()
         fresh.entries.filter { it !== remove }.forEach { list.put(JSONObject().put("url", it.address).put("tier", it.tier ?: 0)) }
         add?.let { list.put(JSONObject().put("url", it).put("tier", (fresh.entries.maxOfOrNull { e -> e.tier ?: 0 } ?: -1) + 1)) }
-        if (list.length() != fresh.entries.size + (if (add != null) 1 else -1)) throw ClientRefusedException("The tracker list changed")
+        if (list.length() != fresh.entries.size + (if (add != null) 1 else -1)) throw ClientRefusedException(tr("rpc.deluge_client.the_tracker_list_changed",
+            "The tracker list changed"))
         call("core.set_torrent_trackers", JSONArray().put(ClientHashes.requireHash(hash)).put(list), mutating = true)
     }
 
@@ -456,20 +470,23 @@ internal class DelugeClientCore(
         val fields = (if (expectedCount == null) emptyList() else identityFields) +
             listOf("files", "file_priorities", "file_progress")
         val row = readFileRow(exact, fields, searchBounded = expectedCount != null)
-        val files = row.optJSONArray("files") ?: throw ClientRefusedException("Deluge does not know this transfer")
+        val files = row.optJSONArray("files") ?: throw ClientRefusedException(tr("rpc.deluge_client.deluge_does_not_know_this_transfer",
+            "Deluge does not know this transfer"))
         if (expectedCount != null && (fileRosterCount(row, exact) != expectedCount ||
                 files.length().toLong() != expectedCount))
-            throw IOException("Deluge file roster changed or was incomplete")
+            throw IOException(tr("rpc.deluge_client.deluge_file_roster_changed_or_was_incomplete",
+                "Deluge file roster changed or was incomplete"))
         if (files.length() == 0) return emptyList()
         val priorities = row.optJSONArray("file_priorities") ?: JSONArray()
-        if (priorities.length() != files.length()) throw IOException("Inconsistent Deluge file priorities")
+        if (priorities.length() != files.length()) throw IOException(tr("rpc.deluge_client.inconsistent_deluge_file_priorities",
+            "Inconsistent Deluge file priorities"))
         if (maxFiles != null && files.length() > maxFiles) throw FileSearchLimitReached()
         val progress = row.optJSONArray("file_progress")?.takeIf { it.length() == files.length() }
         return exactIndexedFiles(files).map { (index, file) ->
             val size = file.exactFileInteger("size")?.takeIf { it >= 0 }
-                ?: throw IOException("Invalid Deluge file length")
+                ?: throw IOException(tr("rpc.deluge_client.invalid_deluge_file_length", "Invalid Deluge file length"))
             val priority = exactWireInteger(priorities.opt(index))?.takeIf { it in 0L..7L }
-                ?: throw IOException("Invalid Deluge file priority")
+                ?: throw IOException(tr("rpc.deluge_client.invalid_deluge_file_priority", "Invalid Deluge file priority"))
             val fraction = exactProgressFraction(progress?.opt(index))
             ClientFile(index, file.exactFilePath("path"), size,
                 fraction?.let { (size * it).toLong() },
@@ -479,13 +496,15 @@ internal class DelugeClientCore(
 
     private suspend fun readFileRow(exact: String, fields: List<String>, searchBounded: Boolean): JSONObject =
         call("core.get_torrent_status", JSONArray().put(exact).put(JSONArray(fields)),
-            searchBounded = searchBounded) as? JSONObject ?: throw IOException("Deluge file list unavailable")
+            searchBounded = searchBounded) as? JSONObject ?: throw IOException(tr("rpc.deluge_client.deluge_file_list_unavailable",
+                "Deluge file list unavailable"))
 
     private fun fileRosterCount(row: JSONObject, exact: String): Long {
         if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true))
-            throw IOException("Deluge file roster belongs to another transfer")
+            throw IOException(tr("rpc.deluge_client.deluge_file_roster_belongs_to_another_transfer",
+                "Deluge file roster belongs to another transfer"))
         return row.exactFileInteger("num_files")?.takeIf { it >= 0 }
-            ?: throw IOException("Invalid Deluge file count")
+            ?: throw IOException(tr("rpc.deluge_client.invalid_deluge_file_count", "Invalid Deluge file count"))
     }
 
     override suspend fun add(request: ClientAddRequest) {
@@ -500,9 +519,11 @@ internal class DelugeClientCore(
             is ClientAddSource.Magnet -> call("core.add_torrent_magnet",
                 JSONArray().put(source.uri).put(options), mutating = true)
         }
-        if (result == null) throw ClientRefusedException("Deluge declined the Add (duplicate or invalid)")
+        if (result == null) throw ClientRefusedException(tr("rpc.deluge_client.deluge_declined_the_add_duplicate_or_invalid",
+            "Deluge declined the Add (duplicate or invalid)"))
         val added = (result as? String)?.lowercase()
-        if (added != request.source.infoHash) throw ClientWriteUncertainException("Deluge registered a different identity")
+        if (added != request.source.infoHash) throw ClientWriteUncertainException(tr("rpc.deluge_client.deluge_registered_a_different_identity",
+            "Deluge registered a different identity"))
     }
 
     override suspend fun setStarted(hash: String, started: Boolean) {
@@ -532,8 +553,9 @@ internal class DelugeClientCore(
             mutating = true, beforeWrite = beforeWrite)
         when (removed) {
             true -> Unit
-            false -> throw ClientRefusedException("Deluge declined the removal")
-            else -> throw ClientWriteUncertainException("Deluge did not identify the removal result")
+            false -> throw ClientRefusedException(tr("rpc.deluge_client.deluge_declined_the_removal", "Deluge declined the removal"))
+            else -> throw ClientWriteUncertainException(tr("rpc.deluge_client.deluge_did_not_identify_the_removal_result",
+                "Deluge did not identify the removal result"))
         }
     }
 
@@ -551,7 +573,8 @@ internal class DelugeClientCore(
         val positional = current.sortedBy { it.index }
         if (positional.withIndex().any { (index, row) -> row.index != index } ||
             priorities.keys.any { it !in positional.indices } || !validateSnapshot(current)) {
-            throw ClientRefusedException("Deluge file list changed; refresh first")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_file_list_changed_refresh_first",
+                "Deluge file list changed; refresh first"))
         }
         val vector = JSONArray()
         positional.forEach { file ->
@@ -562,7 +585,8 @@ internal class DelugeClientCore(
     }
 
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) {
-        if (!moveData) throw ClientRefusedException("Deluge can only change location by moving files")
+        if (!moveData) throw ClientRefusedException(tr("rpc.deluge_client.deluge_can_only_change_location_by_moving",
+            "Deluge can only change location by moving files"))
         connect()
         call("core.move_storage", JSONArray().put(JSONArray().put(ClientHashes.requireHash(hash)))
             .put(ClientHashes.requireDirectory(directory)), mutating = true)
@@ -576,7 +600,8 @@ internal class DelugeClientCore(
     override suspend fun addPeer(hash: String, address: String, port: Int) {
         exactPeerEndpoint(address, port)
         connect()
-        if ("core.connect_peer" !in daemonMethods.orEmpty()) throw ClientRefusedException("This Deluge does not take peers")
+        if ("core.connect_peer" !in daemonMethods.orEmpty()) throw ClientRefusedException(tr("rpc.deluge_client.this_deluge_does_not_take_peers",
+            "This Deluge does not take peers"))
         call("core.connect_peer", JSONArray().put(ClientHashes.requireHash(hash)).put(address).put(port), mutating = true)
     }
 
@@ -585,7 +610,7 @@ internal class DelugeClientCore(
         connect()
         val row = call("core.get_torrent_status", JSONArray().put(exact).put(JSONArray().put("hash").put("peers"))) as? JSONObject
         if (row == null || !exact.equals(row.opt("hash") as? String, ignoreCase = true))
-            throw IOException("Deluge did not confirm this transfer")
+            throw IOException(tr("rpc.deluge_client.deluge_did_not_confirm_this_transfer", "Deluge did not confirm this transfer"))
         return delugeConnectedPeers(row)
     }
 
@@ -594,7 +619,7 @@ internal class DelugeClientCore(
     override suspend fun renameProblem(): String? {
         connect()
         return if (daemonMethods.orEmpty().containsAll(listOf("core.glob", "core.rename_files", "core.rename_folder"))) null
-            else "This Deluge does not rename files for Chunks"
+            else tr("rpc.deluge_client.this_deluge_does_not_rename_files_for", "This Deluge does not rename files for Chunks")
     }
 
     private suspend fun pathShown(path: String): Boolean {
@@ -602,9 +627,10 @@ internal class DelugeClientCore(
         // Every character that a glob reads as a pattern stands for itself.
         val pattern = exact.map { if (it in "*?[") "[$it]" else it.toString() }.joinToString("")
         val rows = call("core.glob", JSONArray().put(pattern)) as? JSONArray
-            ?: throw IOException("Deluge did not report this path")
+            ?: throw IOException(tr("rpc.deluge_client.deluge_did_not_report_this_path", "Deluge did not report this path"))
         if (rows.length() == 0) return false
-        if (rows.length() != 1 || rows.opt(0) != exact) throw IOException("Deluge did not report this path")
+        if (rows.length() != 1 || rows.opt(0) != exact) throw IOException(tr("rpc.deluge_client.deluge_did_not_report_this_path",
+            "Deluge did not report this path"))
         return true
     }
 
@@ -792,12 +818,15 @@ internal class DelugeClientCore(
             DownloadsField.ADD_PAUSED -> "add_paused"
             DownloadsField.PREALLOCATE -> "pre_allocate_storage"
             DownloadsField.QUEUE_NEW_FIRST -> if (reviewed.queueNewFirst != null) "queue_new_to_top"
-                else throw ClientRefusedException("Deluge did not report its queue default")
-            DownloadsField.PARTIAL_SUFFIX -> throw ClientRefusedException("Deluge has no partial-file suffix")
+                else throw ClientRefusedException(tr("rpc.deluge_client.deluge_did_not_report_its_queue_default",
+                    "Deluge did not report its queue default"))
+            DownloadsField.PARTIAL_SUFFIX -> throw ClientRefusedException(tr("rpc.deluge_client.deluge_has_no_partial_file_suffix",
+                "Deluge has no partial-file suffix"))
         }
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Deluge cannot change its download defaults")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_download_defaults",
+                "Deluge cannot change its download defaults"))
         call("core.set_config", JSONArray().put(JSONObject().put(key, on)), mutating = true, reauthenticate = false)
     }
 
@@ -805,7 +834,8 @@ internal class DelugeClientCore(
         val folder = ClientHashes.requireDirectory(directory)
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Deluge cannot change its download defaults")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_download_defaults",
+                "Deluge cannot change its download defaults"))
         call("core.set_config", JSONArray().put(JSONObject().put("download_location", folder)),
             mutating = true, reauthenticate = false)
     }
@@ -815,7 +845,8 @@ internal class DelugeClientCore(
         val folder = ClientHashes.requireDirectory(target.path)
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Deluge cannot change its download defaults")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_download_defaults",
+                "Deluge cannot change its download defaults"))
         call("core.set_config", JSONArray().put(JSONObject().put("move_completed", target.enabled)
             .put("move_completed_path", folder)), mutating = true, reauthenticate = false)
     }
@@ -863,8 +894,11 @@ internal class DelugeClientCore(
             call("core.get_libtorrent_version", JSONArray()) as? String else null
         val ignored = when (engine?.takeIf { it.matches(Regex("[12]([.][0-9]{1,6}){2,3}")) }?.first()) {
             '1' -> null
-            '2' -> "Deluge runs libtorrent $engine, which ignores these cache settings"
-            else -> "Could not confirm whether this Deluge's libtorrent applies its cache settings"
+            '2' -> tr("rpc.deluge_client.deluge_runs_libtorrent_which_ignores_these_cache",
+                "Deluge runs libtorrent {engine}, which ignores these cache settings",
+                engine)
+            else -> tr("rpc.deluge_client.could_not_confirm_whether_this_deluges_libtorrent",
+                "Could not confirm whether this Deluge's libtorrent applies its cache settings")
         }
         return NativeDiskCache(mapOf(DiskCacheField.CACHE_SIZE to blocks * 16, DiskCacheField.CACHE_EXPIRY to expiry),
             sizeStepKiB = 16, cacheIgnoredReason = ignored)
@@ -873,15 +907,17 @@ internal class DelugeClientCore(
     /** One `core.set_config` of exactly one cache key; only offered on a confirmed libtorrent 1.x engine. */
     override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
         reviewed.cacheIgnoredReason?.let { throw ClientRefusedException(it) }
-        val value = (target as? DiskCacheTarget.Value)?.value ?: throw ClientRefusedException("Choose a number")
+        val value = (target as? DiskCacheTarget.Value)?.value ?: throw ClientRefusedException(tr("common.choose_a_number",
+            "Choose a number"))
         val config = when (field) {
             DiskCacheField.CACHE_SIZE -> JSONObject().put("cache_size", value / 16)
             DiskCacheField.CACHE_EXPIRY -> JSONObject().put("cache_expiry", value)
-            else -> throw ClientRefusedException("Deluge has no such disk setting")
+            else -> throw ClientRefusedException(tr("rpc.deluge_client.deluge_has_no_such_disk_setting", "Deluge has no such disk setting"))
         }
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Deluge cannot change its cache settings")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_cache_settings",
+                "Deluge cannot change its cache settings"))
         call("core.set_config", JSONArray().put(config), mutating = true, reauthenticate = false)
     }
 
@@ -891,11 +927,13 @@ internal class DelugeClientCore(
     suspend fun weekSchedule(): DelugeWeekSchedule? {
         connect()
         if (!daemonMethods.orEmpty().containsAll(setOf("core.get_enabled_plugins", "core.get_available_plugins"))) return null
-        val enabled = plugins("core.get_enabled_plugins") ?: throw IOException("Deluge did not report its plugins")
+        val enabled = plugins("core.get_enabled_plugins") ?: throw IOException(tr("rpc.deluge_client.deluge_did_not_report_its_plugins",
+            "Deluge did not report its plugins"))
         if (DelugeWeekSchedule.PLUGIN !in enabled) return DelugeWeekSchedule(null, null)
             .takeIf { DelugeWeekSchedule.PLUGIN in plugins("core.get_available_plugins").orEmpty() }
         val config = call("scheduler.get_config", JSONArray()) as? JSONObject
-        return config?.let(DelugeWeekSchedule::parse) ?: throw IOException("Deluge reported an unreadable schedule")
+        return config?.let(DelugeWeekSchedule::parse) ?: throw IOException(tr("rpc.deluge_client.deluge_reported_an_unreadable_schedule",
+            "Deluge reported an unreadable schedule"))
     }
 
     suspend fun weekScheduleNow(): DelugeWeekSchedule.Mode? {
@@ -912,17 +950,19 @@ internal class DelugeClientCore(
     suspend fun setWeekSchedule(field: DelugeScheduleField, target: DelugeScheduleTarget) {
         connect()
         if (field == DelugeScheduleField.PLUGIN) {
-            val on = (target as? DelugeScheduleTarget.Plugin)?.on ?: throw ClientRefusedException("Choose on or off")
+            val on = (target as? DelugeScheduleTarget.Plugin)?.on ?: throw ClientRefusedException(tr("common.choose_on_or_off",
+                "Choose on or off"))
             val method = if (on) "core.enable_plugin" else "core.disable_plugin"
-            if (method !in daemonMethods.orEmpty()) throw ClientRefusedException("Deluge cannot change its plugins")
+            if (method !in daemonMethods.orEmpty()) throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_plugins",
+                "Deluge cannot change its plugins"))
             call(method, JSONArray().put(DelugeWeekSchedule.PLUGIN), mutating = true, reauthenticate = false)
             return
         }
         val (key, value) = when (field) {
             DelugeScheduleField.HOURS -> "button_state" to DelugeWeekSchedule.wire((target as? DelugeScheduleTarget.Hours)?.hours
-                ?: throw ClientRefusedException("Choose the days and hours"))
+                ?: throw ClientRefusedException(tr("common.choose_the_days_and_hours", "Choose the days and hours")))
             else -> (if (field == DelugeScheduleField.SLOW_DOWN) "low_down" else "low_up") to
-                ((target as? DelugeScheduleTarget.Limit) ?: throw ClientRefusedException("Choose a limit")).let { it.kib ?: -1L }
+                ((target as? DelugeScheduleTarget.Limit) ?: throw ClientRefusedException(tr("common.choose_a_limit", "Choose a limit"))).let { it.kib ?: -1L }
         }
         call("scheduler.set_config", JSONArray().put(JSONObject().put(key, value)), mutating = true, reauthenticate = false)
     }
@@ -944,7 +984,7 @@ internal class DelugeClientCore(
     suspend fun setAdvanced(setting: AdvancedSetting, value: Any) {
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty() || setting !in AdvancedSetting.deluge || !setting.accepts(value))
-            throw ClientRefusedException("Deluge cannot change that setting")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_that_setting", "Deluge cannot change that setting"))
         call("core.set_config", JSONArray().put(JSONObject().put(setting.key, value)), mutating = true, reauthenticate = false)
     }
 
@@ -968,7 +1008,8 @@ internal class DelugeClientCore(
     /** One `core.set_config` of one setting. Deluge keeps a port as a range, and encryption as one rule for each direction. */
     suspend fun setPeerBinding(field: PeerBindingField, target: PeerBindingTarget) {
         connect()
-        if ("core.set_config" !in daemonMethods.orEmpty()) throw ClientRefusedException("Deluge cannot change its settings")
+        if ("core.set_config" !in daemonMethods.orEmpty()) throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_settings",
+            "Deluge cannot change its settings"))
         val change = JSONObject()
         when {
             field == PeerBindingField.PORT && target is PeerBindingTarget.Port ->
@@ -979,13 +1020,14 @@ internal class DelugeClientCore(
                     NativeNetwork.Encryption.REQUIRED -> 0
                     NativeNetwork.Encryption.PREFERRED -> 1
                     NativeNetwork.Encryption.DISABLED -> 2
-                    else -> throw ClientRefusedException("Deluge has no such encryption rule")
+                    else -> throw ClientRefusedException(tr("rpc.deluge_client.deluge_has_no_such_encryption_rule",
+                        "Deluge has no such encryption rule"))
                 }
                 change.put("enc_in_policy", policy).put("enc_out_policy", policy)
             }
             field == PeerBindingField.LISTEN_ON && target is PeerBindingTarget.Place -> change.put("listen_interface", target.value)
             field == PeerBindingField.CONNECT_FROM && target is PeerBindingTarget.Place -> change.put("outgoing_interface", target.value)
-            else -> throw ClientRefusedException("Deluge has no such setting")
+            else -> throw ClientRefusedException(tr("rpc.deluge_client.deluge_has_no_such_setting", "Deluge has no such setting"))
         }
         call("core.set_config", JSONArray().put(change), mutating = true, reauthenticate = false)
     }
@@ -994,11 +1036,14 @@ internal class DelugeClientCore(
     suspend fun peerFilter(): ClientPeerFilter? {
         connect()
         if (!daemonMethods.orEmpty().containsAll(setOf("core.get_enabled_plugins", "core.get_available_plugins"))) return null
-        val enabled = plugins("core.get_enabled_plugins") ?: throw IOException("Deluge did not report its plugins")
+        val enabled = plugins("core.get_enabled_plugins") ?: throw IOException(tr("rpc.deluge_client.deluge_did_not_report_its_plugins",
+            "Deluge did not report its plugins"))
         if (ClientPeerFilter.PLUGIN !in enabled) return ClientPeerFilter(false, null, sourceIsFile = false)
             .takeIf { ClientPeerFilter.PLUGIN in plugins("core.get_available_plugins").orEmpty() }
-        val config = call("blocklist.get_config", JSONArray()) as? JSONObject ?: throw IOException("Deluge reported no list settings")
-        val status = call("blocklist.get_status", JSONArray()) as? JSONObject ?: throw IOException("Deluge reported no list state")
+        val config = call("blocklist.get_config", JSONArray()) as? JSONObject ?: throw IOException(tr("rpc.deluge_client.deluge_reported_no_list_settings",
+            "Deluge reported no list settings"))
+        val status = call("blocklist.get_status", JSONArray()) as? JSONObject ?: throw IOException(tr("rpc.deluge_client.deluge_reported_no_list_state",
+            "Deluge reported no list state"))
         return ClientPeerFilter(true, config.opt("url") as? String ?: "", sourceIsFile = false,
             onStart = config.opt("load_on_start") as? Boolean, updates = true)
             .loaded(exactWireInteger(status.opt("num_blocked"))?.takeIf { it >= 0 },
@@ -1010,7 +1055,8 @@ internal class DelugeClientCore(
         connect()
         if (field == PeerFilterField.ON && target is PeerFilterTarget.Switch) {
             val method = if (target.on) "core.enable_plugin" else "core.disable_plugin"
-            if (method !in daemonMethods.orEmpty()) throw ClientRefusedException("Deluge cannot change its plugins")
+            if (method !in daemonMethods.orEmpty()) throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_plugins",
+                "Deluge cannot change its plugins"))
             call(method, JSONArray().put(ClientPeerFilter.PLUGIN), mutating = true, reauthenticate = false)
             return
         }
@@ -1018,7 +1064,7 @@ internal class DelugeClientCore(
         when {
             field == PeerFilterField.SOURCE && target is PeerFilterTarget.Source -> change.put("url", target.value)
             field == PeerFilterField.ON_START && target is PeerFilterTarget.Switch -> change.put("load_on_start", target.on)
-            else -> throw ClientRefusedException("Deluge has no such setting")
+            else -> throw ClientRefusedException(tr("rpc.deluge_client.deluge_has_no_such_setting", "Deluge has no such setting"))
         }
         call("blocklist.set_config", JSONArray().put(change), mutating = true, reauthenticate = false)
     }
@@ -1034,7 +1080,7 @@ internal class DelugeClientCore(
     /** One `core.set_config` of exactly one network key. */
     override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
         if (field == NetworkField.ATTEMPTS_PER_SECOND && ClientNetworkEditor.representable(reviewed, field, target) != null)
-            throw ClientRefusedException("Unsupported connection attempt rate")
+            throw ClientRefusedException(tr("common.unsupported_connection_attempt_rate", "Unsupported connection attempt rate"))
         val key = when (field) {
             NetworkField.DHT -> "dht"
             NetworkField.PEX -> "utpex"
@@ -1042,7 +1088,8 @@ internal class DelugeClientCore(
             NetworkField.PORT_FORWARDING -> "upnp"
             NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.GLOBAL_DOWNLOAD_CEILING,
             NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS,
-            NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
+            NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException(tr("common.rtorrent_default_only",
+                "rTorrent default only"))
             NetworkField.PEERS_GLOBAL -> "max_connections_global"
             NetworkField.PEERS_PER_TORRENT -> "max_connections_per_torrent"
             NetworkField.ATTEMPTS_PER_SECOND -> "max_connections_per_second"
@@ -1052,23 +1099,24 @@ internal class DelugeClientCore(
         val config = JSONObject()
         when (target) {
             is NetworkTarget.Switch -> config.put(key, target.on)
-            NetworkTarget.Inherit -> throw ClientRefusedException("No inherited peer limit here")
+            NetworkTarget.Inherit -> throw ClientRefusedException(tr("common.no_inherited_peer_limit_here", "No inherited peer limit here"))
             NetworkTarget.Unlimited -> config.put(key, -1)
             is NetworkTarget.Count -> config.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
-                ?: throw ClientRefusedException("Invalid Deluge limit"))
+                ?: throw ClientRefusedException(tr("rpc.deluge_client.invalid_deluge_limit", "Invalid Deluge limit")))
         }
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Deluge cannot change its network settings")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_network_settings",
+                "Deluge cannot change its network settings"))
         call("core.set_config", JSONArray().put(config), mutating = true)
     }
 
     /** One `core.set_config` of only the changed stop-at-ratio keys. */
     override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
         if (target.keepOff && ClientSeedingLimitEditor.representable(reviewed, field, target) != null)
-            throw ClientRefusedException("Review this inactive seeding limit again")
+            throw ClientRefusedException(tr("common.review_this_inactive_seeding_limit_again", "Review this inactive seeding limit again"))
         val current = reviewed.ratio?.takeIf { field == SeedingLimitField.RATIO }
-            ?: throw ClientRefusedException("Deluge has only a ratio limit")
+            ?: throw ClientRefusedException(tr("rpc.deluge_client.deluge_has_only_a_ratio_limit", "Deluge has only a ratio limit"))
         val config = JSONObject()
         when (target) {
             SeedingLimitTarget.Off -> config.put("stop_seed_at_ratio", false)
@@ -1076,12 +1124,13 @@ internal class DelugeClientCore(
                 config.put("stop_seed_ratio", target.value.toDouble())
                 if (!current.enabled && !target.keepOff) config.put("stop_seed_at_ratio", true)
             }
-            else -> throw ClientRefusedException("Choose a ratio")
+            else -> throw ClientRefusedException(tr("common.choose_a_ratio", "Choose a ratio"))
         }
         val generation = admissionGeneration
         connect()
         if (generation !== admissionGeneration || "core.set_config" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Review the selected Deluge daemon and seeding limits again")
+            throw ClientRefusedException(tr("rpc.deluge_client.review_the_selected_deluge_daemon_and_seeding",
+                "Review the selected Deluge daemon and seeding limits again"))
         // A new session must recheck the action at the limit before any write.
         call("core.set_config", JSONArray().put(config), mutating = true, reauthenticate = false)
     }
@@ -1090,10 +1139,11 @@ internal class DelugeClientCore(
     suspend fun queueLimitActivity(): DelugeQueueActivity {
         connect()
         if ("core.get_torrents_status" !in daemonMethods.orEmpty())
-            throw IOException("Deluge activity read unavailable")
+            throw IOException(tr("rpc.deluge_client.deluge_activity_read_unavailable", "Deluge activity read unavailable"))
         val fields = JSONArray(listOf("name", "queue", "state", "is_auto_managed", "is_finished", "time_added"))
         val rows = call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
-            searchBounded = true) as? JSONObject ?: throw IOException("Deluge activity unavailable")
+            searchBounded = true) as? JSONObject ?: throw IOException(tr("rpc.deluge_client.deluge_activity_unavailable",
+                "Deluge activity unavailable"))
         return DelugeQueueActivity.read(rows)
     }
 
@@ -1142,24 +1192,29 @@ internal class DelugeClientCore(
             QueueField.SEEDS -> DELUGE_QUEUE_KEYS[1]
             QueueField.TOTAL -> DELUGE_QUEUE_KEYS[2]
             QueueField.EXEMPT_SLOW -> DELUGE_SLOW
-            QueueField.QUEUEING -> throw ClientRefusedException("Deluge has no queueing switch")
-            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> throw ClientRefusedException("qBittorrent setting only")
-            QueueField.STALLED_MINUTES -> throw ClientRefusedException("Transmission setting only")
-            QueueField.CHECKING -> throw ClientRefusedException("Deluge has no checking limit")
+            QueueField.QUEUEING -> throw ClientRefusedException(tr("rpc.deluge_client.deluge_has_no_queueing_switch",
+                "Deluge has no queueing switch"))
+            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> throw ClientRefusedException(tr("common.qbittorrent_setting_only",
+                "qBittorrent setting only"))
+            QueueField.STALLED_MINUTES -> throw ClientRefusedException(tr("common.transmission_setting_only", "Transmission setting only"))
+            QueueField.CHECKING -> throw ClientRefusedException(tr("rpc.deluge_client.deluge_has_no_checking_limit",
+                "Deluge has no checking limit"))
         }
         val value: Any = if (field == QueueField.EXEMPT_SLOW) {
             if (reviewed.exemptSlow == null || target !is QueueTarget.Switch)
-                throw ClientRefusedException("Review the slow torrent setting first")
+                throw ClientRefusedException(tr("common.review_the_slow_torrent_setting_first", "Review the slow torrent setting first"))
             target.on
         } else when (target) {
             QueueTarget.Unlimited -> -1L
             is QueueTarget.Slots -> target.count.takeIf { it in 0..Int.MAX_VALUE.toLong() }
-                ?: throw ClientRefusedException("Invalid Deluge active limit")
-            is QueueTarget.StoredSlots, is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+                ?: throw ClientRefusedException(tr("rpc.deluge_client.invalid_deluge_active_limit", "Invalid Deluge active limit"))
+            is QueueTarget.StoredSlots, is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException(tr("common.choose_a_number_of_transfers",
+                "Choose a number of transfers"))
         }
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Deluge cannot change its queue limits")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_queue_limits",
+                "Deluge cannot change its queue limits"))
         call("core.set_config", JSONArray().put(JSONObject().put(key, value)), mutating = true)
     }
 
@@ -1168,18 +1223,21 @@ internal class DelugeClientCore(
         val key = when (field) {
             BandwidthField.DOWNLOAD -> DELUGE_GLOBAL_RATE_KEYS[0]
             BandwidthField.UPLOAD -> DELUGE_GLOBAL_RATE_KEYS[1]
-            else -> throw ClientRefusedException("Deluge has no alternative limits")
+            else -> throw ClientRefusedException(tr("rpc.deluge_client.deluge_has_no_alternative_limits",
+                "Deluge has no alternative limits"))
         }
         val kib = when (target) {
-            is BandwidthTarget.Stored -> throw ClientRefusedException("No separate saved rate")
+            is BandwidthTarget.Stored -> throw ClientRefusedException(tr("common.no_separate_saved_rate", "No separate saved rate"))
             BandwidthTarget.Unlimited -> -1.0
             is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }
                 ?.let { (it / 1024L).toDouble() }
-                ?: throw ClientRefusedException("Deluge limits are set in whole KiB/s here")
+                ?: throw ClientRefusedException(tr("rpc.deluge_client.deluge_limits_are_set_in_whole_kib",
+                    "Deluge limits are set in whole KiB/s here"))
         }
         connect()
         if ("core.set_config" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Deluge cannot change its global limits")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_change_its_global_limits",
+                "Deluge cannot change its global limits"))
         call("core.set_config", JSONArray().put(JSONObject().put(key, kib)), mutating = true)
     }
 
@@ -1187,7 +1245,8 @@ internal class DelugeClientCore(
         require(bytesPerSecond > 0 && bytesPerSecond % 1024L == 0L)
         connect()
         if ("core.set_torrent_options" !in daemonMethods.orEmpty())
-            throw ClientRefusedException("Deluge cannot set a per-torrent upload limit")
+            throw ClientRefusedException(tr("rpc.deluge_client.deluge_cannot_set_a_per_torrent_upload",
+                "Deluge cannot set a per-torrent upload limit"))
         call("core.set_torrent_options", JSONArray().put(JSONArray().put(ClientHashes.requireHash(hash)))
             .put(JSONObject().put("max_upload_speed", (bytesPerSecond / 1024L).toDouble())), mutating = true)
     }
@@ -1198,7 +1257,7 @@ internal class DelugeClientCore(
         suspend fun row(keys: List<String>): JSONObject? {
             val result = call("core.get_torrents_status",
                 JSONArray().put(JSONObject().put("id", JSONArray().put(exact))).put(JSONArray(keys))) as? JSONObject
-                ?: throw IOException("Deluge seeding facts unavailable")
+                ?: throw IOException(tr("rpc.deluge_client.deluge_seeding_facts_unavailable", "Deluge seeding facts unavailable"))
             return exactProtocolRow(result.keys().asSequence().toList(), exact) { it }?.let(result::getJSONObject)
         }
         val r = row(listOf("total_uploaded", "all_time_download", "seeding_time", "state", "is_finished", "private",
@@ -1230,13 +1289,15 @@ internal class DelugeClientCore(
         val keys = JSONArray(listOf("name", "state", "total_wanted", "total_done",
             "download_payload_rate", "upload_payload_rate", "save_path"))
         val result = call("core.get_torrents_status", JSONArray().put(filter).put(keys)) as? JSONObject
-            ?: throw IOException("Deluge inventory unavailable")
+            ?: throw IOException(tr("common.deluge_inventory_unavailable", "Deluge inventory unavailable"))
         val names = result.keys().asSequence().toList()
-        if (names.size > 50_000) throw IOException("Deluge inventory exceeds safety limit")
+        if (names.size > 50_000) throw IOException(tr("common.deluge_inventory_exceeds_safety_limit",
+            "Deluge inventory exceeds safety limit"))
         val seen = HashSet<String>()
         return names.map { raw ->
             val h = raw.lowercase()
-            if (h.length != 40 || !seen.add(h)) throw IOException("Ambiguous Deluge identity")
+            if (h.length != 40 || !seen.add(h)) throw IOException(tr("rpc.deluge_client.ambiguous_deluge_identity",
+                "Ambiguous Deluge identity"))
             val row = result.getJSONObject(raw)
             val total = row.optLong("total_wanted", -1).takeIf { it > 0 }
             val done = row.optLong("total_done", -1).takeIf { it >= 0 }
@@ -1291,7 +1352,8 @@ internal class DelugeClientCore(
         suspend fun readRows(): JSONObject {
             val fields = JSONArray(listOf("state", "queue", "download_location", "total_done", "total_size", "time_added", "is_finished", "is_seed"))
             val rows = call("core.get_torrents_status", JSONArray().put(JSONObject()).put(fields),
-                searchBounded = true) as? JSONObject ?: throw IOException("Deluge queue unavailable")
+                searchBounded = true) as? JSONObject ?: throw IOException(tr("rpc.deluge_client.deluge_queue_unavailable",
+                    "Deluge queue unavailable"))
             return rows
         }
         val rows = readRows()
@@ -1300,7 +1362,7 @@ internal class DelugeClientCore(
         // Deluge can apply an acknowledged native move between these reads. Both observations must be exact, and
         // only the one already authorized transition can settle the receipt.
         if (current != roster && authorizedTransition != (roster to current))
-            throw IOException("Deluge queue changed during review")
+            throw IOException(tr("rpc.deluge_client.deluge_queue_changed_during_review", "Deluge queue changed during review"))
         requireDedicatedQueueHost(delugeQueueOrderVersions)
         return current
     }
@@ -1308,9 +1370,10 @@ internal class DelugeClientCore(
     /** Deluge's locator can be a shortened v2 digest, so the job to be moved proves its own topic. */
     suspend fun requireV1Topic(hash: String) {
         val magnet = call("core.get_magnet_uri", JSONArray().put(hash), searchBounded = true) as? String
-            ?: throw IOException("Deluge queue identity is unavailable")
+            ?: throw IOException(tr("rpc.deluge_client.deluge_queue_identity_is_unavailable", "Deluge queue identity is unavailable"))
         if (!ReviewedQueueRoster.hasOnlyReportedV1Topic(hash, magnet))
-            throw IOException("Only a fully identified version-1 transfer can move in this queue")
+            throw IOException(tr("rpc.deluge_client.only_a_fully_identified_version_1_transfer",
+                "Only a fully identified version-1 transfer can move in this queue"))
     }
 
     suspend fun moveQueue(hash: String, direction: QueueOrderMove, beforeWrite: () -> Unit) {
@@ -1331,12 +1394,13 @@ internal class DelugeClientCore(
     suspend fun admissionSnapshot(owner: DelugeClient, hash: String, pressureOnly: Boolean): RemoteAdmission? {
         connect()
         val generation = admissionGeneration
-        val limits = nativeQueue() ?: throw IOException("Deluge limits unavailable")
+        val limits = nativeQueue() ?: throw IOException(tr("rpc.deluge_client.deluge_limits_unavailable", "Deluge limits unavailable"))
         val fields = listOf("name", "queue", "state", "is_auto_managed", "is_finished", "time_added",
             "is_seed", "total_done", "total_size", "download_location", "download_payload_rate",
             "upload_payload_rate", "ratio", "stop_at_ratio", "remove_at_ratio", "move_completed")
         suspend fun roster() = call("core.get_torrents_status", JSONArray().put(JSONObject()).put(JSONArray(fields)),
-            searchBounded = true) as? JSONObject ?: throw IOException("Deluge roster unavailable")
+            searchBounded = true) as? JSONObject ?: throw IOException(tr("rpc.deluge_client.deluge_roster_unavailable",
+                "Deluge roster unavailable"))
         val rows = roster()
         if (pressureOnly && !DelugeQueueActivity.read(rows).pressure(hash, limits)) return null
         requireDedicatedQueueHost(delugeAdmissionVersions)
@@ -1377,7 +1441,8 @@ internal class DelugeClientCore(
             require(review.boundTo(owner, admissionGeneration))
             beforeWrite()
         }
-        if (remove && result != true) throw IOException("Deluge did not confirm removal")
+        if (remove && result != true) throw IOException(tr("rpc.deluge_client.deluge_did_not_confirm_removal",
+            "Deluge did not confirm removal"))
     }
 
     private suspend fun requireDedicatedQueueHost(versions: Set<String>) {
@@ -1388,11 +1453,13 @@ internal class DelugeClientCore(
         if (!isConnected(status) || !supported ||
             !daemonMethods.orEmpty().containsAll(setOf("core.get_magnet_uri", "core.queue_top",
                 "core.queue_up", "core.queue_down", "core.queue_bottom")))
-            throw IOException("This Deluge connection cannot verify native queue order")
+            throw IOException(tr("rpc.deluge_client.this_deluge_connection_cannot_verify_native_queue",
+                "This Deluge connection cannot verify native queue order"))
         val hosts = call("web.get_hosts", JSONArray()) as? JSONArray
-            ?: throw IOException("Deluge daemon roster is unavailable")
+            ?: throw DaemonProblem(tr("rpc.deluge_client.deluge_daemon_roster_is_unavailable", "Deluge daemon roster is unavailable"))
         if (hosts.length() != 1 || hosts.optJSONArray(0)?.opt(0) != daemonHostId)
-            throw IOException("Deluge queue changes require a WebUI dedicated to the selected daemon")
+            throw DaemonProblem(tr("rpc.deluge_client.deluge_queue_changes_require_a_webui_dedicated",
+                "Deluge queue changes require a WebUI dedicated to the selected daemon"))
     }
 
     /** Login (once), confirm the exact registered host, and connect only it. */
@@ -1407,22 +1474,27 @@ internal class DelugeClientCore(
             if (routing.mayRebind(daemonHostId) { other -> isConnected(selectedHostStatus(other)) }) {
                 admissionGeneration = Any()
                 val hosts = call("web.get_hosts", JSONArray()) as? JSONArray
-                    ?: throw IOException("Deluge did not return a host list")
+                    ?: throw IOException(tr("common.deluge_did_not_return_a_host_list", "Deluge did not return a host list"))
                 if ((0 until hosts.length()).count { (hosts.opt(it) as? JSONArray)?.opt(0) == daemonHostId } != 1)
-                    throw ClientRefusedException("Deluge daemon ID is missing or ambiguous")
+                    throw ClientRefusedException(tr("common.deluge_daemon_id_is_missing_or_ambiguous",
+                        "Deluge daemon ID is missing or ambiguous"))
                 if (call("web.connect", JSONArray().put(daemonHostId)) !is JSONArray)
-                    throw IOException("Deluge daemon method list unavailable")
+                    throw DaemonProblem(tr("rpc.deluge_client.deluge_daemon_method_list_unavailable",
+                        "Deluge daemon method list unavailable"))
                 if (!isConnected(selectedHostStatus()))
-                    throw IOException("Deluge Web UI is not connected to the selected daemon")
+                    throw DaemonProblem(tr("common.deluge_web_ui_is_not_connected_to",
+                        "Deluge Web UI is not connected to the selected daemon"))
                 routing.noteBound(daemonHostId)
                 return@bracket
             }
-            throw ClientRefusedException("The selected Deluge daemon is no longer connected")
+            throw ClientRefusedException(tr("rpc.deluge_client.the_selected_deluge_daemon_is_no_longer",
+                "The selected Deluge daemon is no longer connected"))
         }
         val hosts = call("web.get_hosts", JSONArray()) as? JSONArray
-            ?: throw IOException("Deluge did not return a host list")
+            ?: throw IOException(tr("common.deluge_did_not_return_a_host_list", "Deluge did not return a host list"))
         val matches = (0 until hosts.length()).count { (hosts.opt(it) as? JSONArray)?.opt(0) == daemonHostId }
-        if (matches != 1) throw ClientRefusedException("Deluge daemon ID is missing or ambiguous")
+        if (matches != 1) throw ClientRefusedException(tr("common.deluge_daemon_id_is_missing_or_ambiguous",
+            "Deluge daemon ID is missing or ambiguous"))
         val status = selectedHostStatus()
         val state = (status.opt(1) as? String)?.lowercase()
         daemonVersion = (status.opt(2) as? String)?.takeIf { it.isNotBlank() && it.length <= 128 }
@@ -1431,14 +1503,16 @@ internal class DelugeClientCore(
             "online" -> (call("web.connect", JSONArray().put(daemonHostId)) as? JSONArray)
             // #2359: name the reported state class (never the server's own text, a host or a credential), so a
             // recurrence shows whether the Web UI saw the daemon as offline, sent no state, or something else.
-            else -> throw ClientRefusedException("Selected Deluge daemon is unavailable (reported state: " + when (state) {
-                null -> "none"
-                "offline" -> "offline"
-                else -> "unrecognized"
-            } + ")")
-        } ?: throw IOException("Deluge daemon method list unavailable")
+            else -> throw ClientRefusedException(tr("rpc.deluge_client.selected_deluge_daemon_is_unavailable_reported_state",
+                "Selected Deluge daemon is unavailable (reported state: {state})",
+                when (state) {
+                null -> tr("common.none_2", "none")
+                "offline" -> tr("rpc.deluge_client.offline", "offline")
+                else -> tr("rpc.deluge_client.unrecognized", "unrecognized")
+            }))
+        } ?: throw DaemonProblem(tr("rpc.deluge_client.deluge_daemon_method_list_unavailable", "Deluge daemon method list unavailable"))
         if (!isConnected(selectedHostStatus()))
-            throw IOException("Deluge Web UI is not connected to the selected daemon")
+            throw DaemonProblem(tr("common.deluge_web_ui_is_not_connected_to", "Deluge Web UI is not connected to the selected daemon"))
         // Only Chunks' own web.connect counts as "where Chunks left the slot"; merely observing the slot on
         // this daemon (it may have been put there by an outside actor) must not launder that move.
         if (state == "online") routing.noteBound(daemonHostId)
@@ -1453,8 +1527,9 @@ internal class DelugeClientCore(
 
     private suspend fun selectedHostStatus(host: String = daemonHostId): JSONArray {
         val status = call("web.get_host_status", JSONArray().put(host)) as? JSONArray
-            ?: throw IOException("Deluge daemon status unavailable")
-        if (status.opt(0) != host) throw IOException("Deluge host status belonged to another daemon")
+            ?: throw DaemonProblem(tr("common.deluge_daemon_status_unavailable", "Deluge daemon status unavailable"))
+        if (status.opt(0) != host) throw DaemonProblem(tr("rpc.deluge_client.deluge_host_status_belonged_to_another_daemon",
+            "Deluge host status belonged to another daemon"))
         return status
     }
 
@@ -1483,16 +1558,17 @@ internal class DelugeClientCore(
                     wire.exchange(DelugeReadOnlyRpc.Request(endpoint, body, session, searchBounded))
                 } catch (e: CancellationException) { throw e } catch (limit: FileSearchLimitReached) {
                     if (searchBounded && !mutating) throw limit
-                    if (mutating) throw ClientWriteUncertainException("Deluge reply lost")
-                    throw IOException("Deluge RPC transport failed")
+                    if (mutating) throw ClientWriteUncertainException(tr("rpc.deluge_client.deluge_reply_lost", "Deluge reply lost"))
+                    throw IOException(tr("rpc.deluge_client.deluge_rpc_transport_failed", "Deluge RPC transport failed"))
                 } catch (failure: Exception) {
-                    if (mutating) throw ClientWriteUncertainException("Deluge reply lost")
-                    throw TransportFailure.wrap("Deluge RPC transport failed", failure)
+                    if (mutating) throw ClientWriteUncertainException(tr("rpc.deluge_client.deluge_reply_lost", "Deluge reply lost"))
+                    throw TransportFailure.wrap(tr("rpc.deluge_client.deluge_rpc_transport_failed", "Deluge RPC transport failed"), failure)
                 }
                 routing.step(method, "replied")
                 if (response.status != 200) {
-                    if (mutating && response.status >= 500) throw ClientWriteUncertainException("Deluge client returned an HTTP server error")
-                    throw ClientRefusedException("Deluge HTTP ${response.status}")
+                    if (mutating && response.status >= 500) throw ClientWriteUncertainException(tr("rpc.deluge_client.deluge_client_returned_an_http_server_error",
+                        "Deluge client returned an HTTP server error"))
+                    throw ClientRefusedException(tr("rpc.deluge_client.deluge_http", "Deluge HTTP {status}", response.status))
                 }
                 if (searchBounded && response.body.toByteArray(Charsets.UTF_8).size > DelugeReadOnlyRpc.MAX_BODY)
                     throw FileSearchLimitReached()
@@ -1518,19 +1594,21 @@ internal class DelugeClientCore(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    if (mutating) throw ClientWriteUncertainException("Invalid Deluge reply")
-                    throw IOException("Malformed Deluge JSON-RPC reply")
+                    if (mutating) throw ClientWriteUncertainException(tr("rpc.deluge_client.invalid_deluge_reply", "Invalid Deluge reply"))
+                    throw IOException(tr("common.malformed_deluge_json_rpc_reply", "Malformed Deluge JSON-RPC reply"))
                 }
                 val reply = json.opt("id")
                 if (exactWireInteger(reply) != id.toLong()) {
-                    if (mutating) throw ClientWriteUncertainException("Mismatched Deluge reply")
-                    throw IOException("Mismatched Deluge reply")
+                    if (mutating) throw ClientWriteUncertainException(tr("rpc.deluge_client.mismatched_deluge_reply",
+                        "Mismatched Deluge reply"))
+                    throw IOException(tr("rpc.deluge_client.mismatched_deluge_reply", "Mismatched Deluge reply"))
                 }
                 val error = json.opt("error").takeUnless { it === JSONObject.NULL }
                 val result = json.opt("result").takeUnless { it === JSONObject.NULL }
                 if (!json.has("result") || (error != null && (error !is JSONObject || result != null))) {
-                    if (mutating) throw ClientWriteUncertainException("Ambiguous Deluge reply")
-                    throw IOException("Ambiguous Deluge JSON-RPC reply")
+                    if (mutating) throw ClientWriteUncertainException(tr("rpc.deluge_client.ambiguous_deluge_reply",
+                        "Ambiguous Deluge reply"))
+                    throw IOException(tr("rpc.deluge_client.ambiguous_deluge_json_rpc_reply", "Ambiguous Deluge JSON-RPC reply"))
                 }
                 if (error is JSONObject) {
                     val code = exactWireInteger(error.opt("code"))
@@ -1540,15 +1618,17 @@ internal class DelugeClientCore(
                         // Web session not authenticated: rejected before dispatch.
                         cookie = null
                         if (mutating && !(selectedHostStatus().opt(1) as? String).equals("connected", ignoreCase = true))
-                            throw ClientRefusedException("The selected Deluge daemon is no longer connected")
+                            throw ClientRefusedException(tr("rpc.deluge_client.the_selected_deluge_daemon_is_no_longer",
+                                "The selected Deluge daemon is no longer connected"))
                         relogged = true
                         continue
                     }
                     val refusedBeforeDispatch = authRejected || (code == 2L && message == "Unknown method")
                     if (mutating && !refusedBeforeDispatch) {
-                        throw ClientWriteUncertainException("Deluge reported an error after possible dispatch")
+                        throw ClientWriteUncertainException(tr("rpc.deluge_client.deluge_reported_an_error_after_possible_dispatch",
+                            "Deluge reported an error after possible dispatch"))
                     }
-                    throw ClientRefusedException("Deluge refused this request")
+                    throw ClientRefusedException(tr("rpc.deluge_client.deluge_refused_this_request", "Deluge refused this request"))
                 }
                 if (method.startsWith("core.") || method.startsWith("scheduler.")) {
                     // The Web UI routes core.* through one process-global daemon slot and the call carries no
@@ -1559,8 +1639,10 @@ internal class DelugeClientCore(
                         (selectedHostStatus().opt(1) as? String).equals("connected", ignoreCase = true)
                     } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
                     if (!stillBound) {
-                        if (mutating) throw ClientWriteUncertainException("The selected Deluge daemon stopped being bound during the write")
-                        throw IOException("The selected Deluge daemon stopped being bound during the read")
+                        if (mutating) throw ClientWriteUncertainException(tr("rpc.deluge_client.the_selected_deluge_daemon_stopped_being_bound",
+                            "The selected Deluge daemon stopped being bound during the write"))
+                        throw DaemonProblem(tr("rpc.deluge_client.the_selected_deluge_daemon_stopped_being_bound_2",
+                            "The selected Deluge daemon stopped being bound during the read"))
                     }
                 }
                 return@withContext result
@@ -1569,23 +1651,24 @@ internal class DelugeClientCore(
         }
 
     private suspend fun login(): String {
-        if (auth.password.isEmpty()) throw ClientRefusedException("Deluge web password is required")
+        if (auth.password.isEmpty()) throw ClientRefusedException(tr("common.deluge_web_password_is_required",
+            "Deluge web password is required"))
         val body = JSONObject().put("method", "auth.login").put("params", JSONArray().put(auth.password))
             .put("id", 1).toString().toByteArray(Charsets.UTF_8)
         val response = try { wire.exchange(DelugeReadOnlyRpc.Request(endpoint, body, null)) }
             catch (e: CancellationException) { throw e } catch (failure: Exception) {
-                throw TransportFailure.wrap("Deluge connection failed", failure)
+                throw TransportFailure.wrap(tr("rpc.deluge_client.deluge_connection_failed", "Deluge connection failed"), failure)
             }
         val ok = response.status == 200 && try {
             val reply = ExactRpcJson.objectBody(response.body)
             exactWireInteger(reply.opt("id")) == 1L && reply.isNull("error") && reply.opt("result") == true
         } catch (_: IOException) { false }
-        if (!ok) throw ClientRefusedException("Deluge Web UI login refused")
+        if (!ok) throw ClientRefusedException(tr("common.deluge_web_ui_login_refused", "Deluge Web UI login refused"))
         val sid = response.header("Set-Cookie").mapNotNull { v ->
             v.substringBefore(';').trim().takeIf { it.startsWith("_session_id=") }?.removePrefix("_session_id=")
         }
         if (sid.size != 1 || !Regex("[A-Za-z0-9._~%-]{8,256}").matches(sid.single()))
-            throw ClientRefusedException("Deluge Web UI session cookie unavailable")
+            throw ClientRefusedException(tr("common.deluge_web_ui_session_cookie_unavailable", "Deluge Web UI session cookie unavailable"))
         return "_session_id=" + sid.single()
     }
 }
@@ -1608,10 +1691,13 @@ private const val DELUGE_PAYLOAD_UP = "total_payload_upload"
 
 /** Deluge writes each peer as address:port without brackets, so an IPv6 port follows the last colon. */
 internal fun delugeConnectedPeers(row: JSONObject): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer> {
-    val peers = row.opt("peers") as? JSONArray ?: throw IOException("Deluge did not report a peer list")
-    if (peers.length() > io.github.gamesbyian.chunks.model.RemoteConnectedPeer.MAX_PEERS) throw IOException("Deluge reported too many peers")
+    val peers = row.opt("peers") as? JSONArray ?: throw IOException(tr("rpc.deluge_client.deluge_did_not_report_a_peer_list",
+        "Deluge did not report a peer list"))
+    if (peers.length() > io.github.gamesbyian.chunks.model.RemoteConnectedPeer.MAX_PEERS) throw IOException(tr("rpc.deluge_client.deluge_reported_too_many_peers",
+        "Deluge reported too many peers"))
     return (0 until peers.length()).map { index ->
-        val peer = peers.opt(index) as? JSONObject ?: throw IOException("Invalid Deluge peer entry")
+        val peer = peers.opt(index) as? JSONObject ?: throw IOException(tr("rpc.deluge_client.invalid_deluge_peer_entry",
+            "Invalid Deluge peer entry"))
         val endpoint = (peer.opt("ip") as? String).orEmpty()
         fun rate(name: String) = (peer.opt(name) as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
         io.github.gamesbyian.chunks.model.RemoteConnectedPeer(

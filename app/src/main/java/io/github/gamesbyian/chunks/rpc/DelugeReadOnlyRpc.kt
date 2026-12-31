@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only torrent inventory on an explicitly selected Deluge daemon.
@@ -28,7 +29,7 @@ internal class DelugeReadOnlyRpc(
 
     init {
         require(daemonHostId.matches(Regex("[A-Za-z0-9._:-]{1,128}"))) {
-            "A valid explicit Deluge daemon ID is required"
+            tr("rpc.deluge_read_only_rpc.a_valid_explicit_deluge_daemon_id_is", "A valid explicit Deluge daemon ID is required")
         }
     }
 
@@ -82,27 +83,30 @@ internal class DelugeReadOnlyRpc(
     suspend fun inspect(): Snapshot = routing.bracket(daemonHostId) { inspectBracketed() }
 
     private suspend fun inspectBracketed(): Snapshot = withContext(Dispatchers.IO) {
-        require(auth.password.isNotEmpty()) { "Deluge web password is required" }
+        require(auth.password.isNotEmpty()) { tr("common.deluge_web_password_is_required", "Deluge web password is required") }
         val (authenticated, cookie) = login()
-        if (!authenticated) throw IOException("Deluge Web UI login refused")
+        if (!authenticated) throw SignInProblem(tr("common.deluge_web_ui_login_refused", "Deluge Web UI login refused"))
         val hostList = rpc("web.get_hosts", JSONArray(), 2, cookie) as? JSONArray
-            ?: throw IOException("Deluge did not return a host list")
-        if (hostList.length() > 1000) throw IOException("Deluge host list exceeds safety limit")
+            ?: throw IOException(tr("common.deluge_did_not_return_a_host_list", "Deluge did not return a host list"))
+        if (hostList.length() > 1000) throw IOException(tr("rpc.deluge_read_only_rpc.deluge_host_list_exceeds_safety_limit",
+            "Deluge host list exceeds safety limit"))
         val matches = (0 until hostList.length()).count { index ->
             val host = hostList.opt(index) as? JSONArray
-                ?: throw IOException("Malformed Deluge host list")
+                ?: throw IOException(tr("rpc.deluge_read_only_rpc.malformed_deluge_host_list", "Malformed Deluge host list"))
             host.length() >= 4 && host.opt(0) == daemonHostId
         }
-        if (matches != 1) throw IOException("Deluge daemon ID is missing or ambiguous")
+        if (matches != 1) throw DaemonProblem(tr("common.deluge_daemon_id_is_missing_or_ambiguous",
+            "Deluge daemon ID is missing or ambiguous"))
         val status = rpc("web.get_host_status", JSONArray().put(daemonHostId), 3, cookie)
-            as? JSONArray ?: throw IOException("Deluge daemon status unavailable")
+            as? JSONArray ?: throw DaemonProblem(tr("common.deluge_daemon_status_unavailable", "Deluge daemon status unavailable"))
         if (status.length() < 3 || status.opt(0) != daemonHostId ||
             status.opt(1) !is String || (status.opt(1) as String).lowercase() !in
-            setOf("online", "connected")) throw IOException("Selected Deluge daemon is unavailable")
+            setOf("online", "connected")) throw DaemonProblem(tr("rpc.deluge_read_only_rpc.selected_deluge_daemon_is_unavailable",
+                "Selected Deluge daemon is unavailable"))
         val version = status.opt(2) as? String
-            ?: throw IOException("Deluge daemon version unavailable")
+            ?: throw DaemonProblem(tr("rpc.deluge_read_only_rpc.deluge_daemon_version_unavailable", "Deluge daemon version unavailable"))
         if (version.length !in 1..128 || version.any { it.isISOControl() }) {
-            throw IOException("Invalid Deluge daemon version")
+            throw DaemonProblem(tr("rpc.deluge_read_only_rpc.invalid_deluge_daemon_version", "Invalid Deluge daemon version"))
         }
 
         // The only non-accessor selects a verified daemon in the Web UI's
@@ -115,7 +119,8 @@ internal class DelugeReadOnlyRpc(
         val alreadyBound = (status.opt(1) as String).equals("connected", ignoreCase = true)
         val supported = (if (alreadyBound) rpc("daemon.get_method_list", JSONArray(), 4, cookie)
             else rpc("web.connect", JSONArray().put(daemonHostId), 4, cookie)) as? JSONArray
-            ?: throw IOException("Selected Deluge daemon refused connection")
+            ?: throw DaemonProblem(tr("rpc.deluge_read_only_rpc.selected_deluge_daemon_refused_connection",
+                "Selected Deluge daemon refused connection"))
         // Both return *daemon* methods (get_method_list may omit the "core."
         // prefix); web.update_ui itself is a WebUI-side aggregator and never
         // proves the selected daemon supports full-inventory reads. No
@@ -125,13 +130,15 @@ internal class DelugeReadOnlyRpc(
                 // Only the daemon's own method list may omit the prefix.
                 method == "core.get_torrents_status" || (alreadyBound && method == "get_torrents_status")
             }) {
-            throw IOException("Selected Deluge daemon lacks inventory capability")
+            throw DaemonProblem(tr("rpc.deluge_read_only_rpc.selected_deluge_daemon_lacks_inventory_capability",
+                "Selected Deluge daemon lacks inventory capability"))
         }
         val bound = rpc("web.get_host_status", JSONArray().put(daemonHostId), 5, cookie) as? JSONArray
-            ?: throw IOException("Deluge active daemon status unavailable")
+            ?: throw DaemonProblem(tr("rpc.deluge_read_only_rpc.deluge_active_daemon_status_unavailable",
+                "Deluge active daemon status unavailable"))
         if (bound.opt(0) != daemonHostId ||
             !(bound.opt(1) as? String).equals("connected", ignoreCase = true)) {
-            throw IOException("Deluge Web UI is not connected to the selected daemon")
+            throw DaemonProblem(tr("common.deluge_web_ui_is_not_connected_to", "Deluge Web UI is not connected to the selected daemon"))
         }
         // Only Chunks' own web.connect counts as where Chunks left the slot; an observation does not.
         if (!alreadyBound) routing.noteBound(daemonHostId)
@@ -148,19 +155,20 @@ internal class DelugeReadOnlyRpc(
             "label"
         ))
         val update = rpc("web.update_ui", JSONArray().put(keys).put(JSONObject()), 6, cookie)
-            as? JSONObject ?: throw IOException("Deluge inventory unavailable")
+            as? JSONObject ?: throw IOException(tr("common.deluge_inventory_unavailable", "Deluge inventory unavailable"))
         val transfers = update.opt("torrents") as? JSONObject
-            ?: throw IOException("Deluge inventory is not complete")
+            ?: throw IOException(tr("rpc.deluge_read_only_rpc.deluge_inventory_is_not_complete", "Deluge inventory is not complete"))
         val names = transfers.keys().asSequence().toList()
-        if (names.size > 50_000) throw IOException("Deluge inventory exceeds safety limit")
+        if (names.size > 50_000) throw IOException(tr("common.deluge_inventory_exceeds_safety_limit",
+            "Deluge inventory exceeds safety limit"))
         val seen = HashSet<String>()
         val torrents = names.map { rawHash ->
             val hash = rawHash.lowercase()
             if (!HASH.matches(hash) || !seen.add(hash)) {
-                throw IOException("Ambiguous Deluge torrent identity")
+                throw IOException(tr("rpc.deluge_read_only_rpc.ambiguous_deluge_torrent_identity", "Ambiguous Deluge torrent identity"))
             }
             val entry = transfers.opt(rawHash) as? JSONObject
-                ?: throw IOException("Invalid Deluge inventory entry")
+                ?: throw IOException(tr("rpc.deluge_read_only_rpc.invalid_deluge_inventory_entry", "Invalid Deluge inventory entry"))
             Torrent(
                 hash = hash,
                 name = requiredText(entry, "name", 2048),
@@ -184,9 +192,11 @@ internal class DelugeReadOnlyRpc(
         // The Web UI's daemon slot is shared and the JSON call carries no host ID. Confirm the
         // selected daemon was still the bound one after the read, or the rows may belong to another.
         val after = rpc("web.get_host_status", JSONArray().put(daemonHostId), 7, cookie) as? JSONArray
-            ?: throw IOException("Deluge active daemon status unavailable")
+            ?: throw DaemonProblem(tr("rpc.deluge_read_only_rpc.deluge_active_daemon_status_unavailable",
+                "Deluge active daemon status unavailable"))
         if (after.opt(0) != daemonHostId || !(after.opt(1) as? String).equals("connected", ignoreCase = true)) {
-            throw IOException("Deluge Web UI stopped being connected to the selected daemon during the read")
+            throw DaemonProblem(tr("rpc.deluge_read_only_rpc.deluge_web_ui_stopped_being_connected_to",
+                "Deluge Web UI stopped being connected to the selected daemon during the read"))
         }
         Snapshot(daemonHostId, version, torrents)
     }
@@ -197,32 +207,36 @@ internal class DelugeReadOnlyRpc(
      * when exactly one daemon is registered, never by picking among several.
      */
     suspend fun registeredDaemonIds(): List<String> = withContext(Dispatchers.IO) {
-        require(auth.password.isNotEmpty()) { "Deluge web password is required" }
+        require(auth.password.isNotEmpty()) { tr("common.deluge_web_password_is_required", "Deluge web password is required") }
         val (authenticated, cookie) = login()
-        if (!authenticated) throw IOException("Deluge Web UI login refused")
+        if (!authenticated) throw SignInProblem(tr("common.deluge_web_ui_login_refused", "Deluge Web UI login refused"))
         val hostList = rpc("web.get_hosts", JSONArray(), 2, cookie) as? JSONArray
-            ?: throw IOException("Deluge did not return a host list")
-        if (hostList.length() > 1000) throw IOException("Deluge host list exceeds safety limit")
+            ?: throw IOException(tr("common.deluge_did_not_return_a_host_list", "Deluge did not return a host list"))
+        if (hostList.length() > 1000) throw IOException(tr("rpc.deluge_read_only_rpc.deluge_host_list_exceeds_safety_limit",
+            "Deluge host list exceeds safety limit"))
         (0 until hostList.length()).map { index ->
             val host = hostList.opt(index) as? JSONArray
-                ?: throw IOException("Malformed Deluge host list")
+                ?: throw IOException(tr("rpc.deluge_read_only_rpc.malformed_deluge_host_list", "Malformed Deluge host list"))
             (host.opt(0) as? String)?.takeIf { DAEMON_ID.matches(it) }
-                ?: throw IOException("Malformed Deluge host identity")
+                ?: throw IOException(tr("rpc.deluge_read_only_rpc.malformed_deluge_host_identity", "Malformed Deluge host identity"))
         }
     }
 
     /** Authenticated web session cookie is scoped to this endpoint, never global. */
     private suspend fun login(): Pair<Boolean, String> {
         val result = call("auth.login", JSONArray().put(auth.password), 1, null)
-        if (result.status != 200) throw IOException("Deluge Web UI login refused (HTTP ${result.status})")
+        if (result.status != 200) throw SignInProblem(tr("rpc.deluge_read_only_rpc.deluge_web_ui_login_refused_http",
+            "Deluge Web UI login refused (HTTP {status})",
+            result.status))
         val json = decode(result.body, 1)
-        if (json.opt("result") != true) throw IOException("Deluge Web UI login refused (password rejected)")
+        if (json.opt("result") != true) throw SignInProblem(tr("rpc.deluge_read_only_rpc.deluge_web_ui_login_refused_password_rejected",
+            "Deluge Web UI login refused (password rejected)"))
         val sid = result.header("Set-Cookie").mapNotNull { value ->
             value.substringBefore(';').trim().takeIf { it.startsWith("_session_id=") }
                 ?.removePrefix("_session_id=")
         }
         if (sid.size != 1 || !SESSION.matches(sid.single())) {
-            throw IOException("Deluge Web UI session cookie unavailable")
+            throw IOException(tr("common.deluge_web_ui_session_cookie_unavailable", "Deluge Web UI session cookie unavailable"))
         }
         return true to "_session_id=" + sid.single()
     }
@@ -231,7 +245,7 @@ internal class DelugeReadOnlyRpc(
         val response = call(name, args, id, cookie)
         if (response.status != 200) {
             throw if (response.status in 100..599) RpcHttpStatusException(response.status)
-            else IOException("Invalid Deluge HTTP response")
+            else IOException(tr("rpc.deluge_read_only_rpc.invalid_deluge_http_response", "Invalid Deluge HTTP response"))
         }
         return decode(response.body, id, inventory = name == "web.update_ui").opt("result")
     }
@@ -240,11 +254,12 @@ internal class DelugeReadOnlyRpc(
         val obj = try {
             if (inventory) JSONObject(text) else ExactRpcJson.objectBody(text)
         } catch (_: Exception) {
-            throw IOException("Malformed Deluge JSON-RPC reply")
+            throw IOException(tr("common.malformed_deluge_json_rpc_reply", "Malformed Deluge JSON-RPC reply"))
         }
         if (exactWireInteger(obj.opt("id")) != id.toLong() ||
             obj.opt("error") != null && !obj.isNull("error") ||
-            !obj.has("result")) throw IOException("Deluge RPC result failed validation")
+            !obj.has("result")) throw IOException(tr("rpc.deluge_read_only_rpc.deluge_rpc_result_failed_validation",
+                "Deluge RPC result failed validation"))
         return obj
     }
 
@@ -252,20 +267,21 @@ internal class DelugeReadOnlyRpc(
         val body = JSONObject().put("method", name).put("params", args)
             .put("id", id).toString().toByteArray(Charsets.UTF_8)
         val response = wire.exchange(Request(endpoint, body, cookie))
-        if (response.body.length > CLIENT_REPLY_MAX) throw IOException("Deluge reply too large")
+        if (response.body.length > CLIENT_REPLY_MAX) throw IOException(tr("rpc.deluge_read_only_rpc.deluge_reply_too_large",
+            "Deluge reply too large"))
         return response
     }
 
     private fun requiredText(row: JSONObject, key: String, max: Int): String =
         optionalText(row, key, max)?.takeIf { it.isNotBlank() }
-            ?: throw IOException("Missing Deluge inventory text")
+            ?: throw IOException(tr("rpc.deluge_read_only_rpc.missing_deluge_inventory_text", "Missing Deluge inventory text"))
 
     private fun optionalText(row: JSONObject, key: String, max: Int): String? {
         if (!row.has(key) || row.isNull(key)) return null
         val value = row.opt(key) as? String
-            ?: throw IOException("Invalid Deluge inventory text")
+            ?: throw IOException(tr("rpc.deluge_read_only_rpc.invalid_deluge_inventory_text", "Invalid Deluge inventory text"))
         if (value.length > max || value.any { it.isISOControl() })
-            throw IOException("Invalid Deluge inventory text")
+            throw IOException(tr("rpc.deluge_read_only_rpc.invalid_deluge_inventory_text", "Invalid Deluge inventory text"))
         return value
     }
 
@@ -280,9 +296,9 @@ internal class DelugeReadOnlyRpc(
     private fun number(row: JSONObject, key: String): Long? {
         if (!row.has(key) || row.isNull(key)) return null
         val value = row.opt(key) as? Number
-            ?: throw IOException("Invalid Deluge inventory counter")
+            ?: throw IOException(tr("rpc.deluge_read_only_rpc.invalid_deluge_inventory_counter", "Invalid Deluge inventory counter"))
         return value.toString().toLongOrNull()?.takeIf { it >= 0 }
-            ?: throw IOException("Invalid Deluge inventory counter")
+            ?: throw IOException(tr("rpc.deluge_read_only_rpc.invalid_deluge_inventory_counter", "Invalid Deluge inventory counter"))
     }
 
     internal companion object {
@@ -293,19 +309,19 @@ internal class DelugeReadOnlyRpc(
 
         fun validateEndpoint(raw: String): URI {
             val uri = try { URI(raw) } catch (_: Exception) {
-                throw IllegalArgumentException("Invalid Deluge JSON endpoint")
+                throw IllegalArgumentException(tr("rpc.deluge_read_only_rpc.invalid_deluge_json_endpoint", "Invalid Deluge JSON endpoint"))
             }
             val loopback = uri.host in setOf("localhost", "127.0.0.1", "::1", "[::1]")
             require(uri.scheme.equals("https", true) ||
                 (uri.scheme.equals("http", true) && loopback)) {
-                "Deluge requires HTTPS except on loopback"
+                tr("rpc.deluge_read_only_rpc.deluge_requires_https_except_on_loopback", "Deluge requires HTTPS except on loopback")
             }
             val path = uri.rawPath.orEmpty()
             require(!uri.host.isNullOrBlank() && uri.userInfo == null &&
                 uri.rawQuery == null && uri.rawFragment == null &&
                 path.endsWith("/json") && path.length in 5..2048 &&
                 stableRemoteMountPath(path)) {
-                "Invalid or ambiguous Deluge JSON endpoint"
+                tr("rpc.deluge_read_only_rpc.invalid_or_ambiguous_deluge_json_endpoint", "Invalid or ambiguous Deluge JSON endpoint")
             }
             return uri
         }

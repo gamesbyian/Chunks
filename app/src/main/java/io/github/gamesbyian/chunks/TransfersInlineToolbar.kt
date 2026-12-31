@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Search, refresh, the filter window and selecting. The filter button is marked only while a filter leaves
@@ -50,7 +51,8 @@ internal fun TransfersInlineToolbar(
         ClearableTransferSearchField(
             value = search,
             onValueChange = onSearchChange,
-            label = if (fileMode) "Search file names or paths" else "Search names or hashes",
+            label = if (fileMode) tr("transfers_inline_toolbar.search_file_names_or_paths", "Search file names or paths") else tr("transfers_inline_toolbar.search_names_or_hashes",
+                "Search names or hashes"),
             modifier = place,
             semanticTag = ChunksSemantics.TRANSFERS_SEARCH
         )
@@ -58,21 +60,21 @@ internal fun TransfersInlineToolbar(
     val buttons: @Composable () -> Unit = {
         ToolbarButton("refresh", R.drawable.chunks_glyph_refresh, false, !refreshing,
             Modifier.testTag(ChunksSemantics.TRANSFERS_REFRESH).semantics {
-                contentDescription = "Refresh transfers"
-                stateDescription = if (refreshing) "Refreshing" else "Ready"
+                contentDescription = tr("transfers_inline_toolbar.refresh_transfers", "Refresh transfers")
+                stateDescription = if (refreshing) tr("transfers_inline_toolbar.refreshing", "Refreshing") else tr("common.ready", "Ready")
             }, onRefresh)
         autoName()
         ToolbarButton("filters", R.drawable.chunks_glyph_filter, filtersActive, true,
             Modifier.anchorFilter(highlight)
                 .pulsing(highlight?.filter == true, MouldedButtonShape("toolbar.filters", 12.dp)) { highlight?.strength ?: 0f }
                 .testTag(ChunksSemantics.TRANSFERS_FILTER_SORT).semantics {
-                    contentDescription = "Filter, sort and display"
-                    stateDescription = if (filtersActive) "Filters active" else "No filters"
+                    contentDescription = tr("common.filter_sort_and_display", "Filter, sort and display")
+                    stateDescription = if (filtersActive) tr("transfers_inline_toolbar.filters_active", "Filters active") else tr("transfers_inline_toolbar.no_filters", "No filters")
                 }, onFilters)
         ToolbarButton("batch", R.drawable.chunks_glyph_bulk_select, selecting, selectingEnabled,
             Modifier.testTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS).semantics {
-                contentDescription = "Select transfers"
-                stateDescription = if (selecting) "On, $selected selected" else "Off"
+                contentDescription = tr("transfers_inline_toolbar.select_transfers", "Select transfers")
+                stateDescription = if (selecting) tr("transfers_inline_toolbar.on_selected", "On, {selected} selected", selected) else tr("common.off", "Off")
             }, onSelecting)
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {

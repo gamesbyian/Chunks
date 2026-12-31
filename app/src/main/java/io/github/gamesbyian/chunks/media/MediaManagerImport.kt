@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F12.08: one person-requested completion handoff to Sonarr or Radarr.
@@ -173,7 +174,7 @@ internal class MediaManagerImport(
         val hash = infoHash?.lowercase(Locale.ROOT)?.also { if (!V1_HASH.matches(it)) return Outcome.Refused(HASH, item = true) }
         val receipt = receiptKey(base, path)
         io { receipts.lookup(receipt) }.let { (present, id) -> if (present) return Outcome.AlreadyRequested(id) }
-        if (!current()) return Outcome.Refused("The handoff changed.")
+        if (!current()) return Outcome.Refused(tr("media.media_manager_import.the_handoff_changed", "The handoff changed."))
         // The same authenticated identity check as the connection check, immediately before the write.
         when (val checked = MediaManagerConnectionCheck(kind, http).read(base, key, current)) {
             is MediaManagerCheckResult.Checked -> Unit
@@ -195,7 +196,7 @@ internal class MediaManagerImport(
             }
             val execution = currentCoroutineContext()
             execution.ensureActive()
-            if (!current()) return Outcome.Refused("The handoff changed.")
+            if (!current()) return Outcome.Refused(tr("media.media_manager_import.the_handoff_changed", "The handoff changed."))
             onDispatch()
             possiblySent = true
             val reply = try {
@@ -207,7 +208,9 @@ internal class MediaManagerImport(
                 return when (notSent.problem) {
                     ServiceHttpProblem.INVALID_ADDRESS -> refused(MediaManagerCheckResult.Refused.ADDRESS)
                     ServiceHttpProblem.PRIVATE_ADDRESS -> Outcome.Refused(
-                        "That ${kind.title} address is on a private network or this device. Check Home services access.")
+                        tr("media.media_manager_import.that_address_is_on_a_private_network",
+                            "That {kindTitle} address is on a private network or this device. Check Home services access.",
+                            kind.title))
                     else -> Outcome.Refused(notSent.message ?: MediaManagerCheckResult.Refused.REACHABILITY.message(kind))
                 }
             } catch (_: IOException) {
@@ -355,10 +358,14 @@ internal class MediaManagerImport(
     private fun receiptKey(base: String, path: String) = kind.name + "\u0000" + base + "\u0000" + path
 
     companion object {
-        const val PATH = "Enter the completed download folder exactly as the media manager sees it (an absolute path)."
-        const val HASH = "The transfer identity is not a v1 infohash; nothing was sent."
-        const val NOT_REQUESTED = "No import request for this folder is recorded on this device."
-        const val NOT_RECORDED = "This request could not be recorded on this device, so it was not sent."
+        val PATH: String get() = tr("media.media_manager_import.enter_the_completed_download_folder_exactly_as",
+            "Enter the completed download folder exactly as the media manager sees it (an absolute path).")
+        val HASH: String get() = tr("media.media_manager_import.the_transfer_identity_is_not_a_v1",
+            "The transfer identity is not a v1 infohash; nothing was sent.")
+        val NOT_REQUESTED: String get() = tr("media.media_manager_import.no_import_request_for_this_folder_is",
+            "No import request for this folder is recorded on this device.")
+        val NOT_RECORDED: String get() = tr("media.media_manager_import.this_request_could_not_be_recorded_on",
+            "This request could not be recorded on this device, so it was not sent.")
         private val API_KEY = Regex("[A-Fa-f0-9]{32}")
         private val V1_HASH = Regex("[0-9a-f]{40}")
         private val WINDOWS_PATH = Regex("^(?:[A-Za-z]:\\\\|\\\\\\\\[^\\\\]+\\\\[^\\\\]+)")

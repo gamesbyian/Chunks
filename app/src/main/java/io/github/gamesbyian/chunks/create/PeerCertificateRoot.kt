@@ -28,6 +28,7 @@ import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O223: the one public certificate that decides who can join an SSL torrent. It becomes part of the torrent and its
@@ -40,26 +41,33 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
 
         /** Refuses with a reason the person can act on. A file holding a private key is refused before it is parsed. */
         fun read(file: ByteArray, now: Date = Date()): PeerCertificateRoot {
-            require(file.size in 1..MAX_FILE) { "Choose a certificate file of at most 64 KB." }
+            require(file.size in 1..MAX_FILE) { tr("common.choose_a_certificate_file_of_at_most",
+                "Choose a certificate file of at most 64 KB.") }
             val text = String(file, Charsets.ISO_8859_1)
             require("PRIVATE KEY-----" !in text) {
-                "This file holds a private key. Choose the issuer’s certificate alone; its key must stay with the issuer."
+                tr("create.peer_certificate_root.this_file_holds_a_private_key_choose",
+                    "This file holds a private key. Choose the issuer’s certificate alone; its key must stay with the issuer.")
             }
             val all = try {
                 CertificateFile.read(file)
             } catch (_: Exception) { emptyList() }
-            require(all.isNotEmpty()) { "This is not a PEM or DER certificate." }
-            val root = requireNotNull(all.singleOrNull()) { "Choose a file with exactly one certificate." }
+            require(all.isNotEmpty()) { tr("create.peer_certificate_root.this_is_not_a_pem_or_der", "This is not a PEM or DER certificate.") }
+            val root = requireNotNull(all.singleOrNull()) { tr("create.peer_certificate_root.choose_a_file_with_exactly_one_certificate",
+                "Choose a file with exactly one certificate.") }
             val encoded = root.encoded
-            require(encoded.size <= MAX_DER) { "This certificate is too large to put in a torrent." }
+            require(encoded.size <= MAX_DER) { tr("create.peer_certificate_root.this_certificate_is_too_large_to_put",
+                "This certificate is too large to put in a torrent.") }
             require(root.basicConstraints >= 0 && root.keyUsage?.getOrNull(5) != false) {
-                "This certificate cannot issue others. Choose the issuer’s (CA) certificate, not a peer’s."
+                tr("create.peer_certificate_root.this_certificate_cannot_issue_others_choose_the",
+                    "This certificate cannot issue others. Choose the issuer’s (CA) certificate, not a peer’s.")
             }
             val selfSigned = root.subjectX500Principal == root.issuerX500Principal &&
                 try { root.verify(root.publicKey); true } catch (_: Exception) { false }
-            require(selfSigned) { "Choose the self-signed root certificate, not an intermediate one." }
+            require(selfSigned) { tr("create.peer_certificate_root.choose_the_self_signed_root_certificate_not",
+                "Choose the self-signed root certificate, not an intermediate one.") }
             try { root.checkValidity(now) } catch (_: Exception) {
-                throw IllegalArgumentException("This certificate is expired or not yet valid.")
+                throw IllegalArgumentException(tr("common.this_certificate_is_expired_or_not_yet",
+                    "This certificate is expired or not yet valid."))
             }
             val body = Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(encoded)
             return PeerCertificateRoot("-----BEGIN CERTIFICATE-----\n$body\n-----END CERTIFICATE-----\n",
@@ -70,7 +78,7 @@ class PeerCertificateRoot private constructor(val pem: String, val subject: Stri
 
         internal suspend fun readDocument(context: Context, uri: Uri): PeerCertificateRoot {
             val bytes = requireNotNull(CertificateFile.readDocument(context.contentResolver, uri, MAX_FILE)) {
-                "This file could not be read."
+                tr("create.peer_certificate_root.this_file_could_not_be_read", "This file could not be read.")
             }
             return read(bytes)
         }
@@ -91,27 +99,32 @@ internal fun PeerCertificateRootSection(root: PeerCertificateRoot?, enabled: Boo
             try { change(withContext(Dispatchers.IO) { PeerCertificateRoot.readDocument(context, uri) }) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (refused: IllegalArgumentException) { problem = refused.message }
-            catch (_: Exception) { problem = "This file could not be read." }
+            catch (_: Exception) { problem = tr("create.peer_certificate_root.this_file_could_not_be_read", "This file could not be read.") }
         }
     }
     OutlinedButton(onClick = { open = !open }, enabled = enabled, modifier = button) {
-        Text(if (open) "Hide peer certificates" else "Only peers with a certificate (SSL torrent)…")
+        Text(if (open) tr("create.peer_certificate_root.hide_peer_certificates", "Hide peer certificates") else tr("create.peer_certificate_root.only_peers_with_a_certificate_ssl_torrent",
+            "Only peers with a certificate (SSL torrent)…"))
     }
     if (open) {
-        Text("Only peers holding a certificate from one issuer can exchange this torrent’s files. Choose the issuer’s " +
-            "root certificate. Everyone with the .torrent can read it. Give each peer, and this device, its own PKCS #12 " +
-            "certificate naming this torrent or *. Chunks does not issue them.", style = MaterialTheme.typography.bodySmall)
-        Text("Few apps support this. Web seeds, magnet links, browser peers and seeding through another client are not " +
-            "available for it. File names and sizes in the .torrent stay readable.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("create.peer_certificate_root.only_peers_holding_a_certificate_from_one",
+            "Only peers holding a certificate from one issuer can exchange this torrent’s files. Choose the issuer’s root " +
+            "certificate. Everyone with the .torrent can read it. Give each peer, and this device, its own PKCS #12 certificate " +
+            "naming this torrent or *. Chunks does not issue them."), style = MaterialTheme.typography.bodySmall)
+        Text(tr("create.peer_certificate_root.few_apps_support_this_web_seeds_magnet",
+            "Few apps support this. Web seeds, magnet links, browser peers and seeding through another client are not available for " +
+            "it. File names and sizes in the .torrent stay readable."), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = enabled, modifier = button) {
-            Text(if (root == null) "Choose the root certificate" else "Choose a different root certificate")
+            Text(if (root == null) tr("create.peer_certificate_root.choose_the_root_certificate", "Choose the root certificate") else tr("create.peer_certificate_root.choose_a_different_root_certificate",
+                "Choose a different root certificate"))
         }
     }
     if (root != null) {
-        Text("Peers need a certificate from ${root.subject}\nSHA-256 ${root.sha256}\nValid until " +
-            java.text.DateFormat.getDateInstance().format(root.notAfter), style = MaterialTheme.typography.bodySmall)
+        Text(tr("create.peer_certificate_root.peers_need_a_certificate_from_sha_256",
+            "Peers need a certificate from {subject}\nSHA-256 {sha256}\nValid until {getDateInstanceFormat}",
+            root.subject, root.sha256, java.text.DateFormat.getDateInstance().format(root.notAfter)), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { problem = null; change(null) }, enabled = enabled, modifier = button) {
-            Text("Remove the certificate requirement")
+            Text(tr("create.peer_certificate_root.remove_the_certificate_requirement", "Remove the certificate requirement"))
         }
     }
     problem?.let {

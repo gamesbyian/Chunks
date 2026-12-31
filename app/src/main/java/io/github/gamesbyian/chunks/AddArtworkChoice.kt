@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** 
  * Product-wide collection/display must both be enabled to offer a per-Add choice.
@@ -78,18 +79,20 @@ internal fun AddArtworkChoice(
     Column(Modifier.fillMaxWidth()) {
         OutlinedButton(onClick = { disclosure.value = !expanded },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                stateDescription = if (expanded) "Expanded" else "Collapsed"
-            }) { Text("Artwork & metadata") }
+                stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
+            }) { Text(tr("common.artwork_metadata", "Artwork & metadata")) }
         if (expanded) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.ADD_ARTWORK_CHOICE)
                 .toggleable(automatic, enabled = enabled, role = Role.Checkbox, onValueChange = onAutomatic),
                 verticalAlignment = Alignment.CenterVertically) {
                 Checkbox("AddArtworkChoice.1", checked = automatic, onCheckedChange = null, enabled = enabled)
-                Text("Automatically identify and fetch artwork & metadata", Modifier.padding(start = 8.dp))
+                Text(tr("add_artwork_choice.automatically_identify_and_fetch_artwork_metadata",
+                    "Automatically identify and fetch artwork & metadata"), Modifier.padding(start = 8.dp))
             }
-            Text("Uses your provider consent and privacy settings. Turning this off excludes this exact transfer before Add. " +
-                "Existing exclusions stay off after restart; Details still allows manual artwork corrections.",
+            Text(tr("add_artwork_choice.uses_your_provider_consent_and_privacy_settings",
+                "Uses your provider consent and privacy settings. Turning this off excludes this exact transfer before Add. Existing " +
+                "exclusions stay off after restart; Details still allows manual artwork corrections."),
                 style = MaterialTheme.typography.bodySmall)
         }
     }

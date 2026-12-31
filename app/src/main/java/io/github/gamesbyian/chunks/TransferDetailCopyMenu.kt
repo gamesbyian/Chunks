@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import java.time.Instant
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** [privacyScope] names the exact client whose lock governs these details, when a caller hands files to another app. */
 internal class DetailCopyOwner(val generation: Any, val privacyScope: String? = null, val current: () -> Boolean)
@@ -104,21 +105,25 @@ internal fun CopyDetailValue(owner: DetailCopyOwner?, label: String, value: Stri
 internal fun transferDetailCopyValues(
     transfer: UnifiedTransferObservation, observedAtEpochMillis: Long?
 ): List<Pair<String, String>> = buildList {
-    val idLabel = if (transfer.key.environment == EnvironmentSnapshots.LOCAL) "Copy Local transfer ID" else "Copy infohash"
+    val idLabel = if (transfer.key.environment == EnvironmentSnapshots.LOCAL) tr("transfer_detail_copy_menu.copy_local_transfer_id",
+        "Copy Local transfer ID") else tr("common.copy_infohash",
+        "Copy infohash")
     add(idLabel to transfer.key.displayedClientId)
-    add("Copy display name" to transfer.displayName)
+    add(tr("transfer_detail_copy_menu.copy_display_name", "Copy display name") to transfer.displayName)
     if (transfer.originalName != transfer.displayName)
-        add("Copy original torrent name" to transfer.originalName)
-    add("Copy reported transfer status" to transferAtAGlance(transfer))
+        add(tr("transfer_detail_copy_menu.copy_original_torrent_name", "Copy original torrent name") to transfer.originalName)
+    add(tr("transfer_detail_copy_menu.copy_reported_transfer_status", "Copy reported transfer status") to transferAtAGlance(transfer))
     transfer.sizeBytes?.let {
-        add("Copy displayed size" to Units.bytes(it))
-        add("Copy exact size in bytes" to it.toString())
+        add(tr("transfer_detail_copy_menu.copy_displayed_size", "Copy displayed size") to Units.bytes(it))
+        add(tr("transfer_detail_copy_menu.copy_exact_size_in_bytes", "Copy exact size in bytes") to it.toString())
     }
-    transfer.downloadBytesPerSecond?.let { add("Copy download rate in bytes per second" to it.toString()) }
-    transfer.uploadBytesPerSecond?.let { add("Copy upload rate in bytes per second" to it.toString()) }
-    transfer.reportedSaveFolder?.let { add("Copy reported save folder" to it) }
-    transfer.addedAtEpochMillis?.let { add("Copy added time in UTC" to Instant.ofEpochMilli(it).toString()) }
-    observedAtEpochMillis?.let { add("Copy last observation time in UTC" to Instant.ofEpochMilli(it).toString()) }
+    transfer.downloadBytesPerSecond?.let { add(tr("transfer_detail_copy_menu.copy_download_rate_in_bytes_per_second",
+        "Copy download rate in bytes per second") to it.toString()) }
+    transfer.uploadBytesPerSecond?.let { add(tr("transfer_detail_copy_menu.copy_upload_rate_in_bytes_per_second",
+        "Copy upload rate in bytes per second") to it.toString()) }
+    transfer.reportedSaveFolder?.let { add(tr("transfer_detail_copy_menu.copy_reported_save_folder", "Copy reported save folder") to it) }
+    transfer.addedAtEpochMillis?.let { add(tr("transfer_detail_copy_menu.copy_added_time_in_utc", "Copy added time in UTC") to Instant.ofEpochMilli(it).toString()) }
+    observedAtEpochMillis?.let { add(tr("transfer_detail_copy_menu.copy_last_observation_time_in_utc", "Copy last observation time in UTC") to Instant.ofEpochMilli(it).toString()) }
 }
 
 @Composable
@@ -128,7 +133,7 @@ internal fun TransferDetailCopyMenu(
     var open by remember(owner.generation) { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Copy transfer information")
+            Text(tr("transfer_detail_copy_menu.copy_transfer_information", "Copy transfer information"))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val choices = remember(transfer, observedAtEpochMillis) {

@@ -62,6 +62,8 @@ class ArtworkPicker internal constructor(
     private val seen = HashSet<String>()
     private val looks = ArrayList<Pair<Long, Float>>()
 
+    internal fun say(message: String) = mutable.update { it.copy(message = message) }
+
     fun choose(choice: ArtworkPickerChoice) = mutable.update { it.copy(choice = choice, message = null) }
 
     /** Claims [url] so two sources never load the same image twice. */

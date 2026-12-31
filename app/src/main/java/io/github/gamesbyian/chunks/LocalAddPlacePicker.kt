@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 private fun LocalPlaceList(rows: List<LocalPlaceShortcuts.Row>, selected: LocalDownloadPlace?, enabled: Boolean,
@@ -41,7 +42,7 @@ private fun LocalPlaceList(rows: List<LocalPlaceShortcuts.Row>, selected: LocalD
                 RadioButton("LocalDownloadPlacePicker.1", selected = isSelected, onClick = null, enabled = enabled && choice.verified)
                 Column(Modifier.padding(start = 8.dp)) {
                     Text(choice.place.title + if (pinned) " · pinned" else "")
-                    Text(choice.failure?.let { "Unavailable: $it" } ?: choice.place.detail, style = MaterialTheme.typography.bodySmall)
+                    Text(choice.failure?.let { tr("local_add_place_picker.unavailable", "Unavailable: {value}", it) } ?: choice.place.detail, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -68,37 +69,45 @@ internal fun LocalAddPlaceChoices(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         LocalPlaceList(rows, resolution.selected, enabled, onChoose)
         if (shortcuts.pinned != null && rows.singleOrNull { it.pinned && it.choice.verified } == null)
-            Text("Pinned download location is unavailable.", style = small)
+            Text(tr("local_add_place_picker.pinned_download_location_is_unavailable", "Pinned download location is unavailable."), style = small)
         resolution.notice?.let {
             SelectableMessage(it, style = small, color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
         }
         if (oneTime) Text(when {
             defaultResolution?.provenance == LocalPlaceResolution.Provenance.FALLBACK ->
-                "For this Add only. Your saved default is unavailable, so new Adds use a temporary location."
-            defaultResolution?.selected != null -> "For this Add only. Default: " + defaultResolution.selected.title
-            else -> "For this Add only."
+                tr("local_add_place_picker.for_this_add_only_your_saved_default",
+                    "For this Add only. Your saved default is unavailable, so new Adds use a temporary location.")
+            defaultResolution?.selected != null -> tr("local_add_place_picker.for_this_add_only_default",
+                "For this Add only. Default: {selectedTitle}",
+                defaultResolution.selected.title)
+            else -> tr("local_add_place_picker.for_this_add_only", "For this Add only.")
         }, style = small)
         val clipboard = rememberInformationClipboard(resolution.selected ?: "", sensitive = true) { enabled }
         ResponsiveActionGroup(maxColumns = 2) { cell ->
-            if (oneTime) OutlinedButton(onUseDefault, cell, enabled = enabled) { Text("Use default") }
-            if (oneTime && chosen != null) OutlinedButton({ onSaveDefault(chosen) }, cell, enabled = enabled) { Text("Save as default") }
+            if (oneTime) OutlinedButton(onUseDefault, cell, enabled = enabled) { Text(tr("common.use_default", "Use default")) }
+            if (oneTime && chosen != null) OutlinedButton({ onSaveDefault(chosen) }, cell, enabled = enabled) { Text(tr("common.save_as_default",
+                "Save as default")) }
             if (resolution.provenance == LocalPlaceResolution.Provenance.SAVED_CHOICE ||
                 resolution.provenance == LocalPlaceResolution.Provenance.FALLBACK)
-                OutlinedButton(onUseAutomatic, cell, enabled = enabled) { Text("Forget default") }
+                OutlinedButton(onUseAutomatic, cell, enabled = enabled) { Text(tr("common.forget_default", "Forget default")) }
             if (onPin != null && chosen != null && selectedRow?.pinned == false)
-                OutlinedButton({ onPin(chosen) }, cell, enabled = enabled) { Text(if (shortcuts.pinned == null) "Pin" else "Pin instead") }
+                OutlinedButton({ onPin(chosen) }, cell, enabled = enabled) { Text(if (shortcuts.pinned == null) tr("common.pin", "Pin") else tr("local_add_place_picker.pin_instead",
+                    "Pin instead")) }
             else if (onPin != null && shortcuts.pinned != null)
-                OutlinedButton({ onPin(null) }, cell, enabled = enabled) { Text("Unpin") }
+                OutlinedButton({ onPin(null) }, cell, enabled = enabled) { Text(tr("common.unpin", "Unpin")) }
             if (resolution.selected != null)
-                OutlinedButton({ clipboard.copy(resolution.selected.title) }, cell, enabled = enabled) { Text("Copy name") }
+                OutlinedButton({ clipboard.copy(resolution.selected.title) }, cell, enabled = enabled) { Text(tr("local_add_place_picker.copy_name",
+                    "Copy name")) }
             if (shortcuts.recent.isNotEmpty() && onPin != null)
-                OutlinedButton(onClearRecent, cell, enabled = enabled) { Text("Clear recent") }
+                OutlinedButton(onClearRecent, cell, enabled = enabled) { Text(tr("local_add_place_picker.clear_recent", "Clear recent")) }
         }
         // Android 10 only: an explicit, user-started request; the regular write check still decides.
         if (resolution.choices.any { it.needsStoragePermission }) TextButton(onClick = onRequestStoragePermission, enabled = enabled,
             modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Allow storage access for Downloads/" + LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
+            Text(tr("local_add_place_picker.allow_storage_access_for_downloads",
+                "Allow storage access for Downloads/{publicFOLDERNAME}",
+                LocalDownloadPlaces.PUBLIC_FOLDER_NAME))
         }
     }
 }
@@ -132,7 +141,8 @@ internal fun LocalAddPlaceShortcutsPicker(
                 val updated = withContext(Dispatchers.IO) {
                     try { update() } catch (_: SecurityException) { null }
                 }
-                if (updated == null) notice = "The download location shortcuts could not be saved."
+                if (updated == null) notice = tr("local_add_place_picker.the_download_location_shortcuts_could_not_be",
+                    "The download location shortcuts could not be saved.")
                 else placeShortcuts = updated
             } finally {
                 saving = false

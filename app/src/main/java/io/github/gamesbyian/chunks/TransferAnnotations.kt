@@ -6,9 +6,13 @@ import java.time.format.DateTimeParseException
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-internal enum class AnnotationType(val label: String) {
-    TEXT("Text"), INTEGER("Whole number"), DATE("Date"), FLAG("Yes or no")
+internal enum class AnnotationType(private val labelMessage: Message) {
+    TEXT(message("transfer_annotations.text", "Text")), INTEGER(message("transfer_annotations.whole_number", "Whole number")), DATE(message("transfer_annotations.date", "Date")), FLAG(message("transfer_annotations.yes_or_no", "Yes or no"));
+    val label: String get() = labelMessage.text
 }
 
 internal data class TransferAnnotation(val name: String, val type: AnnotationType, val value: String) {
@@ -40,7 +44,7 @@ internal data class TransferAnnotation(val name: String, val type: AnnotationTyp
             rows.all { draft(it.name, it.type, it.value) == it }
 
         private fun document(rows: List<TransferAnnotation>): JSONObject {
-            require(accepts(rows)) { "Invalid typed annotations" }
+            require(accepts(rows)) { tr("transfer_annotations.invalid_typed_annotations", "Invalid typed annotations") }
             val values = JSONArray()
             rows.forEach { row ->
                 val scalar = when (row.type) {
@@ -68,23 +72,25 @@ internal data class TransferAnnotation(val name: String, val type: AnnotationTyp
             val rows = List(values.length()) { index ->
                 val entry = values.getJSONObject(index)
                 require(entry.keys().asSequence().toSet() == setOf("name", "type", "value"))
-                val name = entry.opt("name") as? String ?: error("Invalid annotation name")
-                val type = AnnotationType.valueOf(entry.opt("type") as? String ?: error("Invalid annotation type"))
+                val name = entry.opt("name") as? String ?: error(tr("transfer_annotations.invalid_annotation_name",
+                    "Invalid annotation name"))
+                val type = AnnotationType.valueOf(entry.opt("type") as? String ?: error(tr("transfer_annotations.invalid_annotation_type",
+                    "Invalid annotation type")))
                 val value = entry.opt("value")
                 val scalar = when (type) {
                     AnnotationType.INTEGER -> if (value is Int || value is Long) value.toString() else null
                     AnnotationType.FLAG -> (value as? Boolean)?.toString()
                     else -> value as? String
-                } ?: error("Invalid annotation value")
+                } ?: error(tr("transfer_annotations.invalid_annotation_value", "Invalid annotation value"))
                 TransferAnnotation(name, type, scalar)
             }
-            check(accepts(rows)) { "Invalid saved annotations" }
+            check(accepts(rows)) { tr("transfer_annotations.invalid_saved_annotations", "Invalid saved annotations") }
             return rows
         }
     }
 
     val displayValue: String get() = when (type) {
-        AnnotationType.FLAG -> if (value == "true") "Yes" else "No"
+        AnnotationType.FLAG -> if (value == "true") tr("common.yes", "Yes") else tr("common.no", "No")
         else -> value
     }
 }

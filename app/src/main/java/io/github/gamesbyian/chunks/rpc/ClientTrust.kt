@@ -22,6 +22,7 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import okhttp3.OkHttpClient
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One saved account at one exact server address. A certificate choice never applies to any other. */
 internal data class ClientAccount(val origin: String, val name: String) {
@@ -40,7 +41,8 @@ internal data class ClientAccount(val origin: String, val name: String) {
 }
 
 /** The server showed a certificate other than the one the person chose. Its own type, so it is never "not trusted yet". */
-internal class SavedCertificateMismatch : CertificateException("The server's certificate is not the one saved for this client")
+internal class SavedCertificateMismatch : CertificateException(tr("rpc.client_trust.the_servers_certificate_is_not_the_one",
+    "The server's certificate is not the one saved for this client"))
 
 /**
  * What the person accepts for one [ClientAccount], instead of the device's authorities: either one imported certificate
@@ -67,7 +69,8 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
 
     private fun checkAuthority() {
         try { authority?.checkValidity() } catch (expired: CertificateException) {
-            throw SSLException("The saved certificate authority is not valid now", expired)
+            throw SSLException(tr("rpc.client_trust.the_saved_certificate_authority_is_not_valid",
+                "The saved certificate authority is not valid now"), expired)
         }
     }
 
@@ -92,11 +95,12 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
 
     private inner class Pinned : X509TrustManager {
         override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {
-            val shown = chain?.firstOrNull() ?: throw CertificateException("No certificate")
+            val shown = chain?.firstOrNull() ?: throw CertificateException(tr("rpc.client_trust.no_certificate", "No certificate"))
             if (matched(shown) == null) throw SavedCertificateMismatch()
             shown.checkValidity()
         }
-        override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?): Unit = throw CertificateException("Not a server")
+        override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?): Unit = throw CertificateException(tr("rpc.client_trust.not_a_server",
+            "Not a server"))
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
@@ -112,13 +116,15 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
         /** Refuses anything that is not one current certificate authority. */
         fun authority(certificate: X509Certificate): ClientTrust {
             require(certificate.basicConstraints >= 0) { NOT_AUTHORITY }
-            try { certificate.checkValidity() } catch (_: CertificateException) { throw IllegalArgumentException("This certificate authority is not valid now.") }
+            try { certificate.checkValidity() } catch (_: CertificateException) { throw IllegalArgumentException(tr("rpc.client_trust.this_certificate_authority_is_not_valid_now",
+                "This certificate authority is not valid now.")) }
             return ClientTrust(emptyList(), certificate)
         }
 
         fun authorityFile(bytes: ByteArray): ClientTrust {
             require(bytes.size in 1..MAX_FILE) { NOT_CERTIFICATE }
-            require("PRIVATE KEY" !in String(bytes, Charsets.ISO_8859_1)) { "This file contains a private key. Choose the certificate alone; the key belongs only on the server." }
+            require("PRIVATE KEY" !in String(bytes, Charsets.ISO_8859_1)) { tr("rpc.client_trust.this_file_contains_a_private_key_choose",
+                "This file contains a private key. Choose the certificate alone; the key belongs only on the server.") }
             val found = try { io.github.gamesbyian.chunks.CertificateFile.read(bytes) }
                 catch (_: CertificateException) { throw IllegalArgumentException(NOT_CERTIFICATE) }
             return authority(found.singleOrNull() ?: throw IllegalArgumentException(NOT_CERTIFICATE))
@@ -150,8 +156,10 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
         fun keyDigest(certificate: X509Certificate) =
             MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded).toHexString()
 
-        private const val NOT_CERTIFICATE = "This is not one X.509 certificate file."
-        private const val NOT_AUTHORITY = "This certificate is for a single server, not a certificate authority. Use its fingerprint instead."
+        private val NOT_CERTIFICATE: String get() = tr("rpc.client_trust.this_is_not_one_x_509_certificate",
+            "This is not one X.509 certificate file.")
+        private val NOT_AUTHORITY: String get() = tr("rpc.client_trust.this_certificate_is_for_a_single_server",
+            "This certificate is for a single server, not a certificate authority. Use its fingerprint instead.")
     }
 }
 
@@ -175,7 +183,8 @@ internal data class ClientRoute(val socks: Boolean, val host: String, val port: 
 
     fun proxy(): Proxy {
         val address = InetSocketAddress(host, port)
-        if (address.isUnresolved) throw UnknownHostException("The proxy's name could not be found")
+        if (address.isUnresolved) throw UnknownHostException(tr("rpc.client_trust.the_proxys_name_could_not_be_found",
+            "The proxy's name could not be found"))
         ProxySignIns.expect(this, address)
         return Proxy(if (socks) Proxy.Type.SOCKS else Proxy.Type.HTTP, address)
     }
@@ -233,18 +242,20 @@ internal object ClientTrusts {
     private fun savedRoute(origin: String): ClientRoute? =
         when (val found = routes.lookup(origin)) {
             ClientRouteLookup.None -> null
-            ClientRouteLookup.Unreadable -> throw IOException("The saved proxy for this client cannot be read")
+            ClientRouteLookup.Unreadable -> throw IOException(tr("rpc.client_trust.the_saved_proxy_for_this_client_cannot",
+                "The saved proxy for this client cannot be read"))
             is ClientRouteLookup.Saved -> found.route
         }
 
     private fun account(url: URL, name: String): ClientAccount =
         ClientAccount.of("https://${url.host}:${if (url.port == -1) url.defaultPort else url.port}", name)
-            ?: throw SSLException("This client's address is not one server")
+            ?: throw SSLException(tr("rpc.client_trust.this_clients_address_is_not_one_server", "This client's address is not one server"))
 
     private fun savedTrust(account: ClientAccount): ClientTrust? =
         when (val found = source.lookup(account)) {
             ClientTrustLookup.None -> null
-            ClientTrustLookup.Unreadable -> throw SSLException("The saved certificate choice cannot be read")
+            ClientTrustLookup.Unreadable -> throw SSLException(tr("rpc.client_trust.the_saved_certificate_choice_cannot_be_read",
+                "The saved certificate choice cannot be read"))
             is ClientTrustLookup.Saved -> found.trust
         }
 

@@ -21,7 +21,7 @@ class BatchLocalCopyTest {
             magnetFor = { if (it.name == "T3") null else "magnet:?xt=urn:btih:${it.infoHash}" },
             addMetadataOnly = { m -> added += m
                 when {
-                    m.endsWith(item(2).infoHash) -> LocalAddResult.Refused("This torrent is already in the local engine")
+                    m.endsWith(item(2).infoHash) -> LocalAddResult.Refused("already here, in any language", alreadyHere = true)
                     m.endsWith(item(4).infoHash) -> LocalAddResult.Refused("Choose an existing folder for this download")
                     else -> LocalAddResult.FetchingMetadata(status(m.takeLast(40)))
                 }

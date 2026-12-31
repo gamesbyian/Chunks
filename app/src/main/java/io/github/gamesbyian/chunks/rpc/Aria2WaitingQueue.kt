@@ -1,8 +1,13 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+
 /** Absolute positions in the exact complete native waiting list, including other downloads. */
-internal enum class Aria2QueueMove(val label: String) {
-    FRONT("Move to front"), EARLIER("Move one position earlier"), LATER("Move one position later"), BACK("Move to back")
+internal enum class Aria2QueueMove(private val labelMessage: Message) {
+    FRONT(message("common.move_to_front", "Move to front")), EARLIER(message("common.move_one_position_earlier", "Move one position earlier")), LATER(message("common.move_one_position_later", "Move one position later")), BACK(message("common.move_to_back",
+        "Move to back"));
+    val label: String get() = labelMessage.text
 }
 
 internal data class Aria2WaitingQueue internal constructor(

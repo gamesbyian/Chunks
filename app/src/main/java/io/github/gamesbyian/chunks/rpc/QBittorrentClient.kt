@@ -12,6 +12,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Authenticated qBittorrent WebUI API v2 client (4.x and 5.x).
@@ -123,10 +127,11 @@ internal class QBittorrentClient(
             BandwidthField.ALTERNATE_UPLOAD -> "alt_up_limit"
         }
         val bytes = when (target) {
-            is BandwidthTarget.Stored -> throw ClientRefusedException("No separate saved rate")
+            is BandwidthTarget.Stored -> throw ClientRefusedException(tr("common.no_separate_saved_rate", "No separate saved rate"))
             BandwidthTarget.Unlimited -> 0L
             is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 && it % 1024L == 0L }
-                ?: throw ClientRefusedException("qBittorrent stores limits in whole KiB/s")
+                ?: throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_stores_limits_in_whole_kib_s",
+                    "qBittorrent stores limits in whole KiB/s"))
         }
         form("app/setPreferences", "json" to JSONObject().put(key, bytes).toString())
     }
@@ -182,11 +187,13 @@ internal class QBittorrentClient(
         pendingRemoval: Pair<RemoteAdmission, String>? = null): RemoteAdmission? {
         val version = text(request("GET", "app/version", maxResponseBytes = 128), 128)
         if (version !in admissionVersions)
-            throw IOException("Review the connected qBittorrent version")
+            throw IOException(tr("rpc.q_bittorrent_client.review_the_connected_qbittorrent_version",
+                "Review the connected qBittorrent version"))
         val generation = loginGeneration
         val prefs = ExactRpcJson.objectBody(
             request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
-        val limits = readQueueLimits(prefs) ?: throw IOException("Queue limits unavailable")
+        val limits = readQueueLimits(prefs) ?: throw IOException(tr("rpc.q_bittorrent_client.queue_limits_unavailable",
+            "Queue limits unavailable"))
         if (limits.queueing == false && pressureOnly) return null
         require(limits.queueing == true)
         val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}",
@@ -216,7 +223,8 @@ internal class QBittorrentClient(
         applyReviewedAdmissionStep(review, mode, selected, stopped, removals,
             { pending -> admissionSnapshot(review.target.hash, false, pending) }) { hash, victim, remove, dispatch ->
             val before = {
-                if (!review.boundTo(this, loginGeneration)) throw ClientRefusedException("Connection changed")
+                if (!review.boundTo(this, loginGeneration)) throw ClientRefusedException(tr("rpc.q_bittorrent_client.connection_changed",
+                    "Connection changed"))
                 dispatch()
             }
             if (remove)
@@ -244,12 +252,14 @@ internal class QBittorrentClient(
     override suspend fun queueRoster(): ReviewedQueueRoster {
         val version = text(request("GET", "app/version", maxResponseBytes = 128), 128)
         val owner = queueOwners[version]
-            ?: throw IOException("Reviewed queue moves require qBittorrent 4.6.3, 5.1.0, 5.1.4 or 5.3.1")
+            ?: throw IOException(tr("rpc.q_bittorrent_client.reviewed_queue_moves_require_qbittorrent_4_6",
+                "Reviewed queue moves require qBittorrent 4.6.3, 5.1.0, 5.1.4 or 5.3.1"))
         // Keep only this switch from the exact preferences read. The rest can contain secrets.
         val preferences = ExactRpcJson.objectBody(
             request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
         if (preferences.opt("queueing_enabled") != true)
-            throw IOException("Native qBittorrent queueing is disabled or unknown")
+            throw IOException(tr("rpc.q_bittorrent_client.native_qbittorrent_queueing_is_disabled_or_unknown",
+                "Native qBittorrent queueing is disabled or unknown"))
         val rows = ExactRpcJson.arrayBody(
             request("GET", "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}",
                 maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY))
@@ -312,7 +322,8 @@ internal class QBittorrentClient(
      * transfer at once), so enabling always sends the pair; turning off sends only the switch.
      */
     override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
-        if (target.keepOff) throw ClientRefusedException("qBittorrent cannot restore inactive seeding values")
+        if (target.keepOff) throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_cannot_restore_inactive_seeding_values",
+            "qBittorrent cannot restore inactive seeding values"))
         val (enabledKey, valueKey) = when (field) {
             SeedingLimitField.RATIO -> "max_ratio_enabled" to "max_ratio"
             SeedingLimitField.SEEDING_TIME -> "max_seeding_time_enabled" to "max_seeding_time"
@@ -323,12 +334,13 @@ internal class QBittorrentClient(
             SeedingLimitTarget.Off -> json.put(enabledKey, false)
             is SeedingLimitTarget.Ratio -> {
                 if (field != SeedingLimitField.RATIO || target.value.signum() <= 0)
-                    throw ClientRefusedException("Choose a positive ratio")
+                    throw ClientRefusedException(tr("rpc.q_bittorrent_client.choose_a_positive_ratio", "Choose a positive ratio"))
                 json.put(enabledKey, true).put(valueKey, target.value.toDouble())
             }
             is SeedingLimitTarget.Minutes -> {
                 if (field == SeedingLimitField.RATIO || target.minutes !in 1..Int.MAX_VALUE.toLong())
-                    throw ClientRefusedException("Choose a positive number of minutes")
+                    throw ClientRefusedException(tr("rpc.q_bittorrent_client.choose_a_positive_number_of_minutes",
+                        "Choose a positive number of minutes"))
                 json.put(enabledKey, true).put(valueKey, target.minutes)
             }
         }
@@ -371,16 +383,17 @@ internal class QBittorrentClient(
         val json = JSONObject()
         when (field) {
             ScheduleField.ENABLED -> json.put("scheduler_enabled",
-                (target as? ScheduleTarget.Switch)?.on ?: throw ClientRefusedException("Choose on or off"))
+                (target as? ScheduleTarget.Switch)?.on ?: throw ClientRefusedException(tr("common.choose_on_or_off", "Choose on or off")))
             ScheduleField.START, ScheduleField.END -> {
                 val minute = (target as? ScheduleTarget.Minute)?.minute?.takeIf { it in 0..1439 }
-                    ?: throw ClientRefusedException("Choose a time of day")
+                    ?: throw ClientRefusedException(tr("common.choose_a_time_of_day", "Choose a time of day"))
                 val prefix = if (field == ScheduleField.START) "schedule_from" else "schedule_to"
                 json.put("${prefix}_hour", minute / 60).put("${prefix}_min", minute % 60)
             }
             ScheduleField.DAYS -> json.put("scheduler_days", ClientScheduleEditor.qbittorrentDays(
-                (target as? ScheduleTarget.Days)?.days ?: throw ClientRefusedException("Choose days"))
-                ?: throw ClientRefusedException("qBittorrent schedules every day, weekdays, weekends or one day"))
+                (target as? ScheduleTarget.Days)?.days ?: throw ClientRefusedException(tr("common.choose_days", "Choose days")))
+                ?: throw ClientRefusedException(tr("common.qbittorrent_schedules_every_day_weekdays_weekends_or",
+                    "qBittorrent schedules every day, weekdays, weekends or one day")))
         }
         form("app/setPreferences", "json" to json.toString(), reauthenticate = false)
     }
@@ -425,11 +438,13 @@ internal class QBittorrentClient(
                 val prefs = ExactRpcJson.objectBody(
                     request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
                 if (readDownloads(prefs) == reviewed) addStoppedKey(prefs) else null
-            } ?: throw ClientRefusedException("Review the current qBittorrent download defaults again")
+            } ?: throw ClientRefusedException(tr("rpc.q_bittorrent_client.review_the_current_qbittorrent_download_defaults_again",
+                "Review the current qBittorrent download defaults again"))
             DownloadsField.PREALLOCATE -> "preallocate_all"
             DownloadsField.PARTIAL_SUFFIX -> "incomplete_files_ext"
             DownloadsField.QUEUE_NEW_FIRST -> if (reviewed.queueNewFirst != null) "add_to_top_of_queue"
-                else throw ClientRefusedException("qBittorrent did not report its queue default")
+                else throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_did_not_report_its_queue_default",
+                    "qBittorrent did not report its queue default"))
         }
         form("app/setPreferences", "json" to JSONObject().put(key, on).toString(), reauthenticate = false)
     }
@@ -444,10 +459,13 @@ internal class QBittorrentClient(
         val automatic = optionalRead {
             val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info", reauthenticate = false))
             (0 until rows.length()).count { rows.getJSONObject(it).opt("auto_tmm") != false }
-        } ?: throw ClientRefusedException("Could not check which transfers qBittorrent manages automatically")
+        } ?: throw ClientRefusedException(tr("rpc.q_bittorrent_client.could_not_check_which_transfers_qbittorrent_manages",
+            "Could not check which transfers qBittorrent manages automatically"))
         if (automatic > 0) throw ClientRefusedException(
-            "qBittorrent would move or change $automatic transfer(s) in automatic management. " +
-                "Turn that off for them in qBittorrent first")
+            tr("rpc.q_bittorrent_client.qbittorrent_would_move_or_change_transfer_s",
+                "qBittorrent would move or change {automatic} transfer(s) in automatic management. Turn that off for them in " +
+                "qBittorrent first",
+                automatic))
         form("app/setPreferences", "json" to JSONObject().put("save_path", folder).toString(), reauthenticate = false)
     }
 
@@ -460,9 +478,12 @@ internal class QBittorrentClient(
                 val row = rows.getJSONObject(it)
                 row.getLong("amount_left") != 0L || row.getDouble("progress") < 1.0
             }
-        } ?: throw ClientRefusedException("Could not check for unfinished transfers on qBittorrent")
+        } ?: throw ClientRefusedException(tr("rpc.q_bittorrent_client.could_not_check_for_unfinished_transfers_on",
+            "Could not check for unfinished transfers on qBittorrent"))
         if (unfinished > 0) throw ClientRefusedException(
-            "qBittorrent would move the files of $unfinished unfinished transfer(s). Finish them first")
+            tr("rpc.q_bittorrent_client.qbittorrent_would_move_the_files_of_unfinished",
+                "qBittorrent would move the files of {unfinished} unfinished transfer(s). Finish them first",
+                unfinished))
         form("app/setPreferences", "json" to JSONObject().put("temp_path_enabled", target.enabled)
             .put("temp_path", folder).toString(), reauthenticate = false)
     }
@@ -502,11 +523,14 @@ internal class QBittorrentClient(
         } else null
         val ignored = when {
             !cache || engine == "1" -> null
-            engine == "2" -> "libtorrent 2 ignores the disk cache size and expiry preferences"
-            else -> "Could not verify that this engine applies cache size and expiry"
+            engine == "2" -> tr("rpc.q_bittorrent_client.libtorrent_2_ignores_the_disk_cache_size",
+                "libtorrent 2 ignores the disk cache size and expiry preferences")
+            else -> tr("rpc.q_bittorrent_client.could_not_verify_that_this_engine_applies",
+                "Could not verify that this engine applies cache size and expiry")
         }
         val reasons = if (engine != "2")
-            modern.associateWith { "requires a confirmed libtorrent 2 engine" }
+            modern.associateWith { tr("rpc.q_bittorrent_client.requires_a_confirmed_libtorrent_2_engine",
+                "requires a confirmed libtorrent 2 engine") }
         else emptyMap()
         NativeDiskCache(values, sizeStepKiB = 1024, autoCacheExpressible = true,
             cacheIgnoredReason = ignored, readOnlyReasons = reasons)
@@ -515,10 +539,11 @@ internal class QBittorrentClient(
     /** One `app/setPreferences` write of exactly one disk/cache key. */
     override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
         ClientDiskCacheEditor.representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
-        val key = diskSettingNames[field] ?: throw ClientRefusedException("qBittorrent has no such disk setting")
+        val key = diskSettingNames[field] ?: throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_has_no_such_disk_setting",
+            "qBittorrent has no such disk setting"))
         val value = when (target) {
             DiskCacheTarget.Auto -> if (field == DiskCacheField.CACHE_SIZE) -1L
-                else throw ClientRefusedException("Choose a number")
+                else throw ClientRefusedException(tr("common.choose_a_number", "Choose a number"))
             is DiskCacheTarget.Value -> when {
                 field == DiskCacheField.DISK_QUEUE -> target.value * 1024
                 field.size -> target.value / 1024
@@ -539,7 +564,8 @@ internal class QBittorrentClient(
     override suspend fun advancedValues() = ClientAdvancedSettings(AdvancedSetting.read(advancedSettings,
         ExactRpcJson.objectBody(request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))))
     override suspend fun setAdvanced(setting: AdvancedSetting, value: Any) {
-        if (setting !in advancedSettings || !setting.accepts(value)) throw ClientRefusedException("qBittorrent has no such setting")
+        if (setting !in advancedSettings || !setting.accepts(value)) throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_has_no_such_setting",
+            "qBittorrent has no such setting"))
         form("app/setPreferences", "json" to JSONObject().put(setting.key, value).toString(), reauthenticate = false)
     }
 
@@ -569,11 +595,13 @@ internal class QBittorrentClient(
                 NativeNetwork.Encryption.PREFERRED -> 0
                 NativeNetwork.Encryption.REQUIRED -> 1
                 NativeNetwork.Encryption.DISABLED -> 2
-                else -> throw ClientRefusedException("qBittorrent has no such encryption rule")
+                else -> throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_has_no_such_encryption_rule",
+                    "qBittorrent has no such encryption rule"))
             })
             field == PeerBindingField.NETWORK && target is PeerBindingTarget.Place -> change.put("current_network_interface", target.value)
             field == PeerBindingField.ADDRESS && target is PeerBindingTarget.Place -> change.put("current_interface_address", target.value)
-            else -> throw ClientRefusedException("qBittorrent has no such setting")
+            else -> throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_has_no_such_setting",
+                "qBittorrent has no such setting"))
         }
         form("app/setPreferences", "json" to change.toString(), reauthenticate = false)
     }
@@ -592,7 +620,8 @@ internal class QBittorrentClient(
             field == PeerFilterField.ON && target is PeerFilterTarget.Switch -> change.put("ip_filter_enabled", target.on)
             field == PeerFilterField.TRACKERS && target is PeerFilterTarget.Switch -> change.put("ip_filter_trackers", target.on)
             field == PeerFilterField.SOURCE && target is PeerFilterTarget.Source -> change.put("ip_filter_path", target.value)
-            else -> throw ClientRefusedException("qBittorrent has no such setting")
+            else -> throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_has_no_such_setting",
+                "qBittorrent has no such setting"))
         }
         form("app/setPreferences", "json" to change.toString(), reauthenticate = false)
     }
@@ -620,7 +649,7 @@ internal class QBittorrentClient(
     /** One `app/setPreferences` write of exactly one network key. */
     override suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
         if (field == NetworkField.ATTEMPTS_PER_SECOND && ClientNetworkEditor.representable(reviewed, field, target) != null)
-            throw ClientRefusedException("Unsupported connection attempt rate")
+            throw ClientRefusedException(tr("common.unsupported_connection_attempt_rate", "Unsupported connection attempt rate"))
         val key = when (field) {
             NetworkField.DHT -> "dht"
             NetworkField.PEX -> "pex"
@@ -628,7 +657,8 @@ internal class QBittorrentClient(
             NetworkField.PORT_FORWARDING -> "upnp"
             NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.GLOBAL_DOWNLOAD_CEILING,
             NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS,
-            NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
+            NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException(tr("common.rtorrent_default_only",
+                "rTorrent default only"))
             NetworkField.PEERS_GLOBAL -> "max_connec"
             NetworkField.PEERS_PER_TORRENT -> "max_connec_per_torrent"
             NetworkField.ATTEMPTS_PER_SECOND -> "connection_speed"
@@ -638,10 +668,10 @@ internal class QBittorrentClient(
         val json = JSONObject()
         when (target) {
             is NetworkTarget.Switch -> json.put(key, target.on)
-            NetworkTarget.Inherit -> throw ClientRefusedException("No inherited peer limit here")
+            NetworkTarget.Inherit -> throw ClientRefusedException(tr("common.no_inherited_peer_limit_here", "No inherited peer limit here"))
             NetworkTarget.Unlimited -> json.put(key, -1)
             is NetworkTarget.Count -> json.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
-                ?: throw ClientRefusedException("Invalid qBittorrent limit"))
+                ?: throw ClientRefusedException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_limit", "Invalid qBittorrent limit")))
         }
         form("app/setPreferences", "json" to json.toString())
     }
@@ -649,7 +679,7 @@ internal class QBittorrentClient(
     /** One `app/setPreferences` write of exactly one active-limit key (-1 = unlimited). */
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
         if (field == QueueField.QUEUEING) {
-            val on = (target as? QueueTarget.Switch)?.on ?: throw ClientRefusedException("Choose on or off")
+            val on = (target as? QueueTarget.Switch)?.on ?: throw ClientRefusedException(tr("common.choose_on_or_off", "Choose on or off"))
             form("app/setPreferences", "json" to JSONObject().put("queueing_enabled", on).toString())
             return
         }
@@ -659,17 +689,19 @@ internal class QBittorrentClient(
             QueueField.TOTAL -> "max_active_torrents"
             QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> {
                 if (target !is QueueTarget.Threshold || ClientQueueEditor.representable(reviewed, field, target) != null)
-                    throw ClientRefusedException("Review the slow transfer thresholds first")
+                    throw ClientRefusedException(tr("rpc.q_bittorrent_client.review_the_slow_transfer_thresholds_first",
+                        "Review the slow transfer thresholds first"))
                 val setting = JSONObject().put(requireNotNull(field.thresholdKey), target.count)
                 form("app/setPreferences", "json" to setting.toString())
                 return
             }
-            QueueField.STALLED_MINUTES -> throw ClientRefusedException("Transmission setting only")
+            QueueField.STALLED_MINUTES -> throw ClientRefusedException(tr("common.transmission_setting_only", "Transmission setting only"))
             QueueField.CHECKING -> if (reviewed.checking != null) "max_active_checking_torrents"
-                else throw ClientRefusedException("This qBittorrent has no checking limit")
+                else throw ClientRefusedException(tr("rpc.q_bittorrent_client.this_qbittorrent_has_no_checking_limit",
+                    "This qBittorrent has no checking limit"))
             QueueField.EXEMPT_SLOW -> {
                 if (reviewed.exemptSlow == null || target !is QueueTarget.Switch)
-                    throw ClientRefusedException("Review the slow torrent setting first")
+                    throw ClientRefusedException(tr("common.review_the_slow_torrent_setting_first", "Review the slow torrent setting first"))
                 form("app/setPreferences", "json" to JSONObject().put("dont_count_slow_torrents", target.on).toString())
                 return
             }
@@ -677,10 +709,12 @@ internal class QBittorrentClient(
         }
         val value = when (target) {
             QueueTarget.Unlimited -> if (field == QueueField.CHECKING)
-                throw ClientRefusedException("Choose a number of checking transfers") else -1L
+                throw ClientRefusedException(tr("common.choose_a_number_of_checking_transfers", "Choose a number of checking transfers")) else -1L
             is QueueTarget.Slots -> target.count.takeIf { it in (if (field == QueueField.CHECKING) 1L else 0L)..Int.MAX_VALUE.toLong() }
-                ?: throw ClientRefusedException("Invalid qBittorrent active limit")
-            is QueueTarget.StoredSlots, is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+                ?: throw ClientRefusedException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_active_limit",
+                    "Invalid qBittorrent active limit"))
+            is QueueTarget.StoredSlots, is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException(tr("common.choose_a_number_of_transfers",
+                "Choose a number of transfers"))
         }
         form("app/setPreferences", "json" to JSONObject().put(key, value).toString())
     }
@@ -756,7 +790,9 @@ internal class QBittorrentClient(
         if (webApi == null) session()
         // It replaces an existing file without a word, so a version that cannot list a folder is not asked.
         return if (compare(webApi.orEmpty(), listOf(2, 11, 2)) >= 0) null
-            else "Renaming needs qBittorrent 5. Older versions replace a file that has the new name and cannot show Chunks that there is one"
+            else tr("rpc.q_bittorrent_client.renaming_needs_qbittorrent_5_older_versions_replace",
+                "Renaming needs qBittorrent 5. Older versions replace a file that has the new name and cannot show Chunks that there " +
+                "is one")
     }
 
     /** Lower-case names of the files and folders directly in [folder], or null when there is no such folder. */
@@ -768,7 +804,8 @@ internal class QBittorrentClient(
         } catch (_: ClientNotFoundException) { return null }
         val rows = ExactRpcJson.arrayBody(reply)
         return (0 until rows.length()).map {
-            (rows.opt(it) as? String ?: throw IOException("qBittorrent did not report this folder"))
+            (rows.opt(it) as? String ?: throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_did_not_report_this_folder",
+                "qBittorrent did not report this folder")))
                 .trimEnd('/').substringAfterLast('/').lowercase(java.util.Locale.ROOT)
         }.toSet()
     }
@@ -777,7 +814,8 @@ internal class QBittorrentClient(
         fun folder(path: String) = path.substringBeforeLast('/').ifEmpty { "/" }
         fun name(path: String) = path.substringAfterLast('/').lowercase(java.util.Locale.ROOT)
         // The listing leaves hidden files out, so it can never show that such a name is free.
-        if (name(absent).startsWith('.')) throw ClientRefusedException("qBittorrent cannot check a name that starts with a dot")
+        if (name(absent).startsWith('.')) throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_cannot_check_a_name_that_starts",
+            "qBittorrent cannot check a name that starts with a dot"))
         val first = namesIn(folder(existing)) ?: return false
         if (name(existing) !in first) return false
         val second = if (folder(absent) == folder(existing)) first else namesIn(folder(absent))
@@ -808,13 +846,14 @@ internal class QBittorrentClient(
     private suspend fun readBannedText(): String {
         val preferences = ExactRpcJson.objectBody(
             request("GET", "app/preferences", maxResponseBytes = PREFERENCES_MAX_BYTES))
-        return preferences.opt("banned_IPs") as? String ?: throw IOException("qBittorrent did not report its banned addresses")
+        return preferences.opt("banned_IPs") as? String ?: throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_did_not_report_its_banned_addresses",
+            "qBittorrent did not report its banned addresses"))
     }
 
     /** `transfer/banPeers` takes host:port; qBittorrent bans the address on every transfer and ignores the port. */
     override suspend fun banPeerAddress(address: String) {
         val exact = requireNotNull(io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(address)
-            ?.takeIf { it == address }) { "Not one canonical address" }
+            ?.takeIf { it == address }) { tr("rpc.q_bittorrent_client.not_one_canonical_address", "Not one canonical address") }
         form("transfer/banPeers", "peers" to (if (':' in exact) "[$exact]:1" else "$exact:1"))
     }
 
@@ -825,7 +864,7 @@ internal class QBittorrentClient(
      */
     override suspend fun unbanPeerAddress(address: String) {
         val exact = requireNotNull(io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(address)
-            ?.takeIf { it == address }) { "Not one canonical address" }
+            ?.takeIf { it == address }) { tr("rpc.q_bittorrent_client.not_one_canonical_address", "Not one canonical address") }
         val lines = readBannedText().split('\n')
         val kept = lines.filter { io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(it) != exact }
         if (kept.size == lines.size) return
@@ -852,18 +891,24 @@ internal class QBittorrentClient(
                 wire.exchange(QBittorrentReadOnlyRpc.Request(URI(webRoot.toString() + "api/v2/torrents/export?hash=$exact"),
                     "GET", null, origin, session, maxResponseBytes = TorrentMetainfoReader.MAX_BYTES + 1))
             } catch (e: CancellationException) { throw e } catch (failure: Exception) {
-                throw TransportFailure.wrap("qBittorrent connection or response failed", failure)
+                throw TransportFailure.wrap(tr("common.qbittorrent_connection_or_response_failed",
+                    "qBittorrent connection or response failed"), failure)
             }
             when (response.status) {
                 200 -> {
-                    val raw = response.raw ?: throw IOException("qBittorrent export reply was not binary")
+                    val raw = response.raw ?: throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_export_reply_was_not_binary",
+                        "qBittorrent export reply was not binary"))
                     if (raw.isEmpty() || raw.size > TorrentMetainfoReader.MAX_BYTES)
-                        throw IOException("qBittorrent export reply has an unexpected size")
+                        throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_export_reply_has_an_unexpected_size",
+                            "qBittorrent export reply has an unexpected size"))
                     return@withContext raw
                 }
-                403 -> { cookie = null; if (generation != null || relogged) throw ClientRefusedException("qBittorrent session was refused"); relogged = true }
+                403 -> { cookie = null; if (generation != null || relogged) throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_session_was_refused",
+                    "qBittorrent session was refused")); relogged = true }
                 404, 409 -> return@withContext null
-                else -> throw ClientRefusedException("qBittorrent HTTP ${response.status}")
+                else -> throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_http",
+                    "qBittorrent HTTP {status}",
+                    response.status))
             }
         }
         @Suppress("UNREACHABLE_CODE") null
@@ -901,9 +946,11 @@ internal class QBittorrentClient(
         val exact = ClientHashes.requireHash(hash)
         val body = request("GET", "torrents/info?hashes=$exact", maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
         val rows = ExactRpcJson.arrayBody(body)
-        if (rows.length() != 1) throw IOException("qBittorrent does not list this transfer once")
+        if (rows.length() != 1) throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_does_not_list_this_transfer_once",
+            "qBittorrent does not list this transfer once"))
         val row = rows.getJSONObject(0)
-        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException("qBittorrent reported another transfer")
+        if (!(row.opt("hash") as? String).equals(exact, ignoreCase = true)) throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_reported_another_transfer",
+            "qBittorrent reported another transfer"))
         val category = row.opt("category") as? String ?: return null
         val tags = row.opt("tags") as? String ?: return null
         val moves = row.opt("auto_tmm") as? Boolean ?: return null
@@ -923,8 +970,9 @@ internal class QBittorrentClient(
         val categories = ExactRpcJson.objectBody(get("torrents/categories")).keys().asSequence().toList()
         return listOf(
             ClientLabelField("category", single = true, assigned.category, ClientLabelText.known(categories),
-                createdFirst = true, locked = if (assigned.managed) "Automatic torrent management is on for this transfer, so another category could " +
-                    "move its files. Change it in qBittorrent." else null),
+                createdFirst = true, locked = if (assigned.managed) tr("rpc.q_bittorrent_client.automatic_torrent_management_is_on_for_this",
+                    "Automatic torrent management is on for this transfer, so another category could move its files. Change it in " +
+                    "qBittorrent.") else null),
             ClientLabelField("tag", single = false, assigned.tags,
                 ClientLabelText.known(ClientLabelText.strings(ExactRpcJson.arrayBody(get("torrents/tags"))))))
     }
@@ -949,8 +997,10 @@ internal class QBittorrentClient(
         val body = request("GET", "torrents/${if (trackers) "trackers" else "webseeds"}?hash=$exact",
             maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY)
         val rows = ClientSourceText.rows(ExactRpcJson.arrayBody(body)) { row ->
-            val value = row as? JSONObject ?: throw IOException("Invalid qBittorrent source row")
-            val address = value.opt("url") as? String ?: throw IOException("Invalid qBittorrent source row")
+            val value = row as? JSONObject ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_source_row",
+                "Invalid qBittorrent source row"))
+            val address = value.opt("url") as? String ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_source_row",
+                "Invalid qBittorrent source row"))
             if (trackers && address.startsWith("** [")) null
             else ClientSource(address, (value.opt("tier") as? Number)?.toInt()?.takeIf { trackers && it >= 0 })
         }
@@ -966,7 +1016,8 @@ internal class QBittorrentClient(
         fun encoded(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
         val api = api()
         if (kind == ClientSourceKind.WEB_SEED) {
-            if (compare(api, listOf(2, 11, 3)) < 0) throw ClientRefusedException("This qBittorrent cannot change web seeds")
+            if (compare(api, listOf(2, 11, 3)) < 0) throw ClientRefusedException(tr("rpc.q_bittorrent_client.this_qbittorrent_cannot_change_web_seeds",
+                "This qBittorrent cannot change web seeds"))
             // qBittorrent decodes the value once, then refuses characters that an address must keep encoded.
             val value = add ?: requireNotNull(remove).address.map { c ->
                 if (c <= ' ' || c in "\"<>\\^`{|}") "%%%02X".format(c.code) else c.toString()
@@ -978,7 +1029,8 @@ internal class QBittorrentClient(
             // Newer versions decode this value, older ones do not, and WebAPI 2.11.2 covers both.
             val plain = '%' !in address && '|' !in address
             if (!plain && (compare(api, listOf(2, 11, 2)) == 0 || compare(api, listOf(2, 11, 2)) < 0 && '|' in address))
-                throw ClientRefusedException("This qBittorrent version cannot remove that address exactly")
+                throw ClientRefusedException(tr("rpc.q_bittorrent_client.this_qbittorrent_version_cannot_remove_that_address",
+                    "This qBittorrent version cannot remove that address exactly"))
             form("torrents/removeTrackers", "hash" to exact,
                 "urls" to if (compare(api, listOf(2, 11, 3)) >= 0) encoded(address) else address)
         }
@@ -1219,7 +1271,8 @@ internal class QBittorrentClient(
         if (hashes.isEmpty()) emptyList() else info(hashes.joinToString("%7C") { ClientHashes.requireHash(it) })
 
     /** Two inconsistent observations. This is never evidence for a command or receipt. */
-    internal class RegistrationAppeared : IOException("qBittorrent registration appeared during the read")
+    internal class RegistrationAppeared : IOException(tr("rpc.q_bittorrent_client.qbittorrent_registration_appeared_during_the_read",
+        "qBittorrent registration appeared during the read"))
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         val exact = ClientHashes.requireHash(hash)
@@ -1231,7 +1284,8 @@ internal class QBittorrentClient(
         if (related.singleOrNull()?.let { it.hash == exact && it.reportedBep52 == null } == true)
             throw RegistrationAppeared()
         if (related.isNotEmpty())
-            throw IOException("The inventory still contains a related qBittorrent registration")
+            throw IOException(tr("rpc.q_bittorrent_client.the_inventory_still_contains_a_related_qbittorrent",
+                "The inventory still contains a related qBittorrent registration"))
         return null
     }
 
@@ -1258,7 +1312,8 @@ internal class QBittorrentClient(
         val tail = probe.optJSONObject(0)
         if (probe.length() != 1 || tail?.exactFileInteger("index") != last.index.toLong() ||
             tail.opt("name") != last.path || tail.exactFileInteger("size") != last.sizeBytes)
-            throw IOException("qBittorrent file roster changed during search")
+            throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_file_roster_changed_during_search",
+                "qBittorrent file roster changed during search"))
 
         try {
             val successor = ExactRpcJson.arrayBody(request("GET", endpoint + files.size,
@@ -1266,7 +1321,8 @@ internal class QBittorrentClient(
             // A legacy one-file roster has the same shape as a valid-index
             // probe, so recognize the ignored parameter here as well.
             if (files.size == 1 && matchesReportedFiles(successor, files)) return files
-            throw IOException("qBittorrent reported a file beyond the search roster or an ambiguous boundary")
+            throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_reported_a_file_beyond_the_search",
+                "qBittorrent reported a file beyond the search roster or an ambiguous boundary"))
         } catch (_: FileIndexOutsideRoster) {
             return files
         }
@@ -1287,7 +1343,8 @@ internal class QBittorrentClient(
             throw e
         } catch (e: IOException) {
             throw e
-        } catch (_: Exception) { throw IOException("Invalid qBittorrent file list") }
+        } catch (_: Exception) { throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_file_list",
+            "Invalid qBittorrent file list")) }
         if (maxFiles != null && rows.length() > maxFiles) throw FileSearchLimitReached()
         return rows
     }
@@ -1298,16 +1355,16 @@ internal class QBittorrentClient(
     internal suspend fun snapshotFiles(hash: String, limit: Int): List<SnapshotFile> =
         exactIndexedFiles(fileRows(ClientHashes.requireHash(hash), limit)).map { (index, row) ->
             val size = row.exactFileInteger("size")?.takeIf { it >= 0 }
-                ?: throw IOException("Invalid qBittorrent file length")
+                ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_file_length", "Invalid qBittorrent file length"))
             val level = row.exactFileInteger("priority")?.takeIf { it in 0L..7L }
-                ?: throw IOException("Invalid qBittorrent file priority")
+                ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_file_priority", "Invalid qBittorrent file priority"))
             SnapshotFile(index, row.exactFilePath("name"), size, level.toInt())
         }
 
     private fun decodeFiles(rows: JSONArray): List<ClientFile> =
         exactIndexedFiles(rows).map { (index, row) ->
             val size = row.exactFileInteger("size")?.takeIf { it >= 0 }
-                ?: throw IOException("Invalid qBittorrent file length")
+                ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_file_length", "Invalid qBittorrent file length"))
             val progress = exactProgressFraction(row.opt("progress"))
             ClientFile(
                 index = index,
@@ -1318,7 +1375,8 @@ internal class QBittorrentClient(
                     0L -> ClientFilePriority.SKIP
                     1L -> ClientFilePriority.NORMAL
                     6L, 7L -> ClientFilePriority.HIGH
-                    else -> throw IOException("Invalid qBittorrent file priority")
+                    else -> throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_file_priority",
+                        "Invalid qBittorrent file priority"))
                 }
             )
         }
@@ -1367,7 +1425,8 @@ internal class QBittorrentClient(
 
     private fun checkAddReply(reply: String, expected: String) {
         if (reply == "Ok.") return // The legacy single-source success response.
-        if (reply == "Fails.") throw ClientRefusedException("qBittorrent declined the Add (duplicate or invalid)")
+        if (reply == "Fails.") throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_declined_the_add_duplicate_or_invalid",
+            "qBittorrent declined the Add (duplicate or invalid)"))
 
         // The structured response can name the registered torrent. Missing,
         // pending, or conflicting evidence cannot be upgraded by inventory.
@@ -1377,11 +1436,13 @@ internal class QBittorrentClient(
         val successes = result?.let { exactWireInteger(it.opt("success_count")) }
         val failures = result?.let { exactWireInteger(it.opt("failure_count")) }
         if (pending == 0L && successes == 0L && failures == 1L && added?.length() == 0) {
-            throw ClientRefusedException("qBittorrent declined the Add (duplicate or invalid)")
+            throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_declined_the_add_duplicate_or_invalid",
+                "qBittorrent declined the Add (duplicate or invalid)"))
         }
         if (pending == 0L && successes == 1L && failures == 0L && added?.length() == 1 &&
             (added.opt(0) as? String).equals(expected, ignoreCase = true)) return
-        throw ClientWriteUncertainException("qBittorrent did not identify the Add result")
+        throw ClientWriteUncertainException(tr("rpc.q_bittorrent_client.qbittorrent_did_not_identify_the_add_result",
+            "qBittorrent did not identify the Add result"))
     }
 
     /** Full roster only. A hybrid's v1 topic is not necessarily an address on the WebUI. */
@@ -1396,30 +1457,36 @@ internal class QBittorrentClient(
             val rows = info(null, requireMetadataFor = locator.takeIf { requireMetadata || recoverHybrid },
                 onlyIfHybrid = recoverHybrid && !requireMetadata, relatedTopics = topics)
             if (rows.isEmpty()) return null
-            val row = rows.singleOrNull() ?: throw IOException("Related qBittorrent registration")
-            val observed = row.reportedBep52?.identity ?: throw IOException("Missing full identity")
+            val row = rows.singleOrNull() ?: throw IOException(tr("rpc.q_bittorrent_client.related_qbittorrent_registration",
+                "Related qBittorrent registration"))
+            val observed = row.reportedBep52?.identity ?: throw IOException(tr("rpc.q_bittorrent_client.missing_full_identity",
+                "Missing full identity"))
             // Only a resolved, stopped lookup may reveal a second topic. Preflight remains strict.
             if (observed != identity && !((requireMetadata || recoverHybrid) && identity.v1 == null && observed.v2 == identity.v2))
-                throw IOException("Related qBittorrent registration")
+                throw IOException(tr("rpc.q_bittorrent_client.related_qbittorrent_registration", "Related qBittorrent registration"))
             return row
         }
         var prior = read()
-        if (checking != null && prior?.reportedBep52 != checking) throw IOException("Registration changed")
+        if (checking != null && prior?.reportedBep52 != checking) throw IOException(tr("rpc.q_bittorrent_client.registration_changed",
+            "Registration changed"))
         val generation = loginGeneration
         // A newly acknowledged registration may appear between reads, then finish checking.
         // Only those forward transitions allow another read. Never accept a single observation.
         repeat(3) {
             val current = read()
             val previous = prior
-            if (generation !== loginGeneration) throw IOException("The qBittorrent session changed")
+            if (generation !== loginGeneration) throw IOException(tr("rpc.q_bittorrent_client.the_qbittorrent_session_changed",
+                "The qBittorrent session changed"))
             if (previous?.reportedBep52 == current?.reportedBep52 && previous?.runState == current?.runState)
                 return current
             if (!afterAdd || current == null || previous != null &&
                 (previous.reportedBep52 != current.reportedBep52 || previous.runState != ClientRunState.CHECKING ||
-                    current.runState != ClientRunState.STOPPED)) throw IOException("The qBittorrent registration changed")
+                    current.runState != ClientRunState.STOPPED)) throw IOException(tr("common.the_qbittorrent_registration_changed",
+                        "The qBittorrent registration changed"))
             prior = current
         }
-        throw IOException("The qBittorrent registration did not settle")
+        throw IOException(tr("rpc.q_bittorrent_client.the_qbittorrent_registration_did_not_settle",
+            "The qBittorrent registration did not settle"))
     }
 
     suspend fun matchesMagnetDefault(folder: String) = request("GET", "app/defaultSavePath") == folder
@@ -1455,7 +1522,8 @@ internal class QBittorrentClient(
     ): ClientOperationOutcome {
         val locator = requireNotNull(identity.v2).take(40)
         val hash = requireNotNull(identity.v2)
-        fun refused() = ClientOperationOutcome.Refused(hash, "Check the source, client version, folder and existing jobs")
+        fun refused() = ClientOperationOutcome.Refused(hash, tr("rpc.q_bittorrent_client.check_the_source_client_version_folder_and",
+            "Check the source, client version, folder and existing jobs"))
         var sent = false
         return try {
             if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null ||
@@ -1478,13 +1546,15 @@ internal class QBittorrentClient(
                 val prefs = ExactRpcJson.objectBody(request("GET", "app/preferences",
                     maxResponseBytes = PREFERENCES_MAX_BYTES, reauthenticate = false))
                 if (prefs.opt("temp_path_enabled") != false)
-                    return ClientOperationOutcome.Refused(hash, "Use a client without a separate incomplete folder")
+                    return ClientOperationOutcome.Refused(hash, tr("rpc.q_bittorrent_client.use_a_client_without_a_separate_incomplete",
+                        "Use a client without a separate incomplete folder"))
                 if (stopOnMetadata && (prefs.opt("queueing_enabled") != false || prefs.opt("add_trackers_enabled") != false ||
                         prefs.opt("add_trackers_from_url_enabled") != false))
-                    return ClientOperationOutcome.Refused(hash, "Metadata lookup requires queueing and automatic tracker additions off")
+                    return ClientOperationOutcome.Refused(hash, tr("rpc.q_bittorrent_client.metadata_lookup_requires_queueing_and_automatic_tracker",
+                        "Metadata lookup requires queueing and automatic tracker additions off"))
             }
             fun dispatch() {
-                if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                if (generation !== loginGeneration) throw ClientRefusedException(tr("common.session_changed", "Session changed"))
                 beforeWrite()
                 sent = true
             }
@@ -1500,7 +1570,8 @@ internal class QBittorrentClient(
                     checkAddReply(reply, locator)
                 }
             } catch (_: ClientRefusedException) {
-                return ClientOperationOutcome.Refused(hash, "qBittorrent declined the registration")
+                return ClientOperationOutcome.Refused(hash, tr("rpc.q_bittorrent_client.qbittorrent_declined_the_registration",
+                    "qBittorrent declined the registration"))
             }
             if (stopOnMetadata) {
                 // During lookup the WebUI can report metaDL, checking, or no row yet.
@@ -1512,36 +1583,42 @@ internal class QBittorrentClient(
                 } catch (_: IOException) { null }
                 if (row != null && generation === loginGeneration && ClientHashes.sameDirectory(folder, row.downloadDirectory))
                     return ClientOperationOutcome.Verified(hash, row)
-                return ClientOperationOutcome.Pending(hash, null, "Check metadata and stopped state in Transfers without adding again")
+                return ClientOperationOutcome.Pending(hash, null, tr("rpc.q_bittorrent_client.check_metadata_and_stopped_state_in_transfers",
+                    "Check metadata and stopped state in Transfers without adding again"))
             }
             var checking: QBittorrentReportedIdentity? = null
             repeat(6) {
                 val row = reportedMagnet(identity, afterAdd = true, checking = checking)
-                if (checking != null && checking != row?.reportedBep52) throw IOException("Registration changed")
+                if (checking != null && checking != row?.reportedBep52) throw IOException(tr("rpc.q_bittorrent_client.registration_changed",
+                    "Registration changed"))
                 if (row?.runState == ClientRunState.CHECKING &&
                     ClientHashes.sameDirectory(folder, row.downloadDirectory) && it < 5) {
                     checking = requireNotNull(row.reportedBep52)
                     kotlinx.coroutines.delay(500)
                     return@repeat
                 }
-                if (generation !== loginGeneration) throw IOException("Session changed")
+                if (generation !== loginGeneration) throw IOException(tr("common.session_changed", "Session changed"))
                 if (row != null) {
                     if (row.runState == ClientRunState.STOPPED && ClientHashes.sameDirectory(folder, row.downloadDirectory)) {
                         if (document != null) {
                             if (!confirmsDocument(row, folder, version, generation))
-                                return ClientOperationOutcome.Pending(hash, row, "Check the definition and file choices")
+                                return ClientOperationOutcome.Pending(hash, row, tr("rpc.q_bittorrent_client.check_the_definition_and_file_choices",
+                                    "Check the definition and file choices"))
                         }
                         return ClientOperationOutcome.Verified(hash, row)
                     }
-                    return ClientOperationOutcome.Pending(hash, row, "Check the stopped state and folder")
+                    return ClientOperationOutcome.Pending(hash, row, tr("rpc.q_bittorrent_client.check_the_stopped_state_and_folder",
+                        "Check the stopped state and folder"))
                 }
                 if (it < 5) kotlinx.coroutines.delay(500)
             }
-            ClientOperationOutcome.Pending(hash, null, "The full registration was not confirmed")
+            ClientOperationOutcome.Pending(hash, null, tr("rpc.q_bittorrent_client.the_full_registration_was_not_confirmed",
+                "The full registration was not confirmed"))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (sent) ClientOperationOutcome.Uncertain(hash, "Check the full registration without retrying") else refused()
+            if (sent) ClientOperationOutcome.Uncertain(hash, tr("rpc.q_bittorrent_client.check_the_full_registration_without_retrying",
+                "Check the full registration without retrying")) else refused()
         }
     }
 
@@ -1554,7 +1631,9 @@ internal class QBittorrentClient(
 
     private suspend fun requireFullJobVersion() {
         if (request("GET", "app/version", maxResponseBytes = 64).trim() !in fullIdentityVersions)
-            throw IOException("Full-identity jobs need qBittorrent $FULL_IDENTITY_VERSIONS_TEXT")
+            throw IOException(tr("rpc.q_bittorrent_client.full_identity_jobs_need_qbittorrent",
+                "Full-identity jobs need qBittorrent {fullIDENTITYVERSIONSTEXT}",
+                FULL_IDENTITY_VERSIONS_TEXT))
     }
 
     override suspend fun fullDefinition(job: FullJob): ByteArray? {
@@ -1573,9 +1652,11 @@ internal class QBittorrentClient(
         val folder = try { session().defaultDownloadDirectory }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
-            ?: return ClientOperationOutcome.Refused(key, "The destination's default folder could not be read")
+            ?: return ClientOperationOutcome.Refused(key, tr("rpc.q_bittorrent_client.the_destinations_default_folder_could_not_be",
+                "The destination's default folder could not be read"))
         if (approvedFolder != null && folder != approvedFolder)
-            return ClientOperationOutcome.Refused(key, "The destination's default folder changed; nothing was added")
+            return ClientOperationOutcome.Refused(key, tr("rpc.q_bittorrent_client.the_destinations_default_folder_changed_nothing_was",
+                "The destination's default folder changed; nothing was added"))
         return registerStoppedDefinition(null, definition, identity, folder,
             prepare = { true }, beforeWrite = beforeWrite).under(key)
     }
@@ -1594,17 +1675,19 @@ internal class QBittorrentClient(
         return try {
             if (kotlinx.coroutines.currentCoroutineContext()[RemoteWriteOwnerFence] == null ||
                 fullJob(job.identity)?.registration != job.registration)
-                return ClientOperationOutcome.Refused(key, "The source job changed; source kept")
+                return ClientOperationOutcome.Refused(key, tr("common.the_source_job_changed_source_kept",
+                    "The source job changed; source kept"))
             val generation = loginGeneration
             if (deleteFiles) {
                 val row = reportedTransfer(job.registration as QBittorrentReportedIdentity)
-                    ?: return ClientOperationOutcome.Refused(key, "The source job changed; source kept")
+                    ?: return ClientOperationOutcome.Refused(key, tr("common.the_source_job_changed_source_kept",
+                        "The source job changed; source kept"))
                 ClientPayloadOverlap.refusal(this, row)?.let { return ClientOperationOutcome.Refused(key, it) }
             }
             RemoteWriteOwnerFence.check()
             form("torrents/delete", "hashes" to requireNotNull(job.identity.v2).take(40), "deleteFiles" to "$deleteFiles",
                 reauthenticate = false, beforeWrite = {
-                    if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                    if (generation !== loginGeneration) throw ClientRefusedException(tr("common.session_changed", "Session changed"))
                     beforeWrite()
                     sent = true
                 })
@@ -1612,17 +1695,21 @@ internal class QBittorrentClient(
                 if (attempt > 0) kotlinx.coroutines.delay(500)
                 if (reportedMagnet(job.identity) == null && generation === loginGeneration)
                     return if (deleteFiles) ClientOperationOutcome.Pending(key, null,
-                        "Downloaded-file deletion is not independently verified", registrationAbsent = true)
+                        tr("common.downloaded_file_deletion_is_not_independently_verified",
+                            "Downloaded-file deletion is not independently verified"), registrationAbsent = true)
                     else ClientOperationOutcome.Verified(key, null)
             }
-            ClientOperationOutcome.Pending(key, null, "Still registered")
+            ClientOperationOutcome.Pending(key, null, tr("common.still_registered", "Still registered"))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (refused: ClientRefusedException) {
-            ClientOperationOutcome.Refused(key, refused.message ?: "qBittorrent declined the removal")
+            ClientOperationOutcome.Refused(key, refused.message ?: tr("rpc.q_bittorrent_client.qbittorrent_declined_the_removal",
+                "qBittorrent declined the removal"))
         } catch (_: Exception) {
-            if (sent) ClientOperationOutcome.Uncertain(key, "Check the original job without retrying")
-            else ClientOperationOutcome.Refused(key, "Could not verify the source before removing its job")
+            if (sent) ClientOperationOutcome.Uncertain(key, tr("common.check_the_original_job_without_retrying",
+                "Check the original job without retrying"))
+            else ClientOperationOutcome.Refused(key, tr("common.could_not_verify_the_source_before_removing",
+                "Could not verify the source before removing its job"))
         }
     }
 
@@ -1643,17 +1730,20 @@ internal class QBittorrentClient(
             return related.singleOrNull()?.reportedBep52?.takeIf {
                 it.identity == identity || lookup && identity.v1 == null && it.identity.v2 == identity.v2
             }
-                ?: throw IOException("A related qBittorrent registration needs review")
+                ?: throw IOException(tr("rpc.q_bittorrent_client.a_related_qbittorrent_registration_needs_review",
+                    "A related qBittorrent registration needs review"))
         }
         val first = member()
         val generation = loginGeneration
-        if (first != member() || generation !== loginGeneration) throw IOException("The qBittorrent inventory changed")
+        if (first != member() || generation !== loginGeneration) throw IOException(tr("rpc.q_bittorrent_client.the_qbittorrent_inventory_changed",
+            "The qBittorrent inventory changed"))
         return first != null
     }
 
-    enum class CapDirection(val label: String, val readPath: String, val writePath: String) {
-        UPLOAD("upload", "torrents/uploadLimit", "torrents/setUploadLimit"),
-        DOWNLOAD("download", "torrents/downloadLimit", "torrents/setDownloadLimit")
+    enum class CapDirection(/** Its name in a copied settings file. */ val wire: String, private val labelMessage: Message, val readPath: String, val writePath: String) {
+        UPLOAD("upload", message("common.upload_2", "upload"), "torrents/uploadLimit", "torrents/setUploadLimit"),
+        DOWNLOAD("download", message("common.download_2", "download"), "torrents/downloadLimit", "torrents/setDownloadLimit");
+        val label: String get() = labelMessage.text
     }
 
     class CapReview internal constructor(val current: Long, private val change: suspend (Long) -> ClientOperationOutcome) {
@@ -1723,7 +1813,8 @@ internal class QBittorrentClient(
         if (conflictingPreference) return@optionalRead null
         val method = if (firstLast) "toggleFirstLastPiecePrio" else "toggleSequentialDownload"
         SequenceReview(if (firstLast) before.edges else before.on) change@{
-            fun refused() = ClientOperationOutcome.Refused(key, "Check this stopped transfer and its piece preference again")
+            fun refused() = ClientOperationOutcome.Refused(key, tr("rpc.q_bittorrent_client.check_this_stopped_transfer_and_its_piece",
+                "Check this stopped transfer and its piece preference again"))
             val context = kotlinx.coroutines.currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
             if (context[RemoteWriteOwnerFence] == null || !used.compareAndSet(false, true)) return@change refused()
@@ -1737,11 +1828,13 @@ internal class QBittorrentClient(
                 }
                 val expected = if (firstLast) before.copy(edges = !before.edges) else before.copy(on = !before.on)
                 if (read() == expected && read() == expected) ClientOperationOutcome.Verified(key, null)
-                else ClientOperationOutcome.Pending(key, null, "Refresh the piece preference before making another change.")
+                else ClientOperationOutcome.Pending(key, null, tr("rpc.q_bittorrent_client.refresh_the_piece_preference_before_making_another",
+                    "Refresh the piece preference before making another change."))
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (sent) ClientOperationOutcome.Uncertain(key, "Check the piece preference without repeating the toggle.")
+                if (sent) ClientOperationOutcome.Uncertain(key, tr("rpc.q_bittorrent_client.check_the_piece_preference_without_repeating_the",
+                    "Check the piece preference without repeating the toggle."))
                 else refused()
             }
         }
@@ -1769,7 +1862,9 @@ internal class QBittorrentClient(
         val before = read() ?: return null
         val used = java.util.concurrent.atomic.AtomicBoolean()
         return CapReview(before) change@{ target ->
-            fun refused() = ClientOperationOutcome.Refused(key, "Review the current qBittorrent ${direction.label} limit again")
+            fun refused() = ClientOperationOutcome.Refused(key, tr("rpc.q_bittorrent_client.review_the_current_qbittorrent_limit_again",
+                "Review the current qBittorrent {directionLabel} limit again",
+                direction.label))
             val context = kotlinx.coroutines.currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
             if (context[RemoteWriteOwnerFence] == null || target !in 0..Int.MAX_VALUE.toLong() ||
@@ -1779,22 +1874,27 @@ internal class QBittorrentClient(
                 if (read() != before) return@change refused()
                 form(direction.writePath, "hashes" to locator,
                     "limit" to if (target == 0L) "-1" else target.toString(), reauthenticate = false) {
-                    if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                    if (generation !== loginGeneration) throw ClientRefusedException(tr("common.session_changed", "Session changed"))
                     boundary.beforeWrite()
                     sent = true
                 }
                 if (read() == target) ClientOperationOutcome.Verified(key, null)
-                else ClientOperationOutcome.Pending(key, null, "The ${direction.label} limit was not confirmed")
+                else ClientOperationOutcome.Pending(key, null, tr("rpc.q_bittorrent_client.the_limit_was_not_confirmed",
+                    "The {directionLabel} limit was not confirmed",
+                    direction.label))
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (sent) ClientOperationOutcome.Uncertain(key, "Check the ${direction.label} limit without retrying") else refused()
+                if (sent) ClientOperationOutcome.Uncertain(key, tr("rpc.q_bittorrent_client.check_the_limit_without_retrying",
+                    "Check the {directionLabel} limit without retrying",
+                    direction.label)) else refused()
             }
         }
     }
 
-    enum class WantedPriority(val wire: Long, val label: String) {
-        SKIP(0, "Skip"), NORMAL(1, "Normal"), HIGH(6, "High"), MAXIMUM(7, "Maximum")
+    enum class WantedPriority(val wire: Long, private val labelMessage: Message) {
+        SKIP(0, message("common.skip", "Skip")), NORMAL(1, message("common.normal", "Normal")), HIGH(6, message("common.high", "High")), MAXIMUM(7, message("common.maximum", "Maximum"));
+        val label: String get() = labelMessage.text
     }
 
     class PriorityReview internal constructor(
@@ -1857,13 +1957,15 @@ internal class QBittorrentClient(
         val start: (suspend () -> ClientOperationOutcome)? = if (!ready || WantedPriority.SKIP !in levels) null else {
             {
                 if (generation !== loginGeneration || !used.compareAndSet(false, true))
-                    ClientOperationOutcome.Refused(expected.receiptHash, "Review the file selection again")
+                    ClientOperationOutcome.Refused(expected.receiptHash, tr("rpc.q_bittorrent_client.review_the_file_selection_again",
+                        "Review the file selection again"))
                 else setReviewedStarted(expected, true, false, document, before, generation)
             }
         }
         PriorityReview(java.util.Collections.unmodifiableList(before.files), levels, selectable, start, before.selectionProgress?.completed) change@{ indices, target ->
             val key = expected.receiptHash
-            fun refused() = ClientOperationOutcome.Refused(key, "Review the stopped transfer and file priorities again")
+            fun refused() = ClientOperationOutcome.Refused(key, tr("rpc.q_bittorrent_client.review_the_stopped_transfer_and_file_priorities",
+                "Review the stopped transfer and file priorities again"))
             val context = kotlinx.coroutines.currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return@change refused()
             if (indices.isEmpty() || indices.any { it !in before.files.indices || levels[it] == target } || context[RemoteWriteOwnerFence] == null ||
@@ -1888,7 +1990,7 @@ internal class QBittorrentClient(
                 if (read() != before || !stopped() || selection && !selectionReady(expected, generation, before)) return@change refused()
                 form("torrents/filePrio", "hash" to expected.locator, "id" to indices.sorted().joinToString("|"),
                     "priority" to value.toString(), reauthenticate = false) {
-                    if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                    if (generation !== loginGeneration) throw ClientRefusedException(tr("common.session_changed", "Session changed"))
                     boundary.beforeWrite()
                     dispatched = true
                 }
@@ -1900,11 +2002,13 @@ internal class QBittorrentClient(
                     }
                 }
                 if (read() == wanted && stopped() && (!selection || selectionReady(expected, generation, wanted))) ClientOperationOutcome.Verified(key, null)
-                else ClientOperationOutcome.Pending(key, null, "The complete file list could not be confirmed")
+                else ClientOperationOutcome.Pending(key, null, tr("rpc.q_bittorrent_client.the_complete_file_list_could_not_be",
+                    "The complete file list could not be confirmed"))
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (dispatched) ClientOperationOutcome.Uncertain(key, "Check priorities without retrying") else refused()
+                if (dispatched) ClientOperationOutcome.Uncertain(key, tr("rpc.q_bittorrent_client.check_priorities_without_retrying",
+                    "Check priorities without retrying")) else refused()
             }
         }
     }
@@ -1915,18 +2019,26 @@ internal class QBittorrentClient(
                 TorrentMetainfoReader.checkedRemoteV2Document(definition, identity)
                 TorrentMetainfoReader.inspectV2(definition)
             } catch (_: IllegalArgumentException) { null }
-        } ?: return "A v2 or hybrid torrent with web mirrors, DHT nodes, related torrents, an empty file, more than 256 files or " +
-            "more than ${ReportedPieceMap.MAX_PIECES} pieces cannot be handed to qBittorrent from here."
+        } ?: return tr("rpc.q_bittorrent_client.a_v2_or_hybrid_torrent_with_web",
+            "A v2 or hybrid torrent with web mirrors, DHT nodes, related torrents, an empty file, more than 256 files or more than " +
+            "{maxPIECES} pieces cannot be handed to qBittorrent from here.",
+            ReportedPieceMap.MAX_PIECES)
         // The client may count padding after the only file of a pure v2 torrent, which its reports cannot tell from another size.
         if (identity.v1 == null && document.files.singleOrNull()?.let { it.length % document.pieceLength != 0L } == true)
-            return "qBittorrent's report cannot confirm a v2-only torrent of one file like this. Create it as a hybrid torrent instead."
-        if (!QBittorrentMagnet.validFolder(folder)) return "That folder's name cannot be used with this client."
+            return tr("rpc.q_bittorrent_client.qbittorrents_report_cannot_confirm_a_v2_only",
+                "qBittorrent's report cannot confirm a v2-only torrent of one file like this. Create it as a hybrid torrent instead.")
+        if (!QBittorrentMagnet.validFolder(folder)) return tr("rpc.q_bittorrent_client.that_folders_name_cannot_be_used_with",
+            "That folder's name cannot be used with this client.")
         val version = request("GET", "app/version", maxResponseBytes = 64).trim()
         return when {
-            version !in pieceMapVersions -> "Seeding a v2 or hybrid torrent from qBittorrent needs version $FULL_IDENTITY_VERSIONS_TEXT."
-            !recoverySettingsSafe(version) -> "This qBittorrent has queueing, seeding limits, an incomplete folder, file backups or " +
-                "a finished action turned on, so an uploaded v2 or hybrid torrent cannot be checked safely there."
-            reportedMagnet(identity) != null -> "This torrent is already in that client."
+            version !in pieceMapVersions -> tr("rpc.q_bittorrent_client.seeding_a_v2_or_hybrid_torrent_from",
+                "Seeding a v2 or hybrid torrent from qBittorrent needs version {fullIDENTITYVERSIONSTEXT}.",
+                FULL_IDENTITY_VERSIONS_TEXT)
+            !recoverySettingsSafe(version) -> tr("rpc.q_bittorrent_client.this_qbittorrent_has_queueing_seeding_limits_an",
+                "This qBittorrent has queueing, seeding limits, an incomplete folder, file backups or a finished action turned on, so " +
+                "an uploaded v2 or hybrid torrent cannot be checked safely there.")
+            reportedMagnet(identity) != null -> tr("common.this_torrent_is_already_in_that_client",
+                "This torrent is already in that client.")
             else -> null
         }
     }
@@ -1940,11 +2052,17 @@ internal class QBittorrentClient(
     }
 
     override suspend fun reportedPeerSource(identity: TorrentIdentity, label: String, host: String): RemotePeerSource {
-        val job = reportedMagnet(identity) ?: throw ClientRefusedException("$label no longer lists this transfer.")
+        val job = reportedMagnet(identity) ?: throw ClientRefusedException(tr("common.no_longer_lists_this_transfer_2",
+            "{label} no longer lists this transfer.",
+            label))
         val private = reportedSeedingFacts(requireNotNull(job.reportedBep52))?.isPrivate
-            ?: throw ClientRefusedException("$label did not say whether this torrent is private.")
+            ?: throw ClientRefusedException(tr("common.did_not_say_whether_this_torrent_is",
+                "{label} did not say whether this torrent is private.",
+                label))
         val port = nativeNetwork()?.listenPort?.takeIf { it in 1L..65_535L }
-            ?: throw ClientRefusedException("$label did not report one exact BitTorrent listening port.")
+            ?: throw ClientRefusedException(tr("common.did_not_report_one_exact_bittorrent_listening",
+                "{label} did not report one exact BitTorrent listening port.",
+                label))
         return RemotePeerSource(host, null, port, private,
             isActive = job.runState == ClientRunState.DOWNLOADING || job.runState == ClientRunState.SEEDING, client = label)
     }
@@ -1952,7 +2070,8 @@ internal class QBittorrentClient(
     /** Reuse existing data only from a stopped, empty registration. forceRecheck temporarily starts it. */
     override suspend fun checkExistingData(expected: QBittorrentReportedIdentity): ClientOperationOutcome {
         val key = expected.receiptHash
-        fun refused() = ClientOperationOutcome.Refused(key, "Check the empty stopped registration, file paths and automation settings")
+        fun refused() = ClientOperationOutcome.Refused(key, tr("rpc.q_bittorrent_client.check_the_empty_stopped_registration_file_paths",
+            "Check the empty stopped registration, file paths and automation settings"))
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary] ?: return refused()
         if (context[RemoteWriteOwnerFence] == null || expected.place.split('/').any { it == "." || it == ".." })
@@ -1973,7 +2092,7 @@ internal class QBittorrentClient(
                 !recoveryRegistration(expected, before, complete = false) ||
                 !checkRecoveryFiles(expected, before, complete = false)) return refused()
             form("torrents/recheck", "hashes" to expected.locator, reauthenticate = false) {
-                if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                if (generation !== loginGeneration) throw ClientRefusedException(tr("common.session_changed", "Session changed"))
                 boundary.beforeWrite()
                 dispatched = true
             }
@@ -1986,14 +2105,17 @@ internal class QBittorrentClient(
                         checkRecoveryFiles(expected, after, complete = true) &&
                         recoveryRegistration(expected, after, complete = true) && generation === loginGeneration)
                         return ClientOperationOutcome.Verified(key, null)
-                    return ClientOperationOutcome.Pending(key, null, "Check the stopped files and pieces in qBittorrent")
+                    return ClientOperationOutcome.Pending(key, null, tr("rpc.q_bittorrent_client.check_the_stopped_files_and_pieces_in",
+                        "Check the stopped files and pieces in qBittorrent"))
                 }
             }
-            ClientOperationOutcome.Pending(key, null, "Complete stopped data was not confirmed")
+            ClientOperationOutcome.Pending(key, null, tr("rpc.q_bittorrent_client.complete_stopped_data_was_not_confirmed",
+                "Complete stopped data was not confirmed"))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (dispatched) ClientOperationOutcome.Uncertain(key, "Check existing data without retrying") else refused()
+            if (dispatched) ClientOperationOutcome.Uncertain(key, tr("rpc.q_bittorrent_client.check_existing_data_without_retrying",
+                "Check existing data without retrying")) else refused()
         }
     }
 
@@ -2057,22 +2179,23 @@ internal class QBittorrentClient(
     private suspend fun metadataRunState(expected: QBittorrentReportedIdentity): ClientRunState {
         val rows = ExactRpcJson.arrayBody(request("GET", "torrents/info", reauthenticate = false))
         if (rows.length() > 50_000 || QBittorrentReportedIdentity.roster(rows)[expected.locator] != expected)
-            throw IOException("Check the magnet registration")
+            throw IOException(tr("rpc.q_bittorrent_client.check_the_magnet_registration", "Check the magnet registration"))
         val row = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.opt("hash") == expected.locator }
         if (row.opt("has_metadata") != false || exactWireInteger(row.opt("total_size")) != -1L ||
             listOf("size", "completed", "downloaded").any { exactWireInteger(row.opt(it)) != 0L })
-            throw IOException("Check metadata availability")
+            throw IOException(tr("rpc.q_bittorrent_client.check_metadata_availability", "Check metadata availability"))
         return when (row.opt("state")) {
             "metaDL" -> ClientRunState.METADATA
             "stoppedDL" -> ClientRunState.STOPPED
-            else -> throw IOException("Check the metadata state")
+            else -> throw IOException(tr("rpc.q_bittorrent_client.check_the_metadata_state", "Check the metadata state"))
         }
     }
 
     /** A started magnet by its v2 topic, because the metadata can add the v1 half of a hybrid at any moment. */
     private suspend fun startedMagnet(expected: QBittorrentReportedIdentity, generation: Any): ClientRunState {
         val row = info(null).singleOrNull { it.hash == expected.locator && it.reportedBep52?.identity?.v2 == expected.identity.v2 }
-        if (row == null || generation !== loginGeneration) throw IOException("Registration changed")
+        if (row == null || generation !== loginGeneration) throw IOException(tr("rpc.q_bittorrent_client.registration_changed",
+            "Registration changed"))
         return row.runState
     }
 
@@ -2138,7 +2261,7 @@ internal class QBittorrentClient(
 
     /** Whether starting this stopped job could make it wait or take another job's place. Throws when unsure. */
     private suspend fun queuePressure(locator: String): Boolean {
-        val limits = nativeQueue() ?: throw IOException("Queue limits unavailable")
+        val limits = nativeQueue() ?: throw IOException(tr("rpc.q_bittorrent_client.queue_limits_unavailable", "Queue limits unavailable"))
         if (limits.queueing == false) return false
         return QBittorrentQueueActivity.read(ExactRpcJson.arrayBody(request("GET",
             "torrents/info?limit=${ReviewedQueueRoster.MAX_ROWS + 1}", maxResponseBytes = QBittorrentReadOnlyRpc.MAX_BODY,
@@ -2152,7 +2275,9 @@ internal class QBittorrentClient(
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary]
         val key = expected.receiptHash
-        fun refused() = ClientOperationOutcome.Refused(key, "Check the registration and queue on qBittorrent $FULL_IDENTITY_VERSIONS_TEXT")
+        fun refused() = ClientOperationOutcome.Refused(key, tr("rpc.q_bittorrent_client.check_the_registration_and_queue_on_qbittorrent",
+            "Check the registration and queue on qBittorrent {fullIDENTITYVERSIONSTEXT}",
+            FULL_IDENTITY_VERSIONS_TEXT))
         if (document != null && (metadataOnly || document.registration != expected)) return refused()
         if (boundary == null || context[RemoteWriteOwnerFence] == null) return refused()
         var dispatched = false
@@ -2163,13 +2288,14 @@ internal class QBittorrentClient(
             if (selection != null && reviewedGeneration !== generation) return refused()
             suspend fun currentRow(): ClientTorrent {
                 val row = info(null).singleOrNull { it.reportedBep52 == expected }
-                if (row == null || generation !== loginGeneration) throw IOException("Registration changed")
+                if (row == null || generation !== loginGeneration) throw IOException(tr("rpc.q_bittorrent_client.registration_changed",
+                    "Registration changed"))
                 return row
             }
             suspend fun current(): ClientRunState {
                 if (metadataOnly) {
                     val state = metadataRunState(expected)
-                    if (generation !== loginGeneration) throw IOException("Session changed")
+                    if (generation !== loginGeneration) throw IOException(tr("common.session_changed", "Session changed"))
                     return state
                 }
                 return currentRow().runState
@@ -2201,7 +2327,7 @@ internal class QBittorrentClient(
             if (selection != null && !selectionReady(expected, generation, selection)) return refused()
             val method = if (start) "torrents/start" else "torrents/stop"
             form(method, "hashes" to expected.locator, reauthenticate = false) {
-                if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                if (generation !== loginGeneration) throw ClientRefusedException(tr("common.session_changed", "Session changed"))
                 boundary.beforeWrite()
                 dispatched = true
             }
@@ -2215,14 +2341,18 @@ internal class QBittorrentClient(
                     (!metadataOnly || current() == ClientRunState.STOPPED))
                     return if (selection == null || selectionMatches(expected, selection, generation))
                         ClientOperationOutcome.Verified(key, row.takeIf { completeOnly })
-                    else ClientOperationOutcome.Pending(key, null, "Check the running file selection in qBittorrent")
+                    else ClientOperationOutcome.Pending(key, null, tr("rpc.q_bittorrent_client.check_the_running_file_selection_in_qbittorrent",
+                        "Check the running file selection in qBittorrent"))
                 if (it < 7) kotlinx.coroutines.delay(500)
             }
-            ClientOperationOutcome.Pending(key, null, if (waiting) "Waiting in the client's queue" else "Requested state unconfirmed")
+            ClientOperationOutcome.Pending(key, null, if (waiting) tr("common.waiting_in_the_clients_queue",
+                "Waiting in the client's queue") else tr("rpc.q_bittorrent_client.requested_state_unconfirmed",
+                "Requested state unconfirmed"))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (dispatched) ClientOperationOutcome.Uncertain(key, "Check the transfer without retrying") else refused()
+            if (dispatched) ClientOperationOutcome.Uncertain(key, tr("rpc.q_bittorrent_client.check_the_transfer_without_retrying",
+                "Check the transfer without retrying")) else refused()
         }
     }
 
@@ -2294,15 +2424,16 @@ internal class QBittorrentClient(
                     SequenceState(on, edges, left, down, up) else null
             } else null
             V1WriteOwner(generation, added, place, size, sequence)
-        } ?: throw ClientRefusedException("Could not confirm this registration")
+        } ?: throw ClientRefusedException(tr("rpc.q_bittorrent_client.could_not_confirm_this_registration",
+            "Could not confirm this registration"))
         if (prior != null && (prior.generation !== owner.generation || prior.added != owner.added ||
                 prior.place != owner.place || prior.size != owner.size))
-            throw ClientRefusedException("The qBittorrent registration changed")
+            throw ClientRefusedException(tr("common.the_qbittorrent_registration_changed", "The qBittorrent registration changed"))
         return owner
     }
 
     private fun V1WriteOwner.requireCurrent() {
-        if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+        if (generation !== loginGeneration) throw ClientRefusedException(tr("common.session_changed", "Session changed"))
     }
 
     override suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>) {
@@ -2323,7 +2454,8 @@ internal class QBittorrentClient(
                     "id" to indices.sorted().joinToString("|"), "priority" to value.toString(), reauthenticate = false) { owner.requireCurrent() }
             } catch (e: ClientRefusedException) {
                 // A later group's refusal after an applied group is partial.
-                if (sent > 0) throw ClientWriteUncertainException("Some file priorities may have changed")
+                if (sent > 0) throw ClientWriteUncertainException(tr("common.some_file_priorities_may_have_changed",
+                    "Some file priorities may have changed"))
                 throw e
             }
             sent++
@@ -2332,7 +2464,8 @@ internal class QBittorrentClient(
 
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) {
         // qBittorrent's setLocation always relocates payload files.
-        if (!moveData) throw ClientRefusedException("qBittorrent can only change location by moving files")
+        if (!moveData) throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_can_only_change_location_by_moving",
+            "qBittorrent can only change location by moving files"))
         form("torrents/setLocation", "hashes" to ClientHashes.requireHash(hash),
             "location" to ClientHashes.requireDirectory(directory))
     }
@@ -2404,7 +2537,8 @@ internal class QBittorrentClient(
         precondition: (List<ClientFile>) -> Boolean
     ): ClientOperationOutcome {
         val key = expected.receiptHash
-        fun refused() = ClientOperationOutcome.Refused(key, "Refresh the transfer and its files")
+        fun refused() = ClientOperationOutcome.Refused(key, tr("rpc.q_bittorrent_client.refresh_the_transfer_and_its_files",
+            "Refresh the transfer and its files"))
         val context = kotlinx.coroutines.currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary]
         val levels = setOf(ClientFilePriority.NORMAL, ClientFilePriority.HIGH)
@@ -2419,7 +2553,7 @@ internal class QBittorrentClient(
             for ((level, group) in changes.entries.groupBy({ it.value }, { it.key })) {
                 form("torrents/filePrio", "hash" to expected.locator, "id" to group.sorted().joinToString("|"),
                     "priority" to if (level == ClientFilePriority.HIGH) "6" else "1", reauthenticate = false) {
-                    if (generation !== loginGeneration) throw ClientRefusedException("Session changed")
+                    if (generation !== loginGeneration) throw ClientRefusedException(tr("common.session_changed", "Session changed"))
                     boundary.beforeWrite()
                     dispatched = true
                 }
@@ -2430,11 +2564,13 @@ internal class QBittorrentClient(
                 if (reportedOrderFiles(expected)?.associate { it.index to it.priority } == wanted)
                     return ClientOperationOutcome.Verified(key, null)
             }
-            ClientOperationOutcome.Pending(key, null, "The file priorities could not be confirmed")
+            ClientOperationOutcome.Pending(key, null, tr("rpc.q_bittorrent_client.the_file_priorities_could_not_be_confirmed",
+                "The file priorities could not be confirmed"))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (dispatched) ClientOperationOutcome.Uncertain(key, "Check priorities without retrying") else refused()
+            if (dispatched) ClientOperationOutcome.Uncertain(key, tr("rpc.q_bittorrent_client.check_priorities_without_retrying",
+                "Check priorities without retrying")) else refused()
         }
     }
 
@@ -2442,7 +2578,7 @@ internal class QBittorrentClient(
         val rows = try { ExactRpcJson.arrayBody(request("GET", "torrents/info?hashes=$exact")) } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            throw IOException("Invalid qBittorrent seeding facts")
+            throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_seeding_facts", "Invalid qBittorrent seeding facts"))
         }
         val r = row(rows) ?: return null
         val generation = loginGeneration
@@ -2517,21 +2653,25 @@ internal class QBittorrentClient(
                              relatedTopics: Set<String>? = null): List<ClientTorrent> {
         val body = request("GET", "torrents/info" + (hash?.let { "?hashes=$it" } ?: ""))
         val rows = ExactRpcJson.arrayBody(body)
-        if (rows.length() > 50_000) throw IOException("qBittorrent inventory exceeds safety limit")
+        if (rows.length() > 50_000) throw IOException(tr("common.qbittorrent_inventory_exceeds_safety_limit",
+            "qBittorrent inventory exceeds safety limit"))
         val reported = QBittorrentReportedIdentity.roster(rows)
         // This port serves legacy commands, policy and uncertain-write reconciliation.
         // An addressed BEP 52 row is neither the requested v1 owner nor proof of absence.
-        if (hash != null && reported.isNotEmpty()) throw IOException("Full identity required for this qBittorrent job")
+        if (hash != null && reported.isNotEmpty()) throw IOException(tr("rpc.q_bittorrent_client.full_identity_required_for_this_qbittorrent_job",
+            "Full identity required for this qBittorrent job"))
         return buildList(if (relatedTopics == null) rows.length() else 1) {
             for (i in 0 until rows.length()) {
                 val row = rows.getJSONObject(i)
                 val h = row.getString("hash").lowercase()
-                if (h.length != 40 || !h.all { it in "0123456789abcdef" }) throw IOException("Ambiguous qBittorrent identity")
+                if (h.length != 40 || !h.all { it in "0123456789abcdef" }) throw IOException(tr("rpc.q_bittorrent_client.ambiguous_qbittorrent_identity",
+                    "Ambiguous qBittorrent identity"))
                 val registration = reported[h]
                 if (h == requireMetadataFor && (!onlyIfHybrid || registration?.identity?.v1 != null) &&
                     (metadataPending(row) != false || row.opt("state") != "stoppedDL" ||
                         (exactWireInteger(row.opt("size")) ?: 0L) <= 0L || exactWireInteger(row.opt("completed")) != 0L))
-                    throw IOException("Stopped metadata registration not confirmed")
+                    throw IOException(tr("rpc.q_bittorrent_client.stopped_metadata_registration_not_confirmed",
+                        "Stopped metadata registration not confirmed"))
                 // All locators and overlapping topics are checked above. Only related rows need transfer details.
                 if (relatedTopics != null && h !in relatedTopics && registration?.identity?.v1 !in relatedTopics) continue
                 val size = row.optLong("size", -1).takeIf { it >= 0 }
@@ -2620,17 +2760,21 @@ internal class QBittorrentClient(
                 throw e
             } catch (limit: FileSearchLimitReached) {
                 if (searchBounded && !mutating) throw limit
-                if (mutating) throw ClientWriteUncertainException("qBittorrent reply lost")
-                throw IOException("qBittorrent connection or response failed")
+                if (mutating) throw ClientWriteUncertainException(tr("rpc.q_bittorrent_client.qbittorrent_reply_lost",
+                    "qBittorrent reply lost"))
+                throw IOException(tr("common.qbittorrent_connection_or_response_failed", "qBittorrent connection or response failed"))
             } catch (failure: Exception) {
-                if (mutating) throw ClientWriteUncertainException("qBittorrent reply lost")
-                throw TransportFailure.wrap("qBittorrent connection or response failed", failure)
+                if (mutating) throw ClientWriteUncertainException(tr("rpc.q_bittorrent_client.qbittorrent_reply_lost",
+                    "qBittorrent reply lost"))
+                throw TransportFailure.wrap(tr("common.qbittorrent_connection_or_response_failed",
+                    "qBittorrent connection or response failed"), failure)
             }
             when (response.status) {
                 200, 204 -> {
                     if (maxResponseBytes != null &&
                         (response.raw?.size ?: response.body.toByteArray(Charsets.UTF_8).size) > maxResponseBytes)
-                        throw IOException("qBittorrent response exceeded its expected size")
+                        throw IOException(tr("common.qbittorrent_response_exceeded_its_expected_size",
+                            "qBittorrent response exceeded its expected size"))
                     if (searchBounded && (response.raw?.size ?: response.body.toByteArray(Charsets.UTF_8).size) > QBittorrentReadOnlyRpc.MAX_BODY)
                         throw FileSearchLimitReached()
                     return@withContext response.body
@@ -2638,20 +2782,29 @@ internal class QBittorrentClient(
                 403 -> {
                     // Unauthenticated: rejected before the handler ran.
                     cookie = null
-                    if (!reauthenticate || relogged) throw ClientRefusedException("qBittorrent session was refused")
+                    if (!reauthenticate || relogged) throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_session_was_refused",
+                        "qBittorrent session was refused"))
                     relogged = true
                 }
-                404 -> throw ClientNotFoundException("qBittorrent does not know this transfer or method")
+                404 -> throw ClientNotFoundException(tr("rpc.q_bittorrent_client.qbittorrent_does_not_know_this_transfer_or",
+                    "qBittorrent does not know this transfer or method"))
                 409 -> {
                     if (classifyFileIndexEnd) throw FileIndexOutsideRoster()
-                    throw ClientRefusedException("qBittorrent rejected the request (HTTP 409)")
+                    throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_rejected_the_request_http_409",
+                        "qBittorrent rejected the request (HTTP 409)"))
                 }
-                400, 415 -> throw ClientRefusedException("qBittorrent rejected the request (HTTP ${response.status})")
+                400, 415 -> throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_rejected_the_request_http",
+                    "qBittorrent rejected the request (HTTP {status})",
+                    response.status))
                 else -> {
                     // A proxy can answer with a redirect, another success or a timeout after passing the write on.
                     if (mutating && (response.status >= 500 || response.status < 400 || response.status == 408))
-                        throw ClientWriteUncertainException("qBittorrent gave no clear answer (HTTP ${response.status})")
-                    throw ClientRefusedException("qBittorrent HTTP ${response.status}")
+                        throw ClientWriteUncertainException(tr("rpc.q_bittorrent_client.qbittorrent_gave_no_clear_answer_http",
+                            "qBittorrent gave no clear answer (HTTP {status})",
+                            response.status))
+                    throw ClientRefusedException(tr("rpc.q_bittorrent_client.qbittorrent_http",
+                        "qBittorrent HTTP {status}",
+                        response.status))
                 }
             }
         }
@@ -2659,7 +2812,8 @@ internal class QBittorrentClient(
     }
 
     private suspend fun login(): String {
-        if (auth.username.isBlank() || auth.password.isEmpty()) throw ClientRefusedException("Missing qBittorrent login")
+        if (auth.username.isBlank() || auth.password.isEmpty()) throw ClientRefusedException(tr("rpc.q_bittorrent_client.missing_qbittorrent_login",
+            "Missing qBittorrent login"))
         val form = "username=" + URLEncoder.encode(auth.username, "UTF-8") +
             "&password=" + URLEncoder.encode(auth.password, "UTF-8")
         val response = try {
@@ -2667,19 +2821,22 @@ internal class QBittorrentClient(
                 URI(webRoot.toString() + "api/v2/auth/login"), "POST",
                 form.toByteArray(Charsets.UTF_8), origin, null))
         } catch (e: CancellationException) { throw e } catch (failure: Exception) {
-            throw TransportFailure.wrap("qBittorrent connection failed", failure)
+            throw TransportFailure.wrap(tr("rpc.q_bittorrent_client.qbittorrent_connection_failed", "qBittorrent connection failed"), failure)
         }
         // qBittorrent <= 5.0 answers 200 "Ok."; newer releases answer 204 No
         // Content. Either still needs exactly one valid SID cookie below.
         val accepted = (response.status == 200 && response.body.trim() == "Ok.") ||
             (response.status == 204 && response.body.isBlank())
         if (!accepted) {
-            throw ClientRefusedException("qBittorrent authentication refused (" + when {
-                response.status == 200 -> "credentials rejected"
-                response.status == 401 -> "401 unauthorized"
-                response.status == 403 -> "403 forbidden, possibly too many failed logins"
-                else -> "HTTP " + response.status
-            } + ")")
+            throw ClientRefusedException(tr("common.qbittorrent_authentication_refused",
+                "qBittorrent authentication refused ({detail})",
+                when {
+                response.status == 200 -> tr("common.credentials_rejected", "credentials rejected")
+                response.status == 401 -> tr("common.401_unauthorized", "401 unauthorized")
+                response.status == 403 -> tr("common.403_forbidden_possibly_too_many_failed_logins",
+                    "403 forbidden, possibly too many failed logins")
+                else -> tr("common.http", "HTTP {status}", response.status)
+            }))
         }
         val cookies = response.header("Set-Cookie").mapNotNull { header ->
             val pair = header.substringBefore(';').trim()
@@ -2688,14 +2845,15 @@ internal class QBittorrentClient(
             if (name == "SID" || Regex("QBT_SID_[1-9][0-9]{0,4}").matches(name)) name to value else null
         }
         if (cookies.size != 1 || !QBittorrentReadOnlyRpc.SID.matches(cookies.single().second)) {
-            throw ClientRefusedException("qBittorrent session cookie missing or invalid")
+            throw ClientRefusedException(tr("common.qbittorrent_session_cookie_missing_or_invalid",
+                "qBittorrent session cookie missing or invalid"))
         }
         return cookies.single().let { it.first + "=" + it.second }
     }
 
     private fun text(body: String, max: Int): String = body.trim().takeIf {
         it.length in 1..max && it.none { c -> c.isISOControl() }
-    } ?: throw IOException("Invalid qBittorrent version text")
+    } ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_version_text", "Invalid qBittorrent version text"))
 
     private fun compare(a: List<Int>, b: List<Int>): Int {
         for (i in 0 until maxOf(a.size, b.size)) {
@@ -2713,9 +2871,9 @@ internal class QBittorrentClient(
          * fixes outside these calls, by its own change list. 5.1.2 and 5.1.4 were compared in source, and 5.1.4 runs.
          */
         val fullIdentityVersions = setOf("v5.1.0", "v5.1.2", "v5.1.4", PIECE_MAP_VERSION)
-        const val QUEUE_FULL = "qBittorrent's queue is full, so starting this could stop or delay another transfer. " +
-            "Start it from its details to choose"
-        const val FULL_IDENTITY_VERSIONS_TEXT = "5.1.0, 5.1.2, 5.1.4 or 5.3.1"
+        val QUEUE_FULL: String get() = tr("rpc.q_bittorrent_client.qbittorrents_queue_is_full_so_starting_this",
+            "qBittorrent's queue is full, so starting this could stop or delay another transfer. Start it from its details to choose")
+        val FULL_IDENTITY_VERSIONS_TEXT by localized { "5.1.0, 5.1.2, 5.1.4 or 5.3.1" }
         val v1TransferSettingsVersions = fullIdentityVersions + LEGACY_TRANSFER_VERSION
         val pieceMapVersions = fullIdentityVersions
         val reportVersions = pieceMapVersions + LEGACY_TRANSFER_VERSION
@@ -2754,13 +2912,16 @@ internal class QBittorrentClient(
 
 /** Parses a full `sync/torrentPeers` reply. A malformed reply is an error, never zero peers. */
 internal fun qBittorrentPeerDirections(body: String): io.github.gamesbyian.chunks.model.RemotePeerDirections {
-    val root = try { ExactRpcJson.objectBody(body) } catch (_: Exception) { throw IOException("Invalid qBittorrent peer list") }
-    val peers = root.opt("peers") as? JSONObject ?: throw IOException("qBittorrent did not report a peer list")
+    val root = try { ExactRpcJson.objectBody(body) } catch (_: Exception) { throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_peer_list",
+        "Invalid qBittorrent peer list")) }
+    val peers = root.opt("peers") as? JSONObject ?: throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_did_not_report_a_peer_list",
+        "qBittorrent did not report a peer list"))
     val builder = io.github.gamesbyian.chunks.model.RemotePeerDirections.Builder()
     if (peers.length() > io.github.gamesbyian.chunks.model.RemotePeerDirections.MAX_PEERS)
-        throw IOException("qBittorrent reported too many peers")
+        throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_reported_too_many_peers", "qBittorrent reported too many peers"))
     for (key in peers.keys()) {
-        val peer = peers.opt(key) as? JSONObject ?: throw IOException("Invalid qBittorrent peer entry")
+        val peer = peers.opt(key) as? JSONObject ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_peer_entry",
+            "Invalid qBittorrent peer entry"))
         val flags = peer.opt("flags") as? String
         builder.peer(incoming = flags?.split(' ')?.let { "I" in it }, address = peer.opt("ip") as? String)
     }
@@ -2772,12 +2933,15 @@ internal fun qBittorrentPeerDirections(body: String): io.github.gamesbyian.chunk
  * also lists addresses it is still dialling; those have no client name until the peer has answered, and are left out.
  */
 internal fun qBittorrentConnectedPeers(body: String): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer> {
-    val root = try { ExactRpcJson.objectBody(body) } catch (_: Exception) { throw IOException("Invalid qBittorrent peer list") }
-    val peers = root.opt("peers") as? JSONObject ?: throw IOException("qBittorrent did not report a peer list")
+    val root = try { ExactRpcJson.objectBody(body) } catch (_: Exception) { throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_peer_list",
+        "Invalid qBittorrent peer list")) }
+    val peers = root.opt("peers") as? JSONObject ?: throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_did_not_report_a_peer_list",
+        "qBittorrent did not report a peer list"))
     if (peers.length() > io.github.gamesbyian.chunks.model.RemoteConnectedPeer.MAX_PEERS)
-        throw IOException("qBittorrent reported too many peers")
+        throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_reported_too_many_peers", "qBittorrent reported too many peers"))
     return peers.keys().asSequence().mapNotNull { key ->
-        val peer = peers.opt(key) as? JSONObject ?: throw IOException("Invalid qBittorrent peer entry")
+        val peer = peers.opt(key) as? JSONObject ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_peer_entry",
+            "Invalid qBittorrent peer entry"))
         if (peer.opt("client") == "") return@mapNotNull null
         fun rate(name: String) = (peer.opt(name) as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
         io.github.gamesbyian.chunks.model.RemoteConnectedPeer(
@@ -2791,7 +2955,8 @@ internal fun qBittorrentConnectedPeers(body: String): List<io.github.gamesbyian.
 
 /** One canonical address and port as every client here writes it. */
 internal fun exactPeerEndpoint(address: String, port: Int): String {
-    require(port in 1..65535 && io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(address) == address) { "Not one exact peer" }
+    require(port in 1..65535 && io.github.gamesbyian.chunks.engine.LocalPeerAddress.canonical(address) == address) { tr("rpc.q_bittorrent_client.not_one_exact_peer",
+        "Not one exact peer") }
     return if (':' in address) "[$address]:$port" else "$address:$port"
 }
 
@@ -2805,24 +2970,28 @@ internal fun qBittorrentBannedAddresses(text: String): Set<String> =
  * contacted yet, 2 working, 3 updating, 4 not working. Any other or missing status is an error, never zero.
  */
 internal fun qBittorrentTrackerStatus(body: String): io.github.gamesbyian.chunks.model.TrackerFacts {
-    val rows = try { ExactRpcJson.arrayBody(body) } catch (_: Exception) { throw IOException("Invalid qBittorrent tracker list") }
+    val rows = try { ExactRpcJson.arrayBody(body) } catch (_: Exception) { throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_tracker_list",
+        "Invalid qBittorrent tracker list")) }
     if (rows.length() > io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS + 3)
-        throw IOException("qBittorrent reported too many trackers")
+        throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_reported_too_many_trackers", "qBittorrent reported too many trackers"))
     val builder = io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Builder()
     var real = 0
     for (i in 0 until rows.length()) {
-        val row = rows.opt(i) as? JSONObject ?: throw IOException("Invalid qBittorrent tracker entry")
-        val url = row.opt("url") as? String ?: throw IOException("Invalid qBittorrent tracker entry")
+        val row = rows.opt(i) as? JSONObject ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_tracker_entry",
+            "Invalid qBittorrent tracker entry"))
+        val url = row.opt("url") as? String ?: throw IOException(tr("rpc.q_bittorrent_client.invalid_qbittorrent_tracker_entry",
+            "Invalid qBittorrent tracker entry"))
         if (url.startsWith("** [") && url.endsWith("] **")) continue
         if (++real > io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS)
-            throw IOException("qBittorrent reported too many trackers")
+            throw IOException(tr("rpc.q_bittorrent_client.qbittorrent_reported_too_many_trackers", "qBittorrent reported too many trackers"))
         val status = (row.opt("status") as? Number)?.takeIf { it.toDouble() == it.toInt().toDouble() }?.toInt()
         builder.tracker(when (status) {
             0, 1 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.NOT_CONTACTED
             2 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.WORKING
             3 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.UPDATING
             4 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.FAILING
-            else -> throw IOException("Unrecognized qBittorrent tracker status")
+            else -> throw IOException(tr("rpc.q_bittorrent_client.unrecognized_qbittorrent_tracker_status",
+                "Unrecognized qBittorrent tracker status"))
         })
     }
     return builder.build()

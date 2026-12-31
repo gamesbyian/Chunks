@@ -52,24 +52,28 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The parts of Transfer Details. Files, Copy & move and Share open a view of their own. The others unfold in place on
  * the first page. Each control belongs to exactly one of them, or to the page itself.
  */
-internal enum class DetailsSection(val label: String, @DrawableRes val icon: Int) {
-    FILES("Files", R.drawable.chunks_glyph_file),
-    PEERS("Peers & trackers", R.drawable.chunks_glyph_peers),
-    PIECES("Pieces", R.drawable.chunks_glyph_info),
-    SPEED("Speed & limits", R.drawable.chunks_glyph_speed),
-    PRIORITY("Priority & queue", R.drawable.chunks_glyph_queue),
-    STORAGE("Storage & delivery", R.drawable.chunks_glyph_storage),
-    COPY("Copy & move", R.drawable.chunks_glyph_move),
-    SHARE("Share", R.drawable.chunks_glyph_share),
-    COLLECTIONS("Collections & labels", R.drawable.chunks_glyph_collection),
-    NOTES("Notes & goals", R.drawable.chunks_glyph_document),
-    HISTORY("History", R.drawable.chunks_glyph_restore),
-    DIAGNOSTICS("Diagnostics", R.drawable.chunks_glyph_info);
+internal enum class DetailsSection(private val labelMessage: Message, @DrawableRes val icon: Int) {
+    FILES(message("common.files", "Files"), R.drawable.chunks_glyph_file),
+    PEERS(message("details_sections.peers_trackers", "Peers & trackers"), R.drawable.chunks_glyph_peers),
+    PIECES(message("details_sections.pieces", "Pieces"), R.drawable.chunks_glyph_info),
+    SPEED(message("details_sections.speed_limits", "Speed & limits"), R.drawable.chunks_glyph_speed),
+    PRIORITY(message("details_sections.priority_queue", "Priority & queue"), R.drawable.chunks_glyph_queue),
+    STORAGE(message("details_sections.storage_delivery", "Storage & delivery"), R.drawable.chunks_glyph_storage),
+    COPY(message("details_sections.copy_move", "Copy & move"), R.drawable.chunks_glyph_move),
+    SHARE(message("common.share", "Share"), R.drawable.chunks_glyph_share),
+    COLLECTIONS(message("details_sections.collections_labels", "Collections & labels"), R.drawable.chunks_glyph_collection),
+    NOTES(message("details_sections.notes_goals", "Notes & goals"), R.drawable.chunks_glyph_document),
+    HISTORY(message("common.history", "History"), R.drawable.chunks_glyph_restore),
+    DIAGNOSTICS(message("details_sections.diagnostics", "Diagnostics"), R.drawable.chunks_glyph_info);
+    val label: String get() = labelMessage.text
 
     /** Unfolds in place, and stays open beside others. */
     val inline get() = this != FILES && this != COPY && this != SHARE
@@ -304,7 +308,7 @@ internal fun PartDisclosure(title: String, open: Boolean, show: String, hide: St
     if (startsOpen() && open) Text(title, style = MaterialTheme.typography.titleSmall,
         modifier = named.semantics { heading() })
     else OutlinedButton(onClick = toggle, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(named)
-        .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }) { Text(if (open) hide else show) }
+        .semantics { stateDescription = if (open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) { Text(if (open) hide else show) }
 }
 
 /**
@@ -330,7 +334,7 @@ internal fun MoreTools(label: String, content: @Composable () -> Unit) {
     var opened by rememberSaveable { mutableStateOf(false) }
     var used by rememberSaveable { mutableStateOf(false) }
     OutlinedButton(onClick = { opened = !opened; used = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .testTag(DETAILS_MORE_TOOLS).semantics { stateDescription = if (opened) "Expanded" else "Collapsed" }) { Text(label) }
+        .testTag(DETAILS_MORE_TOOLS).semantics { stateDescription = if (opened) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) { Text(label) }
     if (used) DetailsPart(opened && LocalDetailsPartShown.current, 10.dp, content = content)
 }
 
@@ -339,7 +343,8 @@ internal fun MoreTools(label: String, content: @Composable () -> Unit) {
 internal fun DetailsSectionHeader(section: DetailsSection, transferName: String?, onBack: () -> Unit) =
     FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp).testTag(DETAILS_SECTION_BACK)) { Text("Back") }
+        OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp).testTag(DETAILS_SECTION_BACK)) { Text(tr("common.back",
+            "Back")) }
         // Large text puts the title on its own line instead of breaking its words beside Back.
         Column(if (LocalDensity.current.fontScale > 1.3f) Modifier.fillMaxWidth() else Modifier.weight(1f)) {
             Text(section.label, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
@@ -410,7 +415,9 @@ internal fun EmptyPart(nav: DetailsNav, section: DetailsSection, environmentLabe
         if (empty) delay(EMPTY_PART_WAIT_MS)
         said = empty
     }
-    if (said && empty) Text("$environmentLabel has nothing to show here for this transfer now.",
+    if (said && empty) Text(tr("details_sections.has_nothing_to_show_here_for_this",
+        "{environmentLabel} has nothing to show here for this transfer now.",
+        environmentLabel),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -418,7 +425,7 @@ internal fun EmptyPart(nav: DetailsNav, section: DetailsSection, environmentLabe
 @Composable
 internal fun DisclosureHeading(title: String, open: Boolean, modifier: Modifier = Modifier, toggle: () -> Unit) =
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = toggle)
-        .semantics(mergeDescendants = true) { heading(); stateDescription = if (open) "Expanded" else "Collapsed" },
+        .semantics(mergeDescendants = true) { heading(); stateDescription = if (open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(if (open) "▾" else "▸", Modifier.clearAndSetSemantics {}, color = ChunksColors.TextSecondary, style = MaterialTheme.typography.titleMedium)
         Text(title, Modifier.weight(1f), color = ChunksColors.Text, style = MaterialTheme.typography.titleSmall)
@@ -433,7 +440,7 @@ internal fun DetailsActionRow(nav: DetailsNav, removing: Boolean, removal: (@Com
     val tiles = buildList<@Composable (Modifier) -> Unit> {
         nav.actions[DetailsAction.START_STOP]?.let(::add)
         nav.actions[DetailsAction.FILES]?.let(::add) ?: if (nav.offers(DetailsSection.FILES)) add { cell ->
-            ActionTile("Files", ChunksColors.Cyan, onClick = { nav.show(DetailsSection.FILES) },
+            ActionTile(tr("common.files", "Files"), ChunksColors.Cyan, onClick = { nav.show(DetailsSection.FILES) },
                 modifier = cell.testTag(DetailsSection.FILES.tag), icon = R.drawable.chunks_glyph_folder, compact = true)
         } else Unit
         nav.actions[DetailsAction.RECHECK]?.let(::add)

@@ -19,6 +19,7 @@ import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One authenticated rTorrent account as a [SeedingController.EnginePort], so
@@ -244,7 +245,8 @@ internal class ProtocolSeedingPort(
                         beforeWrite()
                         operations.client.setUploadCapBytesPerSecond(infoHash, bytes)
                     } else withContext(io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary {
-                        if (!ownerCurrent()) throw io.github.gamesbyian.chunks.rpc.ClientRefusedException("Session changed")
+                        if (!ownerCurrent()) throw io.github.gamesbyian.chunks.rpc.ClientRefusedException(tr("common.session_changed",
+                            "Session changed"))
                         beforeWrite()
                     }) { qbittorrent.reviewReportedCap(job)?.apply(bytes) }
                     readCapOrNull { readCap(infoHash) } == bytes
@@ -276,7 +278,8 @@ internal class ProtocolSeedingPort(
                     val job = full[infoHash]
                     if (job == null) operations.setStarted(infoHash, false)
                     else withContext(io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary {
-                        if (!ownerCurrent()) throw io.github.gamesbyian.chunks.rpc.ClientRefusedException("Session changed")
+                        if (!ownerCurrent()) throw io.github.gamesbyian.chunks.rpc.ClientRefusedException(tr("common.session_changed",
+                            "Session changed"))
                     }) { qbittorrent.setReportedStarted(job, false) }
                 } is io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Verified
         }

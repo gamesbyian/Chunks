@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Only existing, accessible Local download Places on the selected allocation volume. */
 internal data class LocalVolumeFolders(val id: UUID, val roots: List<File>) {
@@ -68,9 +69,9 @@ private data class VolumeReading(val folders: LocalVolumeFolders, val cap: Long?
 private fun separateStorage(context: Context): List<Pair<String, File>> = listOfNotNull(
     @Suppress("DEPRECATION")
     android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-        ?.let { "Downloads/Chunks Exports visible to Chunks" to File(it, io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication.EXPORT_FOLDER) },
-    "Temporary app files" to context.cacheDir,
-    context.externalCacheDir?.let { "Temporary shared-volume files" to it }
+        ?.let { tr("local_volume_limit.downloads_chunks_exports_visible_to_chunks", "Downloads/Chunks Exports visible to Chunks") to File(it, io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication.EXPORT_FOLDER) },
+    tr("local_volume_limit.temporary_app_files", "Temporary app files") to context.cacheDir,
+    context.externalCacheDir?.let { tr("local_volume_limit.temporary_shared_volume_files", "Temporary shared-volume files") to it }
 )
 
 private fun readVolumeLimit(context: Context, selected: File, checkCurrent: () -> Unit): VolumeReading? {
@@ -85,31 +86,42 @@ private fun readVolumeLimit(context: Context, selected: File, checkCurrent: () -
     checkCurrent()
     val notice = used?.let { store.observeVolume(folders.id, cap, it, free) }
     val report = buildList {
-        add("Download folders on this volume")
+        add(tr("local_volume_limit.download_folders_on_this_volume", "Download folders on this volume"))
         folders.roots.forEach { add(it.path) }
-        add(if (cap == null) "No volume warning limit" else "Volume warning limit · $cap bytes")
-        add(free?.let { "Available · $it bytes" } ?: "Available space unknown")
-        if (used == null) add("Incomplete scan. Combined usage and remaining limit unknown.")
+        add(if (cap == null) tr("local_volume_limit.no_volume_warning_limit", "No volume warning limit") else tr("local_volume_limit.volume_warning_limit_bytes",
+            "Volume warning limit · {cap} bytes",
+            cap))
+        add(free?.let { tr("local_volume_limit.available_bytes", "Available · {value} bytes", it) } ?: tr("local_volume_limit.available_space_unknown", "Available space unknown"))
+        if (used == null) add(tr("local_volume_limit.incomplete_scan_combined_usage_and_remaining_limit",
+            "Incomplete scan. Combined usage and remaining limit unknown."))
         else {
-            add("Allocated · $used bytes across ${measured.uniqueInodes} files")
-            measured.logicalBytes?.let { add("Logical size · $it bytes") }
-            assessment.remainingWithinCapBytes?.let { add("Remaining within limit · $it bytes") }
-            assessment.estimatedHeadroomBytes?.let { add("Estimated headroom · $it bytes") }
+            add(tr("local_volume_limit.allocated_bytes_across_files",
+                "Allocated · {used} bytes across {uniqueInodes} files",
+                used, measured.uniqueInodes))
+            measured.logicalBytes?.let { add(tr("local_volume_limit.logical_size_bytes", "Logical size · {value} bytes", it)) }
+            assessment.remainingWithinCapBytes?.let { add(tr("local_volume_limit.remaining_within_limit_bytes",
+                "Remaining within limit · {value} bytes",
+                it)) }
+            assessment.estimatedHeadroomBytes?.let { add(tr("local_volume_limit.estimated_headroom_bytes",
+                "Estimated headroom · {value} bytes",
+                it)) }
         }
         LocalCapInput.warningStatus(cap, used, percent)?.let { add(it) }
         val warning = assessment.warning
         when (warning) {
             StorageWarning.SEVENTY, StorageWarning.EIGHTY_FIVE, StorageWarning.NINETY_FIVE ->
-                add("At least ${warning.thresholdPercent}% of the volume limit used")
-            StorageWarning.OVER_CAP -> add("Volume limit reached")
+                add(tr("local_volume_limit.at_least_of_the_volume_limit_used",
+                    "At least {thresholdPercent}% of the volume limit used",
+                    warning.thresholdPercent))
+            StorageWarning.OVER_CAP -> add(tr("local_volume_limit.volume_limit_reached", "Volume limit reached"))
             else -> Unit
         }
-        if (notice != null) add("New warning level reached")
-        add("Outside this limit")
+        if (notice != null) add(tr("local_volume_limit.new_warning_level_reached", "New warning level reached"))
+        add(tr("local_volume_limit.outside_this_limit", "Outside this limit"))
         separateStorage(context).forEach { (label, root) ->
             val reading = LocalAllocatedFolderProbe.measureRoots(listOf(root), checkCurrent = checkCurrent)
-            add("$label · " + (reading.allocatedBytes?.takeIf { reading.complete }?.let { "$it bytes" }
-                ?: if (root.isDirectory) "unknown" else "none found"))
+            add("$label · " + (reading.allocatedBytes?.takeIf { reading.complete }?.let { tr("common.bytes", "{value} bytes", it) }
+                ?: if (root.isDirectory) "unknown" else tr("local_volume_limit.none_found", "none found")))
         }
     }.joinToString("\n")
     return VolumeReading(folders, cap, percent, report)
@@ -124,10 +136,14 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     OutlinedButton({ request++ }, touch, enabled = !saving) {
-        Text(if (request == 0) "Review combined volume limit" else "Refresh combined volume usage")
+        Text(if (request == 0) tr("local_volume_limit.review_combined_volume_limit", "Review combined volume limit") else tr("local_volume_limit.refresh_combined_volume_usage",
+            "Refresh combined volume usage"))
     }
     if (request == 0) return
-    Text("Counts allocated blocks in the listed download folders only. Shared files count once by device and inode. Other storage, including caches and separate exports, is listed separately and stays outside the limit. Nothing is deleted. Downloads are paused for a limit only when that is on in Low storage.")
+    Text(tr("local_volume_limit.counts_allocated_blocks_in_the_listed_download",
+        "Counts allocated blocks in the listed download folders only. Shared files count once by device and inode. Other storage, " +
+        "including caches and separate exports, is listed separately and stays outside the limit. Nothing is deleted. Downloads are " +
+        "paused for a limit only when that is on in Low storage."))
     var result by remember(request) { mutableStateOf<VolumeReading?>(null) }
     var loading by remember(request) { mutableStateOf(true) }
     LaunchedEffect(request) {
@@ -139,16 +155,17 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
     if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     val reading = result
     if (reading == null) {
-        Text(if (loading) "Checking volume…" else "Could not confirm this volume and its folders.")
+        Text(if (loading) tr("local_volume_limit.checking_volume", "Checking volume…") else tr("local_volume_limit.could_not_confirm_this_volume_and_its",
+            "Could not confirm this volume and its folders."))
         return
     }
     val clipboard = rememberInformationClipboard(reading, sensitive = true) { result === reading && !saving }
     SelectableInformation(clipboard) { Text(reading.report) }
     var draft by remember(reading) { mutableStateOf(reading.cap?.let(LocalCapInput::formatGiB).orEmpty()) }
     OutlinedTextField(draft, { draft = it }, enabled = !saving, singleLine = true,
-        label = { Text("Combined volume warning limit (GiB)") })
+        label = { Text(tr("local_volume_limit.combined_volume_warning_limit_gib", "Combined volume warning limit (GiB)")) })
     var warning by remember(reading) { mutableStateOf(reading.percent?.toString().orEmpty()) }
-    CustomStorageWarning("Volume", warning, !saving) { warning = it }
+    CustomStorageWarning(tr("common.volume", "Volume"), warning, !saving) { warning = it }
     val percent = LocalCapInput.warningPercent(warning)
     fun save(bytes: Long?) {
         if (saving || result !== reading) return
@@ -165,8 +182,9 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
                                 LocalCapPreferenceStore.Limit(bytes, percent.takeIf { bytes != null }))
                     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { false }
                 }
-                message = if (!ok) "Could not confirm the change. Review the volume again."
-                    else if (bytes == null) "Volume limit cleared." else "Volume limit saved."
+                message = if (!ok) tr("local_volume_limit.could_not_confirm_the_change_review_the",
+                    "Could not confirm the change. Review the volume again.")
+                    else if (bytes == null) tr("local_volume_limit.volume_limit_cleared", "Volume limit cleared.") else tr("local_volume_limit.volume_limit_saved", "Volume limit saved.")
                 request++
             } finally { saving = false }
         }
@@ -174,9 +192,10 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
     val candidate = LocalCapInput.parseGiB(draft)
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton({ candidate?.let { save(it) } }, place, enabled = !saving && candidate != null && (warning.isBlank() || percent != null)) {
-            Text("Save combined volume limit")
+            Text(tr("local_volume_limit.save_combined_volume_limit", "Save combined volume limit"))
         }
-        if (reading.cap != null) OutlinedButton({ save(null) }, place, enabled = !saving) { Text("Clear volume limit") }
+        if (reading.cap != null) OutlinedButton({ save(null) }, place, enabled = !saving) { Text(tr("local_volume_limit.clear_volume_limit",
+            "Clear volume limit")) }
     }
 }
 
@@ -184,9 +203,11 @@ internal fun LocalVolumeLimit(selected: File, refresh: Int) {
 internal fun CustomStorageWarning(scope: String, value: String, enabled: Boolean, change: (String) -> Unit) {
     val invalid = value.isNotBlank() && LocalCapInput.warningPercent(value) == null
     OutlinedTextField(value, change, enabled = enabled, singleLine = true, isError = invalid,
-        label = { Text("$scope warning (%)") },
+        label = { Text(tr("local_volume_limit.warning", "{scope} warning (%)", scope)) },
         supportingText = {
-            Text(if (invalid) "Enter a whole number from 1 to 99 or clear this field."
-                else "Optional extra warning on review. Clear and save to keep only the standard warnings.")
+            Text(if (invalid) tr("local_volume_limit.enter_a_whole_number_from_1_to",
+                "Enter a whole number from 1 to 99 or clear this field.")
+                else tr("local_volume_limit.optional_extra_warning_on_review_clear_and",
+                    "Optional extra warning on review. Clear and save to keep only the standard warnings."))
         })
 }

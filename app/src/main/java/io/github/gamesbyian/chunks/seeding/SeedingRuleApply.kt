@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.seeding
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * MF31 "Apply to existing": an explicit, previewed change of the limits Smart Seeding froze for
  * existing transfers on ONE exact environment. Only transfers already managed with different limits
@@ -68,9 +70,10 @@ object SeedingRuleApply {
             val sameCap = current.policy?.uploadLimit?.bytesPerSecond == plan.rule.policy.uploadLimit?.bytesPerSecond
             val next = current.copy(
                 capPending = current.capPending && sameCap,
-                note = current.note?.takeUnless { !sameCap && it == CAP_UNCONFIRMED },
+                note = current.note?.takeUnless { !sameCap && it == CAP_UNCONFIRMED.english },
                 policy = plan.rule.policy, source = SeedingResolution.Source.RULE, ruleId = plan.rule.id,
-                reasons = change.reasons + "Applied to this existing transfer at your request.",
+                reasons = change.reasons + tr("seeding.seeding_rule_apply.applied_to_this_existing_transfer_at_your",
+                    "Applied to this existing transfer at your request."),
                 conflicts = change.conflicts)
             if (try { store.replace(change.infoHash, current, next) } catch (_: RuntimeException) { false }) applied++ else failed++
         }
@@ -80,17 +83,25 @@ object SeedingRuleApply {
     /** Plain consequences shown before the owner confirms; counts and the owner's own rule only. */
     fun consequences(plan: Plan, environmentLabel: String): List<String> {
         val n = plan.changes.size
-        val them = if (n == 1) "it" else "them"
+        val them = if (n == 1) tr("common.it", "it") else tr("common.them", "them")
         val lines = mutableListOf<String>()
         plan.fromPolicies.forEach { (from, count) ->
-            lines += "$count now: ${from.describe().removeSuffix(" Stopping never removes the transfer or deletes files.")}"
+            lines += "$count now: ${from.describe(reassure = false)}"
         }
-        lines += "After applying: ${plan.rule.policy.describe().removeSuffix(" Stopping never removes the transfer or deletes files.")}"
+        lines += tr("seeding.seeding_rule_apply.after_applying",
+            "After applying: {policyDescribe}",
+            plan.rule.policy.describe(reassure = false))
         if (plan.changes.any { stopsSooner(it.before.policy!!, plan.rule.policy) })
-            lines += "This can stop seeding sooner. If ${if (n == 1) "it has" else "any of $them have"} already reached the new " +
-                "stop condition, Chunks pauses ${if (n == 1) "it" else "each one"} once at its next check on $environmentLabel."
-        lines += "Transfers already paused by a rule stay paused. Nothing is removed or deleted, and other transfers " +
-            "on $environmentLabel and other clients are not changed."
+            lines += tr("seeding.seeding_rule_apply.this_can_stop_seeding_sooner_if_already",
+                "This can stop seeding sooner. If {detail} already reached the new stop condition, Chunks pauses {n, plural, one {it} " +
+                "other {each one}} once at its next check on {environmentLabel}.",
+                if (n == 1) tr("seeding.seeding_rule_apply.it_has", "it has") else tr("seeding.seeding_rule_apply.any_of_have",
+                "any of {them} have",
+                them), n, environmentLabel)
+        lines += tr("seeding.seeding_rule_apply.transfers_already_paused_by_a_rule_stay",
+            "Transfers already paused by a rule stay paused. Nothing is removed or deleted, and other transfers on {environmentLabel} " +
+            "and other clients are not changed.",
+            environmentLabel)
         return lines
     }
 

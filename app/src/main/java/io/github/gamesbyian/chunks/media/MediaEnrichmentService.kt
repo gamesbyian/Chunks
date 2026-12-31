@@ -6,6 +6,8 @@ import io.github.gamesbyian.chunks.model.MediaMetadataCacheDecision
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheReceipt
 import io.github.gamesbyian.chunks.model.MediaMetadataReceiptState
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** User-configurable media enrichment preferences. Online lookup is enabled by default and can be disabled. */
 data class MediaPrivacySettings(
@@ -32,8 +34,8 @@ data class MediaPrivacySettings(
 
     companion object {
         /** Families offered as per-category switches, with labels. */
-        val AUTOMATIC_FAMILIES = listOf("movie" to "Movies", "tv" to "TV", "music" to "Music", "book" to "Books",
-            "comic" to "Comics", "magazine" to "Magazines", "game" to "Games")
+        val AUTOMATIC_FAMILIES by localized { listOf("movie" to tr("common.movies", "Movies"), "tv" to "TV", "music" to tr("common.music", "Music"), "book" to tr("common.books", "Books"),
+            "comic" to tr("common.comics", "Comics"), "magazine" to tr("common.magazines", "Magazines"), "game" to tr("common.games", "Games")) }
     }
 }
 
@@ -199,7 +201,8 @@ class MediaEnrichmentService(
         val alternate = lookupSingle(alternative, settings, network, origin, null, requestAllowed, batch,
             exactAlternative = true, observe = { candidates.addAll(it) })
         if (alternate.status == MediaLookupStatus.BLOCKED_CONSENT || !requestAllowed())
-            return@withCacheBatch MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
+            return@withCacheBatch MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = tr("media.media_enrichment_service.lookup_is_no_longer_authorized",
+                "Lookup is no longer authorized"))
 
         // Keep contenders from both searches, including results the original wording did not score highly.
         var exactAlternative = false
@@ -221,12 +224,15 @@ class MediaEnrichmentService(
         val plausible = MediaCandidateMatcher.distinctWorks(combined.asSequence())
         val attempts = original.attempts + alternate.attempts
         if (plausible.size > 1) return@withCacheBatch MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW,
-            alternates = plausible.take(12), attempts = attempts, message = "Several works fit this release name")
+            alternates = plausible.take(12), attempts = attempts, message = tr("media.media_enrichment_service.several_works_fit_this_release_name",
+                "Several works fit this release name"))
         val match = plausible.singleOrNull()?.let { candidate ->
             alternate.match?.takeIf { MediaCandidateMatcher.sameRecord(it, candidate) } ?: candidate
         }
         if (match != null) return@withCacheBatch MediaLookupResult(MediaLookupStatus.MATCHED, match,
-            attempts = attempts, message = "Matched with ${providerName(match.ref.provider)}")
+            attempts = attempts, message = tr("media.media_enrichment_service.matched_with",
+                "Matched with {providerName}",
+                providerName(match.ref.provider)))
         return@withCacheBatch (if (original.status == MediaLookupStatus.NOT_FOUND) alternate else original).copy(attempts = attempts)
     }
 
@@ -243,21 +249,28 @@ class MediaEnrichmentService(
                              exactAlternative: Boolean = false, observe: (List<MediaCandidate>) -> Unit = {}): MediaLookupResult {
         val requestHttp = guarded(requestAllowed)
         if (!settings.onlineLookupConsent) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT,
-            message = "Online lookup is off. Turn it on in media settings to search providers.")
-        if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
+            message = tr("media.media_enrichment_service.online_lookup_is_off_turn_it_on",
+                "Online lookup is off. Turn it on in media settings to search providers."))
+        if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = tr("media.media_enrichment_service.lookup_is_no_longer_authorized",
+            "Lookup is no longer authorized"))
         if (origin == MediaLookupOrigin.CONSENTED_BACKGROUND_ENRICHMENT &&
             (!settings.automaticLookup || !settings.showArtwork || !settings.downloadArtwork ||
                 network.metered || network.powerSaver))
             return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = when {
-                !settings.automaticLookup -> "Automatic identification is switched off"
-                !settings.showArtwork || !settings.downloadArtwork -> "Automatic artwork collection is switched off"
-                network.powerSaver -> "Automatic identification is paused in power saver mode"
-                else -> "Automatic identification is waiting for an unmetered connection"
+                !settings.automaticLookup -> tr("media.media_enrichment_service.automatic_identification_is_switched_off",
+                    "Automatic identification is switched off")
+                !settings.showArtwork || !settings.downloadArtwork -> tr("media.media_enrichment_service.automatic_artwork_collection_is_switched_off",
+                    "Automatic artwork collection is switched off")
+                network.powerSaver -> tr("media.media_enrichment_service.automatic_identification_is_paused_in_power_saver",
+                    "Automatic identification is paused in power saver mode")
+                else -> tr("media.media_enrichment_service.automatic_identification_is_waiting_for_an_unmetered",
+                    "Automatic identification is waiting for an unmetered connection")
             })
         val eligible = providers.filter { settings.providerOn(it.info) && it.supports(query) && it.isConfigured() }
         if (eligible.isEmpty()) return MediaLookupResult(MediaLookupStatus.NO_PROVIDER,
-            message = "No enabled provider covers ${query.kind.label.lowercase()} lookups" +
-                if (providers.any { it.supports(query) && !it.isConfigured() }) " (add your own key in media settings)" else "")
+            message = tr("media.media_enrichment_service.no_enabled_provider_covers_lookups_add_your",
+                "No enabled provider covers {kindLabel} lookups{any, select, yes { (add your own key in media settings)} other {}}",
+                query.kind.label.lowercase(), providers.any { it.supports(query) && !it.isConfigured() }))
 
         val attempts = mutableListOf<ProviderAttempt>()
         val review = mutableListOf<ScoredCandidate>()
@@ -268,22 +281,26 @@ class MediaEnrichmentService(
         var retryable = false
         var keyRefused = false
         for (provider in eligible) {
-            if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
+            if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = tr("media.media_enrichment_service.lookup_is_no_longer_authorized",
+                "Lookup is no longer authorized"))
             val id = provider.info.id
             val key = MediaQueryKeys.of(id, query, alternate = exactAlternative)
             val cached = batch.read(key)
             val now = clock()
             val decision = cacheDecision(key, cached, network, now)
             val candidates: List<MediaCandidate> = when (decision) {
-                MediaMetadataCacheDecision.FRESH_VERIFIED -> { attempts.add(ProviderAttempt(id, "Found (cached)", true)); cached!!.candidates }
-                MediaMetadataCacheDecision.STALE_DISPLAY_ONLY -> { attempts.add(ProviderAttempt(id, "Found (cached, offline)", true)); cached!!.candidates }
-                MediaMetadataCacheDecision.NEGATIVE_CACHE -> { attempts.add(ProviderAttempt(id, "No match (checked recently)", true)); continue }
+                MediaMetadataCacheDecision.FRESH_VERIFIED -> { attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.found_cached",
+                    "Found (cached)"), true)); cached!!.candidates }
+                MediaMetadataCacheDecision.STALE_DISPLAY_ONLY -> { attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.found_cached_offline",
+                    "Found (cached, offline)"), true)); cached!!.candidates }
+                MediaMetadataCacheDecision.NEGATIVE_CACHE -> { attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.no_match_checked_recently",
+                    "No match (checked recently)"), true)); continue }
                 MediaMetadataCacheDecision.WAIT_FOR_RETRY -> {
-                    attempts.add(ProviderAttempt(id, "Waiting to retry", true))
+                    attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.waiting_to_retry", "Waiting to retry"), true))
                     cooldown = minOf(cooldown ?: Long.MAX_VALUE, cached?.receipt?.retryNotBeforeMs ?: cached!!.receipt.expiresAtMs)
                     continue
                 }
-                MediaMetadataCacheDecision.OFFLINE_MISS -> { attempts.add(ProviderAttempt(id, "Offline")); offline = true; continue }
+                MediaMetadataCacheDecision.OFFLINE_MISS -> { attempts.add(ProviderAttempt(id, tr("common.offline", "Offline"))); offline = true; continue }
                 MediaMetadataCacheDecision.FETCH_ELIGIBLE -> {
                     val outcome = fetch(provider, query, key, attempts, requestHttp, requestAllowed, batch, cached)
                     when (outcome) {
@@ -296,9 +313,10 @@ class MediaEnrichmentService(
                     if (outcome !is FetchResult.Candidates) continue
                     outcome.list
                 }
-                MediaMetadataCacheDecision.SCHEMA_QUARANTINE -> { attempts.add(ProviderAttempt(id, "Skipped")); continue }
+                MediaMetadataCacheDecision.SCHEMA_QUARANTINE -> { attempts.add(ProviderAttempt(id, tr("common.skipped", "Skipped"))); continue }
             }
-            if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = "Lookup is no longer authorized")
+            if (!requestAllowed()) return MediaLookupResult(MediaLookupStatus.BLOCKED_CONSENT, message = tr("media.media_enrichment_service.lookup_is_no_longer_authorized",
+                "Lookup is no longer authorized"))
             observe(candidates)
             when (val m = MediaCandidateMatcher.match(query, candidates, episodeTitle, exactTitleOnly = exactAlternative)) {
                 is MediaMatchDecision.Confident -> {
@@ -316,7 +334,7 @@ class MediaEnrichmentService(
                 is MediaMatchDecision.Ambiguous -> {
                     val resolved = if (confident == null) disambiguateByEpisode(provider, query, m, episodeTitle, requestHttp) else null
                     if (resolved != null) {
-                        attempts.add(ProviderAttempt(id, "Matched by episode"))
+                        attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.matched_by_episode", "Matched by episode")))
                         confident = resolved
                         if (resolved.artwork.isNotEmpty()) break
                     } else {
@@ -324,7 +342,8 @@ class MediaEnrichmentService(
                         if (probable == null) probable = m.probable?.candidate
                     }
                 }
-                is MediaMatchDecision.NoMatch -> attempts.add(ProviderAttempt(id, "No close title"))
+                is MediaMatchDecision.NoMatch -> attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.no_close_title",
+                    "No close title")))
             }
         }
         val found = confident
@@ -343,27 +362,35 @@ class MediaEnrichmentService(
                 return MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW, null,
                     (listOf(found) + competingWorks).distinctBy { it.ref }.take(12),
                     attempts = attempts,
-                    message = "Several works share this title across providers; choose the correct one.",
+                    message = tr("media.media_enrichment_service.several_works_share_this_title_across_providers",
+                        "Several works share this title across providers; choose the correct one."),
                     // Another provider naming one of these exact records says which is meant, not that it is certain.
                     probable = competingWorks.singleOrNull { it.ref in found.crossReferences } ?: probable)
             }
             return MediaLookupResult(MediaLookupStatus.MATCHED, found,
                 alternates = review.map { it.candidate }.filter { it.ref != found.ref }.take(12),
-                attempts = attempts, message = "Matched with ${providerName(found.ref.provider)}")
+                attempts = attempts, message = tr("media.media_enrichment_service.matched_with",
+                    "Matched with {providerName}",
+                    providerName(found.ref.provider)))
         }
         if (review.isNotEmpty()) {
             val ranked = review.sortedByDescending { it.score }.map { it.candidate }.distinctBy { it.ref }
             return MediaLookupResult(MediaLookupStatus.NEEDS_REVIEW, null, ranked.take(12), attempts,
-                "Several possible matches. Choose the right one.", probable = probable)
+                tr("media.media_enrichment_service.several_possible_matches_choose_the_right_one",
+                    "Several possible matches. Choose the right one."), probable = probable)
         }
         return when {
             cooldown != null -> MediaLookupResult(MediaLookupStatus.PROVIDER_COOLDOWN, attempts = attempts,
-                message = "Provider busy; try again later", retryNotBeforeMs = cooldown)
-            offline -> MediaLookupResult(MediaLookupStatus.OFFLINE, attempts = attempts, message = "Offline; lookup will need a connection")
-            retryable -> MediaLookupResult(MediaLookupStatus.ERROR_RETRYABLE, attempts = attempts, message = "Lookup failed; try again")
+                message = tr("media.media_enrichment_service.provider_busy_try_again_later", "Provider busy; try again later"), retryNotBeforeMs = cooldown)
+            offline -> MediaLookupResult(MediaLookupStatus.OFFLINE, attempts = attempts, message = tr("media.media_enrichment_service.offline_lookup_will_need_a_connection",
+                "Offline; lookup will need a connection"))
+            retryable -> MediaLookupResult(MediaLookupStatus.ERROR_RETRYABLE, attempts = attempts, message = tr("common.lookup_failed_try_again",
+                "Lookup failed; try again"))
             keyRefused -> MediaLookupResult(MediaLookupStatus.NO_PROVIDER, attempts = attempts,
-                message = "An online media provider rejected its key or access; check provider credentials in Options")
-            else -> MediaLookupResult(MediaLookupStatus.NOT_FOUND, attempts = attempts, message = "No match found")
+                message = tr("media.media_enrichment_service.an_online_media_provider_rejected_its_key",
+                    "An online media provider rejected its key or access; check provider credentials in Options"))
+            else -> MediaLookupResult(MediaLookupStatus.NOT_FOUND, attempts = attempts, message = tr("media.media_enrichment_service.no_match_found",
+                "No match found"))
         }
     }
 
@@ -390,11 +417,14 @@ class MediaEnrichmentService(
         val turn = waitTurn(gate)
         if (turn == null) {
             if (gate.keyWasRefused()) {
-                attempts.add(ProviderAttempt(id, "Paused: check provider key"))
+                attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.paused_check_provider_key",
+                    "Paused: check provider key")))
                 return FetchResult.KeyRefused
             }
             val until = gate.coolingDown(clock())
-            attempts.add(ProviderAttempt(id, if (until == null) "Rate limit; deferred" else "Cooling down"))
+            attempts.add(ProviderAttempt(id, if (until == null) tr("media.media_enrichment_service.rate_limit_deferred",
+                "Rate limit; deferred") else tr("media.media_enrichment_service.cooling_down",
+                "Cooling down")))
             return FetchResult.Cooldown(until ?: gate.nextAllowed())
         }
         val outcome = provider.search(query, guarded({ gate.maySend(turn, clock()) }, requestHttp))
@@ -406,37 +436,40 @@ class MediaEnrichmentService(
         return when (outcome) {
             is MediaProviderOutcome.Found -> {
                 store(MediaMetadataReceiptState.VERIFIED, FOUND_TTL_MS, list = outcome.candidates)
-                attempts.add(ProviderAttempt(id, "Found ${outcome.candidates.size}"))
+                attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.found",
+                    "Found {candidatesCount}",
+                    outcome.candidates.size)))
                 FetchResult.Candidates(outcome.candidates)
             }
             MediaProviderOutcome.NotFound -> {
                 store(MediaMetadataReceiptState.NOT_FOUND, if (query.manual) MANUAL_NOT_FOUND_TTL_MS else NOT_FOUND_TTL_MS)
-                attempts.add(ProviderAttempt(id, "No match")); FetchResult.Nothing
+                attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.no_match", "No match"))); FetchResult.Nothing
             }
             is MediaProviderOutcome.RateLimited -> {
                 val retry = now + outcome.retryAfterMs
                 gate.coolDown(turn, retry)
                 store(MediaMetadataReceiptState.RATE_LIMITED, outcome.retryAfterMs, retry)
-                attempts.add(ProviderAttempt(id, "Rate limited")); FetchResult.Cooldown(retry)
+                attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.rate_limited", "Rate limited"))); FetchResult.Cooldown(retry)
             }
             MediaProviderOutcome.Unauthorized -> {
                 if (!provider.info.requiresUserKey) {
                     val retry = now + 10 * 60_000L
                     gate.coolDown(turn, retry)
-                    attempts.add(ProviderAttempt(id, "Access refused; will retry later")); return FetchResult.Cooldown(retry)
+                    attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.access_refused_will_retry_later",
+                        "Access refused; will retry later"))); return FetchResult.Cooldown(retry)
                 }
                 gate.refuseKey(turn)
-                attempts.add(ProviderAttempt(id, "Rejected key or access")); FetchResult.KeyRefused
+                attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.rejected_key_or_access", "Rejected key or access"))); FetchResult.KeyRefused
             }
             is MediaProviderOutcome.Failed -> {
-                if (outcome.reason == "Offline") { attempts.add(ProviderAttempt(id, "Offline")); return FetchResult.Offline }
+                if (outcome.offline) { attempts.add(ProviderAttempt(id, tr("common.offline", "Offline"))); return FetchResult.Offline }
                 if (outcome.retryable) store(MediaMetadataReceiptState.TEMPORARY_FAILURE, FAILURE_TTL_MS, now + FAILURE_TTL_MS)
                 attempts.add(ProviderAttempt(id, outcome.reason))
                 if (outcome.retryable) FetchResult.Retryable else FetchResult.Nothing
             }
             is MediaProviderOutcome.BadSchema -> {
                 store(MediaMetadataReceiptState.TEMPORARY_FAILURE, 24 * 3600_000L, now + 24 * 3600_000L)
-                attempts.add(ProviderAttempt(id, "Unexpected response")); FetchResult.Nothing
+                attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.unexpected_response", "Unexpected response"))); FetchResult.Nothing
             }
         }
     }
@@ -502,9 +535,10 @@ class MediaEnrichmentService(
                     network: MediaNetworkState, requestAllowed: () -> Boolean): ProviderArtwork {
         val none = emptyList<OfferedArtwork>()
         val provider = providers.firstOrNull { it.info.id == providerId && settings.providerOn(it.info) && it.isConfigured() }
-            ?: return ProviderArtwork(none, "is off")
-        if (!settings.onlineLookupConsent || !requestAllowed()) return ProviderArtwork(none, "needs online lookup")
-        if (work?.kind == MediaKind.ADULT) return ProviderArtwork(none, "is off")
+            ?: return ProviderArtwork(none, tr("media.media_enrichment_service.is_off", "is off"))
+        if (!settings.onlineLookupConsent || !requestAllowed()) return ProviderArtwork(none, tr("media.media_enrichment_service.needs_online_lookup",
+            "needs online lookup"))
+        if (work?.kind == MediaKind.ADULT) return ProviderArtwork(none, tr("media.media_enrichment_service.is_off", "is off"))
         val http = guarded(requestAllowed)
         val records: List<MediaCandidate> = if (work?.ref?.provider == providerId) listOf(work) else {
             if (!provider.supports(query)) return ProviderArtwork(none)
@@ -516,22 +550,24 @@ class MediaEnrichmentService(
                 MediaMetadataCacheDecision.NEGATIVE_CACHE -> return ProviderArtwork(none)
                 MediaMetadataCacheDecision.OFFLINE_MISS ->
                     return if (cached?.receipt?.state == MediaMetadataReceiptState.NOT_FOUND) ProviderArtwork(none)
-                    else ProviderArtwork(none, "is offline")
+                    else ProviderArtwork(none, tr("media.media_enrichment_service.is_offline", "is offline"))
                 MediaMetadataCacheDecision.WAIT_FOR_RETRY ->
-                    return ProviderArtwork(none, if (network.online) "is busy" else "is offline")
-                MediaMetadataCacheDecision.SCHEMA_QUARANTINE -> return ProviderArtwork(none, "didn't answer")
+                    return ProviderArtwork(none, if (network.online) tr("media.media_enrichment_service.is_busy", "is busy") else tr("media.media_enrichment_service.is_offline",
+                        "is offline"))
+                MediaMetadataCacheDecision.SCHEMA_QUARANTINE -> return ProviderArtwork(none, tr("common.didnt_answer", "didn't answer"))
                 MediaMetadataCacheDecision.FETCH_ELIGIBLE -> {
-                    if (!available(provider)) return ProviderArtwork(none, "is busy")
+                    if (!available(provider)) return ProviderArtwork(none, tr("media.media_enrichment_service.is_busy", "is busy"))
                     val fetched = withCacheBatch(requestAllowed) { batch ->
                         fetch(provider, query, key, mutableListOf(), http, requestAllowed, batch, cached)
                     }
                     when (val answer = fetched) {
                         is FetchResult.Candidates -> answer.list
                         FetchResult.Nothing -> return ProviderArtwork(none)
-                        FetchResult.Offline -> return ProviderArtwork(none, "is offline")
-                        FetchResult.KeyRefused -> return ProviderArtwork(none, "refused its key")
-                        is FetchResult.Cooldown -> return ProviderArtwork(none, "is busy")
-                        FetchResult.Retryable -> return ProviderArtwork(none, "didn't answer")
+                        FetchResult.Offline -> return ProviderArtwork(none, tr("media.media_enrichment_service.is_offline", "is offline"))
+                        FetchResult.KeyRefused -> return ProviderArtwork(none, tr("media.media_enrichment_service.refused_its_key",
+                            "refused its key"))
+                        is FetchResult.Cooldown -> return ProviderArtwork(none, tr("media.media_enrichment_service.is_busy", "is busy"))
+                        FetchResult.Retryable -> return ProviderArtwork(none, tr("common.didnt_answer", "didn't answer"))
                     }
                 }
             }
@@ -543,17 +579,17 @@ class MediaEnrichmentService(
         val images = ArrayList<OfferedArtwork>()
         var problem: String? = null
         records.forEachIndexed { i, record ->
-            if (!requestAllowed()) return ProviderArtwork(images, "was stopped")
+            if (!requestAllowed()) return ProviderArtwork(images, tr("media.media_enrichment_service.was_stopped", "was stopped"))
             val known = if (network.online && record.artwork.isEmpty() && provider.refinesWithoutSeason)
                 refine(provider, record, query, http) else record
             images += known.artwork.map { OfferedArtwork(it, known) }
             // The full gallery of one record only: the identified work, or the best title.
             if (i > 0 || !provider.offersMoreArtwork) return@forEachIndexed
-            if (!network.online) { problem = "is offline"; return@forEachIndexed }
+            if (!network.online) { problem = tr("media.media_enrichment_service.is_offline", "is offline"); return@forEachIndexed }
             val result = gallery(provider, known, http)
-            if (result == null) { problem = "is busy"; return@forEachIndexed }
+            if (result == null) { problem = tr("media.media_enrichment_service.is_busy", "is busy"); return@forEachIndexed }
             images += result.value.map { OfferedArtwork(it, known) }
-            if (!result.answered) problem = "didn't answer"
+            if (!result.answered) problem = tr("common.didnt_answer", "didn't answer")
         }
         return ProviderArtwork(images.distinctBy { it.image.url }, problem)
     }
@@ -606,7 +642,8 @@ class MediaEnrichmentService(
             }
         }
         private fun request(read: () -> MediaHttpResponse): MediaHttpResponse {
-            if (retryUntil != null || refused) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Provider paused")
+            if (retryUntil != null || refused) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, tr("media.media_enrichment_service.provider_paused",
+                "Provider paused"))
             return note(read())
         }
         override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int) =
@@ -617,7 +654,8 @@ class MediaEnrichmentService(
 
     private fun guarded(requestAllowed: () -> Boolean, transport: MediaHttp = http) = object : MediaHttp {
         private fun checkPermission() {
-            if (!requestAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Lookup is no longer authorized")
+            if (!requestAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, tr("media.media_enrichment_service.lookup_is_no_longer_authorized",
+                "Lookup is no longer authorized"))
         }
         override fun get(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int): MediaHttpResponse {
             checkPermission()

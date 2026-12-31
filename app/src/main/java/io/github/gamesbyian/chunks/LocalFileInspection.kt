@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.io.File
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Independent local read-only file inspection (F03.13). First capability is
@@ -96,15 +97,19 @@ internal object LocalFileInspection {
         fun refused(reason: String) = Outcome.Refused(reason)
         fun stillReviewed() = fileStillReviewed(engine, review, file)
         if (cancelled() || file !in review.files || !stillReviewed())
-            return refused("The reviewed file or transfer is no longer current. Inspect the file list again.")
+            return refused(tr("local_file_inspection.the_reviewed_file_or_transfer_is_no",
+                "The reviewed file or transfer is no longer current. Inspect the file list again."))
         // Completion alone does not establish a durable native cache flush.
         if (!runCatching { engine.flushCompletedForLibraryRead(review.infoHash, 30_000L) }.getOrDefault(false))
-            return refused("The native file cache could not be confirmed ready for reading.")
+            return refused(tr("local_file_inspection.the_native_file_cache_could_not_be",
+                "The native file cache could not be confirmed ready for reading."))
         if (cancelled() || !stillReviewed())
-            return refused("The inspection was cancelled or the reviewed file changed.")
+            return refused(tr("local_file_inspection.the_inspection_was_cancelled_or_the_reviewed",
+                "The inspection was cancelled or the reviewed file changed."))
         return try {
             val selectedRoot = File(review.savePath)
-            if (!present(selectedRoot, file)) return refused("The exact regular file could not be found at its expected size.")
+            if (!present(selectedRoot, file)) return refused(tr("local_file_inspection.the_exact_regular_file_could_not_be",
+                "The exact regular file could not be found at its expected size."))
             val root = selectedRoot.canonicalFile
             val preview = wantsPreview(file.path)
             val picture = content == null && PicturePreview.eligible(file.path, file.sizeBytes)
@@ -112,14 +117,16 @@ internal object LocalFileInspection {
                 cancelled = cancelled, includeLegacy = includeLegacy, onProgress = onProgress
             )
             if (cancelled() || !stillReviewed() || !present(selectedRoot, file) || selectedRoot.canonicalFile != root)
-                return refused("The inspection was cancelled or the source changed during reading.")
+                return refused(tr("local_file_inspection.the_inspection_was_cancelled_or_the_source",
+                    "The inspection was cancelled or the source changed during reading."))
             content?.invoke(observed.captured)
             Outcome.Observed(file, observed.sha256,
                 if (preview && content == null) inertText(observed.captured) else null,
                 preview && file.sizeBytes > observed.captured.size.toLong(), observed.legacy,
                 picture, if (picture) PicturePreview.decode(observed.captured) else null)
         } catch (_: Exception) {
-            refused("The file could not be read twice with matching bytes. No checksum was accepted.")
+            refused(tr("local_file_inspection.the_file_could_not_be_read_twice",
+                "The file could not be read twice with matching bytes. No checksum was accepted."))
         }
     }
 
@@ -127,11 +134,13 @@ internal object LocalFileInspection {
     fun sidecar(engine: LocalTorrentEngine, review: Review, file: LocalTransferFile,
                 cancelled: () -> Boolean): LocalChecksumManifest.ReviewResult {
         if (!ChecksumSidecar.readable(file.path, file.sizeBytes))
-            return LocalChecksumManifest.ReviewResult.Refused("Choose a checksum file of 256 KiB or less.")
+            return LocalChecksumManifest.ReviewResult.Refused(tr("local_file_inspection.choose_a_checksum_file_of_256_kib",
+                "Choose a checksum file of 256 KiB or less."))
         var bytes: ByteArray? = null
         val outcome = inspect(engine, review, file, cancelled) { bytes = it }
         val content = bytes ?: return LocalChecksumManifest.ReviewResult.Refused(
-            (outcome as? Outcome.Refused)?.reason ?: "The checksum file could not be read.")
+            (outcome as? Outcome.Refused)?.reason ?: tr("local_file_inspection.the_checksum_file_could_not_be_read",
+                "The checksum file could not be read."))
         return when (val parsed = ChecksumSidecar.rows(file.path, content)) {
             is ChecksumSidecar.Parsed.Refused -> LocalChecksumManifest.ReviewResult.Refused(parsed.reason)
             is ChecksumSidecar.Parsed.Rows -> LocalChecksumManifest.ReviewResult.Ready(
@@ -142,7 +151,8 @@ internal object LocalFileInspection {
     fun inspectManifest(engine: LocalTorrentEngine, review: Review, plan: LocalChecksumManifest.Plan,
         cancelled: () -> Boolean, onProgress: (Long) -> Unit): LocalChecksumManifest.Outcome {
         fun refused(reason: String) = LocalChecksumManifest.Outcome.Refused(reason)
-        val stale = "The inspection was cancelled or the reviewed transfer changed. Refresh the file review."
+        val stale = tr("local_file_inspection.the_inspection_was_cancelled_or_the_reviewed_2",
+            "The inspection was cancelled or the reviewed transfer changed. Refresh the file review.")
         fun currentPlan(): Boolean {
             val fresh = LocalFileInspection.review(engine, review.infoHash) ?: return false
             return fresh.sameOwner(review) &&
@@ -151,7 +161,8 @@ internal object LocalFileInspection {
         return try {
             if (cancelled() || !plan.canRead || !currentPlan()) return refused(stale)
             if (!engine.flushCompletedForLibraryRead(review.infoHash, 30_000L))
-                return refused("The native file cache could not be confirmed ready for reading.")
+                return refused(tr("local_file_inspection.the_native_file_cache_could_not_be",
+                    "The native file cache could not be confirmed ready for reading."))
             if (cancelled() || !currentPlan()) return refused(stale)
             val selectedRoot = File(review.savePath)
             val root = selectedRoot.canonicalFile
@@ -183,7 +194,8 @@ internal object LocalFileInspection {
             if (!currentPlace() || !currentPlan()) return refused(stale)
             LocalChecksumManifest.Outcome.Compared(observations)
         } catch (_: Exception) {
-            refused("The manifest comparison could not confirm the reviewed files.")
+            refused(tr("local_file_inspection.the_manifest_comparison_could_not_confirm_the",
+                "The manifest comparison could not confirm the reviewed files."))
         }
     }
 

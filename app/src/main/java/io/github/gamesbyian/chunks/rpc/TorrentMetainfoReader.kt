@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Reviewed metainfo may have no v1 digest. Never fabricate one from a wire locator. */
 sealed interface LocalMetainfoPreview {
@@ -74,7 +75,7 @@ data class TorrentMetainfoFile(val path: String, val sizeBytes: Long, val paddin
 object TorrentMetainfoReader {
     /** The size libtorrent itself accepts by default. Holds about 500,000 v1 piece hashes. */
     const val MAX_BYTES = 10 * 1024 * 1024
-    const val TOO_LARGE = "Torrent metadata must be at most 10 MiB"
+    val TOO_LARGE: String get() = tr("rpc.torrent_metainfo_reader.torrent_metadata_must_be_at_most_10", "Torrent metadata must be at most 10 MiB")
     const val MAX_FILES = 20_000
     // Five elements for each of 20,000 files, twice over in a hybrid, and v2 piece layers.
     private const val MAX_NODES = 500_000
@@ -419,18 +420,22 @@ object TorrentMetainfoReader {
     }
 
     private fun Reader.previewV1(root: Map<String, Any>): TorrentMetainfoPreview {
-        val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
-        require(info["meta version"] == null) { "BitTorrent v2/hybrid not yet supported" }
+        val info = root["info"] as? Map<*, *> ?: error(tr("rpc.torrent_metainfo_reader.missing_torrent_info_dictionary",
+            "Missing torrent info dictionary"))
+        require(info["meta version"] == null) { tr("rpc.torrent_metainfo_reader.bittorrent_v2_hybrid_not_yet_supported",
+            "BitTorrent v2/hybrid not yet supported") }
         return v1Preview(root, info, identity(v1 = true, v2 = false))
     }
 
-    const val V2_ONLY_ADD_REFUSED =
-        "This .torrent is BitTorrent v2 only. Choose the file in Local Add on this device. Nothing was added."
+    val V2_ONLY_ADD_REFUSED: String get() =
+        tr("rpc.torrent_metainfo_reader.this_torrent_is_bittorrent_v2_only_choose",
+            "This .torrent is BitTorrent v2 only. Choose the file in Local Add on this device. Nothing was added.")
 
     /** Whether the info dictionary declares BEP 52 metainfo. Bounded; validates nothing else. */
     internal fun declaresV2(bytes: ByteArray): Boolean {
         require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { TOO_LARGE }
-        val info = Reader(bytes).readRoot()["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
+        val info = Reader(bytes).readRoot()["info"] as? Map<*, *> ?: error(tr("rpc.torrent_metainfo_reader.missing_torrent_info_dictionary",
+            "Missing torrent info dictionary"))
         return info["meta version"] != null
     }
 
@@ -458,7 +463,8 @@ object TorrentMetainfoReader {
     private fun previewForV1Intake(bytes: ByteArray): TorrentMetainfoPreview? {
         val reader = Reader(bytes)
         val root = reader.readRoot()
-        val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
+        val info = root["info"] as? Map<*, *> ?: error(tr("rpc.torrent_metainfo_reader.missing_torrent_info_dictionary",
+            "Missing torrent info dictionary"))
         return if (info["meta version"] == null) reader.previewV1(root) else null
     }
 
@@ -472,7 +478,7 @@ object TorrentMetainfoReader {
         val info = root["info"] as Map<*, *>
         val files = definition.files.map { TorrentMetainfoFile(definition.declaredBackingPath(it), it.length, false) }
         val size = files.fold(0L) { sum, file -> Math.addExact(sum, file.sizeBytes) }
-        require(size > 0) { "Torrent has no payload bytes" }
+        require(size > 0) { tr("rpc.torrent_metainfo_reader.torrent_has_no_payload_bytes", "Torrent has no payload bytes") }
         return V2LocalPreview(definition.name, requireNotNull(definition.identity.v2), size, definition.pieceLength,
             trackerCount(root), trackerHosts(root), info["private"] == 1L, files, trackerCount(root, browser = true))
     }
@@ -510,14 +516,17 @@ object TorrentMetainfoReader {
     private data class CheckedV2(val layout: TorrentV2Definition, val hybrid: TorrentMetainfoPreview?)
 
     private fun inspectCheckedV2(reader: Reader, root: Map<String, Any>): CheckedV2 {
-        val info = root["info"] as? Map<*, *> ?: error("Missing torrent info dictionary")
-        require(info["meta version"] == 2L) { "Expected BitTorrent metainfo version 2" }
+        val info = root["info"] as? Map<*, *> ?: error(tr("rpc.torrent_metainfo_reader.missing_torrent_info_dictionary",
+            "Missing torrent info dictionary"))
+        require(info["meta version"] == 2L) { tr("rpc.torrent_metainfo_reader.expected_bittorrent_metainfo_version_2",
+            "Expected BitTorrent metainfo version 2") }
         val name = cleanPart(info["name"])
         val alternateName = info["name.utf-8"]
-        require(alternateName == null || cleanPart(alternateName) == name) { "Conflicting v2 torrent names" }
+        require(alternateName == null || cleanPart(alternateName) == name) { tr("rpc.torrent_metainfo_reader.conflicting_v2_torrent_names",
+            "Conflicting v2 torrent names") }
         val pieceLength = positive(info["piece length"])
         require(pieceLength in 16_384..64L * 1024 * 1024 && (pieceLength and (pieceLength - 1)) == 0L) {
-            "Unsupported v2 piece length"
+            tr("rpc.torrent_metainfo_reader.unsupported_v2_piece_length", "Unsupported v2 piece length")
         }
         val hasV1 = listOf("pieces", "files", "length").any(info::containsKey)
         val identity = reader.identity(v1 = hasV1, v2 = true)
@@ -536,13 +545,16 @@ object TorrentMetainfoReader {
     private fun v1Preview(root: Map<*, *>, info: Map<*, *>, identity: TorrentIdentity): TorrentMetainfoPreview {
         val name = cleanPart(info["name.utf-8"] ?: info["name"])
         val pieceLength = positive(info["piece length"])
-        require(pieceLength <= 64 * 1024 * 1024L) { "Unsupported piece length" }
-        val pieces = info["pieces"] as? ByteArray ?: error("Missing v1 piece hashes")
-        require(pieces.size >= 20 && pieces.size % 20 == 0) { "Invalid v1 piece hashes" }
+        require(pieceLength <= 64 * 1024 * 1024L) { tr("rpc.torrent_metainfo_reader.unsupported_piece_length", "Unsupported piece length") }
+        val pieces = info["pieces"] as? ByteArray ?: error(tr("rpc.torrent_metainfo_reader.missing_v1_piece_hashes",
+            "Missing v1 piece hashes"))
+        require(pieces.size >= 20 && pieces.size % 20 == 0) { tr("rpc.torrent_metainfo_reader.invalid_v1_piece_hashes",
+            "Invalid v1 piece hashes") }
 
         // BEP 3 requires one layout. Both lengths may imply the same piece count
         // while disagreeing about the bytes a remote client will allocate.
-        require(("length" in info) != ("files" in info)) { "Expected one v1 payload layout" }
+        require(("length" in info) != ("files" in info)) { tr("rpc.torrent_metainfo_reader.expected_one_v1_payload_layout",
+            "Expected one v1 payload layout") }
         val files = info["files"]
         val fileCount: Int
         val total: Long
@@ -551,8 +563,9 @@ object TorrentMetainfoReader {
             fileCount = 1
             total = nonnegative(info["length"])
         } else {
-            val list = files as? List<*> ?: error("Invalid file list")
-            require(list.isNotEmpty() && list.size <= MAX_FILES) { "Unsupported torrent file count" }
+            val list = files as? List<*> ?: error(tr("rpc.torrent_metainfo_reader.invalid_file_list", "Invalid file list"))
+            require(list.isNotEmpty() && list.size <= MAX_FILES) { tr("rpc.torrent_metainfo_reader.unsupported_torrent_file_count",
+                "Unsupported torrent file count") }
             var sum = 0L
             // Repeated files or a file that is also another file's parent
             // cannot map to a unique safe backing-file layout. Refuse such
@@ -561,10 +574,10 @@ object TorrentMetainfoReader {
             val seenParentPaths = HashSet<List<String>>()
             val virtualPads = HashSet<List<String>>()
             for (item in list) {
-                val row = item as? Map<*, *> ?: error("Invalid file entry")
+                val row = item as? Map<*, *> ?: error(tr("rpc.torrent_metainfo_reader.invalid_file_entry", "Invalid file entry"))
                 val path = (row["path.utf-8"] ?: row["path"]) as? List<*>
-                    ?: error("Invalid file path")
-                require(path.isNotEmpty() && path.size <= 64) { "Invalid file path depth" }
+                    ?: error(tr("common.invalid_file_path", "Invalid file path"))
+                require(path.isNotEmpty() && path.size <= 64) { tr("common.invalid_file_path_depth", "Invalid file path depth") }
                 val components = path.map { cleanPart(it) }
                 val length = nonnegative(row["length"])
                 val attr = (row["attr"] as? ByteArray)?.toString(Charsets.UTF_8).orEmpty()
@@ -574,23 +587,25 @@ object TorrentMetainfoReader {
                 val virtual = identity.v2 != null && attr == "p" && length > 0 &&
                     components == listOf(".pad", length.toString())
                 require(components !in seenFilePaths || virtual && components in virtualPads) {
-                    "Duplicate torrent file path"
+                    tr("rpc.torrent_metainfo_reader.duplicate_torrent_file_path", "Duplicate torrent file path")
                 }
                 if (virtual) virtualPads += components
                 require(components !in seenParentPaths) {
-                    "Torrent file path conflicts with a directory"
+                    tr("rpc.torrent_metainfo_reader.torrent_file_path_conflicts_with_a_directory",
+                        "Torrent file path conflicts with a directory")
                 }
                 for (i in 1 until components.size) {
                     val parent = components.take(i)
                     require(parent !in seenFilePaths) {
-                        "Torrent file path conflicts with a directory"
+                        tr("rpc.torrent_metainfo_reader.torrent_file_path_conflicts_with_a_directory",
+                            "Torrent file path conflicts with a directory")
                     }
                     seenParentPaths += parent
                 }
                 seenFilePaths += components
                 layout += TorrentMetainfoFile((listOf(name) + components).joinToString("/"), length,
                     padding = 'p' in attr)
-                require(sum <= Long.MAX_VALUE - length) { "Torrent size overflow" }
+                require(sum <= Long.MAX_VALUE - length) { tr("rpc.torrent_metainfo_reader.torrent_size_overflow", "Torrent size overflow") }
                 sum += length
             }
             fileCount = list.size
@@ -602,7 +617,8 @@ object TorrentMetainfoReader {
         val expectedPieces = total / pieceLength +
             if (total % pieceLength == 0L) 0L else 1L
         require(expectedPieces == pieces.size.toLong() / 20L) {
-            "Torrent piece hashes do not match payload size and piece length"
+            tr("rpc.torrent_metainfo_reader.torrent_piece_hashes_do_not_match_payload",
+                "Torrent piece hashes do not match payload size and piece length")
         }
         return TorrentMetainfoPreview(name, requireNotNull(identity.v1), fileCount, total, pieceLength, trackerCount(root),
             trackerHosts(root), info["private"] == 1L, layout, browserTrackerCount = trackerCount(root, browser = true))
@@ -760,27 +776,29 @@ object TorrentMetainfoReader {
     }
 
     private fun positive(value: Any?): Long {
-        val number = value as? Long ?: error("Invalid positive torrent integer")
-        require(number > 0) { "Torrent piece length must be positive" }
+        val number = value as? Long ?: error(tr("rpc.torrent_metainfo_reader.invalid_positive_torrent_integer",
+            "Invalid positive torrent integer"))
+        require(number > 0) { tr("rpc.torrent_metainfo_reader.torrent_piece_length_must_be_positive",
+            "Torrent piece length must be positive") }
         return number
     }
 
     private fun nonnegative(value: Any?): Long {
-        val number = value as? Long ?: error("Missing or invalid file size")
-        require(number >= 0) { "Negative torrent file length" }
+        val number = value as? Long ?: error(tr("rpc.torrent_metainfo_reader.missing_or_invalid_file_size", "Missing or invalid file size"))
+        require(number >= 0) { tr("rpc.torrent_metainfo_reader.negative_torrent_file_length", "Negative torrent file length") }
         return number
     }
 
     private fun cleanPart(value: Any?): String {
-        val raw = value as? ByteArray ?: error("Missing torrent filename")
-        require(raw.size in 1..1024) { "Invalid torrent filename length" }
+        val raw = value as? ByteArray ?: error(tr("rpc.torrent_metainfo_reader.missing_torrent_filename", "Missing torrent filename"))
+        require(raw.size in 1..1024) { tr("rpc.torrent_metainfo_reader.invalid_torrent_filename_length", "Invalid torrent filename length") }
         val name = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(raw)).toString()
         require(name != "." && name != ".." &&
             name.none { it == '/' || it == '\\' || it.code < 32 || it.code == 127 }) {
-            "Unsafe path inside torrent"
+            tr("rpc.torrent_metainfo_reader.unsafe_path_inside_torrent", "Unsafe path inside torrent")
         }
         return name
     }
@@ -795,36 +813,43 @@ object TorrentMetainfoReader {
             TorrentIdentity.fromInfoBytes(source, infoStart, infoEnd, v1, v2)
         fun readRoot(): Map<String, Any> {
             require(source.size in 1..MAX_BYTES) { TOO_LARGE }
-            val root = parse(0, true) as? Map<String, Any> ?: error("Torrent root is not a dictionary")
-            require(index == source.size) { "Extra bytes after torrent metadata" }
-            require(infoStart >= 0 && infoEnd > infoStart) { "Missing info dictionary" }
+            val root = parse(0, true) as? Map<String, Any> ?: error(tr("rpc.torrent_metainfo_reader.torrent_root_is_not_a_dictionary",
+                "Torrent root is not a dictionary"))
+            require(index == source.size) { tr("rpc.torrent_metainfo_reader.extra_bytes_after_torrent_metadata",
+                "Extra bytes after torrent metadata") }
+            require(infoStart >= 0 && infoEnd > infoStart) { tr("rpc.torrent_metainfo_reader.missing_info_dictionary",
+                "Missing info dictionary") }
             return root
         }
         private fun parse(depth: Int, root: Boolean = false): Any {
             require(++nodes <= MAX_NODES && depth <= MAX_DEPTH && index < source.size) {
-                "Torrent bencode nesting or element limit exceeded"
+                tr("rpc.torrent_metainfo_reader.torrent_bencode_nesting_or_element_limit_exceeded",
+                    "Torrent bencode nesting or element limit exceeded")
             }
             return when (source[index].toInt().toChar()) {
                 'i' -> {
                     index++
                     val start = index
                     while (index < source.size && source[index].toInt().toChar() != 'e') index++
-                    require(index < source.size) { "Unterminated torrent integer" }
+                    require(index < source.size) { tr("rpc.torrent_metainfo_reader.unterminated_torrent_integer",
+                        "Unterminated torrent integer") }
                     val raw = source.copyOfRange(start, index).toString(Charsets.US_ASCII)
                     require(INTEGER.matches(raw) && raw != "-0") {
-                        "Noncanonical torrent integer"
+                        tr("rpc.torrent_metainfo_reader.noncanonical_torrent_integer", "Noncanonical torrent integer")
                     }
                     index++
-                    raw.toLongOrNull() ?: error("Torrent integer outside Long range")
+                    raw.toLongOrNull() ?: error(tr("rpc.torrent_metainfo_reader.torrent_integer_outside_long_range",
+                        "Torrent integer outside Long range"))
                 }
                 'l' -> {
                     index++
                     val values = ArrayList<Any>()
                     while (index < source.size && source[index].toInt().toChar() != 'e') {
-                        require(values.size < MAX_NODES) { "Too many torrent elements" }
+                        require(values.size < MAX_NODES) { tr("rpc.torrent_metainfo_reader.too_many_torrent_elements",
+                            "Too many torrent elements") }
                         values += parse(depth + 1)
                     }
-                    require(index < source.size) { "Unterminated torrent list" }
+                    require(index < source.size) { tr("rpc.torrent_metainfo_reader.unterminated_torrent_list", "Unterminated torrent list") }
                     index++
                     values
                 }
@@ -838,10 +863,12 @@ object TorrentMetainfoReader {
                         val key = if (canonicalBinaryKeys) {
                             // ISO-8859-1 is a reversible byte mapping and preserves unsigned byte order.
                             keyBytes.toString(Charsets.ISO_8859_1).also {
-                                require(previousKey == null || previousKey < it) { "Noncanonical v2 dictionary keys" }
+                                require(previousKey == null || previousKey < it) { tr("rpc.torrent_metainfo_reader.noncanonical_v2_dictionary_keys",
+                                    "Noncanonical v2 dictionary keys") }
                             }
                         } else keyBytes.toString(Charsets.UTF_8)
-                        require(key !in values) { "Duplicate torrent dictionary key" }
+                        require(key !in values) { tr("rpc.torrent_metainfo_reader.duplicate_torrent_dictionary_key",
+                            "Duplicate torrent dictionary key") }
                         previousKey = key
                         val valueStart = index
                         val value = parse(depth + 1)
@@ -852,27 +879,30 @@ object TorrentMetainfoReader {
                         values[key] = value
                         if (root) rootEntries[key] = entryStart until index
                     }
-                    require(index < source.size) { "Unterminated torrent dictionary" }
+                    require(index < source.size) { tr("rpc.torrent_metainfo_reader.unterminated_torrent_dictionary",
+                        "Unterminated torrent dictionary") }
                     index++
                     values
                 }
                 in '0'..'9' -> readBytes()
-                else -> error("Invalid bencode value")
+                else -> error(tr("rpc.torrent_metainfo_reader.invalid_bencode_value", "Invalid bencode value"))
             }
         }
         private fun readBytes(): ByteArray {
             val start = index
             while (index < source.size && source[index].toInt().toChar() in '0'..'9') index++
             require(index < source.size && source[index].toInt().toChar() == ':') {
-                "Malformed torrent byte string"
+                tr("rpc.torrent_metainfo_reader.malformed_torrent_byte_string", "Malformed torrent byte string")
             }
             val text = source.copyOfRange(start, index).toString(Charsets.US_ASCII)
             require(text.isNotEmpty() && (text == "0" || !text.startsWith("0"))) {
-                "Noncanonical byte-string length"
+                tr("rpc.torrent_metainfo_reader.noncanonical_byte_string_length", "Noncanonical byte-string length")
             }
-            val length = text.toIntOrNull() ?: error("Torrent byte-string length overflow")
+            val length = text.toIntOrNull() ?: error(tr("rpc.torrent_metainfo_reader.torrent_byte_string_length_overflow",
+                "Torrent byte-string length overflow"))
             index++
-            require(length >= 0 && length <= source.size - index) { "Truncated torrent byte string" }
+            require(length >= 0 && length <= source.size - index) { tr("rpc.torrent_metainfo_reader.truncated_torrent_byte_string",
+                "Truncated torrent byte string") }
             val bytes = source.copyOfRange(index, index + length)
             index += length
             return bytes

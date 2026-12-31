@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.TransferFilter
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Remember the per-account remote Transfers filter, using the same exact
@@ -37,13 +38,18 @@ internal class RemoteTransferFilterStore(context: Context) {
 internal object RemoteEmptyTransfers {
     fun explanation(totalInLoadedView: Int, loading: Boolean, stale: Boolean,
                     view: String, searching: Boolean, filtered: Boolean): String = when {
-        loading -> "Checking this remote client's transfers…"
-        stale -> "The last remote list may be out of date. Refresh before relying on these results."
+        loading -> tr("remote_transfer_filter_store.checking_this_remote_clients_transfers", "Checking this remote client's transfers…")
+        stale -> tr("remote_transfer_filter_store.the_last_remote_list_may_be_out",
+            "The last remote list may be out of date. Refresh before relying on these results.")
         totalInLoadedView == 0 && view != "main" ->
-            "No transfers in the '$view' client view. Other client views may contain downloads."
-        totalInLoadedView == 0 -> "No transfers reported in the last main-view observation."
-        searching || filtered -> "No transfers match this search or filter."
-        else -> "No transfers are visible in the current client view."
+            tr("remote_transfer_filter_store.no_transfers_in_the_client_view_other",
+                "No transfers in the '{view}' client view. Other client views may contain downloads.",
+                view)
+        totalInLoadedView == 0 -> tr("remote_transfer_filter_store.no_transfers_reported_in_the_last_main",
+            "No transfers reported in the last main-view observation.")
+        searching || filtered -> tr("common.no_transfers_match_this_search_or_filter", "No transfers match this search or filter.")
+        else -> tr("remote_transfer_filter_store.no_transfers_are_visible_in_the_current",
+            "No transfers are visible in the current client view.")
     }
 
     fun canClear(search: String, filter: TransferFilter): Boolean =

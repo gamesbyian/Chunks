@@ -11,6 +11,7 @@ import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.FileSearchLimitReached
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The files of one aria2 or BiglyBT job, through the same registration Details uses. Neither client has operations of its
@@ -65,7 +66,8 @@ internal class RegisteredClientFiles private constructor(
             if (job.reportedDirectory == null || reports.snapshot.instance == null) return null
             return RegisteredClientFiles({ reports.files(job).mapIndexed { i, file ->
                 ClientFile(i, file.path, file.sizeBytes, file.completedBytes,
-                    if (!file.wanted) ClientFilePriority.SKIP else file.priority ?: throw IOException("Unknown BiglyBT file priority"))
+                    if (!file.wanted) ClientFilePriority.SKIP else file.priority ?: throw IOException(tr("common.unknown_biglybt_file_priority",
+                        "Unknown BiglyBT file priority")))
             } }) { ClientOperations(BiglyBtLifecycleClient(reports, job)) }
         }
     }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private sealed interface MappedMediaResult {
     data object ReadyToRead : MappedMediaResult
@@ -79,46 +80,63 @@ internal fun MappedMediaReview(file: MappingCheck.Found, owner: DetailCopyOwner,
         if (accepting()) result = observed
     }
     ReviewableAlertDialog(onDismissRequest = close, title = {
-        Text(if (textFile) "Mapped text" else if (pictureFile) "Mapped picture" else "Mapped media")
+        Text(if (textFile) tr("mapped_media_review.mapped_text", "Mapped text") else if (pictureFile) tr("mapped_media_review.mapped_picture", "Mapped picture") else tr("mapped_media_review.mapped_media", "Mapped media"))
     }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(file.path)
             if (large && result == MappedMediaResult.ReadyToRead && (byPiece || file.ranges != null) && allowed()) {
-                if (byPiece) Text("Read whole pieces on demand from this seekable folder, including shared bytes in adjacent files. " +
-                    "Only bytes matching the torrent’s piece hashes reach the preview. Up to 128 MiB is read with up to 8 MiB cached in memory. " +
-                    "Your provider may download more. This does not verify the whole file.")
-                else Text("For seekable folders, read only the blocks needed for media details and a preview frame. " +
-                    "Each 256 KiB block is compared with the verified file. Chunks reads up to 128 MiB and keeps up to 1 MiB of blocks in memory. The provider may download more.")
-                OutlinedButton(onClick = { request(seek = true) }) { Text("Use verified ranges") }
+                if (byPiece) Text(tr("mapped_media_review.read_whole_pieces_on_demand_from_this",
+                    "Read whole pieces on demand from this seekable folder, including shared bytes in adjacent files. Only bytes " +
+                    "matching the torrent’s piece hashes reach the preview. Up to 128 MiB is read with up to 8 MiB cached in memory. " +
+                    "Your provider may download more. This does not verify the whole file."))
+                else Text(tr("mapped_media_review.for_seekable_folders_read_only_the_blocks",
+                    "For seekable folders, read only the blocks needed for media details and a preview frame. Each 256 KiB block is " +
+                    "compared with the verified file. Chunks reads up to 128 MiB and keeps up to 1 MiB of blocks in memory. The " +
+                    "provider may download more."))
+                OutlinedButton(onClick = { request(seek = true) }) { Text(tr("mapped_media_review.use_verified_ranges",
+                    "Use verified ranges")) }
             }
-            if (!allowed()) Text("Access changed. Reopen this review.") else when (val observed = result) {
-                is MappedMediaResult.Reading -> Text("Checking the mapped file…")
+            if (!allowed()) Text(tr("mapped_media_review.access_changed_reopen_this_review", "Access changed. Reopen this review.")) else when (val observed = result) {
+                is MappedMediaResult.Reading -> Text(tr("mapped_media_review.checking_the_mapped_file", "Checking the mapped file…"))
                 MappedMediaResult.Refused -> Text(if (byPiece)
-                    "Could not confirm the mapped file. Find it again before previewing."
-                    else "Could not confirm this file. Check every piece again before inspecting it.")
+                    tr("mapped_media_review.could_not_confirm_the_mapped_file_find",
+                        "Could not confirm the mapped file. Find it again before previewing.")
+                    else tr("mapped_media_review.could_not_confirm_this_file_check_every",
+                        "Could not confirm this file. Check every piece again before inspecting it."))
                 MappedMediaResult.ReadyToRead -> if (!byPiece) {
-                    if (large) Text("For a folder without seeking, read the whole file for header inspection. Only the first and last 4 MiB are retained. No frame preview.")
-                    Text("Read ${file.node.size} bytes from this device’s mapped folder and compare them with the full piece check. The provider may download the file. Inspection data stays in memory for this review.")
-                    OutlinedButton(onClick = { request(seek = false) }) { Text("Read and compare file") }
+                    if (large) Text(tr("mapped_media_review.for_a_folder_without_seeking_read_the",
+                        "For a folder without seeking, read the whole file for header inspection. Only the first and last 4 MiB are " +
+                        "retained. No frame preview."))
+                    Text(tr("mapped_media_review.read_bytes_from_this_devices_mapped_folder",
+                        "Read {nodeCount} bytes from this device’s mapped folder and compare them with the full piece check. The " +
+                        "provider may download the file. Inspection data stays in memory for this review.",
+                        file.node.size))
+                    OutlinedButton(onClick = { request(seek = false) }) { Text(tr("mapped_media_review.read_and_compare_file",
+                        "Read and compare file")) }
                 }
                 is MappedMediaResult.TextPreview -> {
-                    Text("Verified snapshot · UTF-8 preview. Unsupported characters and hidden controls appear as �.")
+                    Text(tr("mapped_media_review.verified_snapshot_utf_8_preview_unsupported_characters",
+                        "Verified snapshot · UTF-8 preview. Unsupported characters and hidden controls appear as �."))
                     val access = DetailCopyOwner(owner.generation to file, current = ::allowed)
                     SelectableDetailText(access, observed.value) { Text(observed.value) }
-                    CopyDetailValue(access, "Copy text preview", observed.value)
+                    CopyDetailValue(access, tr("common.copy_text_preview", "Copy text preview"), observed.value)
                 }
                 is MappedMediaResult.Picture -> {
-                    Text("Matches the checked payload. Drawn on this device from that copy.")
+                    Text(tr("mapped_media_review.matches_the_checked_payload_drawn_on_this",
+                        "Matches the checked payload. Drawn on this device from that copy."))
                     PicturePreviewImage(observed.bitmap, file.path)
                 }
                 is MappedMediaResult.Technical -> {
-                    Text(if (byPiece) "Checking requested pieces only. A changed piece or an unavailable seek may prevent inspection."
-                        else if (observed.seek) "Verified ranges enabled. If seeking fails, close this review and choose Read and compare file."
-                        else "Matches the checked payload. Inspection uses this snapshot.")
+                    Text(if (byPiece) tr("mapped_media_review.checking_requested_pieces_only_a_changed_piece",
+                        "Checking requested pieces only. A changed piece or an unavailable seek may prevent inspection.")
+                        else if (observed.seek) tr("mapped_media_review.verified_ranges_enabled_if_seeking_fails_close",
+                            "Verified ranges enabled. If seeking fails, close this review and choose Read and compare file.")
+                        else tr("mapped_media_review.matches_the_checked_payload_inspection_uses_this",
+                            "Matches the checked payload. Inspection uses this snapshot."))
                     MediaTechnicalDetails(file.node.name, { observed.source }, copyOwner = owner,
                         readAllowed = ::allowed, relativePathForNaming = file.path, allowFramePreview = !large || observed.seek)
                 }
             }
         }
-    }, confirmButton = { OutlinedButton(onClick = close) { Text("Close") } })
+    }, confirmButton = { OutlinedButton(onClick = close) { Text(tr("common.close", "Close")) } })
 }

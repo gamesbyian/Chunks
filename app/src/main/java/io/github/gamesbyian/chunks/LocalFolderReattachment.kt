@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import kotlinx.coroutines.*
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Reattach a whole already-renamed directory in the same private Place. Never move a file. */
 internal object LocalFolderReattachment {
@@ -85,7 +86,8 @@ internal object LocalFolderReattachment {
     }
 
     fun apply(port: LocalDetailsPort, approved: Review, cancelled: () -> Boolean): Outcome {
-        val refused = Outcome.Refused("The folder, files or registration changed. Check again.")
+        val refused = Outcome.Refused(tr("local_folder_reattachment.the_folder_files_or_registration_changed_check",
+            "The folder, files or registration changed. Check again."))
         val owner = approved.owner
         if (cancelled() || !approved.current()) return refused
         val fresh = check(port, owner, approved.replacement, cancelled) ?: return refused
@@ -121,18 +123,22 @@ internal fun LocalFolderReattachmentPanel(owner: LocalFolderOwner, access: Detai
             review = null
             message = ""
             open = !open
-        }, touch, enabled = ready) { Text(if (open) "Close folder check" else "Check a renamed folder…") }
+        }, touch, enabled = ready) { Text(if (open) tr("local_folder_reattachment.close_folder_check", "Close folder check") else tr("local_folder_reattachment.check_a_renamed_folder",
+            "Check a renamed folder…")) }
         if (open) {
-            Text("Find a missing top folder under ${owner.place}. Enter its new name. Check every wanted file together, up to 256 entries and 256 MiB. All files must be wanted.")
+            Text(tr("local_folder_reattachment.find_a_missing_top_folder_under_enter",
+                "Find a missing top folder under {place}. Enter its new name. Check every wanted file together, up to 256 entries and " +
+                "256 MiB. All files must be wanted.",
+                owner.place))
             OutlinedTextField(name, { name = it; review = null; message = "" }, enabled = work == null,
-                singleLine = true, label = { Text("Current folder name") }, modifier = Modifier.testTag("local.folderMatch"))
+                singleLine = true, label = { Text(tr("local_folder_reattachment.current_folder_name", "Current folder name")) }, modifier = Modifier.testTag("local.folderMatch"))
             OutlinedButton({
                 if (allowed.current() && work == null) {
                     review = null
                     revision = fence.snapshot()
                     val selected = name
                     checking = true
-                    message = "Checking all files…"
+                    message = tr("local_folder_reattachment.checking_all_files", "Checking all files…")
                     work = scope.launch(start = CoroutineStart.LAZY) {
                         try {
                             val found = withContext(Dispatchers.IO) {
@@ -142,26 +148,33 @@ internal fun LocalFolderReattachmentPanel(owner: LocalFolderOwner, access: Detai
                                 } }
                             }
                             if (allowed.current() && fence.isCurrent(revision)) review = found
-                            message = if (review == null) "Could not verify this folder. Nothing changed." else ""
+                            message = if (review == null) tr("local_folder_reattachment.could_not_verify_this_folder_nothing_changed",
+                                "Could not verify this folder. Nothing changed.") else ""
                         } finally { checking = false; work = null }
                     }
                     work?.start()
                 }
-            }, touch, enabled = ready && name.isNotBlank()) { Text("Read and check folder") }
+            }, touch, enabled = ready && name.isNotBlank()) { Text(tr("local_folder_reattachment.read_and_check_folder",
+                "Read and check folder")) }
             val approved = review
             if (approved != null) {
-                Text("Use ${approved.replacement} in place of ${approved.old} for ${approved.paths.size} files (${approved.bytes} bytes)? Chunks will recheck the files and save their paths together. Files stay where they are and the transfer stays stopped.")
+                Text(tr("local_folder_reattachment.use_in_place_of_for_files_bytes",
+                    "Use {replacement} in place of {old} for {pathsCount} files ({approvedBytes} bytes)? Chunks will recheck the " +
+                    "files and save their paths together. Files stay where they are and the transfer stays stopped.",
+                    approved.replacement, approved.old, approved.paths.size, approved.bytes))
                 OutlinedButton({
                     if (allowed.current() && work == null && review === approved) {
                         review = null
-                        message = "Rechecking and saving paths…"
+                        message = tr("local_folder_reattachment.rechecking_and_saving_paths", "Rechecking and saving paths…")
                         work = scope.launch(start = CoroutineStart.LAZY) {
                             try {
-                                message = if (!fence.isCurrent(revision) || !fence.beginMutation()) "Review the folder again."
+                                message = if (!fence.isCurrent(revision) || !fence.beginMutation()) tr("local_folder_reattachment.review_the_folder_again",
+                                    "Review the folder again.")
                                 else try {
                                     withContext(Dispatchers.IO) {
                                         val operation = currentCoroutineContext()
-                                        val active = port() ?: return@withContext "The engine is unavailable."
+                                        val active = port() ?: return@withContext tr("local_folder_reattachment.the_engine_is_unavailable",
+                                            "The engine is unavailable.")
                                         LocalFolderReattachment.apply(active, approved) {
                                             !operation.isActive || !allowed.current()
                                         }.message
@@ -171,12 +184,13 @@ internal fun LocalFolderReattachmentPanel(owner: LocalFolderOwner, access: Detai
                         }
                         work?.start()
                     }
-                }, touch, enabled = ready) { Text("Use verified folder and recheck") }
+                }, touch, enabled = ready) { Text(tr("local_folder_reattachment.use_verified_folder_and_recheck",
+                    "Use verified folder and recheck")) }
             }
             if (work != null && checking) OutlinedButton({
                 work?.cancel()
-                message = "Folder check cancelled."
-            }, touch) { Text("Cancel folder check") }
+                message = tr("local_folder_reattachment.folder_check_cancelled", "Folder check cancelled.")
+            }, touch) { Text(tr("local_folder_reattachment.cancel_folder_check", "Cancel folder check")) }
             if (message.isNotEmpty()) Text(message)
         }
     }

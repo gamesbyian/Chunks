@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.util.PriorityQueue
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The daemon's configured management preference is distinct from a job's current state. */
 @ConsistentCopyVisibility
@@ -43,23 +44,28 @@ internal data class DelugeQueueActivity private constructor(private val rows: Li
             }
         }
         return buildList {
-            add("Observed on Deluge · ${rows.size} transfers")
+            add(tr("rpc.deluge_queue_activity.observed_on_deluge_transfers", "Observed on Deluge · {rowsCount} transfers", rows.size))
             for (state in states) {
                 val count = counts[state] ?: 0
                 if (count > 0 || state in listOf("Downloading", "Seeding", "Queued")) add("$state · $count")
             }
-            add("Automatic management configured · $automatic")
-            add("Download and seed limits interact with the overall limit. Deluge may pause or admit jobs. " +
-                "Slow or manually managed transfers may be exempt. Reported states do not establish slot use.")
-            if (target == QueueTarget.Slots(0)) add("Zero is a numeric limit. Unlimited is a separate choice.")
+            add(tr("rpc.deluge_queue_activity.automatic_management_configured", "Automatic management configured · {automatic}", automatic))
+            add(tr("rpc.deluge_queue_activity.download_and_seed_limits_interact_with_the",
+                "Download and seed limits interact with the overall limit. Deluge may pause or admit jobs. Slow or manually managed " +
+                "transfers may be exempt. Reported states do not establish slot use."))
+            if (target == QueueTarget.Slots(0)) add(tr("rpc.deluge_queue_activity.zero_is_a_numeric_limit_unlimited_is",
+                "Zero is a numeric limit. Unlimited is a separate choice."))
             examples.sortedWith(previewOrder).forEach { row ->
                 val group = if (row.state == "Queued") {
-                    if (row.finished) "Queued, reported finished" else "Queued, reported unfinished"
+                    if (row.finished) tr("rpc.deluge_queue_activity.queued_reported_finished", "Queued, reported finished") else tr("rpc.deluge_queue_activity.queued_reported_unfinished",
+                        "Queued, reported unfinished")
                 } else row.state
                 val management = if (row.automatic) "automatic" else "manual"
                 add("$group · $management · ${row.name}")
             }
-            if (rows.size > previewCount) add("Showing $previewCount of ${rows.size} transfers. All are checked again before Apply.")
+            if (rows.size > previewCount) add(tr("rpc.deluge_queue_activity.showing_of_transfers_all_are_checked_again",
+                "Showing {previewCount} of {rowsCount} transfers. All are checked again before Apply.",
+                previewCount, rows.size))
         }
     }
 

@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal data class UniversalAddToggle(
     val checked: Boolean,
@@ -142,7 +143,7 @@ internal fun UniversalAddForm(
                 CompositionLocalProvider(LocalAddSourceTyping provides typing) { source() }
                 if (chosen != null) OutlinedButton(onClick = { changingSource = false; typing.value = false },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(ADD_KEEP_SOURCE)) {
-                    Text(if (typing.value) "Use this source" else "Keep current source")
+                    Text(if (typing.value) tr("universal_add_form.use_this_source", "Use this source") else tr("universal_add_form.keep_current_source", "Keep current source"))
                 }
             }
         },
@@ -155,8 +156,8 @@ internal fun UniversalAddForm(
         if (chosen == null || submit == null) null else section("options") {
             OutlinedButton(onClick = { moreOptions = !moreOptions },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ADD_MORE_OPTIONS).semantics {
-                    stateDescription = if (moreOptions) "Expanded" else "Collapsed" }) {
-                Text(if (moreOptions) "Hide additional options" else "Additional options")
+                    stateDescription = if (moreOptions) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+                Text(if (moreOptions) tr("universal_add_form.hide_additional_options", "Hide additional options") else tr("universal_add_form.additional_options", "Additional options"))
             }
             if (moreOptions) {
                 displayName?.let { UniversalAddDisplayName(it.value, { text -> it.value = text }, chosen?.name, start?.enabled != false) }
@@ -165,7 +166,8 @@ internal fun UniversalAddForm(
                 if (capabilities.originalSourcePolicy && originalHandling != null)
                     OriginalTorrentHandlingSummary(originalHandling)
                 options()
-            } else if (nameProblem) Text("Check the display name in Additional options.",
+            } else if (nameProblem) Text(tr("universal_add_form.check_the_display_name_in_additional_options",
+                "Check the display name in Additional options."),
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     )
@@ -216,17 +218,19 @@ internal fun UniversalAddContinuationAction(
 internal fun UniversalAddBackAction(onBack: () -> Unit, enabled: Boolean = true) {
     OutlinedButton(onClick = onBack, enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS)) {
-        Text("Back to transfers")
+        Text(tr("common.back_to_transfers", "Back to transfers"))
     }
 }
 
 @Composable
 internal fun UniversalAddNextAction(phase: Phase, enabled: Boolean = true, onClick: () -> Unit) {
     val label = when (phase) {
-        Phase.VERIFIED -> "Start another Add"
-        Phase.SESSION_CONFIRMED -> "Acknowledge session and start another Add"
-        Phase.JOB_CONFIRMED_START_UNVERIFIED -> "Acknowledge registered job; Start unverified"
-        Phase.REVIEWED -> "Review again"
+        Phase.VERIFIED -> tr("universal_add_form.start_another_add", "Start another Add")
+        Phase.SESSION_CONFIRMED -> tr("universal_add_form.acknowledge_session_and_start_another_add",
+            "Acknowledge session and start another Add")
+        Phase.JOB_CONFIRMED_START_UNVERIFIED -> tr("universal_add_form.acknowledge_registered_job_start_unverified",
+            "Acknowledge registered job; Start unverified")
+        Phase.REVIEWED -> tr("universal_add_form.review_again", "Review again")
         else -> return
     }
     UniversalAddContinuationAction(ChunksSemantics.ADD_ANOTHER, label, enabled, onClick)

@@ -12,6 +12,7 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.nio.file.StandardOpenOption
 import java.util.Base64
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A Local magnet Add that is still fetching its metadata. libtorrent has nothing restorable for such a
@@ -70,7 +71,8 @@ internal class LocalPendingMagnets(
             check(read(destination) == entry)
             true
         } catch (failure: Exception) {
-            if (committing) throw java.io.IOException("Pending magnet storage could not be confirmed. Check after reopening.", failure)
+            if (committing) throw java.io.IOException(tr("engine.local_pending_magnets.pending_magnet_storage_could_not_be_confirmed",
+                "Pending magnet storage could not be confirmed. Check after reopening."), failure)
             false
         }
     }

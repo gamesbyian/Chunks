@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.ActiveLanguage
+import io.github.gamesbyian.chunks.l10n.localized
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.unit.offset
@@ -43,34 +45,62 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 import io.github.gamesbyian.chunks.model.LocalSearchQuery
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Navigation taxonomy only. Preferences remain in their existing single stores. */
 internal enum class OptionsCategory(
-    val title: String, val summary: String, val fill: Color, val disc: Color, val icon: Int,
-    private val synonyms: String
+    private val titleMessage: Message, private val summaryMessage: Message, val fill: Color, val disc: Color, val icon: Int,
+    private val synonymsMessage: Message
 ) {
-    CONNECTIONS("Connections", "Remote clients, Smart Connect, saved profiles", Color(0xFF653184), Color(0xFFC79BFF),
-        R.drawable.chunks_glyph_connections, "clients clients connection connections server remote account login endpoint profile password authentication"),
-    DOWNLOADS("Downloads & storage", "Save to, archive extraction and snapshot recovery", Color(0xFF765A00), Color(0xFFFFD93D),
-        R.drawable.chunks_glyph_storage, "files place folder storage save path directory downloads discover rss feed zip extract snapshot restore collection original torrent archive keep delete source"),
-    SEEDING("Seeding & limits", "Ratio rules, seeding time and speed limits", Color(0xFF006C80), Color(0xFF4FE0FF),
-        R.drawable.chunks_glyph_speed, "automation seed ratio rules bandwidth throttle upload tracker priority"),
-    ARTWORK("Artwork & metadata", "Automatic identification, posters and providers", Color(0xFF376E0C), Color(0xFFA8EE5C),
-        R.drawable.chunks_glyph_video, "media intelligence cover image lookup consent provider tmdb cache"),
-    NOTIFICATIONS("Notifications", "Android notification permissions and channels", Color(0xFF8C2664), Color(0xFFFF8AD8),
-        R.drawable.chunks_glyph_broadcast, "alerts completion background channel category permission sound silent error"),
-    AUTOMATION("Automation", "Completion rules and recent rule activity", Color(0xFF454B74), Color(0xFFB4BEFF),
-        R.drawable.chunks_glyph_automation, "automation when then completion notify rule history dry run"),
-    APPEARANCE("Appearance & accessibility", "Client colours, artwork size and display", Color(0xFF81500E), Color(0xFFFFB366),
-        R.drawable.chunks_glyph_settings, "theme font motion larger touch targets colour color palette density widget display"),
-    PRIVACY("Privacy & network", "Access protection, DHT and clipboard preferences", Color(0xFF006F70), Color(0xFF5CE6CF),
-        R.drawable.chunks_glyph_privacy, "lock biometric authentication wifi wi-fi network permissions dht peers clipboard copied prefill"),
-    ABOUT("About Chunks", "Version, help, diagnostics and advanced tools", Color(0xFF63358E), Color(0xFFE0A6FF),
-        R.drawable.chunks_glyph_info, "help about version licenses credits integrations create export backup health report magnet session statistics counters disk peers overhead");
+    CONNECTIONS(message("common.connections", "Connections"), message("options_categories.remote_clients_smart_connect_saved_profiles",
+        "Remote clients, Smart Connect, saved profiles"), Color(0xFF653184), Color(0xFFC79BFF),
+        R.drawable.chunks_glyph_connections, message("options_categories.clients_clients_connection_connections_server_remote_acc",
+            "clients clients connection connections server remote account login endpoint profile password authentication")),
+    DOWNLOADS(message("options_categories.downloads_storage", "Downloads & storage"), message("options_categories.save_to_archive_extraction_and_snapshot_recovery",
+        "Save to, archive extraction and snapshot recovery"), Color(0xFF765A00), Color(0xFFFFD93D),
+        R.drawable.chunks_glyph_storage, message("options_categories.files_place_folder_storage_save_path_directory",
+            "files place folder storage save path directory downloads discover rss feed zip extract snapshot restore collection " +
+            "original torrent archive keep delete source")),
+    SEEDING(message("options_categories.seeding_limits", "Seeding & limits"), message("options_categories.ratio_rules_seeding_time_and_speed_limits",
+        "Ratio rules, seeding time and speed limits"), Color(0xFF006C80), Color(0xFF4FE0FF),
+        R.drawable.chunks_glyph_speed, message("options_categories.automation_seed_ratio_rules_bandwidth_throttle_upload",
+            "automation seed ratio rules bandwidth throttle upload tracker priority")),
+    ARTWORK(message("common.artwork_metadata", "Artwork & metadata"), message("options_categories.automatic_identification_posters_and_providers",
+        "Automatic identification, posters and providers"), Color(0xFF376E0C), Color(0xFFA8EE5C),
+        R.drawable.chunks_glyph_video, message("options_categories.media_intelligence_cover_image_lookup_consent_provider",
+            "media intelligence cover image lookup consent provider tmdb cache")),
+    NOTIFICATIONS(message("options_categories.notifications", "Notifications"), message("options_categories.android_notification_permissions_and_channels",
+        "Android notification permissions and channels"), Color(0xFF8C2664), Color(0xFFFF8AD8),
+        R.drawable.chunks_glyph_broadcast, message("options_categories.alerts_completion_background_channel_category_permission",
+            "alerts completion background channel category permission sound silent error")),
+    AUTOMATION(message("options_categories.automation", "Automation"), message("options_categories.completion_rules_and_recent_rule_activity",
+        "Completion rules and recent rule activity"), Color(0xFF454B74), Color(0xFFB4BEFF),
+        R.drawable.chunks_glyph_automation, message("options_categories.automation_when_then_completion_notify_rule_history",
+            "automation when then completion notify rule history dry run")),
+    APPEARANCE(message("options_categories.appearance_accessibility", "Appearance & accessibility"), message("options_categories.language_client_colours_artwork_size_and_display",
+        "Language, client colours, artwork size and display"), Color(0xFF81500E), Color(0xFFFFB366),
+        R.drawable.chunks_glyph_settings, message("options_categories.theme_font_motion_larger_touch_targets_colour",
+            "language translation theme font motion larger touch targets colour color palette density widget display")),
+    PRIVACY(message("options_categories.privacy_network", "Privacy & network"), message("options_categories.access_protection_dht_and_clipboard_preferences",
+        "Access protection, DHT and clipboard preferences"), Color(0xFF006F70), Color(0xFF5CE6CF),
+        R.drawable.chunks_glyph_privacy, message("options_categories.lock_biometric_authentication_wifi_wi_fi_network",
+            "lock biometric authentication wifi wi-fi network permissions dht peers clipboard copied prefill")),
+    ABOUT(message("options_categories.about_chunks", "About Chunks"), message("options_categories.version_help_diagnostics_and_advanced_tools",
+        "Version, help, diagnostics and advanced tools"), Color(0xFF63358E), Color(0xFFE0A6FF),
+        R.drawable.chunks_glyph_info, message("options_categories.help_about_version_licenses_credits_integrations_create",
+            "help about version licenses credits integrations create export backup health report magnet session statistics counters " +
+            "disk peers overhead"));
+    val title: String get() = titleMessage.text
+    val summary: String get() = summaryMessage.text
+    private val synonyms: String get() = synonymsMessage.text
 
     val tag: String get() = "chunks.options.category.${name.lowercase(java.util.Locale.ROOT)}"
-    private val searchableTitle by lazy { LocalSearchQuery.OptionsText(title) }
-    private val searchableDetails by lazy { LocalSearchQuery.OptionsText("$summary $synonyms") }
+    private val searchableTitle by localized { LocalSearchQuery.OptionsText(title) }
+    private val searchableDetails by localized {
+        LocalSearchQuery.OptionsText("$summary $synonyms" + if (ActiveLanguage.current == null) "" else " ${titleMessage.english} ${synonymsMessage.english}")
+    }
     fun matches(query: LocalSearchQuery): Boolean = !query.isBlank && query.cost(searchableTitle, searchableDetails) != null
 }
 
@@ -183,7 +213,7 @@ internal val LocalOptionsShortcut.category: OptionsCategory get() = when (this) 
     LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.AUTOMATIC_ARCHIVES, LocalOptionsShortcut.DISCOVER, LocalOptionsShortcut.COLLECTION_NAMES,
     LocalOptionsShortcut.ORIGINAL_TORRENT_FILES, LocalOptionsShortcut.WATCHED_FOLDER, LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS,
     LocalOptionsShortcut.SWARM_COMPARISON, LocalOptionsShortcut.SERVER_PLACES, LocalOptionsShortcut.SERVER_ORGANIZE -> OptionsCategory.DOWNLOADS
-    LocalOptionsShortcut.SERVER_NAMES, LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME, LocalOptionsShortcut.CLIENT_COLOURS, LocalOptionsShortcut.TRANSFER_CARDS,
+    LocalOptionsShortcut.SERVER_NAMES, LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME, LocalOptionsShortcut.LANGUAGE, LocalOptionsShortcut.CLIENT_COLOURS, LocalOptionsShortcut.TRANSFER_CARDS,
     LocalOptionsShortcut.NAVIGATION_FOOTER,
     LocalOptionsShortcut.INTERFACE_COLOURS -> OptionsCategory.APPEARANCE
     else -> OptionsCategory.ABOUT
@@ -199,18 +229,22 @@ internal fun SavedClientSettingsResults(
     visible.forEach { saved ->
         OutlinedButton(onClick = { onChoose(saved.profileId) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Column(Modifier.fillMaxWidth()) {
-                Text("Client settings · " + saved.label, fontWeight = FontWeight.Bold)
-                val reference = protocolAccountReference(saved.profileId)?.let { " · Account $it" }.orEmpty()
+                Text(tr("options_categories.client_settings", "Client settings · {savedLabel}", saved.label), fontWeight = FontWeight.Bold)
+                val reference = protocolAccountReference(saved.profileId)?.let { tr("common.account_3", " · Account {value}", it) }.orEmpty()
                 Text(saved.clientName + reference, style = MaterialTheme.typography.bodySmall)
-                Text(if (saved.clientName == "BiglyBT") "Open this connection and read inventory to review BiglyBT limits."
-                    else "Open this saved connection to review settings after connecting.",
+                Text(if (saved.clientName == "BiglyBT") tr("options_categories.open_this_connection_and_read_inventory_to",
+                    "Open this connection and read inventory to review BiglyBT limits.")
+                    else tr("options_categories.open_this_saved_connection_to_review_settings",
+                        "Open this saved connection to review settings after connecting."),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
     }
     if (results.size > pageSize) {
         OutlinedButton(onClick = { expanded.value = !expanded.value }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (expanded.value) "Show fewer connections" else "Show all ${results.size} matching connections")
+            Text(if (expanded.value) tr("options_categories.show_fewer_connections", "Show fewer connections") else tr("options_categories.show_all_matching_connections",
+                "Show all {resultsCount} matching connections",
+                results.size))
         }
     }
 }
@@ -303,8 +337,9 @@ private const val MAX_NAMED_SETTINGS = 3
 /** The registered settings behind this result that the search names. */
 @Composable
 private fun NamedSettings(named: List<String>) {
-    if (named.isNotEmpty()) Text("Includes " + named.take(MAX_NAMED_SETTINGS).joinToString("; ") +
-        if (named.size > MAX_NAMED_SETTINGS) "; and ${named.size - MAX_NAMED_SETTINGS} more" else "",
+    if (named.isNotEmpty()) Text(tr("options_categories.includes",
+        "Includes {named}{detail}",
+        named.take(MAX_NAMED_SETTINGS).joinToString("; "), if (named.size > MAX_NAMED_SETTINGS) tr("options_categories.and_more", "; and {namedCount} more", named.size - MAX_NAMED_SETTINGS) else ""),
         style = MaterialTheme.typography.bodySmall)
 }
 

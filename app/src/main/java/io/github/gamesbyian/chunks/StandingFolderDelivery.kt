@@ -15,6 +15,7 @@ import java.io.File
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * "Deliver every finished download" (O094/O113). One confirmed rule covers the downloads in a folder, in a collection
@@ -35,8 +36,9 @@ internal object StandingFolderDeliveries {
     )
 
     const val MAX_RULES = 8
-    const val PASSWORD_NEEDED = "Enter the password to deliver more downloads."
-    const val REFUSED = "The server refused the sign-in. Enter the password again."
+    val PASSWORD_NEEDED: String get() = tr("standing_folder_delivery.enter_the_password_to_deliver_more_downloads",
+        "Enter the password to deliver more downloads.")
+    val REFUSED: String get() = tr("common.the_server_refused_the_sign_in_enter", "The server refused the sign-in. Enter the password again.")
     private const val MAX_SEEN = 20_000
     private const val CHECK_MS = 3_000L
 

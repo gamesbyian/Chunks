@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * The single, engine-neutral admission boundary for a user-reviewed Add.
  *
@@ -43,13 +45,14 @@ internal object UniversalAddAdmission {
             return Decision(null, false, Refusal.REVIEW, review.reason)
         if (!coordinator.authorizeByUser())
             return Decision(null, false, Refusal.AUTHORIZATION,
-                "The Add review has changed. Review it again.")
+                tr("model.universal_add_admission.the_add_review_has_changed_review_it", "The Add review has changed. Review it again."))
         if (!acquireMutationGate())
             return Decision(null, false, Refusal.MUTATION_GATE,
-                "Another client operation must settle before adding.")
+                tr("model.universal_add_admission.another_client_operation_must_settle_before_adding",
+                    "Another client operation must settle before adding."))
         val ticket = coordinator.beginSubmission(submittedAtEpochMillis)
         return if (ticket != null) Decision(ticket, true)
         else Decision(null, true, Refusal.TICKET,
-            "The Add could not acquire a one-time submission ticket.")
+            tr("model.universal_add_admission.the_add_could_not_acquire_a_one", "The Add could not acquire a one-time submission ticket."))
     }
 }

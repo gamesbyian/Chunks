@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * What the Upload-only panel read for one exact transfer: libtorrent's flag (any owner), the
@@ -62,8 +63,8 @@ internal fun LocalDetailsUploadOnly(
     },
         modifier = Modifier.pairInDetails().fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-        Text(if (expanded) "Hide upload only" else "Upload only…")
+            .semantics { stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+        Text(if (expanded) tr("local_details_upload_only.hide_upload_only", "Hide upload only") else tr("local_details_upload_only.upload_only", "Upload only…"))
     }
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -77,41 +78,60 @@ internal fun LocalDetailsUploadOnly(
             enabled = !locked && (current.chosen || current.metadataKnown),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.DETAILS_LOCAL_UPLOAD_ONLY_TOGGLE)
-                .semantics { stateDescription = if (current.chosen) "On" else "Off" }
-        ) { Text(if (current.chosen) "Turn upload only off" else "Turn upload only on") }
+                .semantics { stateDescription = if (current.chosen) tr("common.on", "On") else tr("common.off", "Off") }
+        ) { Text(if (current.chosen) tr("local_details_upload_only.turn_upload_only_off", "Turn upload only off") else tr("local_details_upload_only.turn_upload_only_on", "Turn upload only on")) }
     }
 }
 
 internal fun localUploadOnlyLines(view: LocalUploadOnlyView?): List<String> {
-    val explain = "Upload only keeps sharing the pieces this device has already verified, but asks peers for " +
-        "nothing new, so no more of this transfer is downloaded or written. It never changes or removes files."
-    if (view == null) return listOf(explain, "The upload-only state could not be read. Check the engine, full identity and any earlier saved choice before changing it.")
-    val missing = view.missingBytes?.let { if (it > 0) Units.bytes(it) + " of wanted data is still missing." else "All wanted data is here." }
-    val held = "The engine is also holding this transfer upload-only on its own, until Start checks its files " +
-        "again or a storage error is resolved. That hold is not this choice, and turning this off does not clear it."
+    val explain = tr("local_details_upload_only.upload_only_keeps_sharing_the_pieces_this",
+        "Upload only keeps sharing the pieces this device has already verified, but asks peers for nothing new, so no more of this " +
+        "transfer is downloaded or written. It never changes or removes files.")
+    if (view == null) return listOf(explain, tr("local_details_upload_only.the_upload_only_state_could_not_be",
+        "The upload-only state could not be read. Check the engine, full identity and any earlier saved choice before changing it."))
+    val missing = view.missingBytes?.let { if (it > 0) tr("local_details_upload_only.of_wanted_data_is_still_missing",
+        "{value} of wanted data is still missing.",
+        Units.bytes(it)) else tr("local_details_upload_only.all_wanted_data_is_here",
+        "All wanted data is here.") }
+    val held = tr("local_details_upload_only.the_engine_is_also_holding_this_transfer",
+        "The engine is also holding this transfer upload-only on its own, until Start checks its files again or a storage error is " +
+        "resolved. That hold is not this choice, and turning this off does not clear it.")
     return buildList {
         add(explain)
-        add(if (view.chosen) "Upload only is on (your choice)." else "Upload only is off.")
-        if (view.chosen && missing != null) add("$missing It will not download while upload only is on.")
+        add(if (view.chosen) tr("local_details_upload_only.upload_only_is_on_your_choice", "Upload only is on (your choice).") else tr("local_details_upload_only.upload_only_is_off",
+            "Upload only is off."))
+        if (view.chosen && missing != null) add(tr("local_details_upload_only.it_will_not_download_while_upload_only",
+            "{missing} It will not download while upload only is on.",
+            missing))
         if (!view.chosen && view.flag) add(held)
-        if (!view.chosen && !view.metadataKnown) add("Upload only is available once the transfer's file information has arrived.")
+        if (!view.chosen && !view.metadataKnown) add(tr("local_details_upload_only.upload_only_is_available_once_the_transfers",
+            "Upload only is available once the transfer's file information has arrived."))
     }
 }
 
 internal fun localUploadOnlyFeedback(outcome: LocalUploadOnlyOutcome, on: Boolean): String = when (outcome) {
-    LocalUploadOnlyOutcome.APPLIED -> if (on) "Upload only is on and saved. No new pieces will be requested."
-        else "Upload only is off and saved. Downloading can continue."
+    LocalUploadOnlyOutcome.APPLIED -> if (on) tr("local_details_upload_only.upload_only_is_on_and_saved_no",
+        "Upload only is on and saved. No new pieces will be requested.")
+        else tr("local_details_upload_only.upload_only_is_off_and_saved_downloading",
+            "Upload only is off and saved. Downloading can continue.")
     LocalUploadOnlyOutcome.APPLIED_NOT_SAVED -> if (on)
-        "Upload only is on. Your choice is saved, but the engine's own save was not confirmed; it is applied again " +
-            "when the engine next starts."
-        else "Upload only is off, but the engine's own save was not confirmed. After a restart this transfer may " +
-            "stay upload-only until you Start it."
-    LocalUploadOnlyOutcome.OFF_HELD -> "Your upload-only choice is off. This transfer stays upload-only until Start " +
-        "checks its files again or a storage error is resolved. Nothing else was changed."
+        tr("local_details_upload_only.upload_only_is_on_your_choice_is",
+            "Upload only is on. Your choice is saved, but the engine's own save was not confirmed; it is applied again when the " +
+            "engine next starts.")
+        else tr("local_details_upload_only.upload_only_is_off_but_the_engines",
+            "Upload only is off, but the engine's own save was not confirmed. After a restart this transfer may stay upload-only " +
+            "until you Start it.")
+    LocalUploadOnlyOutcome.OFF_HELD -> tr("local_details_upload_only.your_upload_only_choice_is_off_this",
+        "Your upload-only choice is off. This transfer stays upload-only until Start checks its files again or a storage error is " +
+        "resolved. Nothing else was changed.")
     LocalUploadOnlyOutcome.NO_METADATA ->
-        "Upload only needs the transfer's file information, which has not arrived yet. Nothing was changed."
-    LocalUploadOnlyOutcome.NOT_SAVED -> "The choice could not be saved, so nothing was changed."
+        tr("local_details_upload_only.upload_only_needs_the_transfers_file_information",
+            "Upload only needs the transfer's file information, which has not arrived yet. Nothing was changed.")
+    LocalUploadOnlyOutcome.NOT_SAVED -> tr("local_details_upload_only.the_choice_could_not_be_saved_so",
+        "The choice could not be saved, so nothing was changed.")
     LocalUploadOnlyOutcome.UNCONFIRMED ->
-        "The engine did not confirm the upload-only change. Refresh before another change; nothing was retried."
-    LocalUploadOnlyOutcome.NOT_FOUND -> "This transfer is no longer on this device. Nothing was changed."
+        tr("local_details_upload_only.the_engine_did_not_confirm_the_upload",
+            "The engine did not confirm the upload-only change. Refresh before another change; nothing was retried.")
+    LocalUploadOnlyOutcome.NOT_FOUND -> tr("common.this_transfer_is_no_longer_on_this_2",
+        "This transfer is no longer on this device. Nothing was changed.")
 }

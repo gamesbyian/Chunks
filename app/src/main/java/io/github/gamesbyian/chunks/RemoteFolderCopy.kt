@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.message
 import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
@@ -50,6 +51,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.schmizz.sshj.userauth.UserAuthException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Copies the files found in a server transfer's mapped folder to one new folder chosen on this device, or on an SFTP or
@@ -90,7 +92,7 @@ internal object RemoteFolderCopies {
         copies = directory(context).listFiles().orEmpty().filter { it.name.endsWith(".json") }.mapNotNull { stored ->
             FolderDeliveryRecord.read(stored)
                 ?.takeIf { it.owner == stored.name.removeSuffix(".json") }
-                ?.let { if (it.phase == FolderDeliveryRecord.Phase.SENDING) it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED) else it }
+                ?.let { if (it.phase == FolderDeliveryRecord.Phase.SENDING) it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED.english) else it }
         }.associateBy { it.owner }
         loaded = true
     }
@@ -169,7 +171,7 @@ internal object RemoteFolderCopies {
         running.remove(owner)
         try {
             copies[owner]?.takeIf { it.id == pending.id }?.let {
-                save(context.applicationContext, it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED))
+                save(context.applicationContext, it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED.english))
             }
         } finally {
             pending.settled?.complete()
@@ -190,7 +192,9 @@ internal object RemoteFolderCopies {
                 drop(app, owner)
             } catch (failure: Exception) {
                 save(app, left.copy(phase = FolderDeliveryRecord.Phase.REVIEW, state = left.state.copy(part = null, partOf = null),
-                    note = "The unfinished file ${left.state.part.orEmpty()} may still be there."))
+                    note = tr("remote_folder_copy.the_unfinished_file_may_still_be_there",
+                        "The unfinished file {part} may still be there.",
+                        left.state.part.orEmpty())))
             }
         }
     }
@@ -210,7 +214,7 @@ internal object RemoteFolderCopies {
             return FolderDeliveryWriter(writer::run, writer::discard)
         }
         val signIn = synchronized(this) { signIns[rule.owner]?.takeIf { it.route == rule.route } }
-            ?: throw IOException("Not signed in")
+            ?: throw IOException(tr("remote_folder_copy.not_signed_in", "Not signed in"))
         return signIn.writer(rule.folder, current, record)
     }
 
@@ -236,17 +240,21 @@ internal object RemoteFolderCopies {
             if (byRule != null && RemoteStandingCopies.targetWasRefused(byRule)) throw WebDavDelivery.SignInRefused()
             writer(app, rule, current) { next ->
                 rule = rule.copy(state = next)
-                if (!save(app, rule)) throw IOException("Copy ended")
+                if (!save(app, rule)) throw IOException(tr("remote_folder_copy.copy_ended", "Copy ended"))
             }.run(members, rule.state) { bytes ->
                 if (bytes - (copied[rule.owner] ?: -1L) !in 0L until (1L shl 20)) copied[rule.owner] = bytes
             }
             val unproven = items.sumOf { it.unproven }
-            settle(FolderDeliveryRecord.Phase.DONE, "${items.size} files, ${Units.bytes(items.sumOf { it.size })}, copied and read back." +
-                if (unproven > 0) " ${Units.bytes(unproven)} of them could not be checked against the torrent." else "")
+            settle(FolderDeliveryRecord.Phase.DONE, tr("remote_folder_copy.files_copied_and_read_back",
+                "{itemsCount} files, {sumOf}, copied and read back.{detail}",
+                items.size, Units.bytes(items.sumOf { it.size }), if (unproven > 0) tr("remote_folder_copy.of_them_could_not_be_checked_against",
+                    " {unproven} of them could not be checked against the torrent.",
+                    Units.bytes(unproven)) else ""))
             if (unproven == 0L && wholeFrom != null) TransferActionLog.finished(wholeFrom, rule.hash, TransferActionKind.DELIVER,
                 TransferActionResult.VERIFIED, if (rule.standing != null) TransferActionOrigin.DELIVERY else null)
         } catch (conflict: FolderDelivery.Conflict) {
-            settle(FolderDeliveryRecord.Phase.REVIEW, conflict.message ?: "The folder has different files.")
+            settle(FolderDeliveryRecord.Phase.REVIEW, conflict.message ?: tr("remote_folder_copy.the_folder_has_different_files",
+                "The folder has different files."))
         } catch (_: UserAuthException) {
             refused(app, rule.owner, byRule)
             settle(FolderDeliveryRecord.Phase.RETRY, SIGN_IN_REFUSED)
@@ -254,7 +262,8 @@ internal object RemoteFolderCopies {
             refused(app, rule.owner, byRule)
             settle(FolderDeliveryRecord.Phase.RETRY, SIGN_IN_REFUSED)
         } catch (_: Exception) {
-            settle(FolderDeliveryRecord.Phase.RETRY, if (!current()) INTERRUPTED else "The server or the folder could not be read or written.")
+            settle(FolderDeliveryRecord.Phase.RETRY, if (!current()) INTERRUPTED.english else tr("remote_folder_copy.the_server_or_the_folder_could_not",
+                "The server or the folder could not be read or written."))
         } finally {
             try {
                 copied.remove(begun.owner)
@@ -277,9 +286,9 @@ internal object RemoteFolderCopies {
         byRule?.let { RemoteStandingCopies.targetRefused(app, it) }
     }
 
-    internal const val INTERRUPTED = "Stopped before it finished."
+    internal val INTERRUPTED = message("remote_folder_copy.stopped_before_it_finished", "Stopped before it finished.")
 
-    private const val SIGN_IN_REFUSED = "The server refused the sign-in."
+    private val SIGN_IN_REFUSED: String get() = tr("common.the_server_refused_the_sign_in", "The server refused the sign-in.")
 }
 
 internal const val REMOTE_COPY_TAG = "chunks.details.remote_folder_copy"
@@ -309,26 +318,33 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
                 RemoteFolderCopies.startTo(app, owner, hash, route, typed, into, items, null, named, wholeFrom, allowed = allowed)
             }
         }
-        message = if (started) null else if (picked == null) "Check the server and sign-in. Nothing was written." else "The copy could not start. Nothing was written."
+        message = if (started) null else if (picked == null) tr("remote_folder_copy.check_the_server_and_sign_in_nothing",
+            "Check the server and sign-in. Nothing was written.") else tr("remote_folder_copy.the_copy_could_not_start_nothing_was",
+            "The copy could not start. Nothing was written.")
         if (started) { open = false; LocalEngineService.start(app) }
     } }
     Column(Modifier.fillMaxWidth().testTag(REMOTE_COPY_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (saved != null) RemoteFolderCopyStatus(saved, items.isNotEmpty()) { typed -> begin(saved.route, saved.folder, saved.plex, typed) }
         else if (items.isNotEmpty() && !open) OutlinedButton({ open = true }, button.testTag("$REMOTE_COPY_TAG.open")) {
-            Text("Copy ${if (items.size == 1) "this file" else "these ${items.size} files"} to another folder…")
+            Text(tr("remote_folder_copy.copy_to_another_folder",
+                "Copy {detail} to another folder…",
+                if (items.size == 1) tr("common.this_file", "this file") else tr("remote_folder_copy.these_files", "these {itemsCount} files", items.size)))
         } else if (items.isNotEmpty()) {
-            Text("Copy to another folder", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Text("Reads ${Units.bytes(items.sumOf { it.size })} from the remote client, checks it against the torrent, writes it to a new folder " +
-                "and reads it back. Nothing on the client or in the folder is replaced. You can leave this screen while it runs.",
+            Text(tr("remote_folder_copy.copy_to_another_folder_2", "Copy to another folder"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+            Text(tr("remote_folder_copy.reads_from_the_remote_client_checks_it",
+                "Reads {sumOf} from the remote client, checks it against the torrent, writes it to a new folder and reads it back. " +
+                "Nothing on the client or in the folder is replaced. You can leave this screen while it runs.",
+                Units.bytes(items.sumOf { it.size })),
                 style = MaterialTheme.typography.bodySmall)
             CopyTarget(server, chosen, password, { server = it }, { chosen = it }, { password = it })
-            DeliveryField("New folder name", "remote_copy_folder", folder) { folder = it }
+            DeliveryField(tr("common.new_folder_name", "New folder name"), "remote_copy_folder", folder) { folder = it }
             DeliveryNames(plex, REMOTE_COPY_TAG, folder.trim(), roster) { plex = it }
             val route = server.let { if (it == null) chosen?.encode() else it.route() }
             ResponsiveActionGroup(maxColumns = 2) { place ->
                 Button({ route?.let { val typed = password.takeIf { server != null }; password = ""; begin(it, folder.trim(), plex, typed) } }, place.testTag("$REMOTE_COPY_TAG.confirm"),
-                    enabled = route != null && (server == null || password.isNotEmpty()) && RemotePaths.safeSegment(folder.trim()) && '/' !in folder) { Text("Copy now") }
-                OutlinedButton({ open = false }, place) { Text("Not now") }
+                    enabled = route != null && (server == null || password.isNotEmpty()) && RemotePaths.safeSegment(folder.trim()) && '/' !in folder) { Text(tr("remote_folder_copy.copy_now",
+                        "Copy now")) }
+                OutlinedButton({ open = false }, place) { Text(tr("common.not_now", "Not now")) }
             }
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -358,24 +374,28 @@ internal fun copyTargetLabel(route: String): String = SafRoute.of(route)?.label 
 @Composable
 internal fun CopyTarget(server: CopyServer?, chosen: SafRoute?, password: String, onServer: (CopyServer?) -> Unit, onChosen: (SafRoute) -> Unit,
                         onPassword: (String) -> Unit, /** For a standing rule, which keeps it. */ tag: String = REMOTE_COPY_TAG, kept: Boolean = false) {
-    FilterChip(server == null, { onServer(null) }, { Text("Folder on this device") }, modifier = Modifier.testTag("$tag.device"))
-    FilterChip(server?.webDav == false, { if (server?.webDav != false) onServer(CopyServer.last(false)) }, { Text("SFTP server") },
+    FilterChip(server == null, { onServer(null) }, { Text(tr("common.folder_on_this_device", "Folder on this device")) }, modifier = Modifier.testTag("$tag.device"))
+    FilterChip(server?.webDav == false, { if (server?.webDav != false) onServer(CopyServer.last(false)) }, { Text(tr("remote_folder_copy.sftp_server",
+        "SFTP server")) },
         modifier = Modifier.testTag("$tag.sftp"))
-    FilterChip(server?.webDav == true, { if (server?.webDav != true) onServer(CopyServer.last(true)) }, { Text("WebDAV or FTPS server") },
+    FilterChip(server?.webDav == true, { if (server?.webDav != true) onServer(CopyServer.last(true)) }, { Text(tr("remote_folder_copy.webdav_or_ftps_server",
+        "WebDAV or FTPS server")) },
         modifier = Modifier.testTag("$tag.webdav"))
     if (server == null) return ChooseDeliveryFolder(chosen, "$tag.choose") { onChosen(it) }
-    Text("The files pass through this device on their way there. " +
-        if (kept) "The password is encrypted on this device and kept until you stop these copies or turn off remembered sign-ins."
-        else "The password stays in memory and is asked for again after a restart.",
+    Text(tr("remote_folder_copy.the_files_pass_through_this_device_on",
+        "The files pass through this device on their way there. {kept, select, yes {The password is encrypted on this device and kept " +
+        "until you stop these copies or turn off remembered sign-ins.} other {The password stays in memory and is asked for again " +
+        "after a restart.}}",
+        kept),
         style = MaterialTheme.typography.bodySmall)
     if (server.webDav) DeliveryField(DAV_OR_FTPS, "copy_address", server.address) { onServer(server.copy(address = it.take(2048))) }
-    else DeliveryField("Server or server:port", "copy_address", server.address) { onServer(server.copy(address = it)) }
+    else DeliveryField(tr("common.server_or_server_port", "Server or server:port"), "copy_address", server.address) { onServer(server.copy(address = it)) }
     if (server.webDav) FtpsNote(server.address)
     if (server.webDav) HomeServiceAccess(server.address, HomeServices.Use.WEBDAV, enabled = true)
-    DeliveryField(if (server.webDav) "Account" else "SFTP account", "copy_user", server.user) { onServer(server.copy(user = it.take(128))) }
+    DeliveryField(if (server.webDav) tr("common.account_2", "Account") else tr("common.sftp_account", "SFTP account"), "copy_user", server.user) { onServer(server.copy(user = it.take(128))) }
     if (!server.webDav) {
-        DeliveryField("Host fingerprint (SHA256:…)", "copy_pin", server.pin) { onServer(server.copy(pin = it)) }
-        DeliveryField("Existing folder on the server", "copy_root", server.root) { onServer(server.copy(root = it)) }
+        DeliveryField(tr("common.host_fingerprint_sha256", "Host fingerprint (SHA256:…)"), "copy_pin", server.pin) { onServer(server.copy(pin = it)) }
+        DeliveryField(tr("common.existing_folder_on_the_server", "Existing folder on the server"), "copy_root", server.root) { onServer(server.copy(root = it)) }
     }
     DeliveryPassword(password, server.webDav) { onPassword(it.take(512)) }
 }
@@ -390,22 +410,27 @@ private fun RemoteFolderCopyStatus(copy: FolderDeliveryRecord.Rule, found: Boole
     val onServer = remember(copy.route) { SafRoute.of(copy.route) == null }
     var password by remember(copy.owner) { mutableStateOf("") }
     fun typed() = password.takeIf { it.isNotEmpty() }.also { password = "" }
-    Text("Copy to $target/${SafFolderDelivery.shown(copy.folder)}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-    Text(if (copying) "Copying" + (RemoteFolderCopies.copied[copy.owner]?.let { " · ${Units.bytes(it)} so far" } ?: "") else copy.note.orEmpty(),
+    Text(tr("remote_folder_copy.copy_to", "Copy to {target}/{folder}", target, SafFolderDelivery.shown(copy.folder)), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text(if (copying) tr("remote_folder_copy.copying",
+        "Copying{copied}",
+        (RemoteFolderCopies.copied[copy.owner]?.let { tr("common.so_far", " · {value} so far", Units.bytes(it)) } ?: "")) else copy.note.orEmpty(),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         color = if (copy.phase == FolderDeliveryRecord.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-    if (copying) OutlinedButton({ scope.launch(Dispatchers.IO) { RemoteStandingCopies.leave(app, copy.owner); RemoteFolderCopies.stop(app, copy.owner) } }, button.testTag("$REMOTE_COPY_TAG.stop")) { Text("Stop copying") }
+    if (copying) OutlinedButton({ scope.launch(Dispatchers.IO) { RemoteStandingCopies.leave(app, copy.owner); RemoteFolderCopies.stop(app, copy.owner) } }, button.testTag("$REMOTE_COPY_TAG.stop")) { Text(tr("common.stop_copying",
+        "Stop copying")) }
     else {
         // Continuing, or removing an unfinished file, needs the server's password again after a restart.
         val asks = onServer && copy.phase != FolderDeliveryRecord.Phase.DONE && !RemoteFolderCopies.signedIn(copy.owner, copy.route)
         if (asks && (found || copy.state.part != null))
             DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(copy.route) != null) { password = it.take(512) }
         if (copy.phase != FolderDeliveryRecord.Phase.DONE) {
-            if (found) OutlinedButton({ again(typed()) }, button.testTag("$REMOTE_COPY_TAG.again"), enabled = !asks || password.isNotEmpty()) { Text("Continue copying") }
-            else Text("Find the files again to continue.", style = MaterialTheme.typography.bodySmall)
+            if (found) OutlinedButton({ again(typed()) }, button.testTag("$REMOTE_COPY_TAG.again"), enabled = !asks || password.isNotEmpty()) { Text(tr("common.continue_copying",
+                "Continue copying")) }
+            else Text(tr("remote_folder_copy.find_the_files_again_to_continue", "Find the files again to continue."), style = MaterialTheme.typography.bodySmall)
         }
         OutlinedButton({ val key = typed(); scope.launch(Dispatchers.IO) { RemoteStandingCopies.leave(app, copy.owner); RemoteFolderCopies.forget(app, copy.owner, key) } }, button.testTag("$REMOTE_COPY_TAG.forget")) {
-            Text(if (copy.phase == FolderDeliveryRecord.Phase.DONE) "Clear this result" else "End this copy")
+            Text(if (copy.phase == FolderDeliveryRecord.Phase.DONE) tr("common.clear_this_result", "Clear this result") else tr("remote_folder_copy.end_this_copy",
+                "End this copy"))
         }
     }
 }

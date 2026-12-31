@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One foreground write path for reviewed information. Never reads or clears the system clipboard. */
 internal class InformationClipboard(
@@ -53,7 +54,7 @@ internal class InformationClipboard(
             false
         }
         if (!copied || Build.VERSION.SDK_INT < 33) {
-            Toast.makeText(context, if (copied) "Copied" else "Couldn't copy text", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, if (copied) tr("common.copied", "Copied") else tr("information_clipboard.couldnt_copy_text", "Couldn't copy text"), Toast.LENGTH_SHORT).show()
         }
         return copied
     }
@@ -70,7 +71,7 @@ internal class InformationClipboard(
 
     companion object {
         fun plainTextClip(text: CharSequence, sensitive: Boolean): ClipData =
-            ClipData.newPlainText("Chunks text", text.toString()).apply {
+            ClipData.newPlainText(tr("information_clipboard.chunks_text", "Chunks text"), text.toString()).apply {
                 if (sensitive) {
                     description.extras = PersistableBundle().apply {
                         val flag = if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE
@@ -118,12 +119,12 @@ internal fun SelectableInformation(clipboard: InformationClipboard, content: @Co
             item.key === TextContextMenuKeys.CopyKey || item.key === TextContextMenuKeys.SelectAllKey
         }.semantics {
             customActions = buildList {
-                add(CustomAccessibilityAction("Select all text") {
+                add(CustomAccessibilityAction(tr("information_clipboard.select_all_text", "Select all text")) {
                     selection.selectAll()
                     true
                 })
                 if (selection.selectedTexts.isNotEmpty()) {
-                    add(CustomAccessibilityAction("Copy selected text", ::copySelection))
+                    add(CustomAccessibilityAction(tr("common.copy_selected_text", "Copy selected text"), ::copySelection))
                 }
             }
         }
@@ -132,7 +133,7 @@ internal fun SelectableInformation(clipboard: InformationClipboard, content: @Co
                 SelectionContainer(state = selection, modifier = accessible, content = content)
                 if (selection.selectedTexts.isNotEmpty()) {
                     TextButton(onClick = { copySelection() }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Copy selected text")
+                        Text(tr("common.copy_selected_text", "Copy selected text"))
                     }
                 }
             }

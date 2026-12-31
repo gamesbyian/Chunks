@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.engine
 import java.io.File
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Universal Add's view of foreign partial files (FOREIGN-PARTIAL-TORRENT-RECOVERY P1).
@@ -89,9 +90,11 @@ internal object ForeignPartialAddPlan {
         val identity = try { TorrentMetainfoReader.reviewLocalFile(torrentBytes).identity }
             catch (_: Exception) { null }
         if (identity == null || identity != reviewed.definition || reviewed.registration != null)
-            return Adoption.Refused("The reviewed torrent definition changed")
+            return Adoption.Refused(tr("engine.foreign_partial_add_plan.the_reviewed_torrent_definition_changed",
+                "The reviewed torrent definition changed"))
         val paths = readNativePayload(torrentBytes) { it.nativePayloadPaths() }
-            ?: return Adoption.Refused("Torrent file paths could not be inspected")
+            ?: return Adoption.Refused(tr("engine.foreign_partial_add_plan.torrent_file_paths_could_not_be_inspected",
+                "Torrent file paths could not be inspected"))
         return adoptReviewedPaths(paths, folder, reviewed)
     }
 
@@ -101,23 +104,28 @@ internal object ForeignPartialAddPlan {
         reviewed.restriction?.let { return Adoption.Refused(it) }
         val declared = declaredPaths.mapTo(HashSet(), LocalPayloadCollisionSurvey::aliasKey)
         if (reviewed.reusable.any { LocalPayloadCollisionSurvey.aliasKey(it.relativeCandidatePath) in declared })
-            return Adoption.Refused("A partial name also belongs to the declared payload")
+            return Adoption.Refused(tr("engine.foreign_partial_add_plan.a_partial_name_also_belongs_to_the",
+                "A partial name also belongs to the declared payload"))
         if (canonical(folder) != reviewed.folder)
-            return Adoption.Refused("The download folder changed after review")
+            return Adoption.Refused(tr("engine.foreign_partial_add_plan.the_download_folder_changed_after_review",
+                "The download folder changed after review"))
         val result = ForeignPartialRebind.adoptAfterScan(folder, reviewed.reusable, cancelled) inspect@{ _, _ ->
             val scan = ForeignPartialLayoutScanner.scan(folder, declaredPaths, reviewed.suffix)
                 as? ForeignPartialLayoutScanner.Result.Found
             val live = scan?.let { offerFromScan(folder, reviewed.suffix, it) }
             if (scan == null || live == null)
-                return@inspect ForeignPartialLayoutScanner.Result.Unknown("The partial files are no longer present")
+                return@inspect ForeignPartialLayoutScanner.Result.Unknown(tr("engine.foreign_partial_add_plan.the_partial_files_are_no_longer_present",
+                    "The partial files are no longer present"))
             if (live.reusable.toSet() != reviewed.reusable.toSet())
-                return@inspect ForeignPartialLayoutScanner.Result.Unknown("The partial files changed after review")
+                return@inspect ForeignPartialLayoutScanner.Result.Unknown(tr("engine.foreign_partial_add_plan.the_partial_files_changed_after_review",
+                    "The partial files changed after review"))
             scan
         }
         return when (result) {
             is ForeignPartialRebind.Result.Adopted -> Adoption.Renamed(result.receipt)
             is ForeignPartialRebind.Result.Refused -> Adoption.Refused(
-                result.problem + if (result.rolledBack) "" else ". Some names could not be restored")
+                result.problem + if (result.rolledBack) "" else tr("engine.foreign_partial_add_plan.some_names_could_not_be_restored",
+                    ". Some names could not be restored"))
         }
     }
 
@@ -127,13 +135,14 @@ internal object ForeignPartialAddPlan {
         adoption !is Adoption.Renamed || ForeignPartialRebind.undo(folder, adoption.receipt)
 
     fun clientLabel(kind: ForeignPartialLayoutScanner.Kind): String = when (kind) {
-        ForeignPartialLayoutScanner.Kind.CUSTOM -> "chosen partial suffix"
-        ForeignPartialLayoutScanner.Kind.QBITTORRENT -> "qBittorrent (.!qB)"
-        ForeignPartialLayoutScanner.Kind.TRANSMISSION -> "Transmission (.part)"
-        ForeignPartialLayoutScanner.Kind.UTORRENT -> "µTorrent (.!ut)"
-        ForeignPartialLayoutScanner.Kind.BITTORRENT -> "BitTorrent (.!bt)"
-        ForeignPartialLayoutScanner.Kind.BITCOMET -> "BitComet (.bc!)"
-        ForeignPartialLayoutScanner.Kind.ARIA2_CONTROL -> "aria2 control file"
-        ForeignPartialLayoutScanner.Kind.BITCOMET_PIECE_PART -> "BitComet piece fragment"
+        ForeignPartialLayoutScanner.Kind.CUSTOM -> tr("engine.foreign_partial_add_plan.chosen_partial_suffix", "chosen partial suffix")
+        ForeignPartialLayoutScanner.Kind.QBITTORRENT -> tr("engine.foreign_partial_add_plan.qbittorrent_qb", "qBittorrent (.!qB)")
+        ForeignPartialLayoutScanner.Kind.TRANSMISSION -> tr("engine.foreign_partial_add_plan.transmission_part", "Transmission (.part)")
+        ForeignPartialLayoutScanner.Kind.UTORRENT -> tr("engine.foreign_partial_add_plan.torrent_ut", "µTorrent (.!ut)")
+        ForeignPartialLayoutScanner.Kind.BITTORRENT -> tr("engine.foreign_partial_add_plan.bittorrent_bt", "BitTorrent (.!bt)")
+        ForeignPartialLayoutScanner.Kind.BITCOMET -> tr("engine.foreign_partial_add_plan.bitcomet_bc", "BitComet (.bc!)")
+        ForeignPartialLayoutScanner.Kind.ARIA2_CONTROL -> tr("engine.foreign_partial_add_plan.aria2_control_file", "aria2 control file")
+        ForeignPartialLayoutScanner.Kind.BITCOMET_PIECE_PART -> tr("engine.foreign_partial_add_plan.bitcomet_piece_fragment",
+            "BitComet piece fragment")
     }
 }

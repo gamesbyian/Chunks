@@ -18,6 +18,7 @@ import java.io.File
 import java.io.FileDescriptor
 import java.util.Locale
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Process-memory-only, single-file read authority. Never starts a native
@@ -268,7 +269,7 @@ internal object LocalPayloadAccess {
         else Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
         target.clipData = ClipData.newRawUri("Completed file", uri)
         target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        return Intent.createChooser(target, if (share) "Share file" else "Open with")
+        return Intent.createChooser(target, if (share) tr("local_payload_access.share_file", "Share file") else tr("common.open_with_2", "Open with"))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }

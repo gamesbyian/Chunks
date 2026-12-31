@@ -22,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalV2ShareReview(reviewed: LocalVerifiedInfohashes, engine: () -> LocalDetailsPort?, current: () -> Boolean) {
@@ -52,16 +53,19 @@ internal fun VerifiedV2AddressedShare(reviewed: Any, current: () -> Boolean, rea
                         val fresh = latest()
                         shown = fresh.takeIf { allowed() }
                         message = if (shown == null)
-                            "There are no tracker or web seed addresses that can be reviewed and shared." else ""
+                            tr("local_v2_share_review.there_are_no_tracker_or_web_seed",
+                                "There are no tracker or web seed addresses that can be reviewed and shared.") else ""
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
                         shown = null
-                        message = "The definition could not be read. Nothing was shared."
+                        message = tr("local_v2_share_review.the_definition_could_not_be_read_nothing",
+                            "The definition could not be read. Nothing was shared.")
                     } finally { busy = false }
                 }
             }
-        }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review sharing with addresses") }
+        }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_v2_share_review.review_sharing_with_addresses",
+            "Review sharing with addresses")) }
         shown?.let { share ->
             androidx.compose.runtime.key(share) {
                 SensitiveDefinitionShare(share, ADDRESSED_V2_SHARE_TAG, { latest()?.document }, null, ::offerIdentityMagnet,
@@ -88,18 +92,20 @@ internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepar
         if (busy || !allowed()) return
         val prior = shown
         busy = true
-        message = "Checking the definition and piece layers…"
+        message = tr("local_v2_share_review.checking_the_definition_and_piece_layers", "Checking the definition and piece layers…")
         scope.launch {
             try {
                 val fresh = latestPrepare()
                 if (!allowed()) {
                     shown = null
-                    message = "This transfer is no longer current. Review it again before sharing."
+                    message = tr("local_v2_share_review.this_transfer_is_no_longer_current_review",
+                        "This transfer is no longer current. Review it again before sharing.")
                     return@launch
                 }
                 if (fresh == null || offer != null && (prior == null || !fresh.bytes.contentEquals(prior.bytes))) {
                     shown = null
-                    message = "The exact definition and piece layers could not be confirmed for sharing. Nothing shared."
+                    message = tr("local_v2_share_review.the_exact_definition_and_piece_layers_could",
+                        "The exact definition and piece layers could not be confirmed for sharing. Nothing shared.")
                 } else {
                     shown = fresh
                     message = offer?.invoke(fresh).orEmpty()
@@ -107,33 +113,39 @@ internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepar
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                message = "Android sharing could not be confirmed. No action was repeated."
+                message = tr("local_v2_share_review.android_sharing_could_not_be_confirmed_no",
+                    "Android sharing could not be confirmed. No action was repeated.")
             } finally { busy = false }
         }
     }
     OutlinedButton(onClick = { check() }, enabled = !busy, modifier = touch) {
-        Text("Review tracker-free sharing")
+        Text(tr("local_v2_share_review.review_tracker_free_sharing", "Review tracker-free sharing"))
     }
     shown?.let { review ->
         val definition = review.preview
-        Text("${definition.name} · ${definition.fileCount} files · ${definition.sizeBytes} bytes")
-        Text("The copy contains file names, the original info dictionary and verified piece layers. " +
-            "Tracker addresses, web seeds and comments are left out. The receiving app controls the copy.")
-        if (definition.isPrivate) Text("Private torrent. The recipient needs their own tracker access. " +
-            "Share only if your tracker permits it.")
+        Text(tr("local_v2_share_review.files_bytes",
+            "{definitionName} · {fileCount} files · {sizeBytes} bytes",
+            definition.name, definition.fileCount, definition.sizeBytes))
+        Text(tr("local_v2_share_review.the_copy_contains_file_names_the_original",
+            "The copy contains file names, the original info dictionary and verified piece layers. Tracker addresses, web seeds and " +
+            "comments are left out. The receiving app controls the copy."))
+        if (definition.isPrivate) Text(tr("local_v2_share_review.private_torrent_the_recipient_needs_their_own",
+            "Private torrent. The recipient needs their own tracker access. Share only if your tracker permits it."))
         OutlinedButton(modifier = touch, enabled = !busy, onClick = {
             check {
                 offerMetainfoShareCopy(context, it.filename, it.bytes) { allowed() }
-                "Opened Android sharing for a tracker-free copy."
+                tr("local_v2_share_review.opened_android_sharing_for_a_tracker_free", "Opened Android sharing for a tracker-free copy.")
             }
-        }) { Text("Share copy without trackers") }
+        }) { Text(tr("common.share_copy_without_trackers", "Share copy without trackers")) }
         if (review.magnet != null) {
             var includeName by remember(review) { mutableStateOf(false) }
-            Text("The magnet contains the full info hashes. A recipient may still need the .torrent for piece layers.")
+            Text(tr("local_v2_share_review.the_magnet_contains_the_full_info_hashes",
+                "The magnet contains the full info hashes. A recipient may still need the .torrent for piece layers."))
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox("LocalV2ShareReview.1", checked = includeName, onCheckedChange = { includeName = it }, enabled = !busy,
-                    modifier = touch.semantics { contentDescription = "Include the torrent name in the magnet" })
-                Text("Include the torrent name in the magnet")
+                    modifier = touch.semantics { contentDescription = tr("local_v2_share_review.include_the_torrent_name_in_the_magnet",
+                        "Include the torrent name in the magnet") })
+                Text(tr("local_v2_share_review.include_the_torrent_name_in_the_magnet", "Include the torrent name in the magnet"))
             }
             for (copy in listOf(false, true)) {
                 OutlinedButton(modifier = touch, enabled = !busy, onClick = {
@@ -141,13 +153,15 @@ internal fun VerifiedV2ShareReview(reviewed: Any, current: () -> Boolean, prepar
                     check {
                         val offered = offerIdentityMagnet(context, requireNotNull(it.publicMagnet(named)), copy)
                         when {
-                            !offered && copy -> "Could not copy the magnet."
-                            !offered -> "Android sharing could not be opened. Nothing was shared."
-                            copy -> "Copied the tracker-free magnet."
-                            else -> "Opened Android sharing for the magnet."
+                            !offered && copy -> tr("common.could_not_copy_the_magnet", "Could not copy the magnet.")
+                            !offered -> tr("common.android_sharing_could_not_be_opened_nothing",
+                                "Android sharing could not be opened. Nothing was shared.")
+                            copy -> tr("local_v2_share_review.copied_the_tracker_free_magnet", "Copied the tracker-free magnet.")
+                            else -> tr("local_v2_share_review.opened_android_sharing_for_the_magnet",
+                                "Opened Android sharing for the magnet.")
                         }
                     }
-                }) { Text(if (copy) "Copy magnet link" else "Share magnet link") }
+                }) { Text(if (copy) tr("common.copy_magnet_link", "Copy magnet link") else tr("common.share_magnet_link", "Share magnet link")) }
             }
         }
     }

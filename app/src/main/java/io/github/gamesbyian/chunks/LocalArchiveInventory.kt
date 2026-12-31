@@ -12,6 +12,7 @@ import io.github.gamesbyian.chunks.model.RarVolumeHeaderReader
 import io.github.gamesbyian.chunks.model.RarVolumeStructure
 import java.io.File
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Bounded exact native registration and verified-piece observation.
  * Filename candidates do not establish archive identity, durable disk bytes,
@@ -202,7 +203,8 @@ internal object LocalArchiveInventory {
                     override val size = source.size
                     override fun read(offset: Long, length: Int): ByteArray {
                         if (Thread.currentThread().isInterrupted || length > remaining)
-                            throw IOException("RAR header review interrupted or over budget")
+                            throw IOException(tr("local_archive_inventory.rar_header_review_interrupted_or_over_budget",
+                                "RAR header review interrupted or over budget"))
                         remaining -= length
                         return source.read(offset, length)
                     }

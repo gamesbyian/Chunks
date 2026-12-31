@@ -16,16 +16,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
-internal const val LOCAL_ENGINE_SUMMARY =
-    "Downloads and seeds with Chunks' own engine. Peers and trackers can see this device's IP address."
+internal val LOCAL_ENGINE_SUMMARY: String get() =
+    tr("local_add_about.downloads_and_seeds_with_chunks_own_engine",
+        "Downloads and seeds with Chunks' own engine. Peers and trackers can see this device's IP address.")
 
-internal const val LOCAL_ENGINE_DETAILS =
-    "While a transfer runs, an ongoing notification keeps it going in the background, " +
-        "with Stop all. Android may still stop it, and from Android 15 limits this kind of " +
-        "background transfer to about 6 hours a day, after which Chunks pauses everything. " +
-        "Nothing connects to the network until you add a torrent. Transfers are remembered " +
-        "and come back stopped after Chunks restarts."
+internal val LOCAL_ENGINE_DETAILS: String get() =
+    tr("local_add_about.while_a_transfer_runs_an_ongoing_notification",
+        "While a transfer runs, an ongoing notification keeps it going in the background, with Stop all. Android may still stop it, " +
+        "and from Android 15 limits this kind of background transfer to about 6 hours a day, after which Chunks pauses everything. " +
+        "Nothing connects to the network until you add a torrent. Transfers are remembered and come back stopped after Chunks " +
+        "restarts.")
 
 /**
  * The local Add form's engine explanation: the privacy-relevant fact is always
@@ -40,8 +42,9 @@ internal fun LocalEngineAbout() {
         SelectableInformation(clipboard) { Text(LOCAL_ENGINE_SUMMARY, style = MaterialTheme.typography.bodySmall) }
         TextButton(onClick = { open = !open },
             modifier = Modifier.heightIn(min = 48.dp)
-                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }) {
-            Text(if (open) "Hide background details" else "About local downloads in the background")
+                .semantics { stateDescription = if (open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+            Text(if (open) tr("local_add_about.hide_background_details", "Hide background details") else tr("local_add_about.about_local_downloads_in_the_background",
+                "About local downloads in the background"))
         }
         if (open) SelectableInformation(clipboard) { Text(LOCAL_ENGINE_DETAILS, style = MaterialTheme.typography.bodySmall) }
     }

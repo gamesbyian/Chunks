@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The ONE source-first intake block of Universal Add, identical for Local,
@@ -30,10 +31,11 @@ import androidx.compose.ui.unit.dp
  * Nothing here authorizes an Add.
  */
 internal object UniversalAddSourceText {
-    const val FIELD_LABEL = "Magnet or torrent link"
-    const val HEADING = "Torrent source"
+    val FIELD_LABEL: String get() = tr("universal_add_source_section.magnet_or_torrent_link", "Magnet or torrent link")
+    val HEADING: String get() = tr("universal_add_source_section.torrent_source", "Torrent source")
     const val OPEN_TORRENT = "Open .torrent"
-    const val NOTHING_TO_PASTE = "The clipboard has no text to paste. Copy a magnet or torrent link first."
+    val NOTHING_TO_PASTE: String get() = tr("universal_add_source_section.the_clipboard_has_no_text_to_paste",
+        "The clipboard has no text to paste. Copy a magnet or torrent link first.")
 }
 
 @Composable
@@ -100,7 +102,7 @@ internal fun UniversalAddSourceSection(
             ChunksColors.Cyan, onClick = onOpenTorrent,
             enabled = enabled && !readingTorrent,
             modifier = each.testTag(ChunksSemantics.ADD_OPEN_TORRENT)
-                .semantics { if (readingTorrent) stateDescription = "Reading torrent" },
+                .semantics { if (readingTorrent) stateDescription = tr("universal_add_source_section.reading_torrent", "Reading torrent") },
             icon = R.drawable.chunks_glyph_folder, stacked = false) }, { each ->
             PasteMagnetButton(localDraft = localDraft, enabled = enabled, onPaste = onPaste,
                 onNothingToPaste = onNothingToPaste, modifier = each) })
@@ -115,7 +117,7 @@ internal fun UniversalAddSourceSection(
                 enabled = enabled && !readingTorrent && !linkFetching,
                 contentPadding = CompactButtonPadding,
                 modifier = each.heightIn(min = 48.dp).testTag("chunks.add.discover")) {
-                GlyphLabel(R.drawable.chunks_glyph_search, "Discover torrents")
+                GlyphLabel(R.drawable.chunks_glyph_search, tr("universal_add_source_section.discover_torrents", "Discover torrents"))
             } } })
         if (localDraft && onBrowserDefinition != null && (browserInput || text.isBlank())) {
             androidx.compose.runtime.key(text) { PasteBrowserDefinition(text, onBrowserDefinition) }
@@ -125,8 +127,8 @@ internal fun UniversalAddSourceSection(
             if (isLink) TorrentLinkPanel(linkCheck, fetching = linkFetching, enabled = enabled,
                 onFetch = onFetchLink)
             else if (reportedTopics != null) {
-                Text("Magnet · SHA-256 ${reportedTopics.v2}")
-                reportedTopics.v1?.let { Text("SHA-1 $it") }
+                Text(tr("universal_add_source_section.magnet_sha_256", "Magnet · SHA-256 {v2}", reportedTopics.v2))
+                reportedTopics.v1?.let { Text(tr("common.sha_1", "SHA-1 {value}", it)) }
             } else MagnetDraftSummary(magnetCheck)
         }
     }
@@ -168,12 +170,14 @@ internal fun UniversalAddStartChoice(
                 role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onCheckedChange),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
-        Text("Start when added", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 8.dp))
+        Text(tr("universal_add_source_section.start_when_added", "Start when added"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(end = 8.dp))
         ChunksSwitch(identity = "start-when-added", checked = checked, onCheckedChange = null, enabled = canToggle)
     }
     if (stoppedOnly) {
-        Text(if (checked) "Turn off Start to add to this client. You can start the transfer later from Details."
-            else "This client adds transfers stopped. Start later from Details.",
+        Text(if (checked) tr("universal_add_source_section.turn_off_start_to_add_to_this",
+            "Turn off Start to add to this client. You can start the transfer later from Details.")
+            else tr("universal_add_source_section.this_client_adds_transfers_stopped_start_later",
+                "This client adds transfers stopped. Start later from Details."),
             style = MaterialTheme.typography.bodySmall)
     }
 }

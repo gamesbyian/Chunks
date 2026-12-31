@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.gamesbyian.chunks.engine.legacySeedingLocator
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Device-private policy snapshots for the local engine or one exact remote account. */
 class PreferencesAssignmentStore(
@@ -123,14 +124,15 @@ class PreferencesAssignmentStore(
             stoppedByRule = if (o.isNull("stopped")) null else o.getString("stopped"),
             note = if (o.isNull("note")) null else o.getString("note"),
             stopAttemptedReason = if (o.isNull("stopAttempt")) null else o.getString("stopAttempt"),
-            capPending = if (!o.has("capPending")) o.opt("note") == CAP_UNCONFIRMED
+            capPending = if (!o.has("capPending")) o.opt("note") == CAP_UNCONFIRMED.english
                 else o.get("capPending") as Boolean)
     } catch (_: Exception) { unreadableAssignment() }
 
     private fun assignmentKey(owner: String) = "a:" + owner.lowercase(java.util.Locale.ROOT)
 
     private fun ambiguousAssignment() = SeedingController.Assignment(null, null, null,
-        note = "An older seeding record has only a short identifier. Automatic changes are blocked for this transfer.")
+        note = tr("seeding.preferences_assignment_store.an_older_seeding_record_has_only_a",
+            "An older seeding record has only a short identifier. Automatic changes are blocked for this transfer."))
 
     /**
      * Chunks' own record of what one rule was frozen for on this exact environment, read without
@@ -170,7 +172,8 @@ class PreferencesAssignmentStore(
 
     private fun unreadableAssignment() = SeedingController.Assignment(
         policy = null, source = null, ruleId = null,
-        note = "Saved seeding assignment could not be read; this transfer was left unchanged."
+        note = tr("seeding.preferences_assignment_store.saved_seeding_assignment_could_not_be_read",
+            "Saved seeding assignment could not be read; this transfer was left unchanged.")
     )
 
     override fun replace(infoHash: String, expected: SeedingController.Assignment?, next: SeedingController.Assignment) =

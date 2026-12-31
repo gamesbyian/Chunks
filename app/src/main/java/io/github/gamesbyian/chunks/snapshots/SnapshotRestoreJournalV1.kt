@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.snapshots
 
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Crash-safe state ledger for an explicitly reviewed missing-only snapshot import.
@@ -64,7 +65,8 @@ internal class SnapshotRestoreJournalV1 private constructor(
         checkFingerprint(verifiedPlaceFingerprint)
         change(infoHashV1, setOf(Phase.READY)) {
             require(it.placeFingerprint == verifiedPlaceFingerprint) {
-                "Target Place changed; explicit review is required"
+                tr("snapshots.snapshot_restore_journal_v1.target_place_changed_explicit_review_is_required",
+                    "Target Place changed; explicit review is required")
             }
             it.copy(phase = Phase.IN_FLIGHT)
         }
@@ -90,11 +92,12 @@ internal class SnapshotRestoreJournalV1 private constructor(
         stoppedAtReviewedPlaceHashes: Collection<String>
     ) {
         require(stoppedAtReviewedPlaceHashes.size <= SnapshotTargetInventory.MAX_ROWS) {
-            "Stopped-place evidence is unbounded"
+            tr("snapshots.snapshot_restore_journal_v1.stopped_place_evidence_is_unbounded", "Stopped-place evidence is unbounded")
         }
         val proven = SnapshotTargetInventory.read(stoppedAtReviewedPlaceHashes)?.hashes
         require(proven != null && target.hashes.containsAll(proven)) {
-            "Stopped-place proof must belong to this complete target inventory"
+            tr("snapshots.snapshot_restore_journal_v1.stopped_place_proof_must_belong_to_this",
+                "Stopped-place proof must belong to this complete target inventory")
         }
         val previous = committed
         val state = previous.state
@@ -114,12 +117,16 @@ internal class SnapshotRestoreJournalV1 private constructor(
         targetInventoryComplete: Boolean,
         userApproved: Boolean
     ) {
-        require(userApproved) { "Explicit retry approval is required" }
-        require(targetInventoryComplete) { "Partial inventory cannot prove absence" }
-        require(targetObservedHashes.size <= SnapshotTargetInventory.MAX_ROWS) { "Target inventory is unbounded" }
+        require(userApproved) { tr("snapshots.snapshot_restore_journal_v1.explicit_retry_approval_is_required",
+            "Explicit retry approval is required") }
+        require(targetInventoryComplete) { tr("snapshots.snapshot_restore_journal_v1.partial_inventory_cannot_prove_absence",
+            "Partial inventory cannot prove absence") }
+        require(targetObservedHashes.size <= SnapshotTargetInventory.MAX_ROWS) { tr("snapshots.snapshot_restore_journal_v1.target_inventory_is_unbounded",
+            "Target inventory is unbounded") }
         val observed = SnapshotTargetInventory.read(targetObservedHashes)?.hashes
         require(observed != null && infoHashV1 !in observed) {
-            "Identity present or target inventory untrustworthy"
+            tr("snapshots.snapshot_restore_journal_v1.identity_present_or_target_inventory_untrustworthy",
+                "Identity present or target inventory untrustworthy")
         }
         change(infoHashV1, setOf(Phase.IN_FLIGHT, Phase.ACK_UNVERIFIED)) {
             require(it.placeFingerprint != null)
@@ -139,13 +146,16 @@ internal class SnapshotRestoreJournalV1 private constructor(
         allowed: Set<Phase>,
         update: (Entry) -> Entry
     ) {
-        require(V1_HASH.matches(hash)) { "Unsupported snapshot identity" }
+        require(V1_HASH.matches(hash)) { tr("snapshots.snapshot_restore_journal_v1.unsupported_snapshot_identity",
+            "Unsupported snapshot identity") }
         val previous = committed
         val state = previous.state
         val index = state.entries.indexOfFirst { it.infoHashV1 == hash }
-        require(index >= 0) { "Entry is not part of this reviewed batch" }
+        require(index >= 0) { tr("snapshots.snapshot_restore_journal_v1.entry_is_not_part_of_this_reviewed",
+            "Entry is not part of this reviewed batch") }
         val old = state.entries[index]
-        require(old.phase in allowed) { "Unsafe import journal transition" }
+        require(old.phase in allowed) { tr("snapshots.snapshot_restore_journal_v1.unsafe_import_journal_transition",
+            "Unsafe import journal transition") }
         val next = state.entries.toMutableList()
         next[index] = update(old)
         save(previous, state.copy(entries = next))
@@ -156,7 +166,8 @@ internal class SnapshotRestoreJournalV1 private constructor(
         // commit also closes the read-then-write race across concurrent callers.
         val encoded = encode(next)
         if (!store.compareAndCommit(key, previous.encoded, encoded)) {
-            throw IOException("Import journal was not committed; no Add is authorized")
+            throw IOException(tr("snapshots.snapshot_restore_journal_v1.import_journal_was_not_committed_no_add",
+                "Import journal was not committed; no Add is authorized"))
         }
         committed = Committed(next, encoded)
     }
@@ -203,11 +214,13 @@ internal class SnapshotRestoreJournalV1 private constructor(
         ): SnapshotRestoreJournalV1 {
             checkFingerprint(archiveFingerprint)
             checkFingerprint(targetFingerprint)
-            require(proposedMissingHashes.size <= MAX_ENTRIES) { "Too many import candidates" }
+            require(proposedMissingHashes.size <= MAX_ENTRIES) { tr("snapshots.snapshot_restore_journal_v1.too_many_import_candidates",
+                "Too many import candidates") }
             val hashes = proposedMissingHashes.toList().sorted()
             require(hashes.all { V1_HASH.matches(it) } &&
                 hashes.size == hashes.toSet().size) {
-                "Import candidates must be distinct canonical v1 infohashes"
+                tr("snapshots.snapshot_restore_journal_v1.import_candidates_must_be_distinct_canonical_v1",
+                    "Import candidates must be distinct canonical v1 infohashes")
             }
             val key = "chunks.restore.v1." + SnapshotArchiveV1.digest(
                 (archiveFingerprint + ":" + targetFingerprint)
@@ -215,7 +228,8 @@ internal class SnapshotRestoreJournalV1 private constructor(
             )
             val previous = store.read(key)
             if (requireExisting && previous == null)
-                throw IOException("No earlier restore journal exists for this exact source and target")
+                throw IOException(tr("snapshots.snapshot_restore_journal_v1.no_earlier_restore_journal_exists_for_this",
+                    "No earlier restore journal exists for this exact source and target"))
             val state = if (previous == null) {
                 State(archiveFingerprint, targetFingerprint,
                     hashes.map { Entry(it, Phase.REVIEW) })
@@ -224,19 +238,22 @@ internal class SnapshotRestoreJournalV1 private constructor(
                     require(it.archiveFingerprint == archiveFingerprint &&
                         it.targetFingerprint == targetFingerprint &&
                         it.entries.map { entry -> entry.infoHashV1 } == hashes) {
-                        "Stored import journal differs from selected archive/target"
+                        tr("snapshots.snapshot_restore_journal_v1.stored_import_journal_differs_from_selected_archive",
+                            "Stored import journal differs from selected archive/target")
                     }
                 }
             }
             val encoded = encode(state)
             if (previous == null && !store.compareAndCommit(key, null, encoded)) {
-                throw IOException("Could not durably initialize import journal")
+                throw IOException(tr("snapshots.snapshot_restore_journal_v1.could_not_durably_initialize_import_journal",
+                    "Could not durably initialize import journal"))
             }
             return SnapshotRestoreJournalV1(store, key, Committed(state, previous?.takeIf { it == encoded } ?: encoded))
         }
 
         private fun checkFingerprint(value: String) {
-            require(FINGERPRINT.matches(value)) { "Expected canonical SHA-256 fingerprint" }
+            require(FINGERPRINT.matches(value)) { tr("snapshots.snapshot_restore_journal_v1.expected_canonical_sha_256_fingerprint",
+                "Expected canonical SHA-256 fingerprint") }
         }
 
         private fun encode(state: State): String {
@@ -253,53 +270,58 @@ internal class SnapshotRestoreJournalV1 private constructor(
             }
             val output = body + "sha256=" +
                 SnapshotArchiveV1.digest(body.toByteArray(StandardCharsets.UTF_8)) + "\n"
-            require(output.length <= MAX_STORED_CHARS) { "Import journal too large" }
+            require(output.length <= MAX_STORED_CHARS) { tr("snapshots.snapshot_restore_journal_v1.import_journal_too_large",
+                "Import journal too large") }
             return output
         }
 
         private fun decode(encoded: String): State {
             require(encoded.length in 1..MAX_STORED_CHARS && encoded.endsWith('\n')) {
-                "Truncated or oversized import journal"
+                tr("snapshots.snapshot_restore_journal_v1.truncated_or_oversized_import_journal", "Truncated or oversized import journal")
             }
             val tailAt = encoded.lastIndexOf("\nsha256=")
-            require(tailAt >= 0) { "Import journal lacks checksum" }
+            require(tailAt >= 0) { tr("snapshots.snapshot_restore_journal_v1.import_journal_lacks_checksum",
+                "Import journal lacks checksum") }
             val body = encoded.substring(0, tailAt + 1)
             val receipt = encoded.substring(tailAt + "\nsha256=".length,
                 encoded.length - 1)
             require(FINGERPRINT.matches(receipt) &&
                 receipt == SnapshotArchiveV1.digest(body.toByteArray(StandardCharsets.UTF_8))) {
-                "Corrupt import journal"
+                tr("snapshots.snapshot_restore_journal_v1.corrupt_import_journal", "Corrupt import journal")
             }
             val lines = body.dropLast(1).split('\n')
             require(lines.size >= 4 && lines[0] == VERSION) {
-                "Unsupported import journal version"
+                tr("snapshots.snapshot_restore_journal_v1.unsupported_import_journal_version", "Unsupported import journal version")
             }
             checkFingerprint(lines[1])
             checkFingerprint(lines[2])
             val count = lines[3].toIntOrNull()
             require(count != null && count in 0..MAX_ENTRIES &&
-                lines.size == count + 4) { "Invalid import journal entry count" }
+                lines.size == count + 4) { tr("snapshots.snapshot_restore_journal_v1.invalid_import_journal_entry_count",
+                    "Invalid import journal entry count") }
             val entries = lines.drop(4).map { line ->
                 val parts = line.split('|')
                 require(parts.size == 3 && V1_HASH.matches(parts[0])) {
-                    "Invalid import journal identity"
+                    tr("snapshots.snapshot_restore_journal_v1.invalid_import_journal_identity", "Invalid import journal identity")
                 }
                 val phase = Phase.entries.singleOrNull { it.name == parts[1] }
-                    ?: throw IllegalArgumentException("Unknown import phase")
+                    ?: throw IllegalArgumentException(tr("snapshots.snapshot_restore_journal_v1.unknown_import_phase",
+                        "Unknown import phase"))
                 val place = if (parts[2] == "-") null else parts[2].also {
                     checkFingerprint(it)
                 }
                 require((phase == Phase.REVIEW && place == null) ||
                     (phase != Phase.REVIEW && phase != Phase.REFUSED && place != null) ||
                     (phase == Phase.REFUSED)) {
-                    "Import phase lacks reviewed Place"
+                    tr("snapshots.snapshot_restore_journal_v1.import_phase_lacks_reviewed_place", "Import phase lacks reviewed Place")
                 }
                 Entry(parts[0], phase, place)
             }
             require(entries.map { it.infoHashV1 } ==
                 entries.map { it.infoHashV1 }.sorted() &&
                 entries.map { it.infoHashV1 }.toSet().size == entries.size) {
-                "Duplicate or unordered import journal identity"
+                tr("snapshots.snapshot_restore_journal_v1.duplicate_or_unordered_import_journal_identity",
+                    "Duplicate or unordered import journal identity")
             }
             return State(lines[1], lines[2], entries)
         }

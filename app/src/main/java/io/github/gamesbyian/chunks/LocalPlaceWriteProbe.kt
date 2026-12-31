@@ -13,32 +13,52 @@ import java.io.FileDescriptor
 import java.nio.file.Path
 import java.security.SecureRandom
 import java.util.Random
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Fixed diagnostic codes; UI callers still receive the exact existing messages. */
-internal enum class LocalPlaceFailure(val message: String) {
-    ROOT_UNAVAILABLE("Folder could not be materialized"),
-    RELATIVE_ROOT("Folder path is not absolute"),
-    SYMLINK_ROOT("Folder is a symbolic link"),
-    MISSING_ROOT("Folder does not exist"),
-    ROOT_INSPECTION("Folder cannot be inspected"),
-    DESTINATION_OCCUPIED_OR_UNKNOWN("Probe destination is already occupied or cannot be inspected"),
-    EXCLUSIVE_WRITE("Folder does not accept exclusive new files"),
-    SOURCE_IDENTITY_AFTER_WRITE("Probe source identity changed after write"),
-    SOURCE_SIZE_READBACK("Written size did not read back"),
-    SOURCE_BYTES_READBACK("Written bytes did not read back exactly"),
-    SOURCE_READBACK("Written file could not be read back"),
-    SOURCE_IDENTITY_AFTER_READBACK("Probe source identity changed during readback"),
-    SOURCE_IDENTITY_BEFORE_PUBLICATION("Probe source identity changed before publication"),
-    SOURCE_OR_DESTINATION_CHANGED("Probe source or destination changed before publication"),
-    PUBLICATION_IDENTITY("Probe source or destination ownership changed"),
-    PUBLICATION_SIZE_READBACK("Published probe size could not be verified"),
-    PUBLICATION_BYTES_READBACK("Published probe bytes failed readback"),
-    IDENTITY_BEFORE_CLEANUP("Probe ownership changed before cleanup"),
-    EXCLUSIVE_PUBLICATION("Folder does not allow exclusive probe publication"),
-    PUBLISHED_IDENTITY("Published probe ownership cannot be verified"),
-    PUBLISHED_IDENTITY_BEFORE_CLEANUP("Published probe identity changed before cleanup"),
-    OWNED_DELETE("Folder does not allow deleting Chunks' owned probe"),
-    CLEANUP_ABSENCE("Probe cleanup could not be independently verified");
+internal enum class LocalPlaceFailure(private val messageMessage: Message) {
+    ROOT_UNAVAILABLE(message("local_place_write_probe.folder_could_not_be_materialized", "Folder could not be materialized")),
+    RELATIVE_ROOT(message("local_place_write_probe.folder_path_is_not_absolute", "Folder path is not absolute")),
+    SYMLINK_ROOT(message("local_place_write_probe.folder_is_a_symbolic_link", "Folder is a symbolic link")),
+    MISSING_ROOT(message("local_place_write_probe.folder_does_not_exist", "Folder does not exist")),
+    ROOT_INSPECTION(message("local_place_write_probe.folder_cannot_be_inspected", "Folder cannot be inspected")),
+    DESTINATION_OCCUPIED_OR_UNKNOWN(message("local_place_write_probe.probe_destination_is_already_occupied_or_cannot",
+        "Probe destination is already occupied or cannot be inspected")),
+    EXCLUSIVE_WRITE(message("local_place_write_probe.folder_does_not_accept_exclusive_new_files",
+        "Folder does not accept exclusive new files")),
+    SOURCE_IDENTITY_AFTER_WRITE(message("local_place_write_probe.probe_source_identity_changed_after_write",
+        "Probe source identity changed after write")),
+    SOURCE_SIZE_READBACK(message("local_place_write_probe.written_size_did_not_read_back", "Written size did not read back")),
+    SOURCE_BYTES_READBACK(message("local_place_write_probe.written_bytes_did_not_read_back_exactly",
+        "Written bytes did not read back exactly")),
+    SOURCE_READBACK(message("local_place_write_probe.written_file_could_not_be_read_back", "Written file could not be read back")),
+    SOURCE_IDENTITY_AFTER_READBACK(message("local_place_write_probe.probe_source_identity_changed_during_readback",
+        "Probe source identity changed during readback")),
+    SOURCE_IDENTITY_BEFORE_PUBLICATION(message("local_place_write_probe.probe_source_identity_changed_before_publication",
+        "Probe source identity changed before publication")),
+    SOURCE_OR_DESTINATION_CHANGED(message("local_place_write_probe.probe_source_or_destination_changed_before_publication",
+        "Probe source or destination changed before publication")),
+    PUBLICATION_IDENTITY(message("local_place_write_probe.probe_source_or_destination_ownership_changed",
+        "Probe source or destination ownership changed")),
+    PUBLICATION_SIZE_READBACK(message("local_place_write_probe.published_probe_size_could_not_be_verified",
+        "Published probe size could not be verified")),
+    PUBLICATION_BYTES_READBACK(message("local_place_write_probe.published_probe_bytes_failed_readback",
+        "Published probe bytes failed readback")),
+    IDENTITY_BEFORE_CLEANUP(message("local_place_write_probe.probe_ownership_changed_before_cleanup",
+        "Probe ownership changed before cleanup")),
+    EXCLUSIVE_PUBLICATION(message("local_place_write_probe.folder_does_not_allow_exclusive_probe_publication",
+        "Folder does not allow exclusive probe publication")),
+    PUBLISHED_IDENTITY(message("local_place_write_probe.published_probe_ownership_cannot_be_verified",
+        "Published probe ownership cannot be verified")),
+    PUBLISHED_IDENTITY_BEFORE_CLEANUP(message("local_place_write_probe.published_probe_identity_changed_before_cleanup",
+        "Published probe identity changed before cleanup")),
+    OWNED_DELETE(message("local_place_write_probe.folder_does_not_allow_deleting_chunks_owned",
+        "Folder does not allow deleting Chunks' owned probe")),
+    CLEANUP_ABSENCE(message("local_place_write_probe.probe_cleanup_could_not_be_independently_verified",
+        "Probe cleanup could not be independently verified"));
+    val message: String get() = messageMessage.text
 }
 
 /**
@@ -172,7 +192,8 @@ internal object LocalPlaceWriteProbe {
                         channel.position(offset)
                         while (buffer.hasRemaining()) {
                             if (channel.read(buffer) <= 0)
-                                throw java.io.IOException("Probe read was incomplete")
+                                throw java.io.IOException(tr("local_place_write_probe.probe_read_was_incomplete",
+                                    "Probe read was incomplete"))
                         }
                         return buffer.array()
                     }
@@ -224,7 +245,8 @@ internal object LocalPlaceWriteProbe {
                         channel.position(offset)
                         while (buffer.hasRemaining()) {
                             if (channel.read(buffer) <= 0)
-                                throw java.io.IOException("Published readback incomplete")
+                                throw java.io.IOException(tr("local_place_write_probe.published_readback_incomplete",
+                                    "Published readback incomplete"))
                         }
                         return buffer.array()
                     }
@@ -278,7 +300,8 @@ internal object LocalPlaceWriteProbe {
             afterCreate()
             val stat = Os.fstat(descriptor)
             if (!OsConstants.S_ISREG(stat.st_mode))
-                throw java.io.IOException("Created probe descriptor is not a regular file")
+                throw java.io.IOException(tr("local_place_write_probe.created_probe_descriptor_is_not_a_regular",
+                    "Created probe descriptor is not a regular file"))
             return AndroidExclusiveProbeFile(descriptor, stat.st_dev, stat.st_ino)
         } catch (failure: Throwable) {
             try { Os.close(descriptor) } catch (_: Exception) {}
@@ -296,7 +319,8 @@ internal object LocalPlaceWriteProbe {
             while (written < bytes.size) {
                 val count = Os.pwrite(descriptor, bytes, written,
                     bytes.size - written, position + written)
-                if (count <= 0) throw java.io.IOException("Probe write did not progress")
+                if (count <= 0) throw java.io.IOException(tr("local_place_write_probe.probe_write_did_not_progress",
+                    "Probe write did not progress"))
                 written += count
             }
         }

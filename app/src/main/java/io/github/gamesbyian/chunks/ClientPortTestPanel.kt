@@ -20,14 +20,21 @@ import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** O078: what one finished test says. A test without an answer never reads as a closed port. */
 internal fun portTestReport(kind: String, service: String, result: ClientPortTest?, time: String): String {
-    val port = result?.port?.let { "incoming port $it" } ?: "incoming port"
+    val port = result?.port?.let { tr("client_port_test_panel.incoming_port", "incoming port {value}", it) } ?: tr("client_port_test_panel.incoming_port_2", "incoming port")
     return when (result?.open) {
-        true -> "Open at $time. $service could reach $kind's $port."
-        false -> "Closed at $time. $service could not reach $kind's $port."
-        null -> "Unknown at $time. The test gave no answer, so the port may be open or closed."
+        true -> tr("client_port_test_panel.open_at_could_reach_s",
+            "Open at {time}. {service} could reach {kind}'s {port}.",
+            time, service, kind, port)
+        false -> tr("client_port_test_panel.closed_at_could_not_reach_s",
+            "Closed at {time}. {service} could not reach {kind}'s {port}.",
+            time, service, kind, port)
+        null -> tr("client_port_test_panel.unknown_at_the_test_gave_no_answer",
+            "Unknown at {time}. The test gave no answer, so the port may be open or closed.",
+            time)
     }
 }
 
@@ -48,8 +55,10 @@ private fun PortTest(client: TorrentClient, kind: String, service: String, guard
     var busy by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("$kind asks $service to connect to its incoming port. That service sees the address of the " +
-            "computer $kind runs on. This does not test this device.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("client_port_test_panel.asks_to_connect_to_its_incoming_port",
+            "{kind} asks {service} to connect to its incoming port. That service sees the address of the computer {kind} runs on. " +
+            "This does not test this device.",
+            kind, service), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
             val witness = guard.capture()
             if (!busy && witness.current()) {
@@ -69,7 +78,7 @@ private fun PortTest(client: TorrentClient, kind: String, service: String, guard
                     } finally { busy = false }
                 }
             }
-        }) { Text(if (busy) "Testing incoming port…" else "Test incoming port") }
+        }) { Text(if (busy) tr("client_port_test_panel.testing_incoming_port", "Testing incoming port…") else tr("client_port_test_panel.test_incoming_port", "Test incoming port")) }
         report?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
 }

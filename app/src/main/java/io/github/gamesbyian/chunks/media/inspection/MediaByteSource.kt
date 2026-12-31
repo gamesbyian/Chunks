@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Bounded random-access reads of an already-authorized local or mapped file. The caller still
@@ -19,7 +20,8 @@ interface MediaByteSource {
     fun readInto(offset: Long, target: ByteArray, start: Int, length: Int): Int {
         require(start >= 0 && length >= 0 && length <= target.size - start)
         val bytes = read(offset, length)
-        if (bytes.size > length) throw IOException("Media source exceeded requested range")
+        if (bytes.size > length) throw IOException(tr("inspection.media_byte_source.media_source_exceeded_requested_range",
+            "Media source exceeded requested range"))
         bytes.copyInto(target, start)
         return bytes.size
     }
@@ -105,7 +107,8 @@ internal class BudgetedMediaByteSource(
         val count = admittedCount(offset, length)
         if (count == 0) return ByteArray(0)
         val bytes = delegate.read(offset, count)
-        if (bytes.size > count) throw IOException("Media source exceeded requested range")
+        if (bytes.size > count) throw IOException(tr("inspection.media_byte_source.media_source_exceeded_requested_range",
+            "Media source exceeded requested range"))
         return bytes
     }
 
@@ -114,15 +117,17 @@ internal class BudgetedMediaByteSource(
         val count = admittedCount(offset, length)
         if (count == 0) return 0
         return delegate.readInto(offset, target, start, count).also {
-            if (it !in 0..count) throw IOException("Media source exceeded requested range")
+            if (it !in 0..count) throw IOException(tr("inspection.media_byte_source.media_source_exceeded_requested_range",
+                "Media source exceeded requested range"))
         }
     }
 
     private fun admittedCount(offset: Long, length: Int): Int {
-        if (offset < 0 || length < 0) throw IOException("Invalid media read range")
+        if (offset < 0 || length < 0) throw IOException(tr("inspection.media_byte_source.invalid_media_read_range",
+            "Invalid media read range"))
         if (offset >= size || length == 0) return 0
         val count = minOf(length.toLong(), size - offset).toInt()
-        if (count > remaining) throw IOException("Media read budget exceeded")
+        if (count > remaining) throw IOException(tr("inspection.media_byte_source.media_read_budget_exceeded", "Media read budget exceeded"))
         remaining -= count
         return count
     }
@@ -131,7 +136,8 @@ internal class BudgetedMediaByteSource(
 /** A single sequential cursor over an exact file size, with bounded reads and inexpensive resume skips. */
 internal class MediaByteStream(private val source: MediaByteSource, private val size: Long,
                                private val progress: (Long) -> Unit = {}) : InputStream() {
-    init { if (size < 0 || source.size != size) throw IOException("The remote file size changed.") }
+    init { if (size < 0 || source.size != size) throw IOException(tr("inspection.media_byte_source.the_remote_file_size_changed",
+        "The remote file size changed.")) }
 
     private var position = 0L
 
@@ -145,12 +151,14 @@ internal class MediaByteStream(private val source: MediaByteSource, private val 
         if (offset < 0 || length < 0 || length > target.size - offset) throw IndexOutOfBoundsException()
         if (length == 0) return 0
         if (position == size) {
-            if (source.size != size) throw IOException("The remote file size changed.")
+            if (source.size != size) throw IOException(tr("inspection.media_byte_source.the_remote_file_size_changed",
+                "The remote file size changed."))
             return -1
         }
         val count = minOf(size - position, length.toLong(), BLOCK.toLong()).toInt()
         val read = source.readInto(position, target, offset, count)
-        if (read !in 1..count) throw IOException("The remote file did not supply the requested bytes.")
+        if (read !in 1..count) throw IOException(tr("inspection.media_byte_source.the_remote_file_did_not_supply_the",
+            "The remote file did not supply the requested bytes."))
         position += read
         progress(position)
         return read

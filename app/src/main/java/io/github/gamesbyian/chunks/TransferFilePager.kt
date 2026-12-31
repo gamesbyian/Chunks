@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.RemoteFile
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Bounded display slice; the file index remains the original server index. */
 internal data class FilePage(
@@ -42,7 +43,7 @@ internal object FilePages {
         index.takeIf { it in files.indices && files[it].path == path } ?: -1
 
     fun select(totalFiles: Int, requestedPage: Int): FilePage {
-        require(totalFiles in 0..12000) { "Unexpected file inventory size" }
+        require(totalFiles in 0..12000) { tr("transfer_file_pager.unexpected_file_inventory_size", "Unexpected file inventory size") }
         return selectLoaded(totalFiles, requestedPage)
     }
 
@@ -91,21 +92,22 @@ internal fun TransferFilePager(
     val selecting = canSelect && selectText
     PartBackHandler(enabled = selecting) { selectText = false }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("${files.size} client-reported files", fontWeight = FontWeight.Bold)
+        Text(tr("transfer_file_pager.client_reported_files", "{filesCount} client-reported files", files.size), fontWeight = FontWeight.Bold)
         if (files.isNotEmpty()) {
             ClearableTransferSearchField(
                 value = fileSearch,
                 onValueChange = { fileSearch = it; requestedPage = 0 },
-                label = "Search this transfer's files"
+                label = tr("common.search_this_transfers_files", "Search this transfer's files")
             )
-            Text(if (searchResult == null) "Searching file paths…" else
-                "Showing ${matchedIndices.size} of ${files.size} file paths" +
-                    if (fileSearch.isNotBlank()) " · filtered" else "",
+            Text(if (searchResult == null) tr("common.searching_file_paths", "Searching file paths…") else
+                tr("common.showing_of_file_paths_filtered",
+                    "Showing {matchedIndicesCount} of {filesCount} file paths{isNotBlank, select, yes { · filtered} other {}}",
+                    matchedIndices.size, files.size, fileSearch.isNotBlank()),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         if (files.isEmpty()) {
-            Text("No files were reported for this transfer.",
+            Text(tr("transfer_file_pager.no_files_were_reported_for_this_transfer", "No files were reported for this transfer."),
                 style = MaterialTheme.typography.bodySmall)
         } else if (searchResult != null) {
             RemoteFilePagerControls(
@@ -115,28 +117,29 @@ internal fun TransferFilePager(
                 onNext = { requestedPage = current.number + 1 }
             )
             if (!mainView || snapshotStale) {
-                Text("Refresh the main client view before changing file priorities.",
+                Text(tr("transfer_file_pager.refresh_the_main_client_view_before_changing",
+                    "Refresh the main client view before changing file priorities."),
                     style = MaterialTheme.typography.bodySmall)
             }
             if (searchResult?.isEmpty() == true) Text(
-                "No files match this search. Clear it to see the full list.",
+                tr("common.no_files_match_this_search_clear_it", "No files match this search. Clear it to see the full list."),
                 style = MaterialTheme.typography.bodySmall)
             if (canSelect) OutlinedButton(
                 onClick = { selectText = !selectText },
                 modifier = Modifier.heightIn(min = 48.dp).semantics {
-                    stateDescription = if (selecting) "Selecting file text" else "File list"
+                    stateDescription = if (selecting) tr("common.selecting_file_text", "Selecting file text") else tr("common.file_list", "File list")
                 }
-            ) { Text(if (selecting) "Done selecting text" else "Select text") }
+            ) { Text(if (selecting) tr("common.done_selecting_text", "Done selecting text") else tr("common.select_text", "Select text")) }
             for (pageIndex in current.firstIndex until current.endExclusive) {
                 // 'i' remains the original server file index for all read-only
                 // details and guarded priority actions, even after searching.
                 val i = matchedIndices[pageIndex]
                 val file = files[i]
                 val priority = when (file.priority) {
-                    0 -> "Skipped"
-                    1 -> "Normal"
-                    2 -> "High"
-                    else -> "Priority unknown"
+                    0 -> tr("common.skipped", "Skipped")
+                    1 -> tr("common.normal", "Normal")
+                    2 -> tr("common.high", "High")
+                    else -> tr("transfer_file_pager.priority_unknown", "Priority unknown")
                 }
                 if (selecting) {
                     val clipboard = rememberInformationClipboard(
@@ -147,12 +150,14 @@ internal fun TransferFilePager(
                     SelectableInformation(clipboard) {
                         Column {
                             Text(file.path, style = MaterialTheme.typography.bodySmall)
-                            Text("File ${i + 1} · ${file.sizeBytes} bytes · $priority",
+                            Text(tr("transfer_file_pager.file_bytes",
+                                "File {i} · {sizeBytes} bytes · {priority}",
+                                i + 1, file.sizeBytes, priority),
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     OutlinedButton(onClick = { clipboard.copy(file.path) },
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy full file path") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.copy_full_file_path", "Copy full file path")) }
                     continue
                 }
                 RemoteFilePageRow(

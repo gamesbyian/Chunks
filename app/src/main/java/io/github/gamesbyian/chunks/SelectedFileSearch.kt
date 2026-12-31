@@ -13,6 +13,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One explicitly requested, bounded read-only search over exact selected jobs.
@@ -45,9 +48,11 @@ internal object SelectedFileSearch {
         val writer: SelectedFilePriority.Writer? = null
     )
 
-    enum class Progress(val label: String) {
-        COMPLETE("All bytes reported"), PARTIAL("Some bytes reported"), EMPTY("No bytes completed"),
-        UNKNOWN("Completed bytes unknown");
+    enum class Progress(private val labelMessage: Message) {
+        COMPLETE(message("selected_file_search.all_bytes_reported", "All bytes reported")), PARTIAL(message("selected_file_search.some_bytes_reported", "Some bytes reported")), EMPTY(message("selected_file_search.no_bytes_completed",
+            "No bytes completed")),
+        UNKNOWN(message("selected_file_search.completed_bytes_unknown", "Completed bytes unknown"));
+        val label: String get() = labelMessage.text
 
         companion object {
             fun of(file: ClientFile) = when (file.completedBytes) {
@@ -101,9 +106,10 @@ internal object SelectedFileSearch {
         val cost: Int? = null,
         val localRegistration: io.github.gamesbyian.chunks.rpc.LocalJobRegistration? = null
     )
-    enum class Order(val label: String) {
-        SOURCE("Provider order"), RELEVANCE("Best match"), PATH("Path A to Z"),
-        SIZE("Largest first"), REMAINING("Most bytes remaining first")
+    enum class Order(private val labelMessage: Message) {
+        SOURCE(message("selected_file_search.provider_order", "Provider order")), RELEVANCE(message("selected_file_search.best_match", "Best match")), PATH(message("selected_file_search.path_a_to_z", "Path A to Z")),
+        SIZE(message("common.largest_first", "Largest first")), REMAINING(message("selected_file_search.most_bytes_remaining_first", "Most bytes remaining first"));
+        val label: String get() = labelMessage.text
     }
 
     /** Validated rows have nonnegative byte counts. Promote a subtotal only if the next row would overflow it. */
@@ -134,7 +140,7 @@ internal object SelectedFileSearch {
                     Order.REMAINING -> compareByDescending<Match> { row ->
                         row.completedBytes?.let { row.sizeBytes - it }
                     }
-                    Order.SOURCE -> error("Provider order already available")
+                    Order.SOURCE -> error(tr("selected_file_search.provider_order_already_available", "Provider order already available"))
                 }
                 matches.sortedWith { left, right ->
                     context.ensureActive()

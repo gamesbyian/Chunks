@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O075: a ban on a saved remote client that ends at a chosen time. The client itself keeps bans for good, so Chunks
@@ -74,7 +75,8 @@ internal object TimedPeerBans {
         override val binding get() = ban.binding
         override fun later(now: Long) { store.replace(ban, ban.copy(nextTryMillis = now + TemporarySpeedMode.RETRY_MS)) }
         override fun gone(now: Long) {
-            store.finish(ban, now, "This client changed or is no longer saved, so its ban was not lifted.")
+            store.finish(ban, now, tr("timed_peer_bans.this_client_changed_or_is_no_longer",
+                "This client changed or is no longer saved, so its ban was not lifted."))
         }
         override suspend fun settle(now: Long, owner: () -> Boolean, client: TorrentClient) = lift(store, ban, now, owner, client)
     }
@@ -83,15 +85,25 @@ internal object TimedPeerBans {
     suspend fun ban(context: Context, client: TorrentClient, target: TimedSwitchTarget, address: String, durationMillis: Long,
                     clientLabel: String, now: Long = System.currentTimeMillis()): String {
         require(durationMillis > 0)
-        val before = RemotePeerBans.read(client) ?: return "The banned list could not be read from $clientLabel, so nothing was changed."
-        if (address in before) return "$clientLabel already bans $address. That ban was left as it is, with no end."
+        val before = RemotePeerBans.read(client) ?: return tr("timed_peer_bans.the_banned_list_could_not_be_read",
+            "The banned list could not be read from {clientLabel}, so nothing was changed.",
+            clientLabel)
+        if (address in before) return tr("timed_peer_bans.already_bans_that_ban_was_left_as",
+            "{clientLabel} already bans {address}. That ban was left as it is, with no end.",
+            clientLabel, address)
         val result = RemotePeerBans.ban(client, address)
         val text = RemotePeerBans.describe(result, address, clientLabel, banning = true)
         if (result != RemotePeerBans.Result.Verified)
-            return if (result is RemotePeerBans.Result.Refused) text else "$text No end was set."
+            return if (result is RemotePeerBans.Result.Refused) text else tr("timed_peer_bans.no_end_was_set",
+                "{text} No end was set.",
+                text)
         if (!Store(context).put(Ban(target.profileId, target.binding, address, now + durationMillis)))
-            return "$text The end could not be saved, so it stays until you unban it."
-        return if (TemporarySpeedMode.sync(context)) text else "$text It is lifted only while Chunks is open."
+            return tr("timed_peer_bans.the_end_could_not_be_saved_so",
+                "{text} The end could not be saved, so it stays until you unban it.",
+                text)
+        return if (TemporarySpeedMode.sync(context)) text else tr("timed_peer_bans.it_is_lifted_only_while_chunks_is",
+            "{text} It is lifted only while Chunks is open.",
+            text)
     }
 
     /** Reads the client's list first. An address someone already unbanned is left alone, and nothing is ever sent twice. */
@@ -101,11 +113,13 @@ internal object TimedPeerBans {
         val listed = RemotePeerBans.read(client)
         if (listed == null) { store.replace(ban, later); return }
         if (ban.address !in listed) {
-            store.finish(ban, now, if (ban.sent) "The ban ended." else "It was already unbanned.")
+            store.finish(ban, now, if (ban.sent) tr("timed_peer_bans.the_ban_ended", "The ban ended.") else tr("timed_peer_bans.it_was_already_unbanned",
+                "It was already unbanned."))
             return
         }
         if (ban.sent) {
-            store.finish(ban, now, "Chunks could not confirm the end of this ban. It is still banned.")
+            store.finish(ban, now, tr("timed_peer_bans.chunks_could_not_confirm_the_end_of",
+                "Chunks could not confirm the end of this ban. It is still banned."))
             return
         }
         val sent = later.copy(sent = true)
@@ -114,7 +128,8 @@ internal object TimedPeerBans {
             withContext(RemoteWriteOwnerFence(owner)) {
                 RemotePeerBans.unban(client, ban.address) {
                     // The last moment before the request, so a stop before it leaves nothing marked sent.
-                    if (!owner() || !store.replace(ban, sent)) throw CancellationException("The end of the ban could not be recorded")
+                    if (!owner() || !store.replace(ban, sent)) throw CancellationException(tr("timed_peer_bans.the_end_of_the_ban_could_not",
+                        "The end of the ban could not be recorded"))
                     dispatched = true
                 }
             }
@@ -124,7 +139,7 @@ internal object TimedPeerBans {
         }
         val saved = if (dispatched) sent else ban
         when (result) {
-            RemotePeerBans.Result.Verified -> store.finish(saved, now, "The ban ended.")
+            RemotePeerBans.Result.Verified -> store.finish(saved, now, tr("timed_peer_bans.the_ban_ended", "The ban ended."))
             is RemotePeerBans.Result.NotConfirmed -> store.finish(saved, now, result.reason)
             // A list that could not be read before the change sent nothing.
             is RemotePeerBans.Result.Refused -> if (dispatched) store.finish(saved, now, result.reason) else store.replace(ban, later)

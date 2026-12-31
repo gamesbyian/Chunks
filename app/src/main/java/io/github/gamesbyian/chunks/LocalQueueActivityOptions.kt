@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalQueueActivity
 import io.github.gamesbyian.chunks.rpc.ClientQueueEditor
 import io.github.gamesbyian.chunks.rpc.NativeQueue
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalQueueActivityOptions(
@@ -40,22 +41,24 @@ internal fun LocalQueueActivityOptions(
     val editor = remember(client) { ClientQueueEditor(client) }
     var open by remember { mutableStateOf(false) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Queue activity", Modifier.semantics { heading() })
-        Text("Check this device’s running engine. Automatic limits and manually started transfers can differ.")
+        Text(tr("common.queue_activity", "Queue activity"), Modifier.semantics { heading() })
+        Text(tr("local_queue_activity_options.check_this_devices_running_engine_automatic_limits",
+            "Check this device’s running engine. Automatic limits and manually started transfers can differ."))
         OutlinedButton(modifier = Modifier.heightIn(min = 48.dp), onClick = { open = !open }) {
-            Text(if (open) "Close queue activity" else "Check queue activity")
+            Text(if (open) tr("local_queue_activity_options.close_queue_activity", "Close queue activity") else tr("local_queue_activity_options.check_queue_activity", "Check queue activity"))
         }
         val policy = TransferPrivacyPolicyStore.revision
         val lifecycle = TransferPrivacyRuntime.lifecycleRevision
         if (open) key(policy, lifecycle) {
             if (!remember(context, policy) { LocalPayloadAccess.available(context) }) {
-                Text("Queue review unavailable while this device’s transfers are protected.")
+                Text(tr("local_queue_activity_options.queue_review_unavailable_while_this_devices_transfers",
+                    "Queue review unavailable while this device’s transfers are protected."))
             } else {
                 val current = {
                     policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
                         LocalPayloadAccess.available(context)
                 }
-                NativeQueueSettings("This device", "This device", editor, ownerCurrent = current) {
+                NativeQueueSettings(tr("common.this_device_2", "This device"), tr("common.this_device_2", "This device"), editor, ownerCurrent = current) {
                     if (read == null) client.nativeQueue() else read()?.asNativeQueue()
                 }
                 if (read == null) {
@@ -91,37 +94,49 @@ private fun SlowQueueOptions(current: () -> Boolean, onChange: () -> Unit) {
         confirming = false
         if (before != null) onChange()
         result = when {
-            saved == null -> "Could not read the saved queue policy."
+            saved == null -> tr("local_queue_activity_options.could_not_read_the_saved_queue_policy",
+                "Could not read the saved queue policy.")
             before == null -> ""
-            committed && saved?.count == !before.count -> "Saved for the next engine start."
-            else -> "Change unconfirmed. Check the saved setting again."
+            committed && saved?.count == !before.count -> tr("local_queue_activity_options.saved_for_the_next_engine_start",
+                "Saved for the next engine start.")
+            else -> tr("local_queue_activity_options.change_unconfirmed_check_the_saved_setting_again",
+                "Change unconfirmed. Check the saved setting again.")
         }
     }
     LaunchedEffect(Unit) { read() }
     val touch = Modifier.heightIn(min = 48.dp)
     Text(SettingsRegistry.localCountSlow.label, Modifier.semantics { heading() })
     saved?.let { before ->
-        Text(if (before.count) "Next start · Count slow transfers" else "Next start · Engine default, slow transfers may be exempt")
+        Text(if (before.count) tr("local_queue_activity_options.next_start_count_slow_transfers", "Next start · Count slow transfers") else tr("local_queue_activity_options.next_start_engine_default_slow_transfers_may",
+            "Next start · Engine default, slow transfers may be exempt"))
         if (confirming) {
-            Text("This affects automatic downloads and seeds on this device after the engine restarts. No transfer will be started or paused now.")
-            Text(if (before.count) "The engine may admit extra transfers and Queue next may become unavailable."
-                else "Slow transfers will occupy slots. Other automatic jobs may wait longer.")
+            Text(tr("local_queue_activity_options.this_affects_automatic_downloads_and_seeds_on",
+                "This affects automatic downloads and seeds on this device after the engine restarts. No transfer will be started or " +
+                "paused now."))
+            Text(if (before.count) tr("local_queue_activity_options.the_engine_may_admit_extra_transfers_and",
+                "The engine may admit extra transfers and Queue next may become unavailable.")
+                else tr("local_queue_activity_options.slow_transfers_will_occupy_slots_other_automatic",
+                    "Slow transfers will occupy slots. Other automatic jobs may wait longer."))
             ResponsiveActionGroup(maxColumns = 2) { place ->
                 OutlinedButton({
                     if (busy) return@OutlinedButton
                     busy = true
                     scope.launch { read(before) }
                 }, place, enabled = !busy) {
-                    Text(if (before.count) "Use engine default next start" else "Count slow transfers next start")
+                    Text(if (before.count) tr("local_queue_activity_options.use_engine_default_next_start", "Use engine default next start") else tr("local_queue_activity_options.count_slow_transfers_next_start",
+                        "Count slow transfers next start"))
                 }
-                OutlinedButton({ confirming = false }, place, enabled = !busy) { Text("Cancel slow transfer change") }
+                OutlinedButton({ confirming = false }, place, enabled = !busy) { Text(tr("local_queue_activity_options.cancel_slow_transfer_change",
+                    "Cancel slow transfer change")) }
             }
-        } else OutlinedButton({ confirming = true }, touch, enabled = !busy) { Text("Review slow transfer policy") }
+        } else OutlinedButton({ confirming = true }, touch, enabled = !busy) { Text(tr("local_queue_activity_options.review_slow_transfer_policy",
+            "Review slow transfer policy")) }
     }
     if (!confirming) OutlinedButton({
         busy = true
         scope.launch { read() }
-    }, touch, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh saved slow transfer policy") }
+    }, touch, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("local_queue_activity_options.refresh_saved_slow_transfer_policy",
+        "Refresh saved slow transfer policy")) }
     if (result.isNotEmpty()) Text(result, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 

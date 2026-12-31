@@ -62,6 +62,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One frozen Add attempt for a Transmission / qBittorrent / Deluge profile.
@@ -285,16 +286,20 @@ internal fun ProtocolAddScreen(
                         operations.session(refresh = probe > 0 || sessionError != null)
                     }
                     if (!currentOwner.value()) return@repeat false
-                    if (observed == null) sessionError = "The connection check timed out."
+                    if (observed == null) sessionError = tr("protocol_add_screen.the_connection_check_timed_out",
+                        "The connection check timed out.")
                     else { session = observed; sessionError = null }
                     observed == null
                 } catch (cancel: CancellationException) {
                     if (cancel !is kotlinx.coroutines.TimeoutCancellationException) throw cancel
-                    if (currentOwner.value()) sessionError = "The connection check timed out."
+                    if (currentOwner.value()) sessionError = tr("protocol_add_screen.the_connection_check_timed_out",
+                        "The connection check timed out.")
                     true
                 } catch (failure: Exception) {
                     if (currentOwner.value()) sessionError = if (pausedBigly)
-                        "Check the connection. Chunks can add to BiglyBT while it lists only public v1 jobs with complete metadata."
+                        tr("protocol_add_screen.check_the_connection_chunks_can_add_to",
+                            "Check the connection. Chunks can add to BiglyBT while it lists only public v1 jobs with complete " +
+                            "metadata.")
                     else RemoteProtocolConnect.explain(failure)
                     ReconnectPolicy.passing(failure)
                 }
@@ -324,8 +329,10 @@ internal fun ProtocolAddScreen(
                 throw cancel
             } catch (_: Exception) {
                 if (stillSelected(witness)) fileError = if (witness.matchMagnet)
-                    "Could not verify a supported public document against every topic. The magnet is unchanged."
-                else "This document could not be read as a supported .torrent file."
+                    tr("protocol_add_screen.could_not_verify_a_supported_public_document",
+                        "Could not verify a supported public document against every topic. The magnet is unchanged.")
+                else tr("protocol_add_screen.this_document_could_not_be_read_as",
+                    "This document could not be read as a supported .torrent file.")
                 return@launch
             } finally {
                 readingTorrent = false
@@ -385,18 +392,28 @@ internal fun ProtocolAddScreen(
     val biglyPlan = biglyDocument?.invoke(folder)
     val sourceRefusal = when {
         topics != null -> when {
-            fullDocument?.proposedFiles != null -> "Choose the document again without pending file choices."
-            session?.version !in QBittorrentClient.fullIdentityVersions -> "Use qBittorrent ${QBittorrentClient.FULL_IDENTITY_VERSIONS_TEXT} for this source."
-            fullDocument != null && startState.value -> "Turn off Start to add this document stopped."
-            startState.value -> "Turn off Start to register this magnet stopped."
-            fullDocument == null && !aliasState?.value.isNullOrBlank() -> "Clear the Chunks display name before registering a v2 magnet."
+            fullDocument?.proposedFiles != null -> tr("protocol_add_screen.choose_the_document_again_without_pending_file",
+                "Choose the document again without pending file choices.")
+            session?.version !in QBittorrentClient.fullIdentityVersions -> tr("protocol_add_screen.use_qbittorrent_for_this_source",
+                "Use qBittorrent {fullIDENTITYVERSIONSTEXT} for this source.",
+                QBittorrentClient.FULL_IDENTITY_VERSIONS_TEXT)
+            fullDocument != null && startState.value -> tr("protocol_add_screen.turn_off_start_to_add_this_document",
+                "Turn off Start to add this document stopped.")
+            startState.value -> tr("protocol_add_screen.turn_off_start_to_register_this_magnet",
+                "Turn off Start to register this magnet stopped.")
+            fullDocument == null && !aliasState?.value.isNullOrBlank() -> tr("protocol_add_screen.clear_the_chunks_display_name_before_registering",
+                "Clear the Chunks display name before registering a v2 magnet.")
             else -> capabilities.refusal(fullDocument == null, false, clientLabel)
         }
         qbit != null && source == null && magnetCheck is MagnetDraftCheck.Valid ->
-            "Use a v2 magnet with only exact topics, a display name and trackers."
+            tr("protocol_add_screen.use_a_v2_magnet_with_only_exact",
+                "Use a v2 magnet with only exact topics, a display name and trackers.")
         pausedBigly && source != null -> when {
-            source !is ClientAddSource.TorrentFile -> "BiglyBT needs a reviewed public v1 .torrent."
-            biglyPlan == null -> "Check the absolute folder and document. BiglyBT takes no padding files, names with a double quote or hidden characters, or extra client fields here."
+            source !is ClientAddSource.TorrentFile -> tr("protocol_add_screen.biglybt_needs_a_reviewed_public_v1_torrent",
+                "BiglyBT needs a reviewed public v1 .torrent.")
+            biglyPlan == null -> tr("protocol_add_screen.check_the_absolute_folder_and_document_biglybt",
+                "Check the absolute folder and document. BiglyBT takes no padding files, names with a double quote or hidden " +
+                "characters, or extra client fields here.")
             else -> null
         }
         pausedAria && source is ClientAddSource.Magnet -> Aria2Rpc.magnetRefusal(source)
@@ -489,7 +506,7 @@ internal fun ProtocolAddScreen(
             picker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
         } catch (_: android.content.ActivityNotFoundException) {
             documentSelection = null
-            fileError = "No document picker is available."
+            fileError = tr("common.no_document_picker_is_available", "No document picker is available.")
         }
     }
 
@@ -544,7 +561,8 @@ internal fun ProtocolAddScreen(
                                 sourceDraft.value = ""
                                 fileError = null
                             } else if (witness.isOwnerCurrent()) {
-                                fileError = "The draft changed while fetching. The current source was kept."
+                                fileError = tr("common.the_draft_changed_while_fetching_the_current",
+                                    "The draft changed while fetching. The current source was kept.")
                             }
                             is TorrentLinkResult.Refused -> if (stillSelected(witness))
                                 fileError = result.message
@@ -561,21 +579,23 @@ internal fun ProtocolAddScreen(
             textIsSelectedSource = draft.isNotEmpty() || torrent == null
         )
         torrent?.takeIf { draft.isEmpty() && source == null && topics == null }?.let {
-            Text("Using " + it.preview.name + " · " + it.preview.fileCount.coerceAtLeast(1) + " file(s)",
+            Text(tr("protocol_add_screen.using_file_s",
+                "Using {previewName} · {fileCount} file(s)",
+                it.preview.name, it.preview.fileCount.coerceAtLeast(1)),
                 style = MaterialTheme.typography.bodyMedium)
         }
         },
         destination = {
             destinationPicker()
             sessionError?.let {
-                Text("$clientLabel is unavailable: $it", color = ChunksColors.Yellow)
+                Text(tr("protocol_add_screen.is_unavailable", "{clientLabel} is unavailable: {value}", clientLabel, it), color = ChunksColors.Yellow)
                 OutlinedButton(enabled = !attempt.busy && mine && !unresolved,
                     modifier = Modifier.heightIn(min = 48.dp), onClick = {
                         if (sessionError != null && !attempt.busy && currentOwner.value()) {
                             sessionError = null
                             probe++
                         }
-                    }) { Text("Check connection again") }
+                    }) { Text(tr("protocol_add_screen.check_connection_again", "Check connection again")) }
             }
         },
         warnings = {
@@ -584,30 +604,39 @@ internal fun ProtocolAddScreen(
         if (session != null && sourceRefusal != null) Text(sourceRefusal,
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
         if ((pausedBigly || pausedAria || topics != null) && (source != null || topics != null))
-            Text("Chunks can't look for existing files on $clientLabel. Check its folder first.",
+            Text(tr("protocol_add_screen.chunks_cant_look_for_existing_files_on",
+                "Chunks can't look for existing files on {clientLabel}. Check its folder first.",
+                clientLabel),
                 style = MaterialTheme.typography.bodySmall)
         },
         place = when {
-            useCustom && customFolder.isBlank() -> UniversalAddPlaceLine("Enter a folder on $clientLabel", problem = true)
+            useCustom && customFolder.isBlank() -> UniversalAddPlaceLine(tr("protocol_add_screen.enter_a_folder_on",
+                "Enter a folder on {clientLabel}",
+                clientLabel), problem = true)
             useCustom -> UniversalAddPlaceLine(customFolder, problem = !folderValid)
-            sessionError != null -> UniversalAddPlaceLine("Default folder unavailable")
+            sessionError != null -> UniversalAddPlaceLine(tr("protocol_add_screen.default_folder_unavailable", "Default folder unavailable"))
             defaultFolder != null -> UniversalAddPlaceLine("$defaultFolder (default)")
-            session != null -> UniversalAddPlaceLine("$clientLabel's default folder could not be confirmed",
+            session != null -> UniversalAddPlaceLine(tr("protocol_add_screen.s_default_folder_could_not_be_confirmed",
+                "{clientLabel}'s default folder could not be confirmed",
+                clientLabel),
                 problem = capabilities.customFolder)
-            else -> UniversalAddPlaceLine("Checking $clientLabel's default folder…")
+            else -> UniversalAddPlaceLine(tr("protocol_add_screen.checking_s_default_folder",
+                "Checking {clientLabel}'s default folder…",
+                clientLabel))
         },
         changePlace = {
         if (capabilities.customFolder || useCustom) OutlinedTextField(
             value = if (useCustom) customFolder else "",
             onValueChange = { customFolder = it; useCustom = pausedBigly || it.isNotEmpty() },
-            label = { Text("Absolute folder on $clientLabel") },
-            supportingText = if (pausedBigly) null else { { Text("Leave blank for the default folder.") } },
+            label = { Text(tr("protocol_add_screen.absolute_folder_on", "Absolute folder on {clientLabel}", clientLabel)) },
+            supportingText = if (pausedBigly) null else { { Text(tr("protocol_add_screen.leave_blank_for_the_default_folder",
+                "Leave blank for the default folder.")) } },
             isError = useCustom && !folderValid, singleLine = true, enabled = !attempt.busy,
             modifier = Modifier.fillMaxWidth()
-        ) else Text("$clientLabel saves to its own default folder.", style = MaterialTheme.typography.bodySmall)
+        ) else Text(tr("protocol_add_screen.saves_to_its_own_default_folder", "{clientLabel} saves to its own default folder.", clientLabel), style = MaterialTheme.typography.bodySmall)
         ResponsiveActionGroup(maxColumns = 2) { cell ->
             if (useCustom && !pausedBigly) OutlinedButton(onClick = { useCustom = false }, enabled = !attempt.busy,
-                modifier = cell) { Text("Use default") }
+                modifier = cell) { Text(tr("common.use_default", "Use default")) }
             if (capabilities.customFolder && defaultFolder != null &&
                 protocolFolderSeed(if (useCustom) customFolder else "", defaultFolder) != null) OutlinedButton(
                 enabled = !attempt.busy && mine && !unresolved, modifier = cell, onClick = {
@@ -616,7 +645,7 @@ internal fun ProtocolAddScreen(
                             customFolder = it
                             useCustom = true
                         }
-                }) { Text("Edit default path") }
+                }) { Text(tr("protocol_add_screen.edit_default_path", "Edit default path")) }
             if (!useCustom && defaultFolder != null)
                 CopyRemoteAddDefaultPath(defaultFolder, placeOwner, !attempt.busy && mine && !unresolved, cell)
         }
@@ -641,7 +670,8 @@ internal fun ProtocolAddScreen(
             (recentFolders.isNotEmpty() || favoriteFolder != null)) {
             OutlinedButton(onClick = { if (placeOwner.current()) showFolderShortcuts = !showFolderShortcuts },
                 enabled = !attempt.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (showFolderShortcuts) "Hide recent and pinned" else "Recent and pinned folders")
+                Text(if (showFolderShortcuts) tr("protocol_add_screen.hide_recent_and_pinned", "Hide recent and pinned") else tr("protocol_add_screen.recent_and_pinned_folders",
+                    "Recent and pinned folders"))
             }
             if (showFolderShortcuts) RemoteAddFolderText(recentFolders, emptyList(), placeOwner,
                 available = !attempt.busy, pinned = favoriteFolder) {
@@ -680,8 +710,9 @@ internal fun ProtocolAddScreen(
             priorities = levels.filterKeys { it !in chosenSkips },
             onPriorityChange = { index, level -> levels = if (level == null) levels - index else levels + (index to level) },
             onSkippedChange = { skipped = it; levels = levels - it })
-        else if (layout != null && session != null) Text("$clientLabel cannot choose files at Add; " +
-            "all files are selected when you start.", style = MaterialTheme.typography.bodySmall)
+        else if (layout != null && session != null) Text(tr("protocol_add_screen.cannot_choose_files_at_add_all_files",
+            "{clientLabel} cannot choose files at Add; all files are selected when you start.",
+            clientLabel), style = MaterialTheme.typography.bodySmall)
         },
         artwork = UniversalAddToggle(automaticArtwork, !attempt.busy && mine && !unresolved) {
             automaticArtwork = it
@@ -692,7 +723,8 @@ internal fun ProtocolAddScreen(
         options = {
             if (orderOffered) {
                 FinishInOrderAddChoice(
-                    "Finish in Order", detail = "The first episode or numbered file gets High, then the next, while Chunks is open and connected.",
+                    tr("common.finish_in_order_2", "Finish in Order"), detail = tr("common.the_first_episode_or_numbered_file_gets",
+                        "The first episode or numbered file gets High, then the next, while Chunks is open and connected."),
                     checked = finishInOrder, enabled = !attempt.busy && !unresolved,
                     onChecked = { finishInOrder = it },
                     defaultOn = orderDefault,
@@ -702,10 +734,12 @@ internal fun ProtocolAddScreen(
                     !attempt.busy && !unresolved, twoBands = operations.client.kind ==
                         io.github.gamesbyian.chunks.rpc.TorrentClientKind.QBITTORRENT) { arrangedOrder = it }
             } else if (orderFits && finishInOrder) Text(
-                "Finish in Order will not be set up because you chose files or priorities yourself.",
+                tr("protocol_add_screen.finish_in_order_will_not_be_set",
+                    "Finish in Order will not be set up because you chose files or priorities yourself."),
                 style = MaterialTheme.typography.bodySmall)
             if (orderLaterOffered) FinishInOrderAddChoice(
-                "Finish in Order", detail = "Episodes or numbered files, once the file list arrives, while Chunks is open and connected.",
+                tr("common.finish_in_order_2", "Finish in Order"), detail = tr("common.episodes_or_numbered_files_once_the_file",
+                    "Episodes or numbered files, once the file list arrives, while Chunks is open and connected."),
                 checked = orderLater, enabled = !attempt.busy && !unresolved,
                 onChecked = { orderLater = it },
                 defaultOn = orderDefault,
@@ -716,43 +750,56 @@ internal fun ProtocolAddScreen(
             if (source != null || topics != null) AddClientLabelChoice(operations.client, clientLabel, chosenLabel.value,
                 !attempt.busy && !unresolved) { chosenLabel.value = it }
             if (pausedBigly) {
-                Text("BiglyBT accepts public v1 documents of up to ${BiglyBtRpc.MAX_FILES} files. Enter an absolute Unix folder. " +
-                    "BiglyBT receives the full document including trackers and may create directories or ask for confirmation on its own screen. " +
-                    "Check for existing files there first. Start is sent once the job is confirmed stopped.",
+                Text(tr("protocol_add_screen.biglybt_accepts_public_v1_documents_of_up",
+                    "BiglyBT accepts public v1 documents of up to {maxFILES} files. Enter an absolute Unix folder. BiglyBT receives " +
+                    "the full document including trackers and may create directories or ask for confirmation on its own screen. Check " +
+                    "for existing files there first. Start is sent once the job is confirmed stopped.",
+                    BiglyBtRpc.MAX_FILES),
                     style = MaterialTheme.typography.bodySmall)
-                if (biglyPlan != null) Text("Expected location · ${biglyPlan.parent}/${biglyPlan.name}")
+                if (biglyPlan != null) Text(tr("protocol_add_screen.expected_location",
+                    "Expected location · {parent}/{biglyPlanName}",
+                    biglyPlan.parent, biglyPlan.name))
             }
             if (fullDocument != null) {
-                Text("SHA-256 ${fullDocument.preview.v2InfoHash}")
-                Text("Trackers in the reviewed document · ${fullDocument.preview.trackerCount}")
-                fullDocument.preview.infoHashV1?.let { Text("SHA-1 $it") }
-                Text("Register stopped with all files selected at Normal priority. " +
-                    "qBittorrent receives the complete document including private tracker addresses and may check files in the displayed folder. " +
-                    "Automatic management is off. Chunks reads the private definition and file list back to verify registration. " +
-                    "Check the folder for existing files before adding.")
+                Text(tr("protocol_add_screen.sha_256", "SHA-256 {v2InfoHash}", fullDocument.preview.v2InfoHash))
+                Text(tr("protocol_add_screen.trackers_in_the_reviewed_document",
+                    "Trackers in the reviewed document · {trackerCount}",
+                    fullDocument.preview.trackerCount))
+                fullDocument.preview.infoHashV1?.let { Text(tr("common.sha_1", "SHA-1 {value}", it)) }
+                Text(tr("protocol_add_screen.register_stopped_with_all_files_selected_at",
+                    "Register stopped with all files selected at Normal priority. qBittorrent receives the complete document " +
+                    "including private tracker addresses and may check files in the displayed folder. Automatic management is off. " +
+                    "Chunks reads the private definition and file list back to verify registration. Check the folder for existing " +
+                    "files before adding."))
             } else if (canFetchMetadata) {
                 QBittorrentMetadataChoice(stopOnMetadata, !attempt.busy && !unresolved && !externalSourceReading) {
                     if (currentMetadataChoice.value === metadataChoice && !attempt.busy && currentOwner.value() && lookupCurrent()) metadataChoice.value = it
                 }
-            } else if (topics != null) Text("Register stopped. qBittorrent receives the complete magnet including trackers. " +
-                "This confirms the requested topics and folder only. If metadata arrives, check trackers and files in qBittorrent before starting. " +
-                "Chunks sends the displayed path explicitly with automatic management off.")
+            } else if (topics != null) Text(tr("protocol_add_screen.register_stopped_qbittorrent_receives_the_complete_magne",
+                "Register stopped. qBittorrent receives the complete magnet including trackers. This confirms the requested topics " +
+                "and folder only. If metadata arrives, check trackers and files in qBittorrent before starting. Chunks sends the " +
+                "displayed path explicitly with automatic management off."))
             if (pausedAria && source is ClientAddSource.Magnet) Text(
-                "aria2 receives the full link including trackers and may retain it. With Start off, the magnet stays paused: fetch its " +
-                    "metadata afterwards and review Files in Details before starting. With Start on, aria2 fetches the metadata once the " +
-                    "magnet is confirmed paused, then downloads every file.",
+                tr("protocol_add_screen.aria2_receives_the_full_link_including_trackers",
+                    "aria2 receives the full link including trackers and may retain it. With Start off, the magnet stays paused: " +
+                    "fetch its metadata afterwards and review Files in Details before starting. With Start on, aria2 fetches the " +
+                    "metadata once the magnet is confirmed paused, then downloads every file."),
                 style = MaterialTheme.typography.bodySmall)
-            else if (pausedAria) Text("aria2 accepts a v1 .torrent of up to ${Aria2Rpc.MAX_FILES} files here. Start is sent once the job " +
-                "is confirmed paused. Use an absolute Unix folder without a trailing slash. Check the folder and existing files " +
-                "in aria2 first. Chunks can verify the reported path only. It asks aria2 to skip saving uploaded metadata. " +
-                "The transfer may disappear after a daemon restart.", style = MaterialTheme.typography.bodySmall)
+            else if (pausedAria) Text(tr("protocol_add_screen.aria2_accepts_a_v1_torrent_of_up",
+                "aria2 accepts a v1 .torrent of up to {maxFILES} files here. Start is sent once the job is confirmed paused. Use an " +
+                "absolute Unix folder without a trailing slash. Check the folder and existing files in aria2 first. Chunks can verify " +
+                "the reported path only. It asks aria2 to skip saving uploaded metadata. The transfer may disappear after a daemon " +
+                "restart.",
+                Aria2Rpc.MAX_FILES), style = MaterialTheme.typography.bodySmall)
             (magnetCheck as? MagnetDraftCheck.Valid)?.takeIf { torrent == null }?.let { MagnetDraftSummary(it) }
         if (topics != null && fullDocument == null && qbit != null) {
-            Text("Before adding, you can check a matching public .torrent offline. This replaces the magnet draft with a verified document. " +
-                "Only the magnet’s trackers are kept. The original file stays untouched.")
+            Text(tr("protocol_add_screen.before_adding_you_can_check_a_matching",
+                "Before adding, you can check a matching public .torrent offline. This replaces the magnet draft with a verified " +
+                "document. Only the magnet’s trackers are kept. The original file stays untouched."))
             OutlinedButton(enabled = mine && !unresolved && !attempt.busy && !readingTorrent &&
                 !linkFetching && !externalSourceReading && documentSelection == null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = { chooseDocument(matchMagnet = true) }) { Text("Check a .torrent against this magnet") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = { chooseDocument(matchMagnet = true) }) { Text(tr("common.check_a_torrent_against_this_magnet",
+                    "Check a .torrent against this magnet")) }
         }
             if (session != null) ProtocolAddCapabilities(capabilities)
         },
@@ -771,11 +818,14 @@ internal fun ProtocolAddScreen(
                 val ruleAtClick = seedingRule.takeIf { seedingRuleOffered }
                 val limitsAtClick = if (pausedAria && ruleAtClick != null) nativeSeeding?.takeIf { it.first == ruleAtClick }?.second
                     ?: run {
-                        attempt.admissionRefusal = "Not added: choose the seeding rule again."
+                        attempt.admissionRefusal = tr("protocol_add_screen.not_added_choose_the_seeding_rule_again",
+                            "Not added: choose the seeding rule again.")
                         return@submit
                     } else null
                 AddClientLabel.problem(chosenLabel.value)?.let {
-                    attempt.admissionRefusal = "Not added: check the ${AddClientLabel.word(operations.client)}. $it"
+                    attempt.admissionRefusal = tr("protocol_add_screen.not_added_check_the",
+                        "Not added: check the {client}. {value}",
+                        AddClientLabel.word(operations.client), it)
                     return@submit
                 }
                 val labelAtClick = AddClientLabel.chosen(chosenLabel.value).takeIf { operations.client.reportsLabels }
@@ -809,7 +859,8 @@ internal fun ProtocolAddScreen(
                 // The display name is frozen with the click: a later draft edit cannot relabel it.
                 val frozenAlias = runCatching { normalizedUniversalAddAlias(aliasState?.value.orEmpty()) }
                     .getOrElse {
-                        attempt.admissionRefusal = "Not added: that display name contains unsupported characters or exceeds 160 characters."
+                        attempt.admissionRefusal = tr("protocol_add_screen.not_added_that_display_name_contains_unsupported",
+                            "Not added: that display name contains unsupported characters or exceeds 160 characters.")
                         return@submit
                     }
                 val intent = if (topics != null) {
@@ -887,14 +938,18 @@ internal fun ProtocolAddScreen(
                     followUp = io.github.gamesbyian.chunks.rpc.ProtocolAddObserver(operations.client),
                     onInterrupted = { mayHaveWritten ->
                         attempt.outcome = if (mayHaveWritten) ClientOperationOutcome.Uncertain(hash,
-                            "The Add was interrupted after it was sent; check its status")
-                        else ClientOperationOutcome.Refused(hash, "Interrupted before anything was sent")
+                            tr("protocol_add_screen.the_add_was_interrupted_after_it_was",
+                                "The Add was interrupted after it was sent; check its status"))
+                        else ClientOperationOutcome.Refused(hash, tr("protocol_add_screen.interrupted_before_anything_was_sent",
+                            "Interrupted before anything was sent"))
                     }) { run ->
                     val settled = when (run) {
                         is UniversalAddRun.Completed -> run.result
                         is UniversalAddRun.Failed ->
-                            if (run.writeMayHaveHappened) ClientOperationOutcome.Uncertain(hash, "unexpected failure")
-                            else ClientOperationOutcome.Refused(hash, "The Add could not be prepared; nothing was sent")
+                            if (run.writeMayHaveHappened) ClientOperationOutcome.Uncertain(hash, tr("common.unexpected_failure",
+                                "unexpected failure"))
+                            else ClientOperationOutcome.Refused(hash, tr("protocol_add_screen.the_add_could_not_be_prepared_nothing",
+                                "The Add could not be prepared; nothing was sent"))
                     }
                     try {
                         // A display name only for this Add's positively verified NEW registration.
@@ -909,7 +964,8 @@ internal fun ProtocolAddScreen(
                                 else runCatching { aliasStore(hash.lowercase(java.util.Locale.ROOT), alias) }.getOrDefault(false)
                             }
                             if (saved) aliasState?.let { if (it.value.trim() == alias) it.value = "" }
-                            else attempt.checkNote = "Added, but its Chunks display name was not saved."
+                            else attempt.checkNote = tr("protocol_add_screen.added_but_its_chunks_display_name_was",
+                                "Added, but its Chunks display name was not saved.")
                         }
                         val registration = (settled as? ClientOperationOutcome.Verified)?.observed?.reportedBep52
                             ?.takeIf { topics != null && verifiedNewHash == hash }
@@ -936,7 +992,8 @@ internal fun ProtocolAddScreen(
                         if (orderAtClick && registration != null) {
                             val lease = ProtocolOperationReceipts.owner.reservePolicy(profileId, registration.receiptHash,
                                 ProtocolOperationKind.FINISH_IN_ORDER)
-                            val note = if (lease == null) "Finish in Order was not set up: another change to this transfer is unresolved."
+                            val note = if (lease == null) tr("protocol_add_screen.finish_in_order_was_not_set_up",
+                                "Finish in Order was not set up: another change to this transfer is unresolved.")
                                 else lease.use {
                                     try {
                                         enableReportedFinishInOrderAfterAdd(appContext, requireNotNull(qbit), profileId,
@@ -944,15 +1001,17 @@ internal fun ProtocolAddScreen(
                                     } catch (stopped: kotlinx.coroutines.CancellationException) {
                                         // The owner fence ends only this step; the original file is still handled below.
                                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                        "Finish in Order setup was interrupted. Check it in the transfer's Details."
+                                        tr("protocol_add_screen.finish_in_order_setup_was_interrupted_check",
+                                            "Finish in Order setup was interrupted. Check it in the transfer's Details.")
                                     }
                                 }
                             attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
                         }
                         if (orderLaterAtClick && policyOwner != null) {
                             val saved = withContext(Dispatchers.IO) { orderStore.requestClientOrder(policyOwner) }
-                            val note = if (saved) "Finish in Order will be set up when the file list arrives."
-                                else "Finish in Order was not saved for this magnet."
+                            val note = if (saved) tr("common.finish_in_order_will_be_set_up",
+                                "Finish in Order will be set up when the file list arrives.")
+                                else tr("common.finish_in_order_was_not_saved_for", "Finish in Order was not saved for this magnet.")
                             attempt.orderNote = listOfNotNull(attempt.orderNote, note).joinToString(" ")
                         }
                         // The shared original-.torrent policy: only this Add's positively
@@ -997,11 +1056,15 @@ internal fun ProtocolAddScreen(
                     is UniversalAddSubmission.Result.Launched -> metadataChoice.value = false
                     is UniversalAddSubmission.Result.Refused -> {
                         if (submitted.decision.mutationGateAcquired) attempt.releaseUnwritten(profileId, hash)
-                        attempt.admissionRefusal = "Not added: " + submitted.decision.explanation
+                        attempt.admissionRefusal = tr("protocol_add_screen.not_added",
+                            "Not added: {explanation}",
+                            submitted.decision.explanation)
                     }
                     is UniversalAddSubmission.Result.ClientBusy -> {
                         attempt.releaseUnwritten(profileId, hash)
-                        attempt.admissionRefusal = "Not added: another Add to $clientLabel is still settling."
+                        attempt.admissionRefusal = tr("protocol_add_screen.not_added_another_add_to_is_still",
+                            "Not added: another Add to {clientLabel} is still settling.",
+                            clientLabel)
                     }
                 }
         }),
@@ -1025,7 +1088,7 @@ internal fun ProtocolAddScreen(
             needsAttention = receipt.stage != io.github.gamesbyian.chunks.model.UniversalAddDisplayStage.VERIFIED &&
                 receipt.stage != io.github.gamesbyian.chunks.model.UniversalAddDisplayStage.SUBMITTING) {
             outcome?.takeIf { it !is ClientOperationOutcome.Verified }?.let { result ->
-                Text(ProtocolOperationText.describe("Add", result, clientLabel),
+                Text(ProtocolOperationText.describe(tr("common.add", "Add"), result, clientLabel),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -1041,7 +1104,7 @@ internal fun ProtocolAddScreen(
                 }
             }
             if (phase == UniversalAddCoordinator.Phase.VERIFIED || phase == UniversalAddCoordinator.Phase.SESSION_CONFIRMED) {
-                UniversalAddContinuationAction(ChunksSemantics.ADD_VIEW_TRANSFER, "View transfer") {
+                UniversalAddContinuationAction(ChunksSemantics.ADD_VIEW_TRANSFER, tr("common.view_transfer", "View transfer")) {
                     onViewTransfer(result.hash)
                 }
             }
@@ -1051,7 +1114,8 @@ internal fun ProtocolAddScreen(
                 val checkingNow = controller.isChecking(intentEnvironment(profileId))
                 val pendingSource = coordinatorNow.retainedTicket?.intent?.source
                 if (pendingSource?.reviewedIdentity != null && pendingSource.kind == UniversalAddSource.Kind.TORRENT_METAINFO)
-                    Text("Check status reads the private definition and file list again. It never resends the document.")
+                    Text(tr("protocol_add_screen.check_status_reads_the_private_definition_and",
+                        "Check status reads the private definition and file list again. It never resends the document."))
                 OutlinedButton(onClick = {
                     val observer = io.github.gamesbyian.chunks.rpc.ProtocolAddObserver(operations.client)
                     val credentials = RemoteCredentialLock.capture()
@@ -1073,7 +1137,7 @@ internal fun ProtocolAddScreen(
                 }, enabled = !checkingNow,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.ADD_CHECK_STATUS)) {
-                    Text(if (checkingNow) "Checking $clientLabel…" else "Check status")
+                    Text(if (checkingNow) tr("common.checking_3", "Checking {clientLabel}…", clientLabel) else tr("common.check_status", "Check status"))
                 }
             }
             attempt.orderNote?.let { note ->
@@ -1108,14 +1172,18 @@ private fun QBittorrentMetadataChoice(checked: Boolean, enabled: Boolean, choose
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = choose),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox("ProtocolAddScreen.1", checked, onCheckedChange = null, enabled = enabled)
-        Text("Fetch metadata on Add, then stop")
+        Text(tr("protocol_add_screen.fetch_metadata_on_add_then_stop", "Fetch metadata on Add, then stop"))
     }
-    Text(if (checked) "Allow qBittorrent to contact trackers and peers, exposing the hash and the client's address. " +
-        "The lookup may continue after leaving. qBittorrent will be asked to stop when metadata arrives and may check existing files. " +
-        "Requires queueing and automatic tracker additions off, with no separate incomplete folder. Check the folder first. Review files separately before Start."
-    else "Register stopped without requesting metadata. If metadata arrives, check trackers and files in qBittorrent before starting.")
-    Text("qBittorrent receives the complete magnet including trackers and the displayed folder with automatic management off. " +
-        "Confirmation covers registration and stopped state. File controls require separate verification.")
+    Text(if (checked) tr("protocol_add_screen.allow_qbittorrent_to_contact_trackers_and_peers",
+        "Allow qBittorrent to contact trackers and peers, exposing the hash and the client's address. The lookup may continue after " +
+        "leaving. qBittorrent will be asked to stop when metadata arrives and may check existing files. Requires queueing and " +
+        "automatic tracker additions off, with no separate incomplete folder. Check the folder first. Review files separately before " +
+        "Start.")
+    else tr("protocol_add_screen.register_stopped_without_requesting_metadata_if_metadata",
+        "Register stopped without requesting metadata. If metadata arrives, check trackers and files in qBittorrent before starting."))
+    Text(tr("protocol_add_screen.qbittorrent_receives_the_complete_magnet_including_track",
+        "qBittorrent receives the complete magnet including trackers and the displayed folder with automatic management off. " +
+        "Confirmation covers registration and stopped state. File controls require separate verification."))
 }
 
 private class ProtocolAddSourceSelection(
@@ -1135,15 +1203,26 @@ internal object ProtocolAddCheckText {
         clientLabel: String
     ): String {
         return when {
-            readback == null -> "$clientLabel could not be read. Nothing was sent; check again later."
+            readback == null -> tr("protocol_add_screen.could_not_be_read_nothing_was_sent",
+                "{clientLabel} could not be read. Nothing was sent; check again later.",
+                clientLabel)
             phase == io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.SESSION_CONFIRMED ->
-                "$clientLabel has this exact transfer in the reviewed folder with the requested Start. " +
-                    "Chunks cannot prove this Add registered it. Nothing was resent."
+                tr("protocol_add_screen.has_this_exact_transfer_in_the_reviewed",
+                    "{clientLabel} has this exact transfer in the reviewed folder with the requested Start. Chunks cannot prove this " +
+                    "Add registered it. Nothing was resent.",
+                    clientLabel)
             phase == io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED ->
-                "$clientLabel has this exact transfer in the reviewed folder, but the requested Start is not confirmed. Nothing was resent."
+                tr("protocol_add_screen.has_this_exact_transfer_in_the_reviewed_2",
+                    "{clientLabel} has this exact transfer in the reviewed folder, but the requested Start is not confirmed. Nothing " +
+                    "was resent.",
+                    clientLabel)
             phase == io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN ->
-                "$clientLabel has this hash, but not in the reviewed folder. Nothing was resent."
-            else -> "$clientLabel does not list this transfer yet. Nothing was resent; it may still appear."
+                tr("protocol_add_screen.has_this_hash_but_not_in_the",
+                    "{clientLabel} has this hash, but not in the reviewed folder. Nothing was resent.",
+                    clientLabel)
+            else -> tr("protocol_add_screen.does_not_list_this_transfer_yet_nothing",
+                "{clientLabel} does not list this transfer yet. Nothing was resent; it may still appear.",
+                clientLabel)
         }
     }
 }
@@ -1152,12 +1231,12 @@ internal object ProtocolAddCheckText {
 @Composable
 private fun ProtocolAddCapabilities(options: UniversalAddClientCapabilities) {
     val choices = buildList {
-        if (options.magnet) add("Magnet links")
-        if (options.torrentFile) add(".torrent files")
-        if (options.stoppedOnly) add("Stopped Add only")
-        else if (options.stoppedAdd) add("Start now or later")
-        if (options.customFolder) add("Custom folder")
-        if (options.fileChoices) add("File selection")
+        if (options.magnet) add(tr("protocol_add_screen.magnet_links", "Magnet links"))
+        if (options.torrentFile) add(tr("protocol_add_screen.torrent_files", ".torrent files"))
+        if (options.stoppedOnly) add(tr("protocol_add_screen.stopped_add_only", "Stopped Add only"))
+        else if (options.stoppedAdd) add(tr("protocol_add_screen.start_now_or_later", "Start now or later"))
+        if (options.customFolder) add(tr("protocol_add_screen.custom_folder", "Custom folder"))
+        if (options.fileChoices) add(tr("protocol_add_screen.file_selection", "File selection"))
     }
     if (choices.isNotEmpty()) Text(choices.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
 }

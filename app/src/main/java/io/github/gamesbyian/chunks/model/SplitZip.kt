@@ -8,6 +8,7 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 import java.io.SequenceInputStream
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One ZIP cut into volumes: name.z01, name.z02 … name.zip as ZIP tools write it, or name.zip.001, name.zip.002 …
@@ -78,14 +79,15 @@ internal object SplitZip {
 
     /** Reads only the end records and the directory. Throws [Invalid] unless [volumes] are one whole ZIP, in order. */
     fun join(volumes: List<File>, maxEntries: Int): Join {
-        if (volumes.size !in 2..MAX_VOLUMES) throw Invalid("This is not a split ZIP.")
+        if (volumes.size !in 2..MAX_VOLUMES) throw Invalid(tr("model.split_zip.this_is_not_a_split_zip", "This is not a split ZIP."))
         val opened = mutableListOf<RandomAccessFile>()
         try {
             volumes.forEach { opened += RandomAccessFile(it, "r") }
             val starts = LongArray(volumes.size + 1)
             opened.forEachIndexed { at, file -> starts[at + 1] = starts[at] + file.length() }
             fun read(from: Long, count: Int): ByteArray {
-                if (from < 0 || from + count > starts.last()) throw Invalid("The split ZIP's directory is invalid.")
+                if (from < 0 || from + count > starts.last()) throw Invalid(tr("model.split_zip.the_split_zips_directory_is_invalid",
+                    "The split ZIP's directory is invalid."))
                 val bytes = ByteArray(count)
                 var done = 0
                 while (done < count) {
@@ -106,7 +108,7 @@ internal object SplitZip {
         val total = starts.last()
         val ending = read(total - minOf(total, 22L + 65535), minOf(total, 22L + 65535).toInt())
         val at = (ending.size - 22 downTo 0).firstOrNull { u32(ending, it) == 0x06054b50L && it + 22 + u16(ending, it + 20) == ending.size }
-            ?: throw Invalid("The last volume of this ZIP is missing or damaged.")
+            ?: throw Invalid(tr("model.split_zip.the_last_volume_of_this_zip_is", "The last volume of this ZIP is missing or damaged."))
         var records = total - ending.size + at
         val disk = u16(ending, at + 4)
         var directoryDisk = u16(ending, at + 6).toLong()
@@ -115,26 +117,32 @@ internal object SplitZip {
         var offset = u32(ending, at + 16)
         // Volumes cut by a ZIP tool count from the volume they are in; a plain cut keeps one file's own numbers.
         val cut = volumes.size - 1
-        if (disk != cut && disk != 0 && disk != 0xffff) throw Invalid("A volume of this ZIP is missing or out of order.")
+        if (disk != cut && disk != 0 && disk != 0xffff) throw Invalid(tr("model.split_zip.a_volume_of_this_zip_is_missing",
+            "A volume of this ZIP is missing or out of order."))
         fun position(volume: Long, within: Long): Long {
-            if (volume != 0L && volume !in 1L..cut || within < 0) throw Invalid("The split ZIP's directory names a volume that is not here.")
+            if (volume != 0L && volume !in 1L..cut || within < 0) throw Invalid(tr("model.split_zip.the_split_zips_directory_names_a_volume",
+                "The split ZIP's directory names a volume that is not here."))
             return starts[volume.toInt()] + within
         }
         if (disk == 0xffff || directoryDisk == 0xffffL || count == 0xffffL || size == U32 || offset == U32) {
             val locator = read(records - 20, 20)
-            if (u32(locator, 0) != 0x07064b50L) throw Invalid("The split ZIP's directory is invalid.")
+            if (u32(locator, 0) != 0x07064b50L) throw Invalid(tr("model.split_zip.the_split_zips_directory_is_invalid",
+                "The split ZIP's directory is invalid."))
             val start = position(u32(locator, 4), u64(locator, 8))
             val large = read(start, 56)
-            if (u32(large, 0) != 0x06064b50L || start > records - 76) throw Invalid("The split ZIP's directory is invalid.")
+            if (u32(large, 0) != 0x06064b50L || start > records - 76) throw Invalid(tr("model.split_zip.the_split_zips_directory_is_invalid",
+                "The split ZIP's directory is invalid."))
             directoryDisk = u32(large, 20)
             count = u64(large, 32)
             size = u64(large, 40)
             offset = u64(large, 48)
             records = start
         }
-        if (count !in 0..maxEntries.toLong()) throw Invalid("The split ZIP holds too many files to review.")
+        if (count !in 0..maxEntries.toLong()) throw Invalid(tr("model.split_zip.the_split_zip_holds_too_many_files",
+            "The split ZIP holds too many files to review."))
         val directory = position(directoryDisk, offset)
-        if (size !in 0..MAX_DIRECTORY_BYTES || directory + size > records) throw Invalid("The split ZIP's directory is invalid.")
+        if (size !in 0..MAX_DIRECTORY_BYTES || directory + size > records) throw Invalid(tr("model.split_zip.the_split_zips_directory_is_invalid",
+            "The split ZIP's directory is invalid."))
         // A marker before the first file only says that the ZIP was, or could have been, split.
         val head = read(0, 8)
         val skip = if (u32(head, 0) in setOf(0x08074b50L, 0x30304b50L) && u32(head, 4) == 0x04034b50L) 4L else 0L
@@ -142,18 +150,21 @@ internal object SplitZip {
         val written = java.io.ByteArrayOutputStream(old.size + 98)
         var cursor = 0
         repeat(count.toInt()) {
-            if (cursor + 46 > old.size || u32(old, cursor) != 0x02014b50L) throw Invalid("The split ZIP's directory is invalid.")
+            if (cursor + 46 > old.size || u32(old, cursor) != 0x02014b50L) throw Invalid(tr("model.split_zip.the_split_zips_directory_is_invalid",
+                "The split ZIP's directory is invalid."))
             val name = u16(old, cursor + 28)
             val extra = u16(old, cursor + 30)
             val comment = u16(old, cursor + 32)
-            if (cursor + 46 + name + extra + comment > old.size) throw Invalid("The split ZIP's directory is invalid.")
+            if (cursor + 46 + name + extra + comment > old.size) throw Invalid(tr("model.split_zip.the_split_zips_directory_is_invalid",
+                "The split ZIP's directory is invalid."))
             written.write(entry(old, cursor, name, extra, comment) { volume, within -> position(volume, within) - skip })
             cursor += 46 + name + extra + comment
         }
-        if (cursor != old.size) throw Invalid("The split ZIP's directory is invalid.")
+        if (cursor != old.size) throw Invalid(tr("model.split_zip.the_split_zips_directory_is_invalid",
+            "The split ZIP's directory is invalid."))
         val rows = written.size().toLong()
         val from = directory - skip
-        if (from < 0) throw Invalid("The split ZIP's directory is invalid.")
+        if (from < 0) throw Invalid(tr("model.split_zip.the_split_zips_directory_is_invalid", "The split ZIP's directory is invalid."))
         val far = from >= U32
         if (far) {
             put(written, 0x06064b50, 4); put(written, 44, 8); put(written, 45, 2); put(written, 45, 2); put(written, 0, 4); put(written, 0, 4)
@@ -167,7 +178,8 @@ internal object SplitZip {
 
     /** One directory entry for a single file, with its large values where they no longer fit. */
     private fun entry(old: ByteArray, at: Int, name: Int, extra: Int, comment: Int, position: (Long, Long) -> Long): ByteArray {
-        fun bad(): Nothing = throw Invalid("The split ZIP's directory is invalid.")
+        fun bad(): Nothing = throw Invalid(tr("model.split_zip.the_split_zips_directory_is_invalid",
+            "The split ZIP's directory is invalid."))
         var large: Int? = null
         var largeSize = 0
         val kept = java.io.ByteArrayOutputStream(extra)

@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import java.math.BigDecimal
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Client-wide limits after which the client itself acts on seeding transfers. Each limit is null
@@ -96,23 +97,32 @@ internal class ClientSeedingLimitEditor(
         }
 
         fun representable(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget): String? {
-            if (!present(reviewed, field)) return "This client has no such seeding limit"
+            if (!present(reviewed, field)) return tr("rpc.client_seeding_limit_edit.this_client_has_no_such_seeding_limit",
+                "This client has no such seeding limit")
             if (target == SeedingLimitTarget.Off) return null // Loosening never makes the client act sooner.
             if (reviewed.action.removes)
-                return "This client removes transfers that reach a seeding limit. Change that action in the client first"
+                return tr("rpc.client_seeding_limit_edit.this_client_removes_transfers_that_reach_a",
+                    "This client removes transfers that reach a seeding limit. Change that action in the client first")
             if (target.keepOff && (!reviewed.storesDisabledLimits ||
                     field == SeedingLimitField.SEEDING_TIME || !satisfies(reviewed, field, SeedingLimitTarget.Off)))
-                return "Review an inactive limit on a client that stores it separately"
+                return tr("rpc.client_seeding_limit_edit.review_an_inactive_limit_on_a_client",
+                    "Review an inactive limit on a client that stores it separately")
             return when (target) {
                 is SeedingLimitTarget.Ratio -> when {
-                    field != SeedingLimitField.RATIO -> "Choose a ratio for the ratio limit"
+                    field != SeedingLimitField.RATIO -> tr("rpc.client_seeding_limit_edit.choose_a_ratio_for_the_ratio_limit",
+                        "Choose a ratio for the ratio limit")
                     target.value.signum() <= 0 || target.value > MAX_RATIO || target.value.stripTrailingZeros().scale() > 2 ->
-                        "Choose a ratio above 0 and up to $MAX_RATIO, with at most two decimals"
+                        tr("rpc.client_seeding_limit_edit.choose_a_ratio_above_0_and_up",
+                            "Choose a ratio above 0 and up to {maxRATIO}, with at most two decimals",
+                            MAX_RATIO)
                     else -> null
                 }
                 is SeedingLimitTarget.Minutes -> when {
-                    field == SeedingLimitField.RATIO -> "Choose minutes for a time limit"
-                    target.minutes !in 1..MAX_MINUTES -> "Choose between 1 and $MAX_MINUTES minutes"
+                    field == SeedingLimitField.RATIO -> tr("rpc.client_seeding_limit_edit.choose_minutes_for_a_time_limit",
+                        "Choose minutes for a time limit")
+                    target.minutes !in 1..MAX_MINUTES -> tr("rpc.client_seeding_limit_edit.choose_between_1_and_minutes",
+                        "Choose between 1 and {maxMINUTES} minutes",
+                        MAX_MINUTES)
                     else -> null
                 }
                 SeedingLimitTarget.Off -> null

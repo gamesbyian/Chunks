@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A read-only common language for transfer lists. Engine commands continue to
@@ -11,7 +12,8 @@ import java.util.Locale
  */
 data class EnvironmentId(val value: String) {
     init {
-        require(value.isNotBlank() && value == value.trim()) { "Environment ID must be stable and nonblank" }
+        require(value.isNotBlank() && value == value.trim()) { tr("model.unified_transfer_catalog.environment_id_must_be_stable_and_nonblank",
+            "Environment ID must be stable and nonblank") }
     }
 
     companion object {
@@ -46,7 +48,8 @@ data class UnifiedTransferKey private constructor(val environment: EnvironmentId
             val identity = when (normalized.length) {
                 40 -> TorrentIdentity(normalized, null)
                 64 -> TorrentIdentity(null, normalized)
-                else -> throw IllegalArgumentException("Transfer identity must be a valid 40- or 64-digit hex infohash")
+                else -> throw IllegalArgumentException(tr("model.unified_transfer_catalog.transfer_identity_must_be_a_valid_40",
+                    "Transfer identity must be a valid 40- or 64-digit hex infohash"))
             }
             return UnifiedTransferKey(environment, identity)
         }
@@ -192,11 +195,13 @@ data class EnvironmentTransferSnapshot(
 ) {
     init {
         require(transfers.all { it.key.environment == environment }) {
-            "One source cannot report another environment's transfer"
+            tr("model.unified_transfer_catalog.one_source_cannot_report_another_environments_transfer",
+                "One source cannot report another environment's transfer")
         }
         val seen = HashSet<UnifiedTransferKey>()
         require(transfers.all { seen.add(it.key) }) {
-            "Duplicate same-environment transfer identity is ambiguous"
+            tr("model.unified_transfer_catalog.duplicate_same_environment_transfer_identity_is_ambiguou",
+                "Duplicate same-environment transfer identity is ambiguous")
         }
     }
 
@@ -296,9 +301,9 @@ object UnifiedTransferObservations {
             started = !item.stopped,
             waitingToDownload = item.waitingForSlot && item.state == LocalTransferState.DOWNLOADING,
             localQueueWait = if (!item.waitingForSlot) null else when (item.state) {
-                LocalTransferState.SEEDING, LocalTransferState.FINISHED -> "Waiting to seed"
-                LocalTransferState.DOWNLOADING -> "Waiting to download"
-                else -> "Waiting in queue"
+                LocalTransferState.SEEDING, LocalTransferState.FINISHED -> tr("common.waiting_to_seed", "Waiting to seed")
+                LocalTransferState.DOWNLOADING -> tr("common.waiting_to_download", "Waiting to download")
+                else -> tr("common.waiting_in_queue", "Waiting in queue")
             },
             downloadBytesPerSecond = item.downloadPayloadRateBytesPerSecond.toLong().takeIf { it >= 0 },
             uploadBytesPerSecond = item.uploadPayloadRateBytesPerSecond.toLong().takeIf { it >= 0 },
@@ -385,7 +390,8 @@ object UnifiedTransferCatalog {
         UnifiedTransferQueryResult {
         val seen = HashSet<EnvironmentId>()
         require(snapshots.all { seen.add(it.environment) }) {
-            "Duplicate environment snapshots cannot be merged by guessing"
+            tr("model.unified_transfer_catalog.duplicate_environment_snapshots_cannot_be_merged_by",
+                "Duplicate environment snapshots cannot be merged by guessing")
         }
         val selection = pending(snapshots, query.scope)
         val selected = selection.sources

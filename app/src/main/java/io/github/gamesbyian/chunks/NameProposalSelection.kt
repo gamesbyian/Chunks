@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.AliasReviewProposal
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A modal keeps selection gestures separate from batch checkboxes, editing and confirmation. */
 @Composable
@@ -25,27 +26,33 @@ internal fun NameProposalSelection(item: AliasReviewProposal, proposed: String, 
         foreground == TransferPrivacyRuntime.lifecycleRevision && visibility == TransferPrivacyRuntime.visibilityRevision &&
         current()
     val button = Modifier.heightIn(min = 48.dp)
-    OutlinedButton({ if (allowed()) open = true }, button, enabled = allowed()) { Text("Select name text") }
+    OutlinedButton({ if (allowed()) open = true }, button, enabled = allowed()) { Text(tr("name_proposal_selection.select_name_text",
+        "Select name text")) }
     if (!open || !allowed()) return
     val original = remember { current }
     if (!original()) return
     val clipboard = rememberInformationClipboard(item to proposed, sensitive = true) { open && original() && allowed() }
-    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Display name review") }, text = {
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text(tr("name_proposal_selection.display_name_review",
+        "Display name review")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("Copying puts text on the system clipboard. Other apps or synced devices may see it.")
+            Text(tr("name_proposal_selection.copying_puts_text_on_the_system_clipboard",
+                "Copying puts text on the system clipboard. Other apps or synced devices may see it."))
             SelectableInformation(clipboard) { Text(item.originalName) }
-            OutlinedButton({ clipboard.copy(item.originalName) }, button) { Text("Copy original name") }
+            OutlinedButton({ clipboard.copy(item.originalName) }, button) { Text(tr("name_proposal_selection.copy_original_name",
+                "Copy original name")) }
             SelectableInformation(clipboard) { Text(proposed) }
             OutlinedButton({ clipboard.copy(proposed) }, button, enabled = proposed.isNotEmpty()) {
-                Text("Copy proposed name")
+                Text(tr("name_proposal_selection.copy_proposed_name", "Copy proposed name"))
             }
             SelectableInformation(clipboard) { Text(item.explanation) }
             item.alternatives.forEachIndexed { index, option ->
                 SelectableInformation(clipboard) { Text(option.name + "\n" + option.explanation) }
-                OutlinedButton({ clipboard.copy(option.name) }, button) { Text("Copy alternative ${index + 1}") }
+                OutlinedButton({ clipboard.copy(option.name) }, button) { Text(tr("name_proposal_selection.copy_alternative",
+                    "Copy alternative {index}",
+                    index + 1)) }
             }
         }
     }, confirmButton = {
-        OutlinedButton({ open = false }, button) { Text("Done selecting") }
+        OutlinedButton({ open = false }, button) { Text(tr("common.done_selecting", "Done selecting")) }
     })
 }

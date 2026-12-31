@@ -31,6 +31,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String, clientId: String, label: String,
@@ -78,8 +79,10 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
                 if (!admitted()) return@launch
                 if (loaded == null || loaded.preview.infoHashV1 == null ||
                     !proof && !loaded.preview.infoHashV1.equals(hash, true)) {
-                    problem = if (proof) "Choose a v1 .torrent for a completed transfer on this client."
-                        else "Choose the original .torrent for this transfer. The identity did not match."
+                    problem = if (proof) tr("transmission_recovery_panel.choose_a_v1_torrent_for_a_completed",
+                        "Choose a v1 .torrent for a completed transfer on this client.")
+                        else tr("transmission_recovery_panel.choose_the_original_torrent_for_this_transfer",
+                            "Choose the original .torrent for this transfer. The identity did not match.")
                 } else if (proof) probe = loaded else document = loaded
             } finally { reading = false }
         }
@@ -91,16 +94,17 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
         try { picker.launch(arrayOf("*/*")) }
         catch (_: android.content.ActivityNotFoundException) {
             choosing = null
-            problem = "No document picker is available."
+            problem = tr("common.no_document_picker_is_available", "No document picker is available.")
         }
     }
     val touch = Modifier.heightIn(min = 48.dp)
     problem?.let { Text(it) }
     val definition = document
     if (definition == null) {
-        Text("Transmission needs the original .torrent to verify recovered files.")
+        Text(tr("transmission_recovery_panel.transmission_needs_the_original_torrent_to_verify",
+            "Transmission needs the original .torrent to verify recovered files."))
         OutlinedButton({ choose(false) }, modifier = touch, enabled = current && !reading && choosing == null) {
-            Text("Find moved or renamed files…")
+            Text(tr("common.find_moved_or_renamed_files", "Find moved or renamed files…"))
         }
     } else {
         val preview = definition.preview
@@ -115,16 +119,20 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
     }
 
     TextButton({ setup = !setup }, modifier = touch, enabled = current) {
-        Text(if (setup) "Close file access" else "File access…")
+        Text(if (setup) tr("transmission_recovery_panel.close_file_access", "Close file access") else tr("transmission_recovery_panel.file_access", "File access…"))
     }
     if (setup) {
         val routePicker = folderPicker ?: rememberRemotePathFolderPicker()
-        Text("A new route needs a matching .torrent for a completed transfer on this Transmission account.")
+        Text(tr("transmission_recovery_panel.a_new_route_needs_a_matching_torrent",
+            "A new route needs a matching .torrent for a completed transfer on this Transmission account."))
         OutlinedButton({ choose(true) }, modifier = touch, enabled = current && !reading && choosing == null) {
-            Text(if (probe == null) "Choose a completed transfer’s .torrent" else "Change verification torrent")
+            Text(if (probe == null) tr("transmission_recovery_panel.choose_a_completed_transfers_torrent",
+                "Choose a completed transfer’s .torrent") else tr("transmission_recovery_panel.change_verification_torrent",
+                "Change verification torrent"))
         }
         FileAccessEditor(clientId, label, current, access, store, ::mappedTree, System::currentTimeMillis,
-            routePicker, "checked with a completed transfer’s .torrent", { directory }, proofs = { root ->
+            routePicker, tr("transmission_recovery_panel.checked_with_a_completed_transfers_torrent",
+                "checked with a completed transfer’s .torrent"), { directory }, proofs = { root ->
                 val selected = probe
                 val id = selected?.preview?.infoHashV1
                 val job = id?.let { client.torrent(it) }
@@ -132,7 +140,8 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
                 if (selected != null && job != null && job.completedBytes == job.totalBytes &&
                     path != null && RemotePaths.contains(root, path) && admitted())
                     FileProofs.Some(FileProof(job, selected.bytes, null))
-                else FileProofs.None("Choose the matching .torrent for a completed transfer in this folder.")
+                else FileProofs.None(tr("transmission_recovery_panel.choose_the_matching_torrent_for_a_completed",
+                    "Choose the matching .torrent for a completed transfer in this folder."))
             }, login = { savedLogin(context, clientId)?.takeIf(::matches) },
             lease = ::admitted, discoveryAllowed = ::matches, verified = { _, _, _ -> })
     }
@@ -180,7 +189,8 @@ internal fun SelectedTransmissionRecovery(
                 ticket.get()?.let { if (settleRecoveryReceipt(receipts, key, it, result) && current()) onChanged() }
             })
         if (receipts.receipt(key)?.canReconcile == true)
-            Text("Open this transfer’s Details to check the unresolved recovery receipt before sending another command.")
+            Text(tr("transmission_recovery_panel.open_this_transfers_details_to_check_the",
+                "Open this transfer’s Details to check the unresolved recovery receipt before sending another command."))
     }
 }
 

@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Exact-address peer blocks for This device (F04.11). Each entry is one literal IP address
@@ -111,7 +112,8 @@ internal object LocalPeerBlocks {
                       address: String, expiresAt: Long, now: Long, current: () -> Boolean): Result = synchronized(LocalPeerFilterSettings.updates) {
         synchronized(engine) {
             if (engine.reviewedPeers(owner)?.any { it.address == address } != true || !current())
-                return Result.Refused("This transfer or connection changed. Refresh the peer list before blocking.")
+                return Result.Refused(tr("local_peer_blocks.this_transfer_or_connection_changed_refresh_the",
+                    "This transfer or connection changed. Refresh the peer list before blocking."))
             deviceCommand(TransferActionKind.PEER_BAN, ::recorded) { blockNow(engine, store, address, expiresAt, now) }
         }
     }
@@ -129,10 +131,13 @@ internal object LocalPeerBlocks {
     }
 
     private fun blockNow(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, expiresAt: Long, now: Long): Result {
-        val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Only one exact address can be blocked.")
+        val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused(tr("local_peer_blocks.only_one_exact_address_can_be_blocked",
+            "Only one exact address can be blocked."))
         val next = store.active(now) + (exact to expiresAt)
-        if (next.size > LocalPeerBlockStore.MAX) return Result.Refused("The block list is full.")
-        if (!store.write(next)) return Result.Refused("The block could not be saved, so nothing was blocked.")
+        if (next.size > LocalPeerBlockStore.MAX) return Result.Refused(tr("local_peer_blocks.the_block_list_is_full",
+            "The block list is full."))
+        if (!store.write(next)) return Result.Refused(tr("local_peer_blocks.the_block_could_not_be_saved_so",
+            "The block could not be saved, so nothing was blocked."))
         return if (engine != null && engine.setBlockedPeerAddresses(next.keys)) Result.Applied else Result.SavedNotConfirmed
     }
 
@@ -143,7 +148,8 @@ internal object LocalPeerBlocks {
 
     private fun unblockNow(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, now: Long): Result {
         val next = store.active(now) - address
-        if (!store.write(next)) return Result.Refused("The change could not be saved, so the address is still blocked.")
+        if (!store.write(next)) return Result.Refused(tr("local_peer_blocks.the_change_could_not_be_saved_so",
+            "The change could not be saved, so the address is still blocked."))
         return if (engine != null && engine.setBlockedPeerAddresses(next.keys)) Result.Applied else Result.SavedNotConfirmed
     }
 }
@@ -153,9 +159,10 @@ internal interface LocalPeerBlockPort {
     fun connectedPeers(infoHash: String): List<LocalConnectedPeer>?
     fun reviewedPeers(owner: LocalFolderOwner): List<LocalConnectedPeer>? = null
     fun blockReviewed(owner: LocalFolderOwner, address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result =
-        LocalPeerBlocks.Result.Refused("The transfer could not be verified.")
+        LocalPeerBlocks.Result.Refused(tr("local_peer_blocks.the_transfer_could_not_be_verified", "The transfer could not be verified."))
     /** One request to connect this exact transfer to one exact peer; the message says what the engine then showed. */
-    suspend fun addReviewed(owner: LocalFolderOwner, address: String, port: Int): String = "The transfer could not be verified."
+    suspend fun addReviewed(owner: LocalFolderOwner, address: String, port: Int): String = tr("local_peer_blocks.the_transfer_could_not_be_verified",
+        "The transfer could not be verified.")
     fun blocks(now: Long): Map<String, Long>
     fun block(address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result
     fun unblock(address: String, now: Long): LocalPeerBlocks.Result
@@ -168,14 +175,17 @@ internal class EngineLocalPeerBlockPort(private val context: Context) : LocalPee
         engine.reviewedPeers(owner)?.takeIf { LocalEngineHolder.current() === engine }
     }
     override fun blockReviewed(owner: LocalFolderOwner, address: String, expiresAt: Long, now: Long): LocalPeerBlocks.Result {
-        val engine = LocalEngineHolder.current() ?: return LocalPeerBlocks.Result.Refused("Local engine unavailable.")
+        val engine = LocalEngineHolder.current() ?: return LocalPeerBlocks.Result.Refused(tr("local_peer_blocks.local_engine_unavailable",
+            "Local engine unavailable."))
         return LocalPeerBlocks.blockReviewed(engine, owner, store, address, expiresAt, now) {
             LocalEngineHolder.current() === engine
         }
     }
     override suspend fun addReviewed(owner: LocalFolderOwner, address: String, port: Int): String {
-        val engine = LocalEngineHolder.current() ?: return "Local engine unavailable."
-        if (address in blocks(System.currentTimeMillis())) return "$address is blocked on this device. Unblock it first."
+        val engine = LocalEngineHolder.current() ?: return tr("local_peer_blocks.local_engine_unavailable", "Local engine unavailable.")
+        if (address in blocks(System.currentTimeMillis())) return tr("local_peer_blocks.is_blocked_on_this_device_unblock_it",
+            "{address} is blocked on this device. Unblock it first.",
+            address)
         return addLocalPeer(engine, owner, address, port) { LocalEngineHolder.current() === engine }
     }
     override fun blocks(now: Long) = store.active(now)
@@ -188,19 +198,28 @@ internal class EngineLocalPeerBlockPort(private val context: Context) : LocalPee
 internal suspend fun addLocalPeer(engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, owner: LocalFolderOwner,
     address: String, port: Int, waitMs: Long = 1_000, current: () -> Boolean = { true }): String {
     fun connected() = engine.reviewedPeers(owner)?.any { it.address == address && it.port == port }
-    if (connected() == true) return "Chunks is already connected to $address for this transfer."
+    if (connected() == true) return tr("local_peer_blocks.chunks_is_already_connected_to_for_this",
+        "Chunks is already connected to {address} for this transfer.",
+        address)
     when (engine.addReviewedPeer(owner, address, port)) {
-        null -> return "This transfer changed. Refresh it, then try again."
-        false -> return "This torrent is private, so its peers may come only from its own tracker."
+        null -> return tr("local_peer_blocks.this_transfer_changed_refresh_it_then_try",
+            "This transfer changed. Refresh it, then try again.")
+        false -> return tr("common.this_torrent_is_private_so_its_peers",
+            "This torrent is private, so its peers may come only from its own tracker.")
         true -> Unit
     }
     repeat(12) {
         kotlinx.coroutines.delay(waitMs)
-        if (!current()) return "The local engine restarted, so the result is not known."
-        if (connected() == true) return "Chunks is connected to $address for this transfer."
+        if (!current()) return tr("local_peer_blocks.the_local_engine_restarted_so_the_result",
+            "The local engine restarted, so the result is not known.")
+        if (connected() == true) return tr("local_peer_blocks.chunks_is_connected_to_for_this_transfer",
+            "Chunks is connected to {address} for this transfer.",
+            address)
     }
-    return "Chunks tried $address, but it has not connected. The peer may be offline, unreachable or not have this torrent, " +
-        "or this transfer may be paused."
+    return tr("local_peer_blocks.chunks_tried_but_it_has_not_connected",
+        "Chunks tried {address}, but it has not connected. The peer may be offline, unreachable or not have this torrent, or this " +
+        "transfer may be paused.",
+        address)
 }
 
 /**
@@ -239,7 +258,8 @@ internal fun LocalDetailsPeers(
         }
         peers = read.first; blocks = read.second
         // A change's own result stays visible across the re-read that follows it.
-        if (read.first == null) message = "Connected peers could not be read. The local engine may not be running."
+        if (read.first == null) message = tr("local_peer_blocks.connected_peers_could_not_be_read_the",
+            "Connected peers could not be read. The local engine may not be running.")
         reading = false
     }
     fun change(work: (Long) -> LocalPeerBlocks.Result, done: (LocalPeerBlocks.Result) -> String) {
@@ -249,7 +269,8 @@ internal fun LocalDetailsPeers(
             val result = withContext(Dispatchers.IO) {
                 try { work(now) }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { LocalPeerBlocks.Result.Refused("The change could not be made.") }
+                catch (_: Exception) { LocalPeerBlocks.Result.Refused(tr("common.the_change_could_not_be_made",
+                    "The change could not be made.")) }
             }
             val previous = blocks
             blocks = withContext(Dispatchers.IO) {
@@ -269,7 +290,7 @@ internal fun LocalDetailsPeers(
             message = withContext(Dispatchers.IO) {
                 try { port.addReviewed(owner, address, peerPort) }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { "The peer could not be added." }
+                catch (_: Exception) { tr("local_peer_blocks.the_peer_could_not_be_added", "The peer could not be added.") }
             }
             busy = false
             request++
@@ -277,94 +298,115 @@ internal fun LocalDetailsPeers(
     }
     ReadWhenShown(infoHash) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PartRead("Connected peers", if (peers == null) "Show connected peers" else "Show connected peers again", !reading && !busy, ChunksSemantics.DETAILS_LOCAL_PEERS) { message = null; confirm = null; peers = null; request++ }
-        if (reading) Text("Reading this transfer's peers…", style = MaterialTheme.typography.bodyMedium)
+        PartRead(tr("common.connected_peers", "Connected peers"), if (peers == null) tr("common.show_connected_peers", "Show connected peers") else tr("common.show_connected_peers_again",
+            "Show connected peers again"), !reading && !busy, ChunksSemantics.DETAILS_LOCAL_PEERS) { message = null; confirm = null; peers = null; request++ }
+        if (reading) Text(tr("local_peer_blocks.reading_this_transfers_peers", "Reading this transfer's peers…"), style = MaterialTheme.typography.bodyMedium)
         val current = peers
         if (!reading && current != null) {
-            Text(if (current.isEmpty()) "No peers are connected to this transfer now." else
-                "${current.size} connections at last refresh. Client names are self-reported.",
+            Text(if (current.isEmpty()) tr("local_peer_blocks.no_peers_are_connected_to_this_transfer",
+                "No peers are connected to this transfer now.") else
+                tr("local_peer_blocks.connections_at_last_refresh_client_names_are",
+                    "{currentCount} connections at last refresh. Client names are self-reported.",
+                    current.size),
                 style = MaterialTheme.typography.bodyMedium)
             if (current.isNotEmpty()) {
                 val totals = current.groupingBy { it.socket.label }.eachCount().toSortedMap()
                 val ipv6 = current.count { ':' in it.address }
-                Text("Peer protocol flags at last refresh. Message Stream Encryption (MSE) is obfuscation. " +
-                    "These flags do not verify peer identity or tracker TLS.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("local_peer_blocks.peer_protocol_flags_at_last_refresh_message",
+                    "Peer protocol flags at last refresh. Message Stream Encryption (MSE) is obfuscation. These flags do not verify " +
+                    "peer identity or tracker TLS."), style = MaterialTheme.typography.bodySmall)
                 val protection = current.groupingBy { it.protection.label }.eachCount().toSortedMap()
                 val summary = listOf(totals.entries.joinToString(" · ") { "${it.key} ${it.value}" },
                     "IPv4 ${current.size - ipv6} · IPv6 $ipv6",
                     protection.entries.joinToString(" · ") { "${it.key} ${it.value}" })
-                CopyableClientSettingValues(infoHash to request, summary, "Copy connection counts") {
+                CopyableClientSettingValues(infoHash to request, summary, tr("local_peer_blocks.copy_connection_counts",
+                    "Copy connection counts")) {
                     peers === current && !reading && !busy
                 }
             }
             val first = page * MAX_SHOWN
             val end = minOf(first + MAX_SHOWN, current.size)
             if (current.size > MAX_SHOWN) {
-                Text("Connections ${first + 1}–$end of ${current.size}")
+                Text(tr("local_peer_blocks.connections_of", "Connections {first}–{end} of {currentCount}", first + 1, end, current.size))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton({ confirm = null; page = (page - 1).coerceAtLeast(0) }, enabled = page > 0 && !busy,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous peers") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_peer_blocks.previous_peers", "Previous peers")) }
                     OutlinedButton({ confirm = null; page = (page + 1).coerceAtMost(current.lastIndex / MAX_SHOWN) }, enabled = end < current.size && !busy,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Next peers") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_peer_blocks.next_peers", "Next peers")) }
                 }
             }
             current.subList(first, end).forEach { peer ->
-                Text("${peer.address} · ${peer.client.ifBlank { "unnamed client" }} · " +
-                    (if (peer.outgoing) "Chunks connected to it" else "it connected to Chunks") +
-                    " · ↓ ${rate(peer.downBytesPerSecond)} ↑ ${rate(peer.upBytesPerSecond)}",
+                Text(tr("local_peer_blocks.chunks_connected_to_it",
+                    "{address} · {ifBlank} · {outgoing, select, yes {Chunks connected to it} other {it connected to Chunks}} · ↓ " +
+                    "{downBytesPerSecond} ↑ {upBytesPerSecond}",
+                    peer.address, peer.client.ifBlank { tr("common.unnamed_client", "unnamed client") }, peer.outgoing, rate(peer.downBytesPerSecond), rate(peer.upBytesPerSecond)),
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.row"))
-                Text(peer.socket.label + if (':' in peer.address) " · IPv6" else " · IPv4",
+                Text(peer.socket.label + if (':' in peer.address) tr("local_peer_blocks.ipv6", " · IPv6") else tr("local_peer_blocks.ipv4", " · IPv4"),
                     style = MaterialTheme.typography.bodySmall)
                 Text(peer.protection.label, style = MaterialTheme.typography.bodySmall)
                 if (peer.address !in blocks) OutlinedButton(onClick = { confirm = peer.address; message = null }, enabled = !busy,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.block")) {
-                    Text("Block ${peer.address}…")
+                    Text(tr("local_peer_blocks.block", "Block {address}…", peer.address))
                 }
                 if (confirm == peer.address) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Block ${peer.address}? Chunks will disconnect it and refuse connections to and from this " +
-                        "exact address for every transfer on this device. Other addresses, including others on the " +
-                        "same network, are not affected.", style = MaterialTheme.typography.bodyMedium,
+                    Text(tr("local_peer_blocks.block_chunks_will_disconnect_it_and_refuse",
+                        "Block {address}? Chunks will disconnect it and refuse connections to and from this exact address for every " +
+                        "transfer on this device. Other addresses, including others on the same network, are not affected.",
+                        peer.address), style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.semantics { heading() })
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf("For 1 day" to LocalPeerBlocks.DAY, "For 7 days" to 7 * LocalPeerBlocks.DAY,
-                            "Until I unblock it" to LocalPeerBlockStore.FOREVER).forEach { (label, span) ->
+                            tr("local_peer_blocks.until_i_unblock_it", "Until I unblock it") to LocalPeerBlockStore.FOREVER).forEach { (label, span) ->
                             OutlinedButton(onClick = {
                                 change({ now ->
                                     val until = if (span == 0L) 0L else now + span
                                     if (reviewed == null) port.block(peer.address, until, now)
                                     else port.blockReviewed(reviewed, peer.address, until, now)
                                 }) { r -> when (r) {
-                                    LocalPeerBlocks.Result.Applied -> "${peer.address} is blocked."
-                                    LocalPeerBlocks.Result.SavedNotConfirmed -> "${peer.address} was saved as blocked, but the " +
-                                        "engine did not confirm it. It is applied the next time the engine starts."
+                                    LocalPeerBlocks.Result.Applied -> tr("local_peer_blocks.is_blocked",
+                                        "{address} is blocked.",
+                                        peer.address)
+                                    LocalPeerBlocks.Result.SavedNotConfirmed -> tr("local_peer_blocks.was_saved_as_blocked_but_the_engine",
+                                        "{address} was saved as blocked, but the engine did not confirm it. It is applied the next " +
+                                        "time the engine starts.",
+                                        peer.address)
                                     is LocalPeerBlocks.Result.Refused -> r.reason
                                 } }
                             }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)
                                 .testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.confirm")) { Text(label) }
                         }
                         OutlinedButton(onClick = { confirm = null }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Cancel")
+                            Text(tr("common.cancel", "Cancel"))
                         }
                     }
                 }
             }
         }
         if (!reading && peers != null && blocks.isNotEmpty()) {
-            Text("Blocked on this device (${blocks.size})", style = MaterialTheme.typography.titleSmall,
+            Text(tr("local_peer_blocks.blocked_on_this_device", "Blocked on this device ({blocksCount})", blocks.size), style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() })
             blocks.entries.sortedBy { it.key }.forEach { (address, expires) ->
-                Text(address + if (expires == LocalPeerBlockStore.FOREVER) " · until you unblock it" else
-                    " · until " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(expires)),
+                Text(address + if (expires == LocalPeerBlockStore.FOREVER) tr("local_peer_blocks.until_you_unblock_it",
+                    " · until you unblock it") else
+                    tr("local_peer_blocks.until",
+                        " · until {mediumFormat}",
+                        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(expires))),
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = {
                     change({ now -> port.unblock(address, now) }) { r -> when (r) {
-                        LocalPeerBlocks.Result.Applied -> "$address is no longer blocked."
-                        LocalPeerBlocks.Result.SavedNotConfirmed -> "$address was removed from the list, but the engine did " +
-                            "not confirm it. It stays blocked until the engine restarts."
+                        LocalPeerBlocks.Result.Applied -> tr("local_peer_blocks.is_no_longer_blocked",
+                            "{address} is no longer blocked.",
+                            address)
+                        LocalPeerBlocks.Result.SavedNotConfirmed -> tr("local_peer_blocks.was_removed_from_the_list_but_the",
+                            "{address} was removed from the list, but the engine did not confirm it. It stays blocked until the " +
+                            "engine restarts.",
+                            address)
                         is LocalPeerBlocks.Result.Refused -> r.reason
                     } }
                 }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)
-                    .testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.unblock")) { Text("Unblock $address") }
+                    .testTag("${ChunksSemantics.DETAILS_LOCAL_PEERS}.unblock")) { Text(tr("local_peer_blocks.unblock",
+                        "Unblock {address}",
+                        address)) }
             }
         }
         if (!reading && peers != null && reviewed != null)

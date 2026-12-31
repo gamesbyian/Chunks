@@ -132,7 +132,7 @@ class SaveFileTest {
 
     @Test fun aSetupIsSavedWhereThePersonChoosesAndCancellingIsTold() {
         val entry = PortableSetup.Entry(RemoteBackendKind.DELUGE, "Home", "https://d.example.com/json")
-        rule.setContent { PortableSetupPanel(listOf(entry), true) {} }
+        rule.setContent { PortableSetupPanel(listOf(entry), true) { _, _ -> } }
         rule.onNodeWithTag("chunks.connections.portable_setup.export").performClick()
         fun answer(result: Int, data: Intent?) {
             rule.onNodeWithTag("chunks.connections.portable_setup.save_file").performClick()

@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * One non-persistent navigation promise, never remote Add or login authority.
  *
@@ -17,7 +19,8 @@ internal class SavedAddProfileReconnect {
     val awaitingAuthentication: Boolean get() = requestedAccountScope != null
 
     fun requestAuthentication(exactAccountScope: String) {
-        require(exactAccountScope.isNotBlank()) { "Saved Add target must have an exact account scope" }
+        require(exactAccountScope.isNotBlank()) { tr("saved_add_profile_reconnect.saved_add_target_must_have_an_exact",
+            "Saved Add target must have an exact account scope") }
         requestedAccountScope = exactAccountScope
     }
 

@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun addedTransferViewKey(query: String, filterName: String) = query + "\u0000" + filterName
 
@@ -23,10 +24,11 @@ internal fun addedTransferViewKey(query: String, filterName: String) = query + "
 @Composable
 internal fun LocalAddedHiddenNotice(
     onShowAll: () -> Unit,
-    showAllLabel: String = "Show all local transfers"
+    showAllLabel: String = tr("local_added_hidden_notice.show_all_local_transfers", "Show all local transfers")
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Your new transfer was added but is hidden by the current search or filter.",
+        Text(tr("local_added_hidden_notice.your_new_transfer_was_added_but_is",
+            "Your new transfer was added but is hidden by the current search or filter."),
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         OutlinedButton(onClick = onShowAll,

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One Details registration. Never a general-purpose hash-to-GID resolver or an Add target. */
 internal class Aria2LifecycleClient(
@@ -28,7 +29,8 @@ internal class Aria2LifecycleClient(
     override suspend fun transferLimits() = read.transferLimits(reviewed)
 
     override suspend fun changeLimit(hash: String, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
-        if (!supportsLimits(hash)) ClientOperationOutcome.Refused(hash, "Review this transfer again")
+        if (!supportsLimits(hash)) ClientOperationOutcome.Refused(hash, tr("rpc.aria2_lifecycle_client.review_this_transfer_again",
+            "Review this transfer again"))
         else read.changeTransferLimit(reviewed, before, field, target)
 
     suspend fun reviewQueue() = read.admission(reviewed)
@@ -65,7 +67,8 @@ internal class Aria2LifecycleClient(
         val current = rows.singleOrNull { it.infoHash == hash }
         if (current == null && rows.none { it.gid == reviewed.gid }) return null
         if (current == null || current.gid != reviewed.gid || current.name != reviewed.name ||
-            current.reportedDirectory != reviewed.reportedDirectory) throw IOException("aria2 registration changed")
+            current.reportedDirectory != reviewed.reportedDirectory) throw IOException(tr("common.aria2_registration_changed",
+                "aria2 registration changed"))
         return current.asClientTorrent()
     }
 
@@ -75,7 +78,8 @@ internal class Aria2LifecycleClient(
         else read.change(reviewed, started, othersMayStart)
     }
 
-    private fun unsupported(): Nothing = throw ClientRefusedException("Unavailable for this aria2 registration")
+    private fun unsupported(): Nothing = throw ClientRefusedException(tr("rpc.aria2_lifecycle_client.unavailable_for_this_aria2_registration",
+        "Unavailable for this aria2 registration"))
     override suspend fun files(hash: String): List<ClientFile> {
         if (!selectable || hash != reviewed.infoHash) unsupported()
         return read.selection(reviewed)

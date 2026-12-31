@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The client's alternative-speed schedule: while [enabled], the client switches between its normal
@@ -82,16 +83,18 @@ internal class ClientScheduleEditor(
 
     companion object {
         fun representable(kind: TorrentClientKind, field: ScheduleField, target: ScheduleTarget): String? = when (field) {
-            ScheduleField.ENABLED -> if (target is ScheduleTarget.Switch) null else "Choose on or off"
+            ScheduleField.ENABLED -> if (target is ScheduleTarget.Switch) null else tr("common.choose_on_or_off", "Choose on or off")
             ScheduleField.START, ScheduleField.END ->
-                if ((target as? ScheduleTarget.Minute)?.minute in 0..1439) null else "Choose a time between 00:00 and 23:59"
+                if ((target as? ScheduleTarget.Minute)?.minute in 0..1439) null else tr("rpc.client_schedule_edit.choose_a_time_between_00_00_and",
+                    "Choose a time between 00:00 and 23:59")
             ScheduleField.DAYS -> when (val days = (target as? ScheduleTarget.Days)?.days) {
-                null -> "Choose days"
+                null -> tr("common.choose_days", "Choose days")
                 is NativeSchedule.Days.Specific -> when {
                     days.isoDays.isEmpty() || days.isoDays.any { it !in 1..7 } || days.isoDays != days.isoDays.distinct().sorted() ->
-                        "Choose at least one day"
+                        tr("rpc.client_schedule_edit.choose_at_least_one_day", "Choose at least one day")
                     kind == TorrentClientKind.QBITTORRENT && days.isoDays.size != 1 ->
-                        "qBittorrent schedules every day, weekdays, weekends or one day"
+                        tr("common.qbittorrent_schedules_every_day_weekdays_weekends_or",
+                            "qBittorrent schedules every day, weekdays, weekends or one day")
                     else -> null
                 }
                 else -> null

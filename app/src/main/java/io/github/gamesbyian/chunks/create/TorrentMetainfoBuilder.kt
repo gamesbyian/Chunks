@@ -8,6 +8,7 @@ import java.net.URI
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Builds BitTorrent v1, v2 or hybrid v1 + v2 (BEP 52) metainfo from caller-supplied file streams, without the
@@ -89,7 +90,7 @@ object TorrentMetainfoBuilder {
         torrent: ByteArray, pieceLength: Int, pieceCount: Int, totalBytes: Long, magnet: String?, hash: String
     ) : Created(torrent, pieceLength, pieceCount, totalBytes, magnet, 0, hash)
 
-    class Cancelled : Exception("Torrent creation was cancelled")
+    class Cancelled : Exception(tr("create.torrent_metainfo_builder.torrent_creation_was_cancelled", "Torrent creation was cancelled"))
 
     fun autoPieceLength(totalBytes: Long): Int {
         var piece = MIN_PIECE.toLong()
@@ -108,12 +109,15 @@ object TorrentMetainfoBuilder {
         request: Request, v2Only: Boolean,
         onProgress: (Long) -> Unit = {}, isCancelled: () -> Boolean = { false }
     ): Created {
-        require(!v2Only || (!request.hybrid && !request.alignFiles)) { "v2-only has no v1 layout" }
+        require(!v2Only || (!request.hybrid && !request.alignFiles)) { tr("create.torrent_metainfo_builder.v2_only_has_no_v1_layout",
+            "v2-only has no v1 layout") }
         val includeV2 = request.hybrid || v2Only
         val name = request.name
         val nameBytes = checkedSegmentBytes(name)
         val requested = request.entries
-        require(requested.size in 1..MAX_FILES) { "Choose between 1 and $MAX_FILES files" }
+        require(requested.size in 1..MAX_FILES) { tr("create.torrent_metainfo_builder.choose_between_1_and_files",
+            "Choose between 1 and {maxFILES} files",
+            MAX_FILES) }
         val encodedSegments = if (includeV2) hashMapOf(name to nameBytes) else null
         val single = requested.size == 1 && requested.single().path == listOf(name)
         val seenFiles = HashSet<List<String>>()
@@ -121,68 +125,81 @@ object TorrentMetainfoBuilder {
         var total = 0L
         for (entry in requested) {
             val path = entry.path
-            require(path.size in 1..64) { "Invalid file path depth" }
+            require(path.size in 1..64) { tr("common.invalid_file_path_depth", "Invalid file path depth") }
             for (segment in path) {
                 if (encodedSegments != null) encodedSegments.getOrPut(segment) { checkedSegmentBytes(segment) }
                 else checkedSegmentBytes(segment)
             }
-            require(path !in seenFiles && path !in seenParents) { "Duplicate or conflicting file path: ${path.joinToString("/")}" }
+            require(path !in seenFiles && path !in seenParents) { tr("create.torrent_metainfo_builder.duplicate_or_conflicting_file_path",
+                "Duplicate or conflicting file path: {path}",
+                path.joinToString("/")) }
             for (i in 1 until path.size) {
                 val parent = path.take(i)
-                require(parent !in seenFiles) { "File path conflicts with a folder: ${path.joinToString("/")}" }
+                require(parent !in seenFiles) { tr("create.torrent_metainfo_builder.file_path_conflicts_with_a_folder",
+                    "File path conflicts with a folder: {path}",
+                    path.joinToString("/")) }
                 seenParents += parent
             }
             seenFiles += path
-            require(entry.sizeBytes >= 0) { "Negative file size" }
-            require(total <= Long.MAX_VALUE - entry.sizeBytes) { "Total size overflow" }
+            require(entry.sizeBytes >= 0) { tr("create.torrent_metainfo_builder.negative_file_size", "Negative file size") }
+            require(total <= Long.MAX_VALUE - entry.sizeBytes) { tr("create.torrent_metainfo_builder.total_size_overflow",
+                "Total size overflow") }
             total += entry.sizeBytes
         }
-        require(total > 0) { "The chosen files are empty" }
+        require(total > 0) { tr("create.torrent_metainfo_builder.the_chosen_files_are_empty", "The chosen files are empty") }
         // A hybrid's v1 file list follows the v2 tree's unsigned UTF-8 key order.
         val entries = if (encodedSegments == null) requested else requested.sortedWith { a, b ->
             comparePaths(a.path, b.path, encodedSegments)
         }
         val mirrors = request.webSeeds.toList()
-        require(!request.private || mirrors.isEmpty()) { "Remove web seeds before creating a private torrent" }
+        require(!request.private || mirrors.isEmpty()) { tr("create.torrent_metainfo_builder.remove_web_seeds_before_creating_a_private",
+            "Remove web seeds before creating a private torrent") }
         require(mirrors.size <= 20 && mirrors.distinct().size == mirrors.size) {
-            "Enter up to 20 distinct web seeds"
+            tr("create.torrent_metainfo_builder.enter_up_to_20_distinct_web_seeds", "Enter up to 20 distinct web seeds")
         }
         mirrors.forEach { validateMirror(it, single) }
         // A web server hands the files to anyone, so it would defeat the certificate.
-        require(request.peerRoot == null || mirrors.isEmpty()) { "Remove web seeds from a torrent that needs peer certificates" }
+        require(request.peerRoot == null || mirrors.isEmpty()) { tr("create.torrent_metainfo_builder.remove_web_seeds_from_a_torrent_that",
+            "Remove web seeds from a torrent that needs peer certificates") }
         val similar = request.similarV1.map { it.lowercase(Locale.ROOT) }
         val collections = request.collectionNames.toList()
         require(!request.private || (similar.isEmpty() && collections.isEmpty())) {
-            "Remove public torrent links and collection names before creating a private torrent"
+            tr("create.torrent_metainfo_builder.remove_public_torrent_links_and_collection_names",
+                "Remove public torrent links and collection names before creating a private torrent")
         }
         require(similar.size <= 20 && similar.distinct().size == similar.size &&
             similar.all { it.matches(Regex("[0-9a-f]{40}")) && it.any { c -> c != '0' } }) {
-            "Enter up to 20 distinct full 40-digit hexadecimal v1 info hashes"
+            tr("create.torrent_metainfo_builder.enter_up_to_20_distinct_full_40",
+                "Enter up to 20 distinct full 40-digit hexadecimal v1 info hashes")
         }
         require(collections.size <= 20 && collections.distinct().size == collections.size &&
             collections.all { text -> text.isNotBlank() && text == text.trim() &&
                 text.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() } &&
                 text.encodeToByteArray().size <= 128 && text.encodeToByteArray().decodeToString() == text }) {
-            "Enter up to 20 distinct collection names, each up to 128 UTF-8 bytes"
+            tr("create.torrent_metainfo_builder.enter_up_to_20_distinct_collection_names",
+                "Enter up to 20 distinct collection names, each up to 128 UTF-8 bytes")
         }
         val trackers = request.trackerTiers.map { tier -> tier.map(::tracker) }.filter { it.isNotEmpty() }
         val addresses = request.bootstrapNodes.toList()
         require(addresses.isEmpty() || (!request.private && trackers.isEmpty())) {
-            "DHT bootstrap nodes require a public trackerless torrent"
+            tr("create.torrent_metainfo_builder.dht_bootstrap_nodes_require_a_public_trackerless",
+                "DHT bootstrap nodes require a public trackerless torrent")
         }
         require(addresses.size <= 8 && addresses.distinct().size == addresses.size) {
-            "Use at most eight distinct DHT bootstrap nodes"
+            tr("create.torrent_metainfo_builder.use_at_most_eight_distinct_dht_bootstrap", "Use at most eight distinct DHT bootstrap nodes")
         }
         val nodes = addresses.map(::bootstrapNode)
         val pieceLength = if (request.pieceLength == 0) autoPieceLength(total) else request.pieceLength
         require(pieceLength in MIN_PIECE..MAX_PIECE && pieceLength and (pieceLength - 1) == 0) {
-            "Piece size must be a power of two between 16 KiB and 16 MiB"
+            tr("create.torrent_metainfo_builder.piece_size_must_be_a_power_of",
+                "Piece size must be a power of two between 16 KiB and 16 MiB")
         }
 
         val padding = IntArray(entries.size)
         if ((request.alignFiles || request.hybrid) && entries.size > 1) {
             require(entries.none { it.path.first().equals(".pad", ignoreCase = true) }) {
-                "Rename the top-level .pad entry before aligning files"
+                tr("create.torrent_metainfo_builder.rename_the_top_level_pad_entry_before",
+                    "Rename the top-level .pad entry before aligning files")
             }
             val lastPayload = entries.indexOfLast { it.sizeBytes > 0 }
             for (index in 0 until lastPayload) {
@@ -190,9 +207,11 @@ object TorrentMetainfoBuilder {
                 if (remainder != 0) padding[index] = pieceLength - remainder
             }
         }
-        require(entries.size + padding.count { it > 0 } <= MAX_FILES) { "File alignment exceeds the metainfo file limit" }
+        require(entries.size + padding.count { it > 0 } <= MAX_FILES) { tr("create.torrent_metainfo_builder.file_alignment_exceeds_the_metainfo_file_limit",
+            "File alignment exceeds the metainfo file limit") }
         val paddingBytes = padding.sumOf { it.toLong() }
-        require(total <= Long.MAX_VALUE - paddingBytes) { "Aligned torrent size overflow" }
+        require(total <= Long.MAX_VALUE - paddingBytes) { tr("create.torrent_metainfo_builder.aligned_torrent_size_overflow",
+            "Aligned torrent size overflow") }
         val v2 = if (includeV2) ArrayList<Pair<ByteArray, ByteArray?>?>(entries.size) else null
         // Compare the same source bytes with browser peers without reopening the document.
         val browserDigest = if (!request.private && request.peerRoot == null && !includeV2 && entries.size == 1 && total in 1L..67_108_864L)
@@ -252,11 +271,12 @@ object TorrentMetainfoBuilder {
         if (nodes.isNotEmpty()) root["nodes"] = nodes
         if (mirrors.isNotEmpty()) root["url-list"] = mirrors
         request.comment?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            require(it.length <= 1024 && it.none { c -> c.code < 32 && c != '\n' }) { "Invalid comment" }
+            require(it.length <= 1024 && it.none { c -> c.code < 32 && c != '\n' }) { tr("create.torrent_metainfo_builder.invalid_comment",
+                "Invalid comment") }
             root["comment"] = it
         }
         root["created by"] = "Chunks"
-        request.creationDate?.let { require(it > 0) { "Invalid creation date" }; root["creation date"] = it }
+        request.creationDate?.let { require(it > 0) { tr("create.torrent_metainfo_builder.invalid_creation_date", "Invalid creation date") }; root["creation date"] = it }
         root["info"] = Bencode.Raw(infoBytes)
         // BEP 52: always present for v2 metainfo, empty when no file is longer than a piece.
         if (v2 != null) root["piece layers"] = layers
@@ -301,7 +321,9 @@ object TorrentMetainfoBuilder {
                     if (isCancelled()) throw Cancelled()
                     val want = minOf(buffer.size.toLong(), remaining, (pieceLength - inPiece).toLong()).toInt()
                     val read = input.read(buffer, 0, want)
-                    check(read > 0) { "${entry.path.joinToString("/")} is shorter than expected; it may have changed" }
+                    check(read > 0) { tr("create.torrent_metainfo_builder.is_shorter_than_expected_it_may_have",
+                        "{path} is shorter than expected; it may have changed",
+                        entry.path.joinToString("/")) }
                     sha1?.update(buffer, 0, read)
                     browserDigest?.update(buffer, 0, read)
                     fileHasher?.update(buffer, read)
@@ -312,7 +334,9 @@ object TorrentMetainfoBuilder {
                         onProgress(hashed)
                     }
                 }
-                check(input.read() == -1) { "${entry.path.joinToString("/")} is longer than expected; it may have changed" }
+                check(input.read() == -1) { tr("create.torrent_metainfo_builder.is_longer_than_expected_it_may_have",
+                    "{path} is longer than expected; it may have changed",
+                    entry.path.joinToString("/")) }
             }
             v2?.add(fileHasher?.finish(entry.sizeBytes))
             if (v2Only) {
@@ -348,12 +372,14 @@ object TorrentMetainfoBuilder {
     }
 
     private fun checkedSegmentBytes(value: String): ByteArray {
-        require(value.length in 1..1024) { "Unsafe or empty name: $value" }
+        require(value.length in 1..1024) { tr("create.torrent_metainfo_builder.unsafe_or_empty_name",
+            "Unsafe or empty name: {value}",
+            value) }
         val bytes = value.toByteArray(Charsets.UTF_8)
         require(bytes.size <= 1024 &&
             value != "." && value != ".." &&
             value.none { it == '/' || it == '\\' || it.code < 32 || it.code == 127 }) {
-            "Unsafe or empty name: $value"
+            tr("create.torrent_metainfo_builder.unsafe_or_empty_name", "Unsafe or empty name: {value}", value)
         }
         return bytes
     }
@@ -361,7 +387,8 @@ object TorrentMetainfoBuilder {
     // Publishing credentials or local addresses to everyone who gets the torrent
     // cannot be undone. This offline syntax check never resolves or probes a host.
     internal fun validateMirror(value: String, single: Boolean) {
-        val problem = "Use a public HTTPS web seed without login, query, fragment or custom port"
+        val problem = tr("create.torrent_metainfo_builder.use_a_public_https_web_seed_without",
+            "Use a public HTTPS web seed without login, query, fragment or custom port")
         require(value.length in 1..2048 && value.all { it.code in 33..126 }) { problem }
         val uri = try { URI(value) } catch (_: Exception) { throw IllegalArgumentException(problem) }
         val host = uri.host.orEmpty().lowercase(Locale.ROOT)
@@ -372,13 +399,15 @@ object TorrentMetainfoBuilder {
             uri.rawPath.startsWith("/") && uri.normalize() == uri &&
             uri.path.split('/').none { it == "." || it == ".." } &&
             uri.path.none { it.isISOControl() || it == '\\' }) { problem }
-        require(single || value.endsWith('/')) { "Folder web seeds need a base address ending in /" }
+        require(single || value.endsWith('/')) { tr("create.torrent_metainfo_builder.folder_web_seeds_need_a_base_address",
+            "Folder web seeds need a base address ending in /") }
     }
 
     /** Tracker URLs only; a URL with embedded credentials is refused, never silently kept. */
     /** Numeric input only. Never resolve a name, import a local address or contact a node here. */
     internal fun bootstrapNode(value: String): List<Any> {
-        val error = "Use a public numeric IPv4 address and UDP port 1024–65535, one per line"
+        val error = tr("create.torrent_metainfo_builder.use_a_public_numeric_ipv4_address_and",
+            "Use a public numeric IPv4 address and UDP port 1024–65535, one per line")
         require(value.length in 12..21) { error }
         val host = value.substringBefore(':')
         fun decimal(text: String, range: IntRange): Int {
@@ -401,11 +430,12 @@ object TorrentMetainfoBuilder {
 
     private fun tracker(value: String): String {
         val url = value.trim()
-        val uri = try { URI(url) } catch (_: Exception) { throw IllegalArgumentException("Invalid tracker URL") }
+        val uri = try { URI(url) } catch (_: Exception) { throw IllegalArgumentException(tr("create.torrent_metainfo_builder.invalid_tracker_url",
+            "Invalid tracker URL")) }
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
         require(url.length <= 2048 && (scheme == "http" || scheme == "https" || scheme == "udp") &&
             !uri.isOpaque && !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.rawFragment == null &&
-            (scheme != "udp" || uri.port in 1..65535)) { "Invalid tracker URL" }
+            (scheme != "udp" || uri.port in 1..65535)) { tr("create.torrent_metainfo_builder.invalid_tracker_url", "Invalid tracker URL") }
         return url
     }
 
@@ -437,7 +467,7 @@ internal object Bencode {
                     .forEach { (key, item) -> bytes(out, key); write(out, item) }
                 out.write('e'.code)
             }
-            else -> error("Cannot bencode ${value::class}")
+            else -> error(tr("create.torrent_metainfo_builder.cannot_bencode", "Cannot bencode {value}", value::class))
         }
     }
 

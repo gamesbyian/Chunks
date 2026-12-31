@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import io.github.gamesbyian.chunks.l10n.tr
 
 private enum class HistoryAction { LOAD, SAVE, FORGET, IDLE }
 
@@ -41,18 +42,23 @@ internal fun AtomMatchControls(url: String, expectedDigest: () -> String?, enabl
         }
         if (active()) {
             previous = result?.first
-            message = if (result?.second == true) "" else "Could not confirm local history."
+            message = if (result?.second == true) "" else tr("create.atom_match_controls.could_not_confirm_local_history",
+                "Could not confirm local history.")
         }
         action = HistoryAction.IDLE
     }
     previous?.let {
-        Text("Last saved public match for this exact export and URL · $it. Current reachability and seeding are unknown.")
+        Text(tr("create.atom_match_controls.last_saved_public_match_for_this_exact",
+            "Last saved public match for this exact export and URL · {value}. Current reachability and seeding are unknown.",
+            it))
         OutlinedButton({ action = HistoryAction.FORGET }, Modifier.heightIn(min = 48.dp),
-            enabled = enabled && action == HistoryAction.IDLE) { Text("Forget saved match") }
+            enabled = enabled && action == HistoryAction.IDLE) { Text(tr("create.atom_match_controls.forget_saved_match",
+                "Forget saved match")) }
     }
     if (checked != null && checked.second != previous) {
         OutlinedButton({ action = HistoryAction.SAVE }, Modifier.heightIn(min = 48.dp),
-            enabled = enabled && action == HistoryAction.IDLE) { Text("Remember this match on this device") }
+            enabled = enabled && action == HistoryAction.IDLE) { Text(tr("create.atom_match_controls.remember_this_match_on_this_device",
+                "Remember this match on this device")) }
     }
     if (message.isNotEmpty()) Text(message)
 }

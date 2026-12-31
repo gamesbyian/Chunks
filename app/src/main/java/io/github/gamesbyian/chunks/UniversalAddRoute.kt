@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** RAM-only navigation identity. The selected target does not grant authentication or Add. */
 internal sealed interface UniversalAddRouteTarget {
@@ -46,8 +47,9 @@ internal fun UniversalAddRoute(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Add a transfer", style = MaterialTheme.typography.titleLarge)
-                Text("Your Add source is retained. Reconnect to the selected client in Connections or choose another destination here.")
+                Text(tr("common.add_a_transfer", "Add a transfer"), style = MaterialTheme.typography.titleLarge)
+                Text(tr("universal_add_route.your_add_source_is_retained_reconnect_to",
+                    "Your Add source is retained. Reconnect to the selected client in Connections or choose another destination here."))
                 destinationPicker()
                 UniversalAddBackAction(onBack)
             }

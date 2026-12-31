@@ -26,6 +26,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Lives inside the selected registration's credential, lifecycle and privacy scope. */
 @Composable
@@ -43,9 +44,10 @@ internal fun SelectedClientInventory(
     OutlinedButton(onClick = {
         if (!current() || sharing) return@OutlinedButton
         sharing = true
-        notice = "Checking this registration…"
+        notice = tr("snapshots.selected_client_inventory.checking_this_registration", "Checking this registration…")
         scope.launch {
-            val refusal = "Cannot confirm the selected registration. Refresh Details before exporting."
+            val refusal = tr("snapshots.selected_client_inventory.cannot_confirm_the_selected_registration_refresh_details",
+                "Cannot confirm the selected registration. Refresh Details before exporting.")
             try {
                 check(current() && withTimeout(45_000) { checkRegistration() } && current())
                 val bytes = withContext(Dispatchers.Default) {
@@ -66,21 +68,28 @@ internal fun SelectedClientInventory(
             }
         }
     }, enabled = enabled && !sharing, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Review $client inventory snapshot")
+        Text(tr("snapshots.selected_client_inventory.review_inventory_snapshot", "Review {client} inventory snapshot", client))
     }
     val bytes = prepared
     if (bytes != null) ReviewableAlertDialog(
         onDismissRequest = { prepared = null },
-        title = { Text("Export one inventory record?") },
+        title = { Text(tr("snapshots.selected_client_inventory.export_one_inventory_record", "Export one inventory record?")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Verified $client inventory · ${bytes.size} bytes")
-                Text("This .chunksnap includes the time, name and v1 hash below. These can reveal what you transfer.")
+                Text(tr("snapshots.selected_client_inventory.verified_inventory_bytes",
+                    "Verified {client} inventory · {bytesCount} bytes",
+                    client, bytes.size))
+                Text(tr("snapshots.selected_client_inventory.this_chunksnap_includes_the_time_name_and",
+                    "This .chunksnap includes the time, name and v1 hash below. These can reveal what you transfer."))
                 Text(name)
                 Text(hash.lowercase())
-                Text("Inventory only. No passwords, account addresses, folder fields, metadata files or payloads. You cannot restore the transfer from this record.")
-                Text("Choose a trusted place or app for the file. Older Chunks versions may not recognize this source.")
-                if (sharing) Text("Checking this registration again…")
+                Text(tr("snapshots.selected_client_inventory.inventory_only_no_passwords_account_addresses_folder",
+                    "Inventory only. No passwords, account addresses, folder fields, metadata files or payloads. You cannot restore " +
+                    "the transfer from this record."))
+                Text(tr("common.choose_a_trusted_place_or_app_for",
+                    "Choose a trusted place or app for the file. Older Chunks versions may not recognize this source."))
+                if (sharing) Text(tr("snapshots.selected_client_inventory.checking_this_registration_again",
+                    "Checking this registration again…"))
             }
         },
         confirmButton = {
@@ -88,14 +97,16 @@ internal fun SelectedClientInventory(
                 if (sharing || !current()) return@TextButton
                 sharing = true
                 scope.launch {
-                    val refusal = "Could not verify this snapshot. Refresh Details before sharing again."
+                    val refusal = tr("snapshots.selected_client_inventory.could_not_verify_this_snapshot_refresh_details",
+                        "Could not verify this snapshot. Refresh Details before sharing again.")
                     try {
                         fun ready() = prepared === bytes && current()
                         check(ready() && withTimeout(45_000) { checkRegistration() } && ready())
                         if (toFile) SaveFile.start(context, "chunks-${source.wire}-inventory.chunksnap", "application/octet-stream", bytes)
                         else OwnedDiagnosticShare.shareReviewed(context, "chunks-${source.wire}-inventory.chunksnap",
-                            bytes, "application/octet-stream", "transfer inventory", ::ready)
-                        notice = if (toFile) "" else "Opened sharing for one inventory record. Saving depends on the receiving app."
+                            bytes, "application/octet-stream", tr("common.transfer_inventory", "transfer inventory"), ::ready)
+                        notice = if (toFile) "" else tr("snapshots.selected_client_inventory.opened_sharing_for_one_inventory_record_saving",
+                            "Opened sharing for one inventory record. Saving depends on the receiving app.")
                     } catch (_: TimeoutCancellationException) {
                         notice = refusal
                     } catch (cancel: CancellationException) {
@@ -107,10 +118,11 @@ internal fun SelectedClientInventory(
                         prepared = null
                     }
                 }
-            }) { Text(if (toFile) "Save file" else "Share inventory file") }
+            }) { Text(if (toFile) tr("common.save_file", "Save file") else tr("common.share_inventory_file", "Share inventory file")) }
         },
         dismissButton = {
-            TextButton(onClick = { prepared = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel inventory share") }
+            TextButton(onClick = { prepared = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("snapshots.selected_client_inventory.cancel_inventory_share",
+                "Cancel inventory share")) }
         }
     )
     SaveFileNotice("chunks-${source.wire}-inventory.chunksnap")

@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * The one activity-lifetime owner of the full-inventory media witness.
  *
@@ -73,7 +75,8 @@ class MediaInventoryHost internal constructor(
      * next [feed] built under this generation resumes work.
      */
     fun privacyEpoch(epoch: String) {
-        require(epoch.isNotBlank()) { "Privacy generation witness must be explicit" }
+        require(epoch.isNotBlank()) { tr("common.privacy_generation_witness_must_be_explicit",
+            "Privacy generation witness must be explicit") }
         synchronized(lock) {
             if (closed || currentEpoch == epoch) return
             currentEpoch = epoch

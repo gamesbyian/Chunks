@@ -11,6 +11,7 @@ import io.github.gamesbyian.chunks.media.MediaHttpException
 import io.github.gamesbyian.chunks.media.MediaHttpFailure
 import io.github.gamesbyian.chunks.media.whileAllowed
 import java.io.ByteArrayOutputStream
+import io.github.gamesbyian.chunks.l10n.tr
 
 sealed class ArtworkLoadResult {
     data class Loaded(val bitmap: Bitmap, val source: ArtworkCandidate, val fromCache: Boolean) : ArtworkLoadResult()
@@ -31,7 +32,7 @@ object ArtworkComposer {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
-            ?: return null to "Image could not be decoded"
+            ?: return null to tr("artwork.artwork_repository.image_could_not_be_decoded", "Image could not be decoded")
         return bmp to null
     }
 
@@ -130,7 +131,7 @@ class ArtworkRepository(
                 is ArtworkLoadResult.Unavailable -> reasons.addAll(r.reasons)
             }
         }
-        if (candidates.isEmpty()) reasons.add("No artwork offered")
+        if (candidates.isEmpty()) reasons.add(tr("artwork.artwork_repository.no_artwork_offered", "No artwork offered"))
         return ArtworkLoadResult.Unavailable(reasons)
     }
 
@@ -142,7 +143,8 @@ class ArtworkRepository(
         val check = ArtworkBytesPolicy.check(bytes, null)
         if (check is ArtworkBytesCheck.Rejected) return null to check.reason
         val (decoded, err) = ArtworkComposer.decodeBounded(bytes, POSTER_EDGE)
-        if (decoded == null) return null to (err ?: "Image could not be decoded")
+        if (decoded == null) return null to (err ?: tr("artwork.artwork_repository.image_could_not_be_decoded",
+            "Image could not be decoded"))
         val processed = ArtworkComposer.fit(decoded, POSTER_EDGE)
         if (processed !== decoded) decoded.recycle()
         val encoded = ArtworkComposer.encode(processed)
@@ -164,7 +166,8 @@ class ArtworkRepository(
     fun importFromUrl(
         url: String, hostPolicy: MediaHostPolicy = UserImageUrlPolicy.hostPolicy(), requestAllowed: () -> Boolean = { true }
     ): Pair<ArtworkCandidate?, String?> {
-        if (!requestAllowed()) return null to "Image link is no longer authorized"
+        if (!requestAllowed()) return null to tr("artwork.artwork_repository.image_link_is_no_longer_authorized",
+            "Image link is no longer authorized")
         val checked = when (val c = UserImageUrlPolicy.check(url)) {
             is UserImageUrlPolicy.Check.Refused -> return null to c.reason
             is UserImageUrlPolicy.Check.Ok -> c.url
@@ -174,15 +177,19 @@ class ArtworkRepository(
                 mapOf("Accept" to "image/jpeg,image/png,image/webp"), ArtworkBytesPolicy.MAX_BYTES)
         } catch (e: MediaHttpException) {
             return null to when (e.failure) {
-                MediaHttpFailure.BLOCKED_HOST -> "Local or private addresses are not allowed"
-                MediaHttpFailure.TOO_LARGE -> "Image too large"
-                MediaHttpFailure.OFFLINE -> "Offline"
-                MediaHttpFailure.TIMEOUT -> "Timed out"
-                else -> "Download failed"
+                MediaHttpFailure.BLOCKED_HOST -> tr("common.local_or_private_addresses_are_not_allowed",
+                    "Local or private addresses are not allowed")
+                MediaHttpFailure.TOO_LARGE -> tr("common.image_too_large", "Image too large")
+                MediaHttpFailure.OFFLINE -> tr("common.offline", "Offline")
+                MediaHttpFailure.TIMEOUT -> tr("common.timed_out", "Timed out")
+                else -> tr("artwork.artwork_repository.download_failed", "Download failed")
             }
         }
-        if (!requestAllowed()) return null to "Image link is no longer authorized"
-        if (resp.status != 200) return null to "Image link returned ${resp.status}"
+        if (!requestAllowed()) return null to tr("artwork.artwork_repository.image_link_is_no_longer_authorized",
+            "Image link is no longer authorized")
+        if (resp.status != 200) return null to tr("artwork.artwork_repository.image_link_returned",
+            "Image link returned {status}",
+            resp.status)
         val check = ArtworkBytesPolicy.check(resp.body, resp.header("Content-Type"))
         if (check is ArtworkBytesCheck.Rejected) return null to check.reason
         return importLocal(resp.body)
@@ -252,33 +259,44 @@ class ArtworkRepository(
             // derivative was corrupt: a later permitted fetch can repair it.
             if (retainPin && !importedDisk.isPinned(k)) importedDisk.pin(k)
         }
-        if (local) return ArtworkLoadResult.Unavailable(listOf("Your image is no longer stored"))
-        if (disk.isNegative(k)) return ArtworkLoadResult.Unavailable(listOf("Recently failed; will retry later"))
-        if (!allowNetwork || !requestAllowed()) return ArtworkLoadResult.Unavailable(listOf("Not cached; network not allowed"))
-        val policy = hostPolicyFor(c.provider) ?: return ArtworkLoadResult.Unavailable(listOf("Unknown artwork source"))
+        if (local) return ArtworkLoadResult.Unavailable(listOf(tr("artwork.artwork_repository.your_image_is_no_longer_stored",
+            "Your image is no longer stored")))
+        if (disk.isNegative(k)) return ArtworkLoadResult.Unavailable(listOf(tr("artwork.artwork_repository.recently_failed_will_retry_later",
+            "Recently failed; will retry later")))
+        if (!allowNetwork || !requestAllowed()) return ArtworkLoadResult.Unavailable(listOf(tr("artwork.artwork_repository.not_cached_network_not_allowed",
+            "Not cached; network not allowed")))
+        val policy = hostPolicyFor(c.provider) ?: return ArtworkLoadResult.Unavailable(listOf(tr("artwork.artwork_repository.unknown_artwork_source",
+            "Unknown artwork source")))
         val resp = try {
             http.get(c.url, policy.whileAllowed(requestAllowed), mapOf("Accept" to "image/jpeg,image/png,image/webp"), ArtworkBytesPolicy.MAX_BYTES)
         } catch (e: MediaHttpException) {
             // Revocation is not a provider/image failure and must not poison the shared cache.
-            if (!requestAllowed()) return ArtworkLoadResult.Unavailable(listOf("Not cached; network not allowed"))
+            if (!requestAllowed()) return ArtworkLoadResult.Unavailable(listOf(tr("artwork.artwork_repository.not_cached_network_not_allowed",
+                "Not cached; network not allowed")))
             if (e.failure != MediaHttpFailure.OFFLINE) markFailedIfAllowed(k, NEGATIVE_TTL_MS, requestAllowed)
-            return ArtworkLoadResult.Unavailable(listOf(e.message ?: "Download failed"))
+            return ArtworkLoadResult.Unavailable(listOf(e.message ?: tr("artwork.artwork_repository.download_failed", "Download failed")))
         }
-        if (!requestAllowed()) return ArtworkLoadResult.Unavailable(listOf("Not cached; network not allowed"))
-        if (resp.status == 404) { markFailedIfAllowed(k, NOT_FOUND_TTL_MS, requestAllowed); return ArtworkLoadResult.Unavailable(listOf("No image at source")) }
-        if (resp.status != 200) { markFailedIfAllowed(k, NEGATIVE_TTL_MS, requestAllowed); return ArtworkLoadResult.Unavailable(listOf("Image source error ${resp.status}")) }
+        if (!requestAllowed()) return ArtworkLoadResult.Unavailable(listOf(tr("artwork.artwork_repository.not_cached_network_not_allowed",
+            "Not cached; network not allowed")))
+        if (resp.status == 404) { markFailedIfAllowed(k, NOT_FOUND_TTL_MS, requestAllowed); return ArtworkLoadResult.Unavailable(listOf(tr("artwork.artwork_repository.no_image_at_source",
+            "No image at source"))) }
+        if (resp.status != 200) { markFailedIfAllowed(k, NEGATIVE_TTL_MS, requestAllowed); return ArtworkLoadResult.Unavailable(listOf(tr("artwork.artwork_repository.image_source_error",
+            "Image source error {status}",
+            resp.status))) }
         val check = ArtworkBytesPolicy.check(resp.body, resp.header("Content-Type"))
         if (check is ArtworkBytesCheck.Rejected) { markFailedIfAllowed(k, NOT_FOUND_TTL_MS, requestAllowed); return ArtworkLoadResult.Unavailable(listOf(check.reason)) }
         val target = if (role == ArtworkRole.SQUARE) SQUARE_SIZE else POSTER_EDGE
         val (decoded, err) = ArtworkComposer.decodeBounded(resp.body, target)
-        if (decoded == null) { markFailedIfAllowed(k, NOT_FOUND_TTL_MS, requestAllowed); return ArtworkLoadResult.Unavailable(listOf(err ?: "Decode failed")) }
+        if (decoded == null) { markFailedIfAllowed(k, NOT_FOUND_TTL_MS, requestAllowed); return ArtworkLoadResult.Unavailable(listOf(err ?: tr("artwork.artwork_repository.decode_failed",
+            "Decode failed"))) }
         val processed = ArtworkComposer.fit(decoded, target)
         if (processed !== decoded) decoded.recycle()
         val encoded = ArtworkComposer.encode(processed)
         synchronized(mutationLock) {
             // The same lock protects Clear-all. If revocation wins first, no image or
             // negative-cache side effect may reappear on disk or in memory.
-            if (!requestAllowed()) return ArtworkLoadResult.Unavailable(listOf("Not cached; network not allowed"))
+            if (!requestAllowed()) return ArtworkLoadResult.Unavailable(listOf(tr("artwork.artwork_repository.not_cached_network_not_allowed",
+                "Not cached; network not allowed")))
             disk.put(k, encoded)
             if (importedDisk !== disk && (importedDisk.isPinned(k) || disk.isPinned(k))) {
                 // Choosing a poster can precede its first HTTP response.

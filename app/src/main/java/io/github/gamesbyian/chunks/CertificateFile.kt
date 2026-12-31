@@ -8,6 +8,7 @@ import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The certificates in a PEM or DER file, in order. Common tools write readable text around a PEM certificate. Some
@@ -31,10 +32,12 @@ internal object CertificateFile {
                 try { Base64.getMimeDecoder().decode(found.groupValues[1]) } catch (bad: IllegalArgumentException) { throw CertificateException(bad) }
             }.toList()
             // A block that is cut off or damaged is not skipped as if the file never had it.
-            if (blocks.size != START.findAll(text).count()) throw CertificateException("Damaged certificate block")
+            if (blocks.size != START.findAll(text).count()) throw CertificateException(tr("certificate_file.damaged_certificate_block",
+                "Damaged certificate block"))
             blocks
         }
         val factory = CertificateFactory.getInstance("X.509")
-        return encoded.map { factory.generateCertificate(ByteArrayInputStream(it)) as? X509Certificate ?: throw CertificateException("Not a certificate") }
+        return encoded.map { factory.generateCertificate(ByteArrayInputStream(it)) as? X509Certificate ?: throw CertificateException(tr("certificate_file.not_a_certificate",
+            "Not a certificate")) }
     }
 }

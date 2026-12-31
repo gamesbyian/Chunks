@@ -32,6 +32,7 @@ import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The panel's I/O, so it can be tested without an engine or a document picker. */
 internal interface LocalBlocklistPort {
@@ -48,8 +49,9 @@ internal class EngineLocalBlocklistPort(private val context: android.content.Con
         val resolver = context.contentResolver
         val name = try {
             resolver.openableDocumentName(uri)
-        } catch (_: Exception) { null } ?: "Chosen file"
-        val input = resolver.openInputStream(uri) ?: return LocalPeerBlocklists.Review.Refused("The file could not be opened.")
+        } catch (_: Exception) { null } ?: tr("local_peer_blocklist_options.chosen_file", "Chosen file")
+        val input = resolver.openInputStream(uri) ?: return LocalPeerBlocklists.Review.Refused(tr("local_peer_blocklist_options.the_file_could_not_be_opened",
+            "The file could not be opened."))
         return LocalPeerBlocklists.review(name, input, System.currentTimeMillis())
     }
     override fun use(review: LocalPeerBlocklists.Review.Ready) =
@@ -88,7 +90,7 @@ internal fun LocalPeerBlocklistOptions(
             message = withContext(Dispatchers.IO) {
                 try { work() }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { "The change could not be made." }
+                catch (_: Exception) { tr("common.the_change_could_not_be_made", "The change could not be made.") }
             }
             reload()
             busy = false
@@ -106,78 +108,101 @@ internal fun LocalPeerBlocklistOptions(
             val read = withContext(Dispatchers.IO) {
                 try { port.review(uri) }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { LocalPeerBlocklists.Review.Refused("The file could not be read.") }
+                catch (_: Exception) { LocalPeerBlocklists.Review.Refused(tr("common.the_file_could_not_be_read",
+                    "The file could not be read.")) }
             }
             when (read) {
                 is LocalPeerBlocklists.Review.Ready -> review = read
-                is LocalPeerBlocklists.Review.Refused -> message = read.reason + " Nothing was changed."
+                is LocalPeerBlocklists.Review.Refused -> message = tr("local_peer_blocklist_options.nothing_was_changed",
+                    "{reason} Nothing was changed.",
+                    read.reason)
             }
             busy = false
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), ::picked)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Peer blocklist", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+        Text(tr("common.peer_blocklist", "Peer blocklist"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
             modifier = Modifier.semantics { heading() })
-        Text("Optional. Transfers on this device refuse peers whose address is in a list you choose (P2P, eMule DAT " +
-            "or one range or address per line, also gzip). Chunks never downloads or updates a list by itself.",
+        Text(tr("local_peer_blocklist_options.optional_transfers_on_this_device_refuse_peers",
+            "Optional. Transfers on this device refuse peers whose address is in a list you choose (P2P, eMule DAT or one range or " +
+            "address per line, also gzip). Chunks never downloads or updates a list by itself."),
             style = MaterialTheme.typography.bodySmall)
         val observed = status
         val active = (observed as? LocalBlocklistStatus.Saved)?.provenance
         if (active != null) {
-            val summary = "Using ${active.name}: ${active.ranges} ranges" +
-                (if (active.v4Addresses > 0) ", about ${active.v4Addresses} IPv4 addresses" else "") +
-                ". Chosen ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(active.importedAtMillis))}. " +
-                "SHA-256 ${active.sourceSha256.take(16)}…"
+            val summary = tr("local_peer_blocklist_options.using_ranges_chosen_sha_256",
+                "Using {activeName}: {ranges} ranges{detail}. Chosen {mediumFormat}. SHA-256 {sourceSha256}…",
+                active.name, active.ranges, (if (active.v4Addresses > 0) tr("local_peer_blocklist_options.about_ipv4_addresses",
+                    ", about {v4Addresses} IPv4 addresses",
+                    active.v4Addresses) else ""), DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(active.importedAtMillis)), active.sourceSha256.take(16))
             Column(Modifier.testTag("$TAG.current")) {
                 CopyableClientSettingValues(active, displayed = listOf(summary), complete = listOf(active.sourceSha256),
-                    copyLabel = "Copy saved blocklist SHA-256", current = { !busy && status === observed })
+                    copyLabel = tr("local_peer_blocklist_options.copy_saved_blocklist_sha_256", "Copy saved blocklist SHA-256"), current = { !busy && status === observed })
             }
-            OutlinedButton(onClick = { run { describe(port.remove(), "The blocklist is no longer used.",
-                "The blocklist was forgotten, but the engine did not confirm it. It stops applying when the engine restarts.") } },
+            OutlinedButton(onClick = { run { describe(port.remove(), tr("local_peer_blocklist_options.the_blocklist_is_no_longer_used",
+                "The blocklist is no longer used."),
+                tr("local_peer_blocklist_options.the_blocklist_was_forgotten_but_the_engine",
+                    "The blocklist was forgotten, but the engine did not confirm it. It stops applying when the engine restarts.")) } },
                 enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.remove")) {
-                Text("Stop using this blocklist")
+                Text(tr("local_peer_blocklist_options.stop_using_this_blocklist", "Stop using this blocklist"))
             }
         } else if (observed == LocalBlocklistStatus.Damaged) {
-            Text("The saved blocklist could not be read back intact, so it is not applied. Choose the file again or " +
-                "stop using it.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-            OutlinedButton(onClick = { run { describe(port.remove(), "The damaged blocklist was removed.",
-                "The damaged blocklist was removed.") } }, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Remove the damaged blocklist") }
+            Text(tr("local_peer_blocklist_options.the_saved_blocklist_could_not_be_read",
+                "The saved blocklist could not be read back intact, so it is not applied. Choose the file again or stop using it."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = { run { describe(port.remove(), tr("local_peer_blocklist_options.the_damaged_blocklist_was_removed",
+                "The damaged blocklist was removed."),
+                tr("local_peer_blocklist_options.the_damaged_blocklist_was_removed", "The damaged blocklist was removed.")) } }, enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("local_peer_blocklist_options.remove_the_damaged_blocklist",
+                    "Remove the damaged blocklist")) }
         }
         OutlinedButton(onClick = { message = null; chooseForTest?.let { picked(it()) } ?: picker.launch(arrayOf("*/*")) }, enabled = observed != null && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(TAG)) {
-            Text(if (active == null) "Choose a blocklist file…" else "Replace with another file…")
+            Text(if (active == null) tr("local_peer_blocklist_options.choose_a_blocklist_file", "Choose a blocklist file…") else tr("local_peer_blocklist_options.replace_with_another_file",
+                "Replace with another file…"))
         }
         review?.let { ready ->
             val p = ready.provenance
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Use ${p.name}?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-                Text("${p.ranges} ranges" + (if (p.v4Addresses > 0) ", about ${p.v4Addresses} IPv4 addresses" else "") +
-                    " from ${p.lines} entries." +
-                    (if (p.skippedLines > 0) " ${p.skippedLines} lines were not entries and are ignored." else "") +
-                    (if (p.allowEntries > 0) " ${p.allowEntries} entries mark addresses as allowed and block nothing." else "") +
-                    " Peers in these ranges are refused for every transfer on this device, and connected ones are " +
-                    "disconnected." + (if (active != null) " This replaces ${active.name}." else ""),
+                Text(tr("local_peer_blocklist_options.use", "Use {pName}?", p.name), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+                Text(tr("local_peer_blocklist_options.ranges_from_entries_peers_in_these_ranges",
+                    "{ranges} ranges{detail} from {lines} entries.{detail2}{detail3} Peers in these ranges are refused for every " +
+                    "transfer on this device, and connected ones are disconnected.{detail4}",
+                    p.ranges, (if (p.v4Addresses > 0) tr("local_peer_blocklist_options.about_ipv4_addresses",
+                    ", about {v4Addresses} IPv4 addresses",
+                    p.v4Addresses) else ""), p.lines, (if (p.skippedLines > 0) tr("local_peer_blocklist_options.lines_were_not_entries_and_are_ignored",
+                        " {skippedLines} lines were not entries and are ignored.",
+                        p.skippedLines) else ""), (if (p.allowEntries > 0) tr("local_peer_blocklist_options.entries_mark_addresses_as_allowed_and_block",
+                        " {allowEntries} entries mark addresses as allowed and block nothing.",
+                        p.allowEntries) else ""), (if (active != null) tr("local_peer_blocklist_options.this_replaces",
+                        " This replaces {activeName}.",
+                        active.name) else "")),
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$TAG.summary"))
-                if (p.coversPrivate) Text("This list includes private or local network addresses, so peers on your " +
-                    "own network may be refused too.", style = MaterialTheme.typography.bodyMedium,
+                if (p.coversPrivate) Text(tr("local_peer_blocklist_options.this_list_includes_private_or_local_network",
+                    "This list includes private or local network addresses, so peers on your own network may be refused too."), style = MaterialTheme.typography.bodyMedium,
                     color = ChunksColors.Yellow, modifier = Modifier.testTag("$TAG.private"))
                 CopyableClientSettingValues(ready, displayed = listOf("SHA-256 ${p.sourceSha256.take(16)}…"),
-                    complete = listOf(p.sourceSha256), copyLabel = "Copy reviewed blocklist SHA-256",
+                    complete = listOf(p.sourceSha256), copyLabel = tr("local_peer_blocklist_options.copy_reviewed_blocklist_sha_256",
+                        "Copy reviewed blocklist SHA-256"),
                     current = { !busy && review === ready })
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
                         review = null
-                        run { describe(port.use(ready), "${p.name} is now applied to transfers on this device.",
-                            "${p.name} was saved, but the engine did not confirm it. It is applied the next time the engine starts.") }
-                    }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.use")) { Text("Use this blocklist") }
-                    OutlinedButton(onClick = { review = null; message = "Nothing was changed." }, enabled = !busy,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                        run { describe(port.use(ready), tr("local_peer_blocklist_options.is_now_applied_to_transfers_on_this",
+                            "{pName} is now applied to transfers on this device.",
+                            p.name),
+                            tr("local_peer_blocklist_options.was_saved_but_the_engine_did_not",
+                                "{pName} was saved, but the engine did not confirm it. It is applied the next time the engine starts.",
+                                p.name)) }
+                    }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.use")) { Text(tr("local_peer_blocklist_options.use_this_blocklist",
+                        "Use this blocklist")) }
+                    OutlinedButton(onClick = { review = null; message = tr("local_peer_blocklist_options.nothing_was_changed_2",
+                        "Nothing was changed.") }, enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
                 }
             }
         }
-        if (busy) Text("Working…", style = MaterialTheme.typography.bodySmall)
+        if (busy) Text(tr("common.working", "Working…"), style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$TAG.message")) }
     }

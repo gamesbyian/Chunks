@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media.inspection
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 enum class TrackKind { VIDEO, AUDIO, SUBTITLE, OTHER }
 
@@ -584,7 +585,7 @@ object MediaTrackInspector {
     private fun mp4Codec(fourcc: String): String = when (fourcc) {
         "avc1", "avc3" -> "H.264"; "hvc1", "hev1" -> "H.265"; "av01" -> "AV1"; "vp09" -> "VP9"; "mp4a" -> "AAC"; "ac-3" -> "AC-3"
         "ec-3" -> "E-AC-3"; "Opus" -> "Opus"; "fLaC" -> "FLAC"; ".mp3" -> "MP3"
-        "tx3g" -> "Timed text"
+        "tx3g" -> tr("inspection.media_track_inspector.timed_text", "Timed text")
         "wvtt" -> "WebVTT"
         "stpp" -> "TTML"
         "c608" -> "CEA-608"
@@ -599,6 +600,7 @@ object MediaTrackInspector {
         val v = info.video.firstOrNull()?.let { listOfNotNull(it.codec, if (it.width != null && it.height != null) "${it.width}×${it.height}" else null).joinToString(" ") }
         val a = info.audio.joinToString(", ") { t -> listOfNotNull(t.codec, chans(t.channels)).joinToString(" ") + " (${lang(t)})" }.ifEmpty { null }
         val s = info.subtitles.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "Subtitles: ") { lang(it) ?: "unknown" }
-        return listOfNotNull(v, a, s).joinToString(" · ").ifEmpty { "No tracks detected" }
+        return listOfNotNull(v, a, s).joinToString(" · ").ifEmpty { tr("inspection.media_track_inspector.no_tracks_detected",
+            "No tracks detected") }
     }
 }

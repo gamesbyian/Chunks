@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.net.URLDecoder
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** No implicit metadata sources, file selections, extra lines or unsupported topics. */
 internal object QBittorrentMagnet {
@@ -33,7 +34,7 @@ internal object QBittorrentMagnet {
                 "xt" -> require(value.startsWith("urn:btmh:1220") || value.startsWith("urn:btih:"))
                 "dn" -> require(value.length <= 160)
                 "tr" -> require(value.startsWith("https://") || value.startsWith("http://") || value.startsWith("udp://"))
-                else -> error("Unsupported magnet field")
+                else -> error(tr("rpc.q_bittorrent_magnet.unsupported_magnet_field", "Unsupported magnet field"))
             }
         }
         TorrentIdentity(topics.btih, v2)

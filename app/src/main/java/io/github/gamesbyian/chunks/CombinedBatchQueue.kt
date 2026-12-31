@@ -41,8 +41,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-internal enum class BatchQueueEdge(val label: String) { FRONT("front"), BACK("back") }
+internal enum class BatchQueueEdge(private val labelMessage: Message) { FRONT(message("combined_batch_queue.front", "front")), BACK(message("combined_batch_queue.back", "back"));
+    val label: String get() = labelMessage.text }
 
 /** What one queue change needs besides the reviewed order itself. */
 internal class BatchQueueAuthority(val receipts: ProtocolOperationReceiptOwner, val current: () -> Boolean)
@@ -69,7 +73,8 @@ internal interface BatchQueue {
     suspend fun move(row: UnifiedTransferObservation, edge: BatchQueueEdge, authority: BatchQueueAuthority): ClientOperationOutcome
 }
 
-private const val UNIDENTIFIED = "Every transfer in this client's queue must have its metadata and a known folder before its order can change."
+private val UNIDENTIFIED: String get() = tr("combined_batch_queue.every_transfer_in_this_clients_queue_must",
+    "Every transfer in this client's queue must have its metadata and a known folder before its order can change.")
 
 private suspend fun journaledQueueMove(
     authority: BatchQueueAuthority, key: ProtocolOperationReceiptOwner.Key,
@@ -77,7 +82,8 @@ private suspend fun journaledQueueMove(
 ): ClientOperationOutcome {
     val receipts = authority.receipts
     val ticket = receipts.begin(key, RemoteCredentialLock.capture().toString(), kind)
-        ?: return ClientOperationOutcome.Refused(key.hash, "An earlier request needs checking first")
+        ?: return ClientOperationOutcome.Refused(key.hash, tr("common.an_earlier_request_needs_checking_first",
+            "An earlier request needs checking first"))
     return try {
         var sent = false
         val outcome = try {
@@ -104,7 +110,8 @@ internal class StoppedBatchQueue(
     }
     override fun position(row: UnifiedTransferObservation) = roster.position(hash(row))
     override fun problem(row: UnifiedTransferObservation): String? = when {
-        row.localIdentityUnresolved || row.key.identity.v2 != null && fullOwner(row) == null -> "Review its order in Details."
+        row.localIdentityUnresolved || row.key.identity.v2 != null && fullOwner(row) == null -> tr("combined_batch_queue.review_its_order_in_details",
+            "Review its order in Details.")
         else -> roster.targetProblem(hash(row), fullOwner(row)?.token ?: row.localRegistration.orEmpty(), fullOwner(row))
     }
     override fun moved(row: UnifiedTransferObservation, edge: BatchQueueEdge) =
@@ -112,7 +119,8 @@ internal class StoppedBatchQueue(
 
     override suspend fun move(row: UnifiedTransferObservation, edge: BatchQueueEdge, authority: BatchQueueAuthority): ClientOperationOutcome {
         val hash = hash(row)
-        if (!LocalMutationFence.awaitInventory(clientId)) return ClientOperationOutcome.Refused(hash, "Waiting for a fresh list of this device")
+        if (!LocalMutationFence.awaitInventory(clientId)) return ClientOperationOutcome.Refused(hash, tr("combined_batch_queue.waiting_for_a_fresh_list_of_this",
+            "Waiting for a fresh list of this device"))
         val full = fullOwner(row)
         val registration = row.qbittorrentRegistration
         if (full != null && client is QBittorrentClient && registration != null) return journaledQueueMove(authority,
@@ -134,7 +142,8 @@ internal class AriaBatchQueue(private val read: Aria2Rpc.RegistrationRead, priva
     override val size get() = rows.size
     override val blocked get() = when {
         review.roster.mayChange || rows.size < 2 -> null
-        else -> "The active aria2 jobs could not be confirmed. Refresh and try again."
+        else -> tr("combined_batch_queue.the_active_aria2_jobs_could_not_be",
+            "The active aria2 jobs could not be confirmed. Refresh and try again.")
     }
     override val receiptScope get() = read.queueScope
     override suspend fun holds(hash: String) = read.freshInventory().torrents.any { it.infoHash == hash }
@@ -191,10 +200,11 @@ internal fun planBatchQueue(
     edge: BatchQueueEdge, notes: List<String> = emptyList(), ownerCurrent: () -> Boolean
 ): BatchQueuePlan {
     fun none(reason: String) = BatchQueuePlan(environment, label, null, edge, emptyList(), notes + "$label: $reason", ownerCurrent)
-    if (queue == null) return none("its queue order could not be read or cannot be changed here.")
+    if (queue == null) return none(tr("combined_batch_queue.its_queue_order_could_not_be_read",
+        "its queue order could not be read or cannot be changed here."))
     queue.blocked?.let { return none(it) }
     val problems = rows.associateWith { row ->
-        if (queue.position(row) == null) "It has no place in this queue." else queue.problem(row)
+        if (queue.position(row) == null) tr("combined_batch_queue.it_has_no_place_in_this_queue", "It has no place in this queue.") else queue.problem(row)
     }
     val movable = rows.filter { problems[it] == null }.sortedBy { queue.position(it) }
     val order = if (edge == BatchQueueEdge.FRONT) movable.reversed() else movable
@@ -203,8 +213,14 @@ internal fun planBatchQueue(
     val lines = notes + movable.map { row ->
         val from = queue.position(row)
         val to = after.position(row)
-        "$label: ${row.displayName}, " + if (from == to) "stays at $from of ${queue.size}." else "from $from to $to of ${queue.size}."
-    } + problems.mapNotNull { (row, reason) -> reason?.let { "$label: ${row.displayName}, not moved. $it" } }
+        "$label: ${row.displayName}, " + if (from == to) tr("combined_batch_queue.stays_at_of",
+            "stays at {from} of {queueCount}.",
+            from, queue.size) else tr("combined_batch_queue.from_to_of",
+            "from {from} to {to} of {queueCount}.",
+            from, to, queue.size)
+    } + problems.mapNotNull { (row, reason) -> reason?.let { tr("combined_batch_queue.not_moved",
+        "{label}: {displayName}, not moved. {value}",
+        label, row.displayName, it) } }
     return BatchQueuePlan(environment, label, queue, edge, if (changes) order else emptyList(),
         lines + listOfNotNull(queue.caution?.takeIf { changes }?.let { "$label: $it" }), ownerCurrent)
 }
@@ -225,7 +241,9 @@ internal suspend fun reviewBatchQueues(
 ): List<BatchQueuePlan> = rows.groupBy { it.key.environment }.map { (environment, jobs) ->
     val target = targets[environment]
     if (target == null) BatchQueuePlan(environment, labels[environment] ?: environment.value, null, edge, emptyList(),
-        listOf("${labels[environment] ?: environment.value}: this client's queue order cannot be changed here."), { false })
+        listOf(tr("combined_batch_queue.this_clients_queue_order_cannot_be_changed",
+            "{labels}: this client's queue order cannot be changed here.",
+            labels[environment] ?: environment.value)), { false })
     else {
         var checked = false
         val queue = readOrNull {
@@ -234,7 +252,9 @@ internal suspend fun reviewBatchQueues(
             }
         }?.takeIf { target.ownerCurrent() }
         planBatchQueue(environment, target.label, queue, jobs, edge,
-            if (checked) listOf("${target.label}: an earlier unconfirmed move was checked. This is the order now.") else emptyList(),
+            if (checked) listOf(tr("combined_batch_queue.an_earlier_unconfirmed_move_was_checked_this",
+                "{targetLabel}: an earlier unconfirmed move was checked. This is the order now.",
+                target.label)) else emptyList(),
             target.ownerCurrent)
     }
 }
@@ -250,22 +270,27 @@ internal suspend fun runBatchQueues(
         var moved = 0
         for (row in plan.steps) {
             val next = queue.moved(row, plan.edge) ?: continue
-            val outcome = if (!authority.current()) ClientOperationOutcome.Refused(row.key.infoHash, "The connection changed")
+            val outcome = if (!authority.current()) ClientOperationOutcome.Refused(row.key.infoHash, tr("common.the_connection_changed",
+                "The connection changed"))
                 else try { withContext(Dispatchers.IO) { queue.move(row, plan.edge, authority) } }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { ClientOperationOutcome.Uncertain(row.key.infoHash, "unexpected failure") }
+                catch (_: Exception) { ClientOperationOutcome.Uncertain(row.key.infoHash, tr("common.unexpected_failure",
+                    "unexpected failure")) }
             if (outcome !is ClientOperationOutcome.Verified) {
-                if (moved > 0) results += "${plan.label}: $moved confirmed."
-                results += row.displayName + ": " + ProtocolOperationText.describe("Change queue order", outcome, plan.label) +
-                    " The batch stopped here."
+                if (moved > 0) results += tr("combined_batch_queue.confirmed", "{planLabel}: {moved} confirmed.", plan.label, moved)
+                results += tr("combined_batch_queue.the_batch_stopped_here",
+                    "{displayName}: {protocolOperationTextDescrib} The batch stopped here.",
+                    row.displayName, ProtocolOperationText.describe(tr("common.change_queue_order", "Change queue order"), outcome, plan.label))
                 return results
             }
             queue = next
             moved++
         }
-        if (moved > 0) results += "${plan.label}: moved to the ${plan.edge.label}, confirmed."
+        if (moved > 0) results += tr("combined_batch_queue.moved_to_the_confirmed",
+            "{planLabel}: moved to the {edgeLabel}, confirmed.",
+            plan.label, plan.edge.label)
     }
-    return results.ifEmpty { listOf("Nothing needed to move.") }
+    return results.ifEmpty { listOf(tr("combined_batch_queue.nothing_needed_to_move", "Nothing needed to move.")) }
 }
 
 /** The clients in this selection whose native queue order Chunks can review and change. */
@@ -290,12 +315,12 @@ internal fun batchQueueTargets(
         }
         else -> return@mapNotNull null
     }
-    profile.environment to BatchQueueTarget(labels[profile.environment]?.removePrefix("Remote · ") ?: profile.label, read) {
+    profile.environment to BatchQueueTarget(labels[profile.environment]?.withoutRemotePrefix() ?: profile.label, read) {
         ownerCurrent(profile)
     }
 }.toMap() + if (local == null) emptyMap() else {
     val engine = LocalEngineHolder.current()
-    mapOf(EnvironmentSnapshots.LOCAL to BatchQueueTarget("This device", {
+    mapOf(EnvironmentSnapshots.LOCAL to BatchQueueTarget(tr("common.this_device_2", "This device"), {
         StoppedBatchQueue(local, EnvironmentSnapshots.LOCAL.value, local.queueRoster())
     }) { engine != null && LocalEngineHolder.current() === engine })
 }
@@ -315,7 +340,7 @@ internal fun CombinedBatchQueuePriority(
     val shown = plans
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (shown == null) {
-            Text("Queue priority", style = MaterialTheme.typography.titleSmall)
+            Text(tr("combined_batch_queue.queue_priority", "Queue priority"), style = MaterialTheme.typography.titleSmall)
             ResponsiveActionGroup { actionModifier ->
                 BatchQueueEdge.entries.forEach { edge ->
                     OutlinedButton(onClick = {
@@ -327,11 +352,11 @@ internal fun CombinedBatchQueuePriority(
                         }
                     }, enabled = enabled && !reading,
                         modifier = actionModifier.heightIn(min = 48.dp).testTag("chunks.batch_queue.${edge.label}")) {
-                        Text("Move to ${edge.label}…")
+                        Text(tr("combined_batch_queue.move_to", "Move to {edgeLabel}…", edge.label))
                     }
                 }
             }
-            if (reading) Text("Reading each client's queue…",
+            if (reading) Text(tr("combined_batch_queue.reading_each_clients_queue", "Reading each client's queue…"),
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         } else {
             BatchQueueReview(shown, enabled, onCancel = { plans = null }) {
@@ -354,14 +379,18 @@ private fun BatchQueueReview(plans: List<BatchQueuePlan>, enabled: Boolean, onCa
     val lines = plans.flatMap { it.lines }
     val moves = plans.any { it.steps.isNotEmpty() }
     val confirmBroadChange = rememberBroadChangeGate()
-    Text(if (moves) "Move these jobs to the ${plans.first().edge.label} of their own client's queue, one at a time. " +
-        "They keep their order among themselves, and other jobs keep theirs. The first unconfirmed result stops the batch."
-        else "Nothing here can move now.", style = MaterialTheme.typography.bodyMedium)
+    Text(if (moves) tr("combined_batch_queue.move_these_jobs_to_the_of_their",
+        "Move these jobs to the {edgeLabel} of their own client's queue, one at a time. They keep their order among themselves, and " +
+        "other jobs keep theirs. The first unconfirmed result stops the batch.",
+        plans.first().edge.label)
+        else tr("combined_batch_queue.nothing_here_can_move_now", "Nothing here can move now."), style = MaterialTheme.typography.bodyMedium)
     lines.take(20).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-    if (lines.size > 20) Text("and ${lines.size - 20} more", style = MaterialTheme.typography.bodySmall)
+    if (lines.size > 20) Text(tr("common.and_more_2", "and {linesCount} more", lines.size - 20), style = MaterialTheme.typography.bodySmall)
     ResponsiveActionGroup { actionModifier ->
         if (moves) Button(onClick = { confirmBroadChange(plans.sumOf { it.steps.size }, onConfirm) }, enabled = enabled,
-            modifier = actionModifier.heightIn(min = 48.dp).testTag("chunks.batch_queue.confirm")) { Text("Confirm queue change") }
-        OutlinedButton(onClick = onCancel, modifier = actionModifier.heightIn(min = 48.dp)) { Text(if (moves) "Cancel" else "Close") }
+            modifier = actionModifier.heightIn(min = 48.dp).testTag("chunks.batch_queue.confirm")) { Text(tr("combined_batch_queue.confirm_queue_change",
+                "Confirm queue change")) }
+        OutlinedButton(onClick = onCancel, modifier = actionModifier.heightIn(min = 48.dp)) { Text(if (moves) tr("common.cancel", "Cancel") else tr("common.close",
+            "Close")) }
     }
 }

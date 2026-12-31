@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Copy one stopped transfer's complete payload into another folder, for "Move files to
@@ -166,37 +167,51 @@ internal object LocalPayloadCopy {
         require(paths.size == lengths.size && outputs.size == targets.size && paths.isNotEmpty() && targets.isNotEmpty())
         val total = lengths.checkedByteTotal { it }
         if (total == null || outputs.checkedByteTotal { it } != total)
-            return Result.Refused("The reviewed files do not add up to this transfer's size")
+            return Result.Refused(tr("engine.local_payload_copy.the_reviewed_files_do_not_add_up",
+                "The reviewed files do not add up to this transfer's size"))
         val names = targets.toHashSet()
         if (paths.any { LocalPayloadCollisionSurvey.relativePathProblem(it) != null } ||
             targets.any { LocalPayloadCollisionSurvey.relativePathProblem(it) != null } ||
             names.size != targets.size || names.any { LocalPayloadCollisionSurvey.hasFileAncestor(it, names) })
-            return Result.Refused("This transfer's file paths cannot be copied safely")
-        val from = real(original) ?: return Result.Refused("The transfer's folder cannot be read")
-        val to = real(destination) ?: return Result.Refused("The destination folder is not available")
-        val targetRoot = LocalExclusiveRename.folder(to) ?: return Result.Refused("The destination folder changed")
-        val sourceRoot = LocalExclusiveRename.folder(from) ?: return Result.Refused("The original folder changed")
-        if (from == to) return Result.Refused("The transfer already uses that folder")
+            return Result.Refused(tr("engine.local_payload_copy.this_transfers_file_paths_cannot_be_copied",
+                "This transfer's file paths cannot be copied safely"))
+        val from = real(original) ?: return Result.Refused(tr("engine.local_payload_copy.the_transfers_folder_cannot_be_read",
+            "The transfer's folder cannot be read"))
+        val to = real(destination) ?: return Result.Refused(tr("engine.local_payload_copy.the_destination_folder_is_not_available",
+            "The destination folder is not available"))
+        val targetRoot = LocalExclusiveRename.folder(to) ?: return Result.Refused(tr("engine.local_payload_copy.the_destination_folder_changed",
+            "The destination folder changed"))
+        val sourceRoot = LocalExclusiveRename.folder(from) ?: return Result.Refused(tr("engine.local_payload_copy.the_original_folder_changed",
+            "The original folder changed"))
+        if (from == to) return Result.Refused(tr("engine.local_payload_copy.the_transfer_already_uses_that_folder",
+            "The transfer already uses that folder"))
         if (to.startsWith(from) || from.startsWith(to))
-            return Result.Refused("Choose a folder that is neither inside nor around the transfer's folder")
+            return Result.Refused(tr("engine.local_payload_copy.choose_a_folder_that_is_neither_inside",
+                "Choose a folder that is neither inside nor around the transfer's folder"))
         for (name in topLevelNames(targets)) {
             if (!LocalExclusiveRename.absent(to.resolve(name)))
-                return Result.Refused("\"$name\" already exists in that folder; nothing was copied")
+                return Result.Refused(tr("engine.local_payload_copy.already_exists_in_that_folder_nothing_was",
+                    "\"{name}\" already exists in that folder; nothing was copied",
+                    name))
         }
         if (total > Long.MAX_VALUE - SPACE_MARGIN_BYTES || usableSpace(to.toFile()) < total + SPACE_MARGIN_BYTES)
-            return Result.Refused("Not enough free space in that folder; nothing was copied")
+            return Result.Refused(tr("engine.local_payload_copy.not_enough_free_space_in_that_folder",
+                "Not enough free space in that folder; nothing was copied"))
         // Every source must be the expected regular single-link file before anything is created.
         if (reviewedBacking.isNotEmpty() && !paths.toHashSet().containsAll(reviewedBacking.keys))
-            return Result.Refused("The original file list changed")
+            return Result.Refused(tr("engine.local_payload_copy.the_original_file_list_changed", "The original file list changed"))
         val originals = ArrayList<Original>()
         for ((index, path) in paths.withIndex()) {
             val chain = parents(from, path)?.takeIf { it.first() == sourceRoot }
-                ?: return Result.Refused("An original folder changed or is linked")
+                ?: return Result.Refused(tr("engine.local_payload_copy.an_original_folder_changed_or_is_linked",
+                    "An original folder changed or is linked"))
             val seen = LocalExclusiveRename.observe(from.resolve(path))
             if (seen == null || seen.links != 1 || seen.identity.backing.size != lengths[index])
-                return Result.Refused("\"$path\" is missing, incomplete or shared; nothing was copied")
+                return Result.Refused(tr("engine.local_payload_copy.is_missing_incomplete_or_shared_nothing_was",
+                    "\"{path}\" is missing, incomplete or shared; nothing was copied",
+                    path))
             if (reviewedBacking[path]?.let { it != seen.identity.backing } == true)
-                return Result.Refused("A reviewed original was replaced")
+                return Result.Refused(tr("engine.local_payload_copy.a_reviewed_original_was_replaced", "A reviewed original was replaced"))
             originals += Original(path, seen.identity, chain)
         }
         val created = ArrayList<Created>()
@@ -217,36 +232,43 @@ internal object LocalPayloadCopy {
         try {
             Sources(from, originals, lengths).use { source ->
                 for ((index, named) in targets.withIndex()) {
-                    if (cancelled()) return stop("Copy stopped")
+                    if (cancelled()) return stop(tr("engine.local_payload_copy.copy_stopped", "Copy stopped"))
                     if (!source.ready() || LocalExclusiveRename.folder(to) != targetRoot)
-                        return stop("A folder or file changed before copying")
+                        return stop(tr("engine.local_payload_copy.a_folder_or_file_changed_before_copying",
+                            "A folder or file changed before copying"))
                     val chain = folders(to, named, created, createdFolders, targetRoot)
-                        ?: return stop("A destination folder changed or could not be created")
+                        ?: return stop(tr("engine.local_payload_copy.a_destination_folder_changed_or_could_not",
+                            "A destination folder changed or could not be created"))
                     if (parents(to, named) != chain || !source.ready())
-                        return stop("A folder or file changed before copying")
+                        return stop(tr("engine.local_payload_copy.a_folder_or_file_changed_before_copying",
+                            "A folder or file changed before copying"))
                     val target = to.resolve(named)
                     val output = try {
                         FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                     } catch (_: FileAlreadyExistsException) {
-                        return stop("\"$named\" appeared in that folder during the copy")
+                        return stop(tr("engine.local_payload_copy.appeared_in_that_folder_during_the_copy",
+                            "\"{named}\" appeared in that folder during the copy",
+                            named))
                     }
                     output.use {
                         val mine = LocalBackingIdentity.of(target)?.takeIf { it.size == 0L }
-                            ?: return stop("A copied file could not be identified")
+                            ?: return stop(tr("engine.local_payload_copy.a_copied_file_could_not_be_identified",
+                                "A copied file could not be identified"))
                         created += Created(named, mine.device, mine.inode, folder = false, parents = chain)
                         digest.reset()
                         var written = 0L
                         while (written < outputs[index]) {
-                            if (cancelled()) return stop("Copy stopped")
+                            if (cancelled()) return stop(tr("engine.local_payload_copy.copy_stopped", "Copy stopped"))
                             buffer.clear()
                             if (outputs[index] - written < buffer.capacity()) buffer.limit((outputs[index] - written).toInt())
                             val read = source.read(buffer)
-                            if (read <= 0) return stop("Source size changed")
+                            if (read <= 0) return stop(tr("engine.local_payload_copy.source_size_changed", "Source size changed"))
                             buffer.flip()
                             digest.update(buffer.asReadOnlyBuffer())
                             while (buffer.hasRemaining()) {
                                 val n = output.write(buffer)
-                                if (n <= 0) return stop("The copy made no progress")
+                                if (n <= 0) return stop(tr("engine.local_payload_copy.the_copy_made_no_progress",
+                                    "The copy made no progress"))
                                 written += n
                             }
                             copied += read
@@ -256,21 +278,24 @@ internal object LocalPayloadCopy {
                         val done = LocalExclusiveRename.observe(target)?.takeIf { observed ->
                             observed.links == 1 && observed.identity.backing ==
                                 LocalBackingIdentity(mine.device, mine.inode, written)
-                        } ?: return stop("A copied file could not be identified")
+                        } ?: return stop(tr("engine.local_payload_copy.a_copied_file_could_not_be_identified",
+                            "A copied file could not be identified"))
                         created[created.lastIndex] = created.last().copy(identity = done.identity,
                             sha256 = digest.digest().toHexString())
                     }
                     if (!source.settled() || parents(to, named) != chain)
-                        return stop("An original changed during the copy")
+                        return stop(tr("engine.local_payload_copy.an_original_changed_during_the_copy",
+                            "An original changed during the copy"))
                     afterFile(index)
-                    if (cancelled()) return stop("Copy stopped")
+                    if (cancelled()) return stop(tr("engine.local_payload_copy.copy_stopped", "Copy stopped"))
                 }
-                if (!source.finished()) return stop("An original changed during the copy")
+                if (!source.finished()) return stop(tr("engine.local_payload_copy.an_original_changed_during_the_copy",
+                    "An original changed during the copy"))
             }
         } catch (_: IOException) {
-            return stop("A file could not be copied")
+            return stop(tr("engine.local_payload_copy.a_file_could_not_be_copied", "A file could not be copied"))
         } catch (_: SecurityException) {
-            return stop("A file could not be copied")
+            return stop(tr("engine.local_payload_copy.a_file_could_not_be_copied", "A file could not be copied"))
         }
         return Result.Copied(to.toFile(), originals, created, copied)
     }

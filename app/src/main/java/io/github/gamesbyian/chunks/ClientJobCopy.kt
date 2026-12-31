@@ -11,6 +11,7 @@ import io.github.gamesbyian.chunks.rpc.LocalJobRegistration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What one job-only Copy did, with its settled receipt outcome and durable Move journal. */
 internal class JobCopyAttempt(
@@ -40,8 +41,10 @@ internal suspend fun performJobCopy(
     }
     val result = try {
         if (transfer == null) {
-            ClientJobTransfer.CopyResult.Refused(hash, "Could not open the destination")
-        } else withContext(receiptOwner.writeContext(ticket, ownerCurrent, "The selected connection changed")) {
+            ClientJobTransfer.CopyResult.Refused(hash, tr("client_job_copy.could_not_open_the_destination",
+                "Could not open the destination"))
+        } else withContext(receiptOwner.writeContext(ticket, ownerCurrent, tr("common.the_selected_connection_changed",
+            "The selected connection changed"))) {
             transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && start, late = late,
                 prepareManualLookup = { exact ->
                     withContext(Dispatchers.IO) {
@@ -55,7 +58,8 @@ internal suspend fun performJobCopy(
         throw cancel
     } catch (_: Exception) {
         ClientJobTransfer.CopyResult.NotCopied(hash,
-            ClientOperationOutcome.Uncertain(hash, "The destination result could not be confirmed"))
+            ClientOperationOutcome.Uncertain(hash, tr("common.the_destination_result_could_not_be_confirmed",
+                "The destination result could not be confirmed")))
     }
     val outcome = when (result) {
         is ClientJobTransfer.CopyResult.Copied -> ClientOperationOutcome.Verified(hash, null)

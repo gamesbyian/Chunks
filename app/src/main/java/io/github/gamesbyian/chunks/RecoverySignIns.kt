@@ -22,6 +22,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * SFTP and WebDAV sign-ins that came from a recovery file, sealed with this device's own key. Chunks keeps such a
@@ -157,13 +158,16 @@ internal class RecoverySignIns(
      */
     suspend fun restore(client: RecoveryFile.Client, current: () -> Boolean = { true }): Outcome = withContext(Dispatchers.IO) {
         if (!current()) return@withContext Outcome(false, CLOSED)
-        if (!RememberedRemoteLogin(app).rememberingEnabled()) return@withContext Outcome(false, "Remembering sign-ins is off here. Turn it on first.")
+        if (!RememberedRemoteLogin(app).rememberingEnabled()) return@withContext Outcome(false, tr("recovery_sign_ins.remembering_sign_ins_is_off_here_turn",
+            "Remembering sign-ins is off here. Turn it on first."))
         if (conflict(client) == Conflict.SAVED) return@withContext Outcome(false, ALREADY)
-        if (clients.unreadable || otherClients.unreadable) return@withContext Outcome(false, "The saved connections here cannot be read, so nothing was added.")
+        if (clients.unreadable || otherClients.unreadable) return@withContext Outcome(false, tr("recovery_sign_ins.the_saved_connections_here_cannot_be_read",
+            "The saved connections here cannot be read, so nothing was added."))
         val account = ClientAccount.of(client.credentials.endpoint, client.credentials.username)
-            ?: return@withContext Outcome(false, "This address cannot be used.")
+            ?: return@withContext Outcome(false, tr("recovery_sign_ins.this_address_cannot_be_used", "This address cannot be used."))
         val wanted = client.certificate?.let {
-            certificates.parse(it) ?: return@withContext Outcome(false, "Its saved certificate choice cannot be used.")
+            certificates.parse(it) ?: return@withContext Outcome(false, tr("recovery_sign_ins.its_saved_certificate_choice_cannot_be_used",
+                "Its saved certificate choice cannot be used."))
         }
         var added: Any? = null
         var kept = false
@@ -171,18 +175,23 @@ internal class RecoverySignIns(
             when (val here = certificates.lookup(account)) {
                 ClientTrustLookup.None -> if (wanted != null) {
                     // This sign-in cannot connect without the choice. It goes again unless the sign-in is saved.
-                    added = certificates.saveNew(account, wanted) ?: return@withContext Outcome(false, "Its certificate choice could not be saved.")
+                    added = certificates.saveNew(account, wanted) ?: return@withContext Outcome(false, tr("recovery_sign_ins.its_certificate_choice_could_not_be_saved",
+                        "Its certificate choice could not be saved."))
                 }
                 is ClientTrustLookup.Saved -> if (here.trust != wanted)
-                    return@withContext Outcome(false, "This device has another certificate choice for this address. It was kept.")
-                ClientTrustLookup.Unreadable -> return@withContext Outcome(false, "This device's certificate choice for this address cannot be read.")
+                    return@withContext Outcome(false, tr("recovery_sign_ins.this_device_has_another_certificate_choice_for",
+                        "This device has another certificate choice for this address. It was kept."))
+                ClientTrustLookup.Unreadable -> return@withContext Outcome(false, tr("recovery_sign_ins.this_devices_certificate_choice_for_this_address",
+                    "This device's certificate choice for this address cannot be read."))
             }
             kept = signIn(client, current)
-                ?: return@withContext Outcome(false, "The client did not answer in time. Nothing was saved.")
-            if (kept) Outcome(true, "Signed in and saved.")
+                ?: return@withContext Outcome(false, tr("recovery_sign_ins.the_client_did_not_answer_in_time",
+                    "The client did not answer in time. Nothing was saved."))
+            if (kept) Outcome(true, tr("recovery_sign_ins.signed_in_and_saved", "Signed in and saved."))
             else if (!current()) Outcome(false, CLOSED)
             else if (conflict(client) == Conflict.SAVED) Outcome(false, ALREADY)
-            else Outcome(false, "Signed in, but it could not be saved. There may be too many saved connections, or another connection was started.")
+            else Outcome(false, tr("recovery_sign_ins.signed_in_but_it_could_not_be",
+                "Signed in, but it could not be saved. There may be too many saved connections, or another connection was started."))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
@@ -242,16 +251,19 @@ internal class RecoverySignIns(
     /** Signs in and finds the exact folder, then keeps the sign-in for the forms that can use it. */
     suspend fun restore(server: RecoveryFile.Server, current: () -> Boolean = { true }): Outcome = withContext(Dispatchers.IO) {
         if (!current()) return@withContext Outcome(false, CLOSED)
-        if (!RememberedRemoteLogin(app).rememberingEnabled()) return@withContext Outcome(false, "Remembering sign-ins is off here. Turn it on first.")
+        if (!RememberedRemoteLogin(app).rememberingEnabled()) return@withContext Outcome(false, tr("recovery_sign_ins.remembering_sign_ins_is_off_here_turn",
+            "Remembering sign-ins is off here. Turn it on first."))
         if (saved(server)) return@withContext Outcome(false, ALREADY)
         try {
             val found = reachable(server, current)
             if (!current()) Outcome(false, CLOSED)
-            else if (!found) Outcome(false, "The folder was not found on that server. Nothing was saved.")
-            else if (restored.add(server)) Outcome(true, "Signed in and saved. Choose it where you set up a delivery or a server folder.")
-            else Outcome(false, "Signed in, but it could not be saved.")
+            else if (!found) Outcome(false, tr("recovery_sign_ins.the_folder_was_not_found_on_that",
+                "The folder was not found on that server. Nothing was saved."))
+            else if (restored.add(server)) Outcome(true, tr("recovery_sign_ins.signed_in_and_saved_choose_it_where",
+                "Signed in and saved. Choose it where you set up a delivery or a server folder."))
+            else Outcome(false, tr("recovery_sign_ins.signed_in_but_it_could_not_be_2", "Signed in, but it could not be saved."))
         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
-            Outcome(false, "Could not sign in to that folder. Nothing was saved.")
+            Outcome(false, tr("recovery_sign_ins.could_not_sign_in_to_that_folder", "Could not sign in to that folder. Nothing was saved."))
         }
     }
 
@@ -270,17 +282,20 @@ internal class RecoverySignIns(
     /** The same as typing it into Discover, which reads it when it is next used. Off the main thread. */
     fun restore(source: RecoveryFile.Source, current: () -> Boolean = { true }): Outcome {
         if (!current()) return Outcome(false, CLOSED)
-        val signIn = source.header?.let { DownloadSignIn(DownloadSignIn.origin(source.url) ?: return Outcome(false, "This address cannot be used."),
+        val signIn = source.header?.let { DownloadSignIn(DownloadSignIn.origin(source.url) ?: return Outcome(false, tr("recovery_sign_ins.this_address_cannot_be_used",
+            "This address cannot be used.")),
             DownloadSignIn.Kind.HEADER, it.name, it.value, it.expiresAt) }
         return when (val result = sources.add(source.label, source.url, kind = source.kind, apiKey = source.apiKey, signIn = signIn, prowlarrBase = source.prowlarrBase)) {
-            is FeedSubscriptionStore.Saved.Persisted -> Outcome(true, "Saved. Discover checks it when it next uses it.")
-            is FeedSubscriptionStore.Saved.MemoryOnly -> Outcome(true, "Added, but this device could not save it. It is gone when Chunks closes.")
+            is FeedSubscriptionStore.Saved.Persisted -> Outcome(true, tr("recovery_sign_ins.saved_discover_checks_it_when_it_next",
+                "Saved. Discover checks it when it next uses it."))
+            is FeedSubscriptionStore.Saved.MemoryOnly -> Outcome(true, tr("recovery_sign_ins.added_but_this_device_could_not_save",
+                "Added, but this device could not save it. It is gone when Chunks closes."))
             is FeedSubscriptionStore.Saved.Refused -> Outcome(false, result.message)
         }
     }
 
     companion object {
-        const val CLOSED = "Not saved, because Chunks left the screen."
-        const val ALREADY = "Already saved here. It was not changed."
+        val CLOSED: String get() = tr("recovery_sign_ins.not_saved_because_chunks_left_the_screen", "Not saved, because Chunks left the screen.")
+        val ALREADY: String get() = tr("recovery_sign_ins.already_saved_here_it_was_not_changed", "Already saved here. It was not changed.")
     }
 }

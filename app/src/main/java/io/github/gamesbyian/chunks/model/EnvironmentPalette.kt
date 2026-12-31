@@ -1,14 +1,18 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+
 /**
  * Identity colours for environments, drawn from Chunks' own accent palette
  * (never black or white). Error red and warning yellow come last in the
  * automatic order so an environment rarely looks like a status.
  */
-enum class EnvironmentHue(val label: String, val argb: Long) {
-    CYAN("Cyan", 0xFF00D4FF), BLUE("Blue", 0xFF3B82FF), PINK("Pink", 0xFFFF4EC4),
-    GREEN("Green", 0xFF22D97A), ORANGE("Orange", 0xFFFF8A3D), PURPLE("Purple", 0xFFA56BFF),
-    LAVENDER("Lavender", 0xFFC4A2FF), YELLOW("Yellow", 0xFFFFD93D), RED("Red", 0xFFFF4E5C)
+enum class EnvironmentHue(private val labelMessage: Message, val argb: Long) {
+    CYAN(message("model.environment_palette.cyan", "Cyan"), 0xFF00D4FF), BLUE(message("model.environment_palette.blue", "Blue"), 0xFF3B82FF), PINK(message("model.environment_palette.pink", "Pink"), 0xFFFF4EC4),
+    GREEN(message("model.environment_palette.green", "Green"), 0xFF22D97A), ORANGE(message("model.environment_palette.orange", "Orange"), 0xFFFF8A3D), PURPLE(message("model.environment_palette.purple", "Purple"), 0xFFA56BFF),
+    LAVENDER(message("model.environment_palette.lavender", "Lavender"), 0xFFC4A2FF), YELLOW(message("model.environment_palette.yellow", "Yellow"), 0xFFFFD93D), RED(message("model.environment_palette.red", "Red"), 0xFFFF4E5C);
+    val label: String get() = labelMessage.text
 }
 
 /**

@@ -33,16 +33,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal enum class FooterDestination(
-    val label: String, @DrawableRes val icon: Int, val testTag: String, shapeKey: String,
+    private val labelMessage: Message, @DrawableRes val icon: Int, val testTag: String, shapeKey: String,
     /** This destination's own bright colour: a whole button under black ink, or an accent on a black one. */
     val colour: Color
 ) {
-    TRANSFERS("Transfers", R.drawable.chunks_glyph_transfers, ChunksSemantics.FOOTER_TRANSFERS, "transfers", Color(0xFF00E5FF)),
-    ADD("Add", R.drawable.chunks_glyph_add, ChunksSemantics.FOOTER_ADD, "add", Color(0xFF3DFF8B)),
-    CONNECTIONS("Connections", R.drawable.chunks_glyph_connections, ChunksSemantics.FOOTER_CONNECTIONS, "connections", Color(0xFFC08CFF)),
-    OPTIONS("Options", R.drawable.chunks_glyph_settings, ChunksSemantics.FOOTER_OPTIONS, "options", Color(0xFFFFB02E));
+    TRANSFERS(message("common.transfers", "Transfers"), R.drawable.chunks_glyph_transfers, ChunksSemantics.FOOTER_TRANSFERS, "transfers", Color(0xFF00E5FF)),
+    ADD(message("common.add", "Add"), R.drawable.chunks_glyph_add, ChunksSemantics.FOOTER_ADD, "add", Color(0xFF3DFF8B)),
+    CONNECTIONS(message("common.connections", "Connections"), R.drawable.chunks_glyph_connections, ChunksSemantics.FOOTER_CONNECTIONS, "connections", Color(0xFFC08CFF)),
+    OPTIONS(message("common.options", "Options"), R.drawable.chunks_glyph_settings, ChunksSemantics.FOOTER_OPTIONS, "options", Color(0xFFFFB02E));
+    val label: String get() = labelMessage.text
 
     // The tight corner leaves space for one line of enlarged text.
     val shape = MouldedButtonShape("footer.$shapeKey", 12.dp)
@@ -120,10 +124,17 @@ internal fun AuthenticatedTransfersFooter(
                         FooterDestination.OPTIONS -> onOptions
                     }
                     val spoken = when (destination) {
-                        FooterDestination.TRANSFERS -> environmentLabel?.let { "Show transfers on $it" }
-                        FooterDestination.ADD -> addDescription ?: environmentLabel?.let { "Add torrent on $it" } ?: "Add torrent"
+                        FooterDestination.TRANSFERS -> environmentLabel?.let { tr("authenticated_transfers_footer.show_transfers_on",
+                            "Show transfers on {value}",
+                            it) }
+                        FooterDestination.ADD -> addDescription ?: environmentLabel?.let { tr("authenticated_transfers_footer.add_torrent_on",
+                            "Add torrent on {value}",
+                            it) } ?: tr("common.add_torrent",
+                            "Add torrent")
                         FooterDestination.CONNECTIONS -> destination.label
-                        FooterDestination.OPTIONS -> environmentLabel?.let { "Options on $it" } ?: destination.label
+                        FooterDestination.OPTIONS -> environmentLabel?.let { tr("authenticated_transfers_footer.options_on",
+                            "Options on {value}",
+                            it) } ?: destination.label
                     }
                     FooterButton(destination, action, spoken, optionsOpen.takeIf { destination == FooterDestination.OPTIONS },
                         activeDestination == destination, sizing.labelSize, Modifier.weight(sizing.weights[index]))
@@ -173,7 +184,7 @@ private fun FooterButton(
             .semantics {
                 selected = isCurrent
                 if (spoken != null) contentDescription = spoken
-                if (optionsOpen != null) stateDescription = if (optionsOpen) "Expanded" else "Collapsed"
+                if (optionsOpen != null) stateDescription = if (optionsOpen) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
             },
         colors = ButtonDefaults.buttonColors(
             containerColor = if (coloured) destination.colour else FooterInk,

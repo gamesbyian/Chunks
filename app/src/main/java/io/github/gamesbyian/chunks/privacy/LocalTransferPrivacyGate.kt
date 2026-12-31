@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 private data class Android10CredentialChallenge(
     val ticket: TransferPrivacySession.Ticket,
@@ -69,7 +70,8 @@ internal fun LocalTransferPrivacyGate(
     controlsInContent: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    TransferPrivacyGate(scope, onBack, "Transfers on this device", "transfers on this device",
+    TransferPrivacyGate(scope, onBack, tr("common.transfers_on_this_device", "Transfers on this device"), tr("privacy.local_transfer_privacy_gate.transfers_on_this_device",
+        "transfers on this device"),
         redactLocalService = true, controlsInContent = controlsInContent, content = content)
 }
 
@@ -100,7 +102,9 @@ internal fun ProtocolTransferPrivacyGate(
     exitOnDispose: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    TransferPrivacyGate(scope, onBack, "$clientKind client", "$clientKind client",
+    TransferPrivacyGate(scope, onBack, tr("privacy.local_transfer_privacy_gate.client", "{clientKind} client", clientKind), tr("privacy.local_transfer_privacy_gate.client",
+        "{clientKind} client",
+        clientKind),
         redactLocalService = false, controlsInContent = controlsInContent,
         exitOnDispose = exitOnDispose, content = content)
 }
@@ -245,12 +249,14 @@ private fun ScopedTransferPrivacyGate(
                 store.mode(scope) == challenge.originalMode &&
                 activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
             if (!successful) {
-                notice = "Screen-lock confirmation was cancelled or expired."
+                notice = tr("privacy.local_transfer_privacy_gate.screen_lock_confirmation_was_cancelled_or_expired",
+                    "Screen-lock confirmation was cancelled or expired.")
             } else if (challenge.requested == null) {
                 val fresh = session.beginUnlock(scope)
                 val admitted = fresh != null && session.finishUnlock(fresh, true)
                 notice = if (admitted) null else
-                    "Chunks couldn't confirm your unlock. Try again."
+                    tr("privacy.local_transfer_privacy_gate.chunks_couldnt_confirm_your_unlock_try_again",
+                        "Chunks couldn't confirm your unlock. Try again.")
             } else {
                 // A foreground-return policy may revoke the earlier view grant.
                 // The trusted OS result first restores it, then authorizes one
@@ -261,9 +267,11 @@ private fun ScopedTransferPrivacyGate(
                 val fresh = session.beginPolicyChange(scope)
                 val admitted = fresh != null && session.finishPolicyChange(fresh, true)
                 if (admitted && apply(challenge.requested)) {
-                    notice = "Privacy settings updated after screen-lock confirmation."
+                    notice = tr("privacy.local_transfer_privacy_gate.privacy_settings_updated_after_screen_lock_confirmation",
+                        "Privacy settings updated after screen-lock confirmation.")
                 } else {
-                    notice = "Privacy settings weren't changed. Chunks couldn't confirm your screen-lock approval."
+                    notice = tr("privacy.local_transfer_privacy_gate.privacy_settings_werent_changed_chunks_couldnt_confirm",
+                        "Privacy settings weren't changed. Chunks couldn't confirm your screen-lock approval.")
                 }
             }
         }
@@ -277,13 +285,15 @@ private fun ScopedTransferPrivacyGate(
         val confirmation = activityNow?.let {
             TransferDeviceAuthenticator.android10CredentialIntent(
                 it, if (requested == null)
-                    "Unlock Chunks " + subject else "Confirm Chunks privacy change")
+                    tr("privacy.local_transfer_privacy_gate.unlock_chunks", "Unlock Chunks {subject}", subject) else tr("privacy.local_transfer_privacy_gate.confirm_chunks_privacy_change",
+                        "Confirm Chunks privacy change"))
         }
         if (confirmation == null) {
             if (requested == null) session.onCancelUnlock(ticket)
             else session.onCancelPolicyChange(ticket)
             busy = false
-            notice = "Android couldn't open screen-lock confirmation."
+            notice = tr("privacy.local_transfer_privacy_gate.android_couldnt_open_screen_lock_confirmation",
+                "Android couldn't open screen-lock confirmation.")
             return
         }
         android10Challenge = Android10CredentialChallenge(ticket, mode, requested)
@@ -298,7 +308,8 @@ private fun ScopedTransferPrivacyGate(
             unlockTicket = null
             policyTicket = null
             busy = false
-            notice = "Android could not start screen-lock verification."
+            notice = tr("privacy.local_transfer_privacy_gate.android_could_not_start_screen_lock_verification",
+                "Android could not start screen-lock verification.")
         }
     }
 
@@ -306,7 +317,8 @@ private fun ScopedTransferPrivacyGate(
         if (busy || activity == null) return
         val ticket = session.beginUnlock(scope)
         if (ticket == null) {
-            notice = "This screen is already unlocked, or an unlock is in progress."
+            notice = tr("privacy.local_transfer_privacy_gate.this_screen_is_already_unlocked_or_an",
+                "This screen is already unlocked, or an unlock is in progress.")
             return
         }
         unlockTicket = ticket
@@ -317,13 +329,14 @@ private fun ScopedTransferPrivacyGate(
             return
         }
         signal = TransferDeviceAuthenticator.authenticate(activity,
-            "Unlock Chunks " + subject, store.method(scope)) { success ->
+            tr("privacy.local_transfer_privacy_gate.unlock_chunks", "Unlock Chunks {subject}", subject), store.method(scope)) { success ->
             val authorized = session.finishUnlock(ticket, success)
             unlockTicket = null
             signal = null
             busy = false
             if (!authorized)
-                notice = "Device authentication cancelled, unavailable or expired. Try again."
+                notice = tr("privacy.local_transfer_privacy_gate.device_authentication_cancelled_unavailable_or_expired_t",
+                    "Device authentication cancelled, unavailable or expired. Try again.")
         }
     }
 
@@ -332,7 +345,8 @@ private fun ScopedTransferPrivacyGate(
         if (mode == TransferLockMode.NEVER) {
             val first = (requested as? PrivacyPolicyEdit.Mode)?.mode ?: return
             if (!TransferDeviceAuthenticator.hasSecureLock(activity)) {
-                notice = "Set up a secure screen lock in Android Settings before enabling protection."
+                notice = tr("privacy.local_transfer_privacy_gate.set_up_a_secure_screen_lock_in",
+                    "Set up a secure screen lock in Android Settings before enabling protection.")
                 return
             }
             val saved = store.setMode(scope, first, authenticatedForChange = false)
@@ -346,17 +360,20 @@ private fun ScopedTransferPrivacyGate(
                 settingsOpen = false
                 notice = null
             } else {
-                notice = "Couldn't save privacy protection. This screen remains locked."
+                notice = tr("privacy.local_transfer_privacy_gate.couldnt_save_privacy_protection_this_screen_remains",
+                    "Couldn't save privacy protection. This screen remains locked.")
             }
             return
         }
         if (!session.mayView(scope)) {
-            notice = "Unlock this transfer screen before changing privacy settings."
+            notice = tr("privacy.local_transfer_privacy_gate.unlock_this_transfer_screen_before_changing_privacy",
+                "Unlock this transfer screen before changing privacy settings.")
             return
         }
         val ticket = session.beginPolicyChange(scope)
         if (ticket == null) {
-            notice = "Another authentication is already pending. Try again."
+            notice = tr("privacy.local_transfer_privacy_gate.another_authentication_is_already_pending_try_again",
+                "Another authentication is already pending. Try again.")
             return
         }
         busy = true
@@ -367,15 +384,16 @@ private fun ScopedTransferPrivacyGate(
             return
         }
         signal = TransferDeviceAuthenticator.authenticate(activity,
-            "Confirm Chunks privacy policy change", store.method(scope)) { success ->
+            tr("privacy.local_transfer_privacy_gate.confirm_chunks_privacy_policy_change", "Confirm Chunks privacy policy change"), store.method(scope)) { success ->
             val fresh = session.finishPolicyChange(ticket, success)
             policyTicket = null
             signal = null
             busy = false
             if (fresh && apply(requested)) {
-                notice = "Privacy setting saved."
+                notice = tr("privacy.local_transfer_privacy_gate.privacy_setting_saved", "Privacy setting saved.")
             } else {
-                notice = "Policy unchanged. Fresh device authentication was not verified."
+                notice = tr("privacy.local_transfer_privacy_gate.policy_unchanged_fresh_device_authentication_was_not",
+                    "Policy unchanged. Fresh device authentication was not verified.")
             }
         }
     }
@@ -387,30 +405,34 @@ private fun ScopedTransferPrivacyGate(
         ) {
             OutlinedButton(onClick = onBack,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Back to Chunks")
+                Text(tr("privacy.local_transfer_privacy_gate.back_to_chunks", "Back to Chunks"))
             }
-            Text(if (redactLocalService) "Transfers on this device are locked"
-                else lockedTitle + " locked", style = MaterialTheme.typography.headlineMedium)
-            Text("Your torrent names, files, folders, Collections and transfer controls " +
-                "are hidden until Android verifies your fingerprint, face or device screen lock.")
+            Text(if (redactLocalService) tr("privacy.local_transfer_privacy_gate.transfers_on_this_device_are_locked",
+                "Transfers on this device are locked")
+                else tr("privacy.local_transfer_privacy_gate.locked", "{lockedTitle} locked", lockedTitle), style = MaterialTheme.typography.headlineMedium)
+            Text(tr("privacy.local_transfer_privacy_gate.your_torrent_names_files_folders_collections_and",
+                "Your torrent names, files, folders, Collections and transfer controls are hidden until Android verifies your " +
+                "fingerprint, face or device screen lock."))
             OutlinedButton(
                 onClick = ::authenticateUnlock, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
             ) {
-                Text(if (busy) "Authenticating…"
-                    else if (redactLocalService) "Unlock transfers on this device"
-                    else "Unlock " + lockedTitle.lowercase())
+                Text(if (busy) tr("privacy.local_transfer_privacy_gate.authenticating", "Authenticating…")
+                    else if (redactLocalService) tr("privacy.local_transfer_privacy_gate.unlock_transfers_on_this_device",
+                        "Unlock transfers on this device")
+                    else tr("privacy.local_transfer_privacy_gate.unlock", "Unlock {lockedTitle}", lockedTitle.lowercase()))
             }
             if (!deviceStillSecure)
-                Text("This device needs a secure screen lock. " +
-                    "Set up a PIN, pattern or password in Android Settings, then retry.",
+                Text(tr("privacy.local_transfer_privacy_gate.this_device_needs_a_secure_screen_lock",
+                    "This device needs a secure screen lock. Set up a PIN, pattern or password in Android Settings, then retry."),
                     color = MaterialTheme.colorScheme.error)
             notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text(if (redactLocalService)
-                "Locked Chunks UI does not pause or stop already-running local torrents."
-                else "This lock neither disconnects the " +
-                    (if (subject == "rTorrent profile") "rTorrent client" else subject) +
-                    " nor stops transfers on this device.",
+                tr("privacy.local_transfer_privacy_gate.locked_chunks_ui_does_not_pause_or",
+                    "Locked Chunks UI does not pause or stop already-running local torrents.")
+                else tr("privacy.local_transfer_privacy_gate.this_lock_neither_disconnects_the_nor_stops",
+                    "This lock neither disconnects the {detail} nor stops transfers on this device.",
+                    (if (subject == "rTorrent profile") tr("common.rtorrent_client", "rTorrent client") else subject)),
                 style = MaterialTheme.typography.bodySmall)
         }
     } else {
@@ -423,7 +445,7 @@ private fun ScopedTransferPrivacyGate(
                 },
                 enabled = !busy,
                 modifier = modifier.heightIn(min = 48.dp)
-            ) { Text("Lock now") }
+            ) { Text(tr("privacy.local_transfer_privacy_gate.lock_now", "Lock now")) }
         }
         val settings: @Composable () -> Unit = {
             if (settingsOpen) PrivacyPolicySettings(
@@ -436,7 +458,7 @@ private fun ScopedTransferPrivacyGate(
                 enabled = !busy,
                 modifier = modifier.heightIn(min = 48.dp)
             ) {
-                Text("Privacy & authentication")
+                Text(tr("common.privacy_authentication", "Privacy & authentication"))
             }
         }
         Column(Modifier.fillMaxSize()) {
@@ -483,19 +505,27 @@ private fun PrivacyPolicySettings(
     local: Boolean, activity: Activity?, enabled: Boolean, change: (PrivacyPolicyEdit) -> Unit
 ) {
     Text(if (mode == TransferLockMode.NEVER)
-        (if (local) "Privacy for transfers on this device is off. " else subject + " privacy is off. ") +
-            "Enabling it requires a device screen lock and will immediately hide transfers."
-        else "Current privacy mode: " + mode.name.replace('_', ' ').lowercase() +
-            ". Every change, including disabling, requires fresh Android authentication.",
+        (if (local) tr("privacy.local_transfer_privacy_gate.privacy_for_transfers_on_this_device_is",
+            "Privacy for transfers on this device is off. ") else tr("privacy.local_transfer_privacy_gate.privacy_is_off",
+            "{subject} privacy is off. ",
+            subject)) +
+            tr("privacy.local_transfer_privacy_gate.enabling_it_requires_a_device_screen_lock",
+                "Enabling it requires a device screen lock and will immediately hide transfers.")
+        else tr("privacy.local_transfer_privacy_gate.current_privacy_mode_every_change_including_disabling",
+            "Current privacy mode: {replace}. Every change, including disabling, requires fresh Android authentication.",
+            mode.name.replace('_', ' ').lowercase()),
         style = MaterialTheme.typography.bodySmall)
     val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     val secure = activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
     listOf(
-        TransferLockMode.NEVER to "Never (disable)",
-        TransferLockMode.ONCE_PER_PROCESS to "Once per app process",
-        TransferLockMode.EACH_FOREGROUND_RETURN to "On return from background",
-        TransferLockMode.AFTER_FIVE_MINUTES_BACKGROUND to "After 5 minutes away",
-        TransferLockMode.EVERY_ENTRY to "Every time opening transfers"
+        TransferLockMode.NEVER to tr("privacy.local_transfer_privacy_gate.never_disable", "Never (disable)"),
+        TransferLockMode.ONCE_PER_PROCESS to tr("privacy.local_transfer_privacy_gate.once_per_app_process", "Once per app process"),
+        TransferLockMode.EACH_FOREGROUND_RETURN to tr("privacy.local_transfer_privacy_gate.on_return_from_background",
+            "On return from background"),
+        TransferLockMode.AFTER_FIVE_MINUTES_BACKGROUND to tr("privacy.local_transfer_privacy_gate.after_5_minutes_away",
+            "After 5 minutes away"),
+        TransferLockMode.EVERY_ENTRY to tr("privacy.local_transfer_privacy_gate.every_time_opening_transfers",
+            "Every time opening transfers")
     ).filter { it.first != mode }.forEach { (choice, label) ->
         OutlinedButton(onClick = { change(PrivacyPolicyEdit.Mode(choice)) },
             enabled = enabled && (mode != TransferLockMode.NEVER || secure), modifier = touch) { Text(label) }
@@ -504,24 +534,28 @@ private fun PrivacyPolicySettings(
     Row(touch.toggleable(value = confirmsSensitive, enabled = enabled, role = Role.Switch,
         onValueChange = { change(PrivacyPolicyEdit.ConfirmSensitive(it)) }),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Ask again before deleting files, removing several transfers or changing saved logins", Modifier.weight(1f))
+        Text(tr("privacy.local_transfer_privacy_gate.ask_again_before_deleting_files_removing_several",
+            "Ask again before deleting files, removing several transfers or changing saved logins"), Modifier.weight(1f))
         ChunksSwitch(identity = "confirm-sensitive", checked = confirmsSensitive, onCheckedChange = null, enabled = enabled)
     }
-    Text("Unlock with: " + method.label, style = MaterialTheme.typography.bodyMedium)
+    Text(tr("privacy.local_transfer_privacy_gate.unlock_with", "Unlock with: {methodLabel}", method.label), style = MaterialTheme.typography.bodyMedium)
     val available = remember(activity, TransferPrivacyRuntime.lifecycleRevision) {
         TransferDeviceAuthenticator.availableMethods(activity)
     }
-    if (method !in available) Text("That is not available on this device now, so Android asks for your screen lock.",
+    if (method !in available) Text(tr("privacy.local_transfer_privacy_gate.that_is_not_available_on_this_device",
+        "That is not available on this device now, so Android asks for your screen lock."),
         style = MaterialTheme.typography.bodySmall)
     TransferUnlockMethod.entries.filter { it != method && it in available }.forEach { choice ->
         OutlinedButton(onClick = { change(PrivacyPolicyEdit.Method(choice)) }, enabled = enabled, modifier = touch) {
-            Text("Use " + choice.label.replaceFirstChar(Char::lowercase))
+            Text(tr("privacy.local_transfer_privacy_gate.use", "Use {choiceLabel}", choice.label.replaceFirstChar(Char::lowercase)))
         }
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
-        Text("This Android version always asks for your PIN, pattern or password.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("privacy.local_transfer_privacy_gate.this_android_version_always_asks_for_your",
+            "This Android version always asks for your PIN, pattern or password."), style = MaterialTheme.typography.bodySmall)
     else if (TransferUnlockMethod.STRONG_BIOMETRIC_ONLY !in available)
-        Text("Fingerprint or face only needs a strong biometric set up in Android Settings.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("privacy.local_transfer_privacy_gate.fingerprint_or_face_only_needs_a_strong",
+            "Fingerprint or face only needs a strong biometric set up in Android Settings."), style = MaterialTheme.typography.bodySmall)
 }
 
 /**
@@ -537,7 +571,8 @@ internal fun GatedProtocolAdd(
     content: @Composable () -> Unit
 ) {
     if (privacyScope == null) {
-        Text("Cannot verify which client this Add is for. Reconnect it from Connections.",
+        Text(tr("privacy.local_transfer_privacy_gate.cannot_verify_which_client_this_add_is",
+            "Cannot verify which client this Add is for. Reconnect it from Connections."),
             color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
         return
     }

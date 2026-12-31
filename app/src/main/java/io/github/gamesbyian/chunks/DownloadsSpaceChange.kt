@@ -4,6 +4,7 @@ import android.os.Environment
 import android.system.Os
 import io.github.gamesbyian.chunks.engine.LocalRelocationCopy
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Owned Downloads publications are limited to the primary external volume.
  * Measure blocks after the provider has closed the file and the row is confirmed absent. */
@@ -48,18 +49,21 @@ internal data class DownloadsSpaceChange(
         fun report(result: OwnedMediaStoreCopyRemoval.Result, before: DownloadsSpaceChange?,
                    after: DownloadsSpaceChange?): OwnedMediaStoreCopyRemoval.Result {
             if (result.outcome != OwnedMediaStoreCopyRemoval.Outcome.REMOVED) return result
-            return result.copy(message = result.message + "\n" + describe(before, after, "Downloads"))
+            return result.copy(message = result.message + "\n" + describe(before, after, tr("common.downloads", "Downloads")))
         }
 
         fun describe(before: DownloadsSpaceChange?, after: DownloadsSpaceChange?, volume: String): String {
             val bytes = if (after == null) null else before?.delta(after)
             val text = when {
-                bytes == null || bytes == Long.MIN_VALUE -> "Free space change unavailable."
-                bytes == 0L -> "No immediate change in free space."
-                bytes > 0 -> "Free space increased by $bytes bytes."
-                else -> "Free space decreased by ${-bytes} bytes."
+                bytes == null || bytes == Long.MIN_VALUE -> tr("downloads_space_change.free_space_change_unavailable",
+                    "Free space change unavailable.")
+                bytes == 0L -> tr("downloads_space_change.no_immediate_change_in_free_space", "No immediate change in free space.")
+                bytes > 0 -> tr("downloads_space_change.free_space_increased_by_bytes", "Free space increased by {bytes} bytes.", bytes)
+                else -> tr("downloads_space_change.free_space_decreased_by_bytes", "Free space decreased by {bytes} bytes.", -bytes)
             }
-            return "$text This measures the whole $volume volume. Other activity and delayed cleanup can affect it."
+            return tr("downloads_space_change.this_measures_the_whole_volume_other_activity",
+                "{text} This measures the whole {volume} volume. Other activity and delayed cleanup can affect it.",
+                text, volume)
         }
     }
 }

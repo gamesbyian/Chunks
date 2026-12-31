@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.rpc.SignInProblem
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A saved typed connection, without transport secrets in the UI data fields. */
 internal data class CombinedReadOnlyProtocolProfile(
@@ -109,7 +111,8 @@ internal object CombinedReadOnlyProtocolAdmission {
             EnvironmentOperation.entries.filter { it != EnvironmentOperation.LIST }.any {
                 read.capabilities.decide(it, EnvironmentAvailability.LIVE).allowed
             }) {
-            throw IOException("Saved client authentication or read-only inventory could not be verified")
+            throw SignInProblem(tr("combined_read_only_protocol_sources.saved_client_authentication_or_read_only_inventory",
+                "Saved client authentication or read-only inventory could not be verified"))
         }
         return read.snapshot
     }
@@ -205,7 +208,8 @@ internal fun rememberCombinedProtocolSources(
     val identities = profiles.map { it.id to it.identityWitness }
     val profileMap = remember(identities) {
         val byId = profiles.associateBy { it.environment }
-        require(byId.size == profiles.size) { "Duplicate read-only protocol profile identity" }
+        require(byId.size == profiles.size) { tr("combined_read_only_protocol_sources.duplicate_read_only_protocol_profile_identity",
+            "Duplicate read-only protocol profile identity") }
         byId
     }
     val active = remember(identities, privacyAllowed) {
@@ -301,7 +305,8 @@ internal fun rememberCombinedProtocolSources(
 internal object ProtocolAliasScope {
     private const val PREFIX = "chunks-protocol-alias-v1:"
     fun of(profileId: String): String {
-        require(profileId.isNotBlank()) { "A protocol alias scope needs the exact client identity" }
+        require(profileId.isNotBlank()) { tr("combined_read_only_protocol_sources.a_protocol_alias_scope_needs_the_exact",
+            "A protocol alias scope needs the exact client identity") }
         return PREFIX + profileId
     }
 }

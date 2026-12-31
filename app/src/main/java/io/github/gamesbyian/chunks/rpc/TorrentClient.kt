@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.io.IOException
 import java.net.URLDecoder
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The ONE engine-neutral port for every BitTorrent client Chunks drives:
@@ -35,7 +36,8 @@ internal interface TorrentClient {
      * [ClientDefaultFolderEditor] after a fresh read equal to [reviewed]. It never moves a transfer.
      */
     suspend fun setNativeDefaultDirectory(reviewed: NativeDownloads, directory: String) {
-        throw ClientRefusedException("This client cannot change its default folder")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_change_its_default_folder",
+            "This client cannot change its default folder"))
     }
 
     /**
@@ -44,7 +46,7 @@ internal interface TorrentClient {
      * move, or lose track of, an unfinished transfer's files.
      */
     suspend fun setNativeSecondDirectory(reviewed: NativeDownloads, target: NativeDownloads.Directory) {
-        throw ClientRefusedException("This client cannot change that folder")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_change_that_folder", "This client cannot change that folder"))
     }
 
     /**
@@ -52,7 +54,7 @@ internal interface TorrentClient {
      * listing proves nothing about write access. Empty when it has none or reports none.
      */
     suspend fun childDirectories(path: String): List<String> =
-        throw ClientRefusedException("This client cannot list folders")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_list_folders", "This client cannot list folders"))
 
     /** Fresh read of this authenticated client's global bandwidth configuration. */
     suspend fun nativeBandwidth(): NativeBandwidth? = null
@@ -90,7 +92,8 @@ internal interface TorrentClient {
      * replayed. Refuse definitely (nothing sent) with [ClientRefusedException].
      */
     suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
-        throw ClientRefusedException("This client cannot change its bandwidth limits")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_change_its_bandwidth_limits",
+            "This client cannot change its bandwidth limits"))
     }
 
     /**
@@ -98,7 +101,8 @@ internal interface TorrentClient {
      * [ClientSpeedModeEditor] after a fresh read equal to [reviewed]; never a toggle, never replayed.
      */
     suspend fun setAlternativeLimitsActive(reviewed: NativeBandwidth, active: Boolean) {
-        throw ClientRefusedException("This client cannot switch to its alternative limits here")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_switch_to_its_alternative",
+            "This client cannot switch to its alternative limits here"))
     }
 
     /** The alternative-speed schedule, or null when this client has none here or it cannot be confirmed. */
@@ -106,7 +110,8 @@ internal interface TorrentClient {
 
     /** ONE write of one schedule field; called only by [ClientScheduleEditor]. */
     suspend fun setNativeSchedule(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) {
-        throw ClientRefusedException("This client cannot change its speed schedule here")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_change_its_speed_schedule",
+            "This client cannot change its speed schedule here"))
     }
 
     /** Client-wide download defaults, or null when they cannot be confirmed. */
@@ -114,7 +119,8 @@ internal interface TorrentClient {
 
     /** ONE client-wide write of one download-default switch; called only by [ClientDownloadsEditor]. */
     suspend fun setNativeDownloads(reviewed: NativeDownloads, field: DownloadsField, on: Boolean) {
-        throw ClientRefusedException("This client cannot change its download defaults")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_change_its_download_defaults",
+            "This client cannot change its download defaults"))
     }
 
     /** Client-wide network and peer settings, or null when they cannot be confirmed. */
@@ -128,7 +134,8 @@ internal interface TorrentClient {
 
     /** ONE client-wide write of one network [field]; called only by [ClientNetworkEditor]. */
     suspend fun setNativeNetwork(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget) {
-        throw ClientRefusedException("This client cannot change its network settings")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_change_its_network_settings",
+            "This client cannot change its network settings"))
     }
 
     /** Client-wide seeding limits and the client's own action, or null when none or unconfirmed. */
@@ -136,7 +143,8 @@ internal interface TorrentClient {
 
     /** ONE client-wide write of one seeding-limit [field]; called only by [ClientSeedingLimitEditor]. */
     suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
-        throw ClientRefusedException("This client cannot change its seeding limits")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_change_its_seeding_limits",
+            "This client cannot change its seeding limits"))
     }
 
     /** Client-wide disk, cache and file settings the client reports, or null when none or unconfirmed. */
@@ -144,7 +152,8 @@ internal interface TorrentClient {
 
     /** ONE client-wide write of one disk/cache [field]; called only by [ClientDiskCacheEditor]. Never replayed. */
     suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
-        throw ClientRefusedException("This client cannot change its disk and cache settings")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_change_its_disk_and",
+            "This client cannot change its disk and cache settings"))
     }
 
     /** Client-wide active-transfer queue limits, or null when this client has none or they cannot be confirmed. */
@@ -152,7 +161,8 @@ internal interface TorrentClient {
 
     /** ONE client-wide write of one queue [field]; called only by [ClientQueueEditor]. Never replayed. */
     suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
-        throw ClientRefusedException("This client cannot change its queue limits")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_change_its_queue_limits",
+            "This client cannot change its queue limits"))
     }
 
     /** Complete inventory or an exception; never a partial list. */
@@ -198,7 +208,8 @@ internal interface TorrentClient {
         remove(hash, deleteData = false)
     }
     suspend fun removeCopiedJob(hash: String, original: LocalJobRegistration?, beforeWrite: () -> Unit) {
-        if (original != null) throw ClientRefusedException("The source registration changed")
+        if (original != null) throw ClientRefusedException(tr("rpc.torrent_client.the_source_registration_changed",
+            "The source registration changed"))
         removeJob(hash, beforeWrite)
     }
     suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>)
@@ -265,7 +276,7 @@ internal interface TorrentClient {
 
     /** F04.11: asks this client to connect one transfer to one exact canonical address and port. Not proof that it did. */
     suspend fun addPeer(hash: String, address: String, port: Int): Unit =
-        throw ClientRefusedException("This client does not take peers")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_does_not_take_peers", "This client does not take peers"))
 
     /** O103: this client renames a transfer's files and folders on its own disk. See [ClientOperations.rename]. */
     val renamesFiles: Boolean get() = false
@@ -277,21 +288,21 @@ internal interface TorrentClient {
     suspend fun moveFilesProblem(hash: String): String? = null
 
     /** Why this exact client cannot rename safely, or null when it can. Read-only. */
-    suspend fun renameProblem(): String? = "This client does not rename files"
+    suspend fun renameProblem(): String? = tr("common.this_client_does_not_rename_files", "This client does not rename files")
 
     /**
      * Whether the client's own server shows [existing] and does not show [absent]. Both are absolute paths.
      * Throws when the server cannot tell, which is never the same as a free name. Read-only.
      */
     suspend fun showsOnlyFirst(existing: String, absent: String): Boolean =
-        throw ClientRefusedException("This client cannot check a path")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_cannot_check_a_path", "This client cannot check a path"))
 
     /**
      * ONE rename. Called only by [ClientOperations.rename], after it proved that the new name is free:
      * qBittorrent and Deluge replace an unrelated file that has the new name, and report success.
      */
     suspend fun rename(hash: String, change: ClientRename): Unit =
-        throw ClientRefusedException("This client does not rename files")
+        throw ClientRefusedException(tr("common.this_client_does_not_rename_files", "This client does not rename files"))
 
     /** Whether the torrent itself is private; null when the client does not say or has no metadata yet. */
     suspend fun privateTorrent(hash: String): Boolean? = seedingFacts(hash)?.takeIf { it.metadataPending != true }?.isPrivate
@@ -304,7 +315,7 @@ internal interface TorrentClient {
 
     /** F04.11: one attempt for one listed peer. Only a fresh [connectedPeers] proves that it is gone. */
     suspend fun dropPeer(hash: String, address: String, port: Int): Unit =
-        throw ClientRefusedException("This client does not drop peers")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_does_not_drop_peers", "This client does not drop peers"))
 
     /** F04.11: the peers this client is connected to now for one exact transfer, or null when not reported. */
     suspend fun connectedPeers(hash: String): List<io.github.gamesbyian.chunks.model.RemoteConnectedPeer>? = null
@@ -316,10 +327,12 @@ internal interface TorrentClient {
     suspend fun bannedPeerAddresses(): Set<String>? = null
 
     /** F04.11: asks this client to ban one exact canonical address. Only a fresh [bannedPeerAddresses] proves it. */
-    suspend fun banPeerAddress(address: String): Unit = throw ClientRefusedException("This client does not ban peers")
+    suspend fun banPeerAddress(address: String): Unit = throw ClientRefusedException(tr("rpc.torrent_client.this_client_does_not_ban_peers",
+        "This client does not ban peers"))
 
     /** F04.11: asks this client to lift one exact ban and keep every other. Only a fresh read proves it. */
-    suspend fun unbanPeerAddress(address: String): Unit = throw ClientRefusedException("This client does not ban peers")
+    suspend fun unbanPeerAddress(address: String): Unit = throw ClientRefusedException(tr("rpc.torrent_client.this_client_does_not_ban_peers",
+        "This client does not ban peers"))
 
     /**
      * F08.12 read-only: the outcome of this client's own latest announces for one exact transfer, as counts, or null
@@ -353,7 +366,7 @@ internal interface TorrentClient {
 
     /** One write that puts [label] on this transfer or takes it off. [fresh] was read just before. Only another read proves it. */
     suspend fun changeLabel(hash: String, fresh: ClientLabelField, label: String, on: Boolean): Unit =
-        throw ClientRefusedException("This client does not change labels")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_does_not_change_labels", "This client does not change labels"))
 
     /** O219/O220: the source lists this client reports for one transfer. [ClientSources] says which changes it takes. */
     val sourceKinds: Set<ClientSourceKind> get() = emptySet()
@@ -363,15 +376,18 @@ internal interface TorrentClient {
 
     /** Stop or resume using one listed address, exactly as [fresh] shows it. Sent once, never replayed. */
     suspend fun switchSource(hash: String, fresh: ClientSource, on: Boolean): Unit =
-        throw ClientRefusedException("This client does not turn single addresses on or off")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_does_not_turn_single_addresses",
+            "This client does not turn single addresses on or off"))
 
     /** One write of the same trackers in this tier order. The client takes only a whole list, read just before. */
     suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>): Unit =
-        throw ClientRefusedException("This client does not reorder tracker tiers")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_does_not_reorder_tracker_tiers",
+            "This client does not reorder tracker tiers"))
 
     /** One write that adds or removes one address. [fresh] is the list read just before. Only another read proves it. */
     suspend fun changeSource(hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?): Unit =
-        throw ClientRefusedException("This client does not change trackers or web seeds")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_does_not_change_trackers_or",
+            "This client does not change trackers or web seeds"))
 
     /**
      * F08.11 on request: swarm counts read for one exact transfer, for a client whose list read carries none
@@ -417,7 +433,8 @@ internal interface TorrentClient {
      * an independent [uploadCapBytesPerSecond] read and never replays it.
      */
     suspend fun setUploadCapBytesPerSecond(hash: String, bytesPerSecond: Long) {
-        throw ClientRefusedException("This client has no per-transfer upload cap")
+        throw ClientRefusedException(tr("rpc.torrent_client.this_client_has_no_per_transfer_upload",
+            "This client has no per-transfer upload cap"))
     }
 }
 
@@ -639,11 +656,11 @@ internal data class ClientAddRequest(
     init {
         directory?.let { ClientHashes.requireDirectory(it) }
         require((skippedFiles.isEmpty() && filePriorities.isEmpty()) || source is ClientAddSource.TorrentFile) {
-            "File choices need a reviewed .torrent layout"
+            tr("rpc.torrent_client.file_choices_need_a_reviewed_torrent_layout", "File choices need a reviewed .torrent layout")
         }
         require(skippedFiles.keys.all { it >= 0 } && skippedFiles.values.all { it.isNotBlank() })
         require(filePriorities.keys.all { it >= 0 } && filePriorities.keys.none { it in skippedFiles }) {
-            "A file is either skipped or given a priority, not both"
+            tr("rpc.torrent_client.a_file_is_either_skipped_or_given", "A file is either skipped or given a priority, not both")
         }
     }
 
@@ -664,12 +681,16 @@ internal data class ReviewedFilePriority(
     init {
         require(path.isNotBlank())
         require(priority == ClientFilePriority.LOW || priority == ClientFilePriority.HIGH ||
-            (allowSkip && priority == ClientFilePriority.SKIP)) { "Only Low or High is a reviewed priority" }
+            (allowSkip && priority == ClientFilePriority.SKIP)) { tr("rpc.torrent_client.only_low_or_high_is_a_reviewed",
+                "Only Low or High is a reviewed priority") }
     }
 }
 
 /** Definite refusal: nothing was (or could have been) changed. */
 internal open class ClientRefusedException(message: String) : IOException(message)
+
+/** The client refused an Add because it holds that transfer already. */
+internal class ClientAlreadyHasException : ClientRefusedException(tr("common.already_in_this_client", "Already in this client"))
 
 /** The client answered that the path or item asked about is not there. */
 internal class ClientNotFoundException(message: String) : ClientRefusedException(message)
@@ -700,7 +721,7 @@ internal object ClientHashes {
 
     fun requireHash(hash: String): String {
         val lower = hash.lowercase(Locale.ROOT)
-        require(HEX40.matches(lower)) { "Invalid v1 torrent hash" }
+        require(HEX40.matches(lower)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         return lower
     }
 
@@ -708,7 +729,7 @@ internal object ClientHashes {
         require(path.startsWith("/") && path.length in 1..4096 &&
             path.none { it.isISOControl() } &&
             path.split('/').none { it == "." || it == ".." }) {
-            "Choose a specific absolute client directory"
+            tr("rpc.torrent_client.choose_a_specific_absolute_client_directory", "Choose a specific absolute client directory")
         }
         return path
     }
@@ -723,18 +744,20 @@ internal object ClientHashes {
     /** Exactly one v1 `xt=urn:btih:` (40 hex or 32 base32 characters). */
     fun magnetInfoHash(magnet: String): String {
         require(magnet.startsWith("magnet:?", ignoreCase = true) && magnet.length <= 8192 &&
-            magnet.none { it.isISOControl() }) { "Expected a bounded magnet link" }
+            magnet.none { it.isISOControl() }) { tr("common.expected_a_bounded_magnet_link", "Expected a bounded magnet link") }
         val xt = magnet.substringAfter('?').split('&').mapNotNull { part ->
             val pair = part.split('=', limit = 2)
             if (pair.size != 2 || !pair[0].equals("xt", true)) null
             else URLDecoder.decode(pair[1], "UTF-8")
         }.filter { it.startsWith("urn:btih:", true) }
-        require(xt.size == 1) { "Use exactly one v1 magnet identity" }
+        require(xt.size == 1) { tr("common.use_exactly_one_v1_magnet_identity", "Use exactly one v1 magnet identity") }
         val raw = xt.single().substring(9)
         return when (raw.length) {
             40 -> requireHash(raw)
-            32 -> requireNotNull(TorrentMagnetTopics.decodeBase32Btih(raw)) { "Invalid base32 magnet hash" }
-            else -> throw IllegalArgumentException("Only v1 info hashes are supported")
+            32 -> requireNotNull(TorrentMagnetTopics.decodeBase32Btih(raw)) { tr("rpc.torrent_client.invalid_base32_magnet_hash",
+                "Invalid base32 magnet hash") }
+            else -> throw IllegalArgumentException(tr("rpc.torrent_client.only_v1_info_hashes_are_supported",
+                "Only v1 info hashes are supported"))
         }
     }
 }
@@ -749,11 +772,14 @@ internal object RemoteTorrentClients {
         RemoteBackendKind.TRANSMISSION -> TransmissionClient(credentials)
         RemoteBackendKind.QBITTORRENT -> QBittorrentClient(credentials)
         RemoteBackendKind.DELUGE -> DelugeClient(credentials, requireNotNull(delugeDaemonHostId) {
-            "Explicit Deluge daemon ID required"
+            tr("common.explicit_deluge_daemon_id_required", "Explicit Deluge daemon ID required")
         })
-        RemoteBackendKind.BIGLYBT -> error("BiglyBT needs a current authenticated registration")
-        RemoteBackendKind.ARIA2 -> error("aria2 needs a current authenticated registration")
-        RemoteBackendKind.RTORRENT -> throw IllegalArgumentException("rTorrent uses its established adapter")
+        RemoteBackendKind.BIGLYBT -> error(tr("rpc.torrent_client.biglybt_needs_a_current_authenticated_registration",
+            "BiglyBT needs a current authenticated registration"))
+        RemoteBackendKind.ARIA2 -> error(tr("rpc.torrent_client.aria2_needs_a_current_authenticated_registration",
+            "aria2 needs a current authenticated registration"))
+        RemoteBackendKind.RTORRENT -> throw IllegalArgumentException(tr("rpc.torrent_client.rtorrent_uses_its_established_adapter",
+            "rTorrent uses its established adapter"))
     }
 }
 

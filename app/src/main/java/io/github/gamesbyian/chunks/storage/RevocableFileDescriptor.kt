@@ -10,6 +10,7 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import java.io.FileNotFoundException
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Owns one read-only Android descriptor and its grant, even if opening the source or worker fails. */
 internal object RevocableFileDescriptor {
@@ -21,7 +22,7 @@ internal object RevocableFileDescriptor {
     )
 
     private val localHandler by lazy {
-        Handler(HandlerThread("Chunks local file reader").apply { start() }.looper)
+        Handler(HandlerThread(tr("storage.revocable_file_descriptor.chunks_local_file_reader", "Chunks local file reader")).apply { start() }.looper)
     }
 
     fun open(
@@ -48,7 +49,7 @@ internal object RevocableFileDescriptor {
             val callback = object : ProxyFileDescriptorCallback() {
                 private fun checkCurrent() {
                     if (released.get() || !reader.current())
-                        throw ErrnoException("File access revoked", OsConstants.EACCES)
+                        throw ErrnoException(tr("storage.revocable_file_descriptor.file_access_revoked", "File access revoked"), OsConstants.EACCES)
                 }
 
                 override fun onGetSize(): Long {
@@ -59,14 +60,15 @@ internal object RevocableFileDescriptor {
                 override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
                     checkCurrent()
                     if (offset < 0 || size < 0 || size > data.size)
-                        throw ErrnoException("Invalid read range", OsConstants.EINVAL)
+                        throw ErrnoException(tr("storage.revocable_file_descriptor.invalid_read_range", "Invalid read range"), OsConstants.EINVAL)
                     val requested = minOf(size.toLong(), (length - offset).coerceAtLeast(0)).toInt()
                     if (requested == 0) {
                         reader.readCompleted(0)
                         return 0
                     }
                     val read = reader.read(offset, requested, data)
-                    if (read !in 0..requested) throw ErrnoException("Invalid file read length", OsConstants.EIO)
+                    if (read !in 0..requested) throw ErrnoException(tr("storage.revocable_file_descriptor.invalid_file_read_length",
+                        "Invalid file read length"), OsConstants.EIO)
                     checkCurrent()
                     reader.readCompleted(read)
                     return read

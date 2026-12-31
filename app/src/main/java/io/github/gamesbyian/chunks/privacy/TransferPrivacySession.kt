@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.privacy
 
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * In-memory session authorisation for local transfers and separate rTorrent
  * profiles. This class contains no Android UI, credentials or persisted unlock
@@ -17,10 +21,12 @@ internal enum class TransferLockMode {
 }
 
 /** What Android accepts for a lock: its default, only the PIN, pattern or password, or only a strong biometric. */
-internal enum class TransferUnlockMethod(val label: String) {
-    BIOMETRIC_OR_SCREEN_LOCK("Fingerprint, face or screen lock"),
-    SCREEN_LOCK_ONLY("Screen lock only (PIN, pattern or password)"),
-    STRONG_BIOMETRIC_ONLY("Fingerprint or face only")
+internal enum class TransferUnlockMethod(private val labelMessage: Message) {
+    BIOMETRIC_OR_SCREEN_LOCK(message("privacy.transfer_privacy_session.fingerprint_face_or_screen_lock", "Fingerprint, face or screen lock")),
+    SCREEN_LOCK_ONLY(message("privacy.transfer_privacy_session.screen_lock_only_pin_pattern_or_password",
+        "Screen lock only (PIN, pattern or password)")),
+    STRONG_BIOMETRIC_ONLY(message("privacy.transfer_privacy_session.fingerprint_or_face_only", "Fingerprint or face only"));
+    val label: String get() = labelMessage.text
 }
 
 internal class TransferPrivacySession(
@@ -59,7 +65,7 @@ internal class TransferPrivacySession(
      * policy requires current device auth (outside this class). */
     @Synchronized
     fun configure(scope: String, mode: TransferLockMode, authenticatedForChange: Boolean): Boolean {
-        require(scope.isNotBlank() && scope.length <= 512) { "Invalid privacy scope" }
+        require(scope.isNotBlank() && scope.length <= 512) { tr("common.invalid_privacy_scope", "Invalid privacy scope") }
         val existing = gates[scope]
         if (existing != null && existing.mode == mode) return true
         if (existing != null && existing.mode != TransferLockMode.NEVER &&

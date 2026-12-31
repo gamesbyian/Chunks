@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A deliberately read-only first Transmission adapter. It does not register a
@@ -90,7 +91,8 @@ internal class TransmissionReadOnlyRpc(
     suspend fun inspect(): Snapshot = withContext(Dispatchers.IO) {
         val session = read("session-get", "session_get", JSONObject(), Dialect.LEGACY, 1)
         val rpcVersion = integer(session, "rpc-version").toInt()
-        if (rpcVersion !in 1..1000) throw IOException("Unsupported Transmission RPC version")
+        if (rpcVersion !in 1..1000) throw IOException(tr("rpc.transmission_read_only_rpc.unsupported_transmission_rpc_version",
+            "Unsupported Transmission RPC version"))
         val version = string(session, "version", 128)
         var dialect = if (rpcVersion >= 18) Dialect.JSON_RPC_2 else Dialect.LEGACY
         suspend fun inventoryFor(requested: Dialect): JSONObject {
@@ -113,13 +115,14 @@ internal class TransmissionReadOnlyRpc(
             inventoryFor(dialect)
         }
         val raw = inventory.opt("torrents") as? JSONArray
-            ?: throw IOException("Transmission inventory was incomplete")
-        if (raw.length() > 50_000) throw IOException("Transmission inventory exceeded safety limit")
+            ?: throw IOException(tr("common.transmission_inventory_was_incomplete", "Transmission inventory was incomplete"))
+        if (raw.length() > 50_000) throw IOException(tr("common.transmission_inventory_exceeded_safety_limit",
+            "Transmission inventory exceeded safety limit"))
         val hashes = HashSet<String>()
         val ids = HashSet<Long>()
         val torrents = (0 until raw.length()).map { index ->
             val item = raw.opt(index) as? JSONObject
-                ?: throw IOException("Invalid Transmission inventory row")
+                ?: throw IOException(tr("common.invalid_transmission_inventory_row", "Invalid Transmission inventory row"))
             val hashKey = if (dialect == Dialect.JSON_RPC_2) "hash_string" else "hashString"
             val sizeKey = if (dialect == Dialect.JSON_RPC_2) "total_size" else "totalSize"
             val leftKey = if (dialect == Dialect.JSON_RPC_2) "left_until_done" else "leftUntilDone"
@@ -128,13 +131,16 @@ internal class TransmissionReadOnlyRpc(
             val upKey = if (dialect == Dialect.JSON_RPC_2) "rate_upload" else "rateUpload"
             val hash = string(item, hashKey, 64).lowercase()
             if (!HASH.matches(hash) || !hashes.add(hash)) {
-                throw IOException("Transmission inventory contains ambiguous torrent identities")
+                throw IOException(tr("rpc.transmission_read_only_rpc.transmission_inventory_contains_ambiguous_torrent_identi",
+                    "Transmission inventory contains ambiguous torrent identities"))
             }
             val id = integer(item, "id")
-            if (!ids.add(id)) throw IOException("Transmission inventory contains duplicate native IDs")
+            if (!ids.add(id)) throw IOException(tr("rpc.transmission_read_only_rpc.transmission_inventory_contains_duplicate_native_ids",
+                "Transmission inventory contains duplicate native IDs"))
             val total = integer(item, sizeKey)
             val remaining = integer(item, leftKey)
-            if (remaining > total) throw IOException("Transmission inventory has inconsistent byte counts")
+            if (remaining > total) throw IOException(tr("rpc.transmission_read_only_rpc.transmission_inventory_has_inconsistent_byte_counts",
+                "Transmission inventory has inconsistent byte counts"))
             Torrent(
                 hash = hash, nativeId = id, name = string(item, "name", 2048),
                 totalBytes = total, completedBytes = total - remaining,
@@ -165,7 +171,8 @@ internal class TransmissionReadOnlyRpc(
         Snapshot(version, rpcVersion, dialect, torrents, challengedRead)
     }
 
-    private class LegacyInventoryRequired : IOException("Transmission expects a legacy inventory request")
+    private class LegacyInventoryRequired : IOException(tr("rpc.transmission_read_only_rpc.transmission_expects_a_legacy_inventory_request",
+        "Transmission expects a legacy inventory request"))
 
     /**
      * Only HTTP 409 is a documented pre-execution session rejection. Retry
@@ -188,10 +195,11 @@ internal class TransmissionReadOnlyRpc(
             val response = wire.exchange(Request(endpoint, body, authorization, csrfSession))
             when (response.status) {
                 409 -> {
-                    if (retriedSession) throw IOException("Transmission session negotiation failed")
+                    if (retriedSession) throw IOException(tr("common.transmission_session_negotiation_failed",
+                        "Transmission session negotiation failed"))
                     val values = response.header("X-Transmission-Session-Id")
                     if (values.size != 1 || !validToken(values.single())) {
-                        throw IOException("Invalid Transmission session challenge")
+                        throw IOException(tr("common.invalid_transmission_session_challenge", "Invalid Transmission session challenge"))
                     }
                     csrfSession = values.single()
                     retriedSession = true
@@ -212,13 +220,15 @@ internal class TransmissionReadOnlyRpc(
                     continue
                 }
                 in 200..299 -> {
-                    if (response.body.length > CLIENT_REPLY_MAX) throw IOException("Transmission reply too large")
+                    if (response.body.length > CLIENT_REPLY_MAX) throw IOException(tr("rpc.transmission_read_only_rpc.transmission_reply_too_large",
+                        "Transmission reply too large"))
                     val root = try { JSONObject(response.body) } catch (_: Exception) {
-                        throw IOException("Invalid Transmission RPC response")
+                        throw IOException(tr("common.invalid_transmission_rpc_response", "Invalid Transmission RPC response"))
                     }
                     val values = if (dialect == Dialect.LEGACY) {
                         if (root.opt("result") != "success") {
-                            throw IOException("Transmission accessor returned a protocol refusal")
+                            throw IOException(tr("rpc.transmission_read_only_rpc.transmission_accessor_returned_a_protocol_refusal",
+                                "Transmission accessor returned a protocol refusal"))
                         }
                         root.opt("arguments") as? JSONObject
                     } else {
@@ -233,41 +243,48 @@ internal class TransmissionReadOnlyRpc(
                         if (root.opt("jsonrpc") != "2.0" || root.opt("id") !is Number ||
                             root.opt("id").toString() != id.toString() ||
                             root.has("error") && !root.isNull("error")) {
-                            throw IOException("Transmission JSON-RPC result failed validation")
+                            throw IOException(tr("rpc.transmission_read_only_rpc.transmission_json_rpc_result_failed_validation",
+                                "Transmission JSON-RPC result failed validation"))
                         }
                         root.opt("result") as? JSONObject
-                    } ?: throw IOException("Transmission accessor returned no result")
+                    } ?: throw IOException(tr("rpc.transmission_read_only_rpc.transmission_accessor_returned_no_result",
+                        "Transmission accessor returned no result"))
                     if (retriedAuth) challengedRead = true
                     return values
                 }
                 else -> throw if (response.status in 100..599)
                     RpcHttpStatusException(response.status)
-                else IOException("Invalid Transmission HTTP response")
+                else IOException(tr("rpc.transmission_read_only_rpc.invalid_transmission_http_response",
+                    "Invalid Transmission HTTP response"))
             }
         }
-        throw IOException("Transmission RPC challenge budget exhausted")
+        throw IOException(tr("rpc.transmission_read_only_rpc.transmission_rpc_challenge_budget_exhausted",
+            "Transmission RPC challenge budget exhausted"))
     }
 
     private fun Long.toIntExact(): Int {
         if (this !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong())
-            throw IOException("Invalid Transmission integer")
+            throw IOException(tr("rpc.transmission_read_only_rpc.invalid_transmission_integer", "Invalid Transmission integer"))
         return toInt()
     }
 
     private fun integer(obj: JSONObject, key: String): Long {
         val raw = obj.opt(key)
-        if (raw !is Number) throw IOException("Invalid Transmission numeric field")
+        if (raw !is Number) throw IOException(tr("rpc.transmission_read_only_rpc.invalid_transmission_numeric_field",
+            "Invalid Transmission numeric field"))
         val parsed = raw.toString().toLongOrNull()
-            ?: throw IOException("Invalid Transmission numeric field")
-        if (parsed < 0) throw IOException("Invalid Transmission numeric field")
+            ?: throw IOException(tr("rpc.transmission_read_only_rpc.invalid_transmission_numeric_field",
+                "Invalid Transmission numeric field"))
+        if (parsed < 0) throw IOException(tr("rpc.transmission_read_only_rpc.invalid_transmission_numeric_field",
+            "Invalid Transmission numeric field"))
         return parsed
     }
 
     private fun string(obj: JSONObject, key: String, limit: Int): String {
         val value = obj.opt(key) as? String
-            ?: throw IOException("Invalid Transmission text field")
+            ?: throw IOException(tr("rpc.transmission_read_only_rpc.invalid_transmission_text_field", "Invalid Transmission text field"))
         if (value.length !in 1..limit || value.any { it.isISOControl() }) {
-            throw IOException("Invalid Transmission text field")
+            throw IOException(tr("rpc.transmission_read_only_rpc.invalid_transmission_text_field", "Invalid Transmission text field"))
         }
         return value
     }
@@ -282,20 +299,23 @@ internal class TransmissionReadOnlyRpc(
 
         fun validateEndpoint(raw: String): URI {
             val uri = try { URI(raw) } catch (_: Exception) {
-                throw IllegalArgumentException("Invalid Transmission RPC endpoint")
+                throw IllegalArgumentException(tr("rpc.transmission_read_only_rpc.invalid_transmission_rpc_endpoint",
+                    "Invalid Transmission RPC endpoint"))
             }
             val loopback = uri.host?.removePrefix("[")?.removeSuffix("]") in
                 setOf("localhost", "127.0.0.1", "::1")
             require(uri.scheme.equals("https", true) ||
                 (uri.scheme.equals("http", true) && loopback)) {
-                "Transmission requires HTTPS except for device-local testing"
+                tr("rpc.transmission_read_only_rpc.transmission_requires_https_except_for_device_local",
+                    "Transmission requires HTTPS except for device-local testing")
             }
             val path = uri.rawPath.orEmpty()
             require(!uri.host.isNullOrEmpty() && uri.userInfo == null &&
                 uri.rawQuery == null && uri.rawFragment == null &&
                 path.startsWith("/") && path.length in 2..2048 &&
                 stableRemoteMountPath(path)) {
-                "Invalid or ambiguous Transmission RPC endpoint"
+                tr("rpc.transmission_read_only_rpc.invalid_or_ambiguous_transmission_rpc_endpoint",
+                    "Invalid or ambiguous Transmission RPC endpoint")
             }
             return uri
         }

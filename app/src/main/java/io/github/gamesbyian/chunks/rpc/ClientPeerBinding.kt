@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O041: where a client listens for peers, which network its peer traffic uses, and its encryption rule. None of these
@@ -103,25 +104,35 @@ internal class PeerBindingEditor(private val client: PeerBindingClient, readback
 
         fun representable(reviewed: ClientPeerBinding, field: PeerBindingField, target: PeerBindingTarget): String? = when (field) {
             PeerBindingField.PORT -> when {
-                (target as? PeerBindingTarget.Port)?.port !in PORTS -> "Enter a port from ${PORTS.first} to ${PORTS.last}"
-                reviewed.random == true && reviewed.randomIsNow -> "Turn the random port off first"
+                (target as? PeerBindingTarget.Port)?.port !in PORTS -> tr("rpc.client_peer_binding.enter_a_port_from_to",
+                    "Enter a port from {portsFirst} to {portsLast}",
+                    PORTS.first, PORTS.last)
+                reviewed.random == true && reviewed.randomIsNow -> tr("rpc.client_peer_binding.turn_the_random_port_off_first",
+                    "Turn the random port off first")
                 else -> null
             }
-            PeerBindingField.RANDOM -> if (target is PeerBindingTarget.Switch && reviewed.random != null) null else "This client has no such switch"
+            PeerBindingField.RANDOM -> if (target is PeerBindingTarget.Switch && reviewed.random != null) null else tr("common.this_client_has_no_such_switch",
+                "This client has no such switch")
             PeerBindingField.ENCRYPTION ->
-                if ((target as? PeerBindingTarget.Rule)?.encryption in reviewed.encryptions) null else "This client has no such rule"
+                if ((target as? PeerBindingTarget.Rule)?.encryption in reviewed.encryptions) null else tr("rpc.client_peer_binding.this_client_has_no_such_rule",
+                    "This client has no such rule")
             else -> (target as? PeerBindingTarget.Place)?.value.let { value -> when {
-                value == null || place(reviewed, field) == null -> "This client cannot be told which network to use"
+                value == null || place(reviewed, field) == null -> tr("rpc.client_peer_binding.this_client_cannot_be_told_which_network",
+                    "This client cannot be told which network to use")
                 value.isEmpty() -> null
-                field == PeerBindingField.NETWORK && reviewed.networks.none { it.value == value } -> "Choose a network that the client's device has now"
-                field == PeerBindingField.NETWORK && !reviewed.address.isNullOrEmpty() -> "Set the address back to every address first"
-                field == PeerBindingField.ADDRESS && value !in reviewed.addresses -> "Choose an address that the client's device has now"
-                field == PeerBindingField.EVERY_PEER && !ipv4(value) -> "Enter one IPv4 address of the client's device, such as 10.8.0.2"
+                field == PeerBindingField.NETWORK && reviewed.networks.none { it.value == value } -> tr("rpc.client_peer_binding.choose_a_network_that_the_clients_device",
+                    "Choose a network that the client's device has now")
+                field == PeerBindingField.NETWORK && !reviewed.address.isNullOrEmpty() -> tr("rpc.client_peer_binding.set_the_address_back_to_every_address",
+                    "Set the address back to every address first")
+                field == PeerBindingField.ADDRESS && value !in reviewed.addresses -> tr("rpc.client_peer_binding.choose_an_address_that_the_clients_device",
+                    "Choose an address that the client's device has now")
+                field == PeerBindingField.EVERY_PEER && !ipv4(value) -> tr("rpc.client_peer_binding.enter_one_ipv4_address_of_the_clients",
+                    "Enter one IPv4 address of the client's device, such as 10.8.0.2")
                 value.length > 64 || value.any { it.isISOControl() || it.isWhitespace() || it == ',' || it == '/' } ->
-                    "Enter one interface name or address"
+                    tr("rpc.client_peer_binding.enter_one_interface_name_or_address", "Enter one interface name or address")
                 // Deluge adds ":port" itself, so an unbracketed IPv6 address would be read as something else.
                 field == PeerBindingField.LISTEN_ON && ':' in value && !(value.startsWith("[") && value.endsWith("]")) ->
-                    "Put an IPv6 address in square brackets"
+                    tr("rpc.client_peer_binding.put_an_ipv6_address_in_square_brackets", "Put an IPv6 address in square brackets")
                 else -> null
             } }
         }

@@ -11,6 +11,7 @@ import java.nio.file.StandardOpenOption
 import java.security.DigestInputStream
 import java.security.DigestOutputStream
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Flush checked record bytes before committing an app-private AtomicFile replacement. */
 internal inline fun AtomicFile.writeDurableRecord(
@@ -65,24 +66,26 @@ internal fun AtomicFile.writeVerifiedRecord(expected: ByteArray) {
     writeDurableRecord { it.write(expected) }
     openRead().use { stream ->
         if (!IndependentReadbackWitness.matchesBytes(stream, expected))
-            throw IOException("Record replacement did not persist")
+            throw IOException(tr("storage.durable_binary_record.record_replacement_did_not_persist", "Record replacement did not persist"))
     }
 }
 
 /** Read the complete nonempty record, bounded by its format, while retaining AtomicFile recovery. */
 internal fun AtomicFile.readBoundedRecord(maxBytes: Int): ByteArray = openRead().use { input ->
     val length = input.channel.size()
-    if (length !in 1L..maxBytes.toLong()) throw IOException("Record size is outside its limit")
+    if (length !in 1L..maxBytes.toLong()) throw IOException(tr("storage.durable_binary_record.record_size_is_outside_its_limit",
+        "Record size is outside its limit"))
     val bytes = ByteArray(length.toInt())
     DataInputStream(input).readFully(bytes)
-    if (input.read() != -1) throw IOException("Record grew during read")
+    if (input.read() != -1) throw IOException(tr("storage.durable_binary_record.record_grew_during_read", "Record grew during read"))
     bytes
 }
 
 /** Write and sync through an exclusively created descriptor owned by the caller. */
 internal fun FileChannel.writeAndSync(bytes: ByteArray) {
     val buffer = ByteBuffer.wrap(bytes)
-    while (buffer.hasRemaining()) if (write(buffer) <= 0) throw IOException("File write made no progress")
+    while (buffer.hasRemaining()) if (write(buffer) <= 0) throw IOException(tr("storage.durable_binary_record.file_write_made_no_progress",
+        "File write made no progress"))
     force(true)
 }
 

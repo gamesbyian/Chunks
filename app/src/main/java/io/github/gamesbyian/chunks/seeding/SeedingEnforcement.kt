@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.seeding
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Engine counters for one transfer; all-time values carried across restarts by the engine. */
 data class SeedingObservation(
@@ -37,10 +38,12 @@ object SeedingEnforcement {
     fun decide(policy: SeedingPolicy, o: SeedingObservation): Decision {
         if (!o.seeding || policy.seedsForever) return Decision.KeepSeeding
         if (o.uploadedBytes < 0 || o.downloadedBytes < 0 || (o.seedingSeconds ?: 0) < 0)
-            return Decision.CannotJudge("The engine reported invalid counters.")
+            return Decision.CannotJudge(tr("seeding.seeding_enforcement.the_engine_reported_invalid_counters",
+                "The engine reported invalid counters."))
         if (policy.minSeedSeconds != null) {
             val seconds = o.seedingSeconds ?: return Decision.CannotJudge(
-                "This client doesn't report seeding time, so the minimum seeding time can't be checked; seeding continues.")
+                tr("seeding.seeding_enforcement.this_client_doesnt_report_seeding_time_so",
+                    "This client doesn't report seeding time, so the minimum seeding time can't be checked; seeding continues."))
             if (seconds < policy.minSeedSeconds) return Decision.KeepSeeding
         }
 
@@ -78,19 +81,26 @@ object SeedingEnforcement {
             val scale = maxOf(2, goal.scale())
             val current = BigDecimal.valueOf(o.uploadedBytes)
                 .divide(BigDecimal.valueOf(o.downloadedBytes), scale, RoundingMode.DOWN)
-            val reached = "Ratio ${current.toPlainString()} reached the goal of ${goal.setScale(scale).toPlainString()}"
-            if (timeMet) "$reached and seeded for the maximum time." else "$reached."
-        } else "Seeded for the maximum time."
+            val reached = tr("seeding.seeding_enforcement.ratio_reached_the_goal_of",
+                "Ratio {toPlainString} reached the goal of {toPlainString2}",
+                current.toPlainString(), goal.setScale(scale).toPlainString())
+            if (timeMet) tr("seeding.seeding_enforcement.and_seeded_for_the_maximum_time",
+                "{reached} and seeded for the maximum time.",
+                reached) else "$reached."
+        } else tr("seeding.seeding_enforcement.seeded_for_the_maximum_time", "Seeded for the maximum time.")
         return Decision.Stop(reason)
     }
 
     private fun cannotJudge(ratioUnknown: Boolean, timeUnknown: Boolean): Decision.CannotJudge =
         Decision.CannotJudge(when {
             ratioUnknown && timeUnknown ->
-                "Neither the ratio goal nor the seeding time can be measured here; seeding continues."
+                tr("seeding.seeding_enforcement.neither_the_ratio_goal_nor_the_seeding",
+                    "Neither the ratio goal nor the seeding time can be measured here; seeding continues.")
             ratioUnknown ->
-                "Nothing was downloaded here, so a ratio goal can't be measured; seeding continues."
+                tr("seeding.seeding_enforcement.nothing_was_downloaded_here_so_a_ratio",
+                    "Nothing was downloaded here, so a ratio goal can't be measured; seeding continues.")
             else ->
-                "This client doesn't report seeding time, so the time limit can't be checked; seeding continues."
+                tr("seeding.seeding_enforcement.this_client_doesnt_report_seeding_time_so_2",
+                    "This client doesn't report seeding time, so the time limit can't be checked; seeding continues.")
         })
 }

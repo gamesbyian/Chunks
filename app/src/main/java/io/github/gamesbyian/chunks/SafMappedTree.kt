@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.storage.DocumentTreeRow
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A folder chosen with the Android folder picker, read through its documents provider. */
 internal class SafMappedTree(
@@ -50,16 +51,16 @@ internal class SafMappedTree(
                 row.id?.let { nodes.add(node(it, row)) }
             }
             MappedTree.Listing(nodes, examined, truncated = c.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
-        } ?: throw IOException("This folder could not be listed")
+        } ?: throw IOException(tr("common.this_folder_could_not_be_listed", "This folder could not be listed"))
     }
 
     override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream = provider {
         val asset = resolver.openAssetFileDescriptor(Uri.parse(file.uri), "r")
-            ?: throw FileNotFoundException("not readable")
+            ?: throw FileNotFoundException(tr("saf_mapped_tree.not_readable", "not readable"))
         try {
             val declared = asset.declaredLength
             if (declared >= 0 && (offset > declared || length > declared - offset))
-                throw IOException("The document range is unavailable")
+                throw IOException(tr("saf_mapped_tree.the_document_range_is_unavailable", "The document range is unavailable"))
             val start = Math.addExact(asset.startOffset, offset)
             val stream = ParcelFileDescriptor.AutoCloseInputStream(asset.parcelFileDescriptor)
             if (start != 0L) {
@@ -80,9 +81,12 @@ internal class SafMappedTree(
 
     /** Another app's provider can refuse with any runtime error; each is an unreadable folder, never a crash. */
     private inline fun <T> provider(read: () -> T): T = try { read() }
-        catch (error: IllegalArgumentException) { throw IOException("The folder's app refused the read", error) }
-        catch (error: UnsupportedOperationException) { throw IOException("The folder's app refused the read", error) }
-        catch (error: android.os.OperationCanceledException) { throw IOException("The folder read was cancelled", error) }
+        catch (error: IllegalArgumentException) { throw IOException(tr("saf_mapped_tree.the_folders_app_refused_the_read",
+            "The folder's app refused the read"), error) }
+        catch (error: UnsupportedOperationException) { throw IOException(tr("saf_mapped_tree.the_folders_app_refused_the_read",
+            "The folder's app refused the read"), error) }
+        catch (error: android.os.OperationCanceledException) { throw IOException(tr("saf_mapped_tree.the_folder_read_was_cancelled",
+            "The folder read was cancelled"), error) }
 
     private fun node(id: String, row: DocumentTreeRow): MappedTree.Node {
         val mime = row.mime

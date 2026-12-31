@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Visual state family from the UI design sheet (05): one colour per kind of
@@ -116,14 +117,14 @@ internal val RatioBadgeShape = MouldedShape("badge.ratio", ChunksMoulds.Badge)
 
 /** A ratio's label and value on the colour band of the rounded display value. */
 @Composable
-internal fun RatioBadge(thousandths: Long, modifier: Modifier = Modifier, prefix: String = "Ratio ", fresh: Boolean = true,
+internal fun RatioBadge(thousandths: Long, modifier: Modifier = Modifier, prefix: String = tr("chunks_components.ratio", "Ratio "), fresh: Boolean = true,
                         style: androidx.compose.ui.text.TextStyle? = null) =
     RatioBadgeText(prefix + RatioDisplay.text(thousandths), RatioDisplay.reached(thousandths), modifier, fresh, style)
 
 /** This ratio is computed from the Local capacity sample's byte counts. */
 @Composable
 internal fun RatioBadge(ratio: Double) =
-    RatioBadgeText("Ratio " + RatioDisplay.text(ratio), RatioDisplay.reached(ratio), Modifier, fresh = true)
+    RatioBadgeText(tr("common.ratio", "Ratio {ratio}", RatioDisplay.text(ratio)), RatioDisplay.reached(ratio), Modifier, fresh = true)
 
 @Composable
 private fun RatioBadgeText(label: String, reached: Boolean, modifier: Modifier, fresh: Boolean,
@@ -210,16 +211,16 @@ internal fun TransferMetrics(
         val quiet = ChunksColors.TextSecondary
         val rate: (Long?) -> String? = { value ->
             value?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s" }
-                ?: "not reported".takeIf { showUnreported }
+                ?: tr("common.not_reported", "not reported").takeIf { showUnreported }
         }
-        rate(down)?.let { TransferMetric(R.drawable.chunks_glyph_rate_down, "Download", it,
+        rate(down)?.let { TransferMetric(R.drawable.chunks_glyph_rate_down, tr("common.download", "Download"), it,
             if (fresh && down != null) ColourRole.RATE_DOWN.color else quiet, fresh && down != null && down > 0) }
-        rate(up)?.let { TransferMetric(R.drawable.chunks_glyph_rate_up, "Upload", it,
+        rate(up)?.let { TransferMetric(R.drawable.chunks_glyph_rate_up, tr("common.upload", "Upload"), it,
             if (fresh && up != null) ColourRole.RATE_UP.color else quiet, fresh && up != null && up > 0) }
         // A last-known ratio is still the client's own figure, but it is not live. An unknown one has no badge at all.
         if (ratioThousandths != null) RatioBadge(ratioThousandths, fresh = fresh)
-        else if (showUnreported) Text("Ratio not reported", style = MaterialTheme.typography.bodySmall, color = quiet)
-        peers?.let { TransferMetric(R.drawable.chunks_glyph_peers, "Connected peers", it.toString(), quiet) }
+        else if (showUnreported) Text(tr("common.ratio_not_reported", "Ratio not reported"), style = MaterialTheme.typography.bodySmall, color = quiet)
+        peers?.let { TransferMetric(R.drawable.chunks_glyph_peers, tr("common.connected_peers", "Connected peers"), it.toString(), quiet) }
     }
 }
 
@@ -409,10 +410,17 @@ internal fun serverEnvironmentLabel(aliasScope: String): String {
     val endpoint = aliasScope.substringBefore('\u0000')
     val user = aliasScope.substringAfter('\u0000', "").trim()
     val address = RememberedRemoteProfileRoster.addressOf(endpoint)
-    return "Remote · " + (if (user.isEmpty()) address else "$user @ $address")
+    return remoteLabel(if (user.isEmpty()) address else "$user @ $address")
 }
 
-internal const val LOCAL_ENVIRONMENT_LABEL = "On this device"
+/** "Remote · name", and the name alone again. A label kept from before a change of language may still be English. */
+internal fun remoteLabel(name: String): String = tr("common.remote", "Remote · {detail}", name)
+internal fun String.withoutRemotePrefix(): String {
+    val before = remoteLabel("\u0000").substringBefore('\u0000')
+    return if (before.isNotEmpty() && startsWith(before)) removePrefix(before) else removePrefix("Remote · ")
+}
+
+internal val LOCAL_ENVIRONMENT_LABEL: String get() = tr("common.on_this_device", "On this device")
 
 /**
  * States exactly which environment a setting applies to (UNIFIED-ENVIRONMENTS
@@ -420,7 +428,9 @@ internal const val LOCAL_ENVIRONMENT_LABEL = "On this device"
  */
 @Composable
 internal fun SettingScopeNote(environmentLabel: String, modifier: Modifier = Modifier) {
-    Text("Applies to: $environmentLabel only. Other clients keep their own settings.",
+    Text(tr("chunks_components.applies_to_only_other_clients_keep_their",
+        "Applies to: {environmentLabel} only. Other clients keep their own settings.",
+        environmentLabel),
         style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary, modifier = modifier)
 }
 

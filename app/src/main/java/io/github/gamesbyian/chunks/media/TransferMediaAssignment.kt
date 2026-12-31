@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.BasicFileAttributes
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Stable presentation key: exact environment + verified infohash. The same hash in two
@@ -114,7 +115,8 @@ interface TransferMediaAssignmentStore {
 
 internal class MediaAssignmentStorageException(message: String, cause: Exception? = null) : IOException(message, cause)
 
-internal const val ASSIGNMENTS_UNAVAILABLE = "Saved artwork choices are unavailable. The app needs to reopen them before making changes."
+internal val ASSIGNMENTS_UNAVAILABLE: String get() = tr("media.transfer_media_assignment.saved_artwork_choices_are_unavailable_the_app",
+    "Saved artwork choices are unavailable. The app needs to reopen them before making changes.")
 
 /** One app-private JSON file, committed before publishing changes to readers. Use off the main thread. */
 class FileTransferMediaAssignmentStore(private val file: File, private val maxEntries: Int = 5_000) : TransferMediaAssignmentStore {
@@ -202,7 +204,8 @@ class FileTransferMediaAssignmentStore(private val file: File, private val maxEn
         requireAvailable()
         val bytes = Json.obj("v" to Json.num(1), "items" to Json.arr(next.values.map(::encode)))
             .encode().toByteArray(Charsets.UTF_8)
-        if (bytes.size >= MAX_BYTES) throw MediaAssignmentStorageException("Artwork choices are full. Remove a saved choice before trying again.")
+        if (bytes.size >= MAX_BYTES) throw MediaAssignmentStorageException(tr("media.transfer_media_assignment.artwork_choices_are_full_remove_a_saved",
+            "Artwork choices are full. Remove a saved choice before trying again."))
         try {
             MediaFiles.atomicWrite(file, bytes)
         } catch (failure: MediaFiles.UnconfirmedReplacement) {
@@ -210,7 +213,8 @@ class FileTransferMediaAssignmentStore(private val file: File, private val maxEn
             available = false
             throw MediaAssignmentStorageException(ASSIGNMENTS_UNAVAILABLE, failure)
         } catch (failure: IOException) {
-            throw MediaAssignmentStorageException("Artwork choices could not be changed. Try again.", failure)
+            throw MediaAssignmentStorageException(tr("media.transfer_media_assignment.artwork_choices_could_not_be_changed_try",
+                "Artwork choices could not be changed. Try again."), failure)
         }
         map = next
     }

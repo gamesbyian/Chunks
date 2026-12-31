@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Per-provider capabilities and terms (MEDIA-PROVIDER-REGISTRY "Contract for provider adapters").
  * Rates are the provider's documented limits, applied per device; they are never shared or pooled.
@@ -35,7 +37,7 @@ sealed class MediaProviderOutcome {
     data class RateLimited(val retryAfterMs: Long) : MediaProviderOutcome()
     /** 401/403 or missing key: pause provider and ask the user to check configuration. */
     object Unauthorized : MediaProviderOutcome()
-    data class Failed(val reason: String, val retryable: Boolean) : MediaProviderOutcome()
+    data class Failed(val reason: String, val retryable: Boolean, val offline: Boolean = false) : MediaProviderOutcome()
     data class BadSchema(val reason: String) : MediaProviderOutcome()
 }
 
@@ -95,11 +97,12 @@ internal object ProviderHttp {
             else http.get(url, info.apiHostPolicy, h, maxBytes = 1_500_000)
         } catch (e: MediaHttpException) {
             return failed(MediaProviderOutcome.Failed(when (e.failure) {
-                MediaHttpFailure.OFFLINE -> "Offline"
-                MediaHttpFailure.TIMEOUT -> "Timed out"
-                MediaHttpFailure.TOO_LARGE -> "Response too large"
-                else -> "Network error"
-            }, retryable = e.failure != MediaHttpFailure.TOO_LARGE && e.failure != MediaHttpFailure.BLOCKED_HOST))
+                MediaHttpFailure.OFFLINE -> tr("common.offline", "Offline")
+                MediaHttpFailure.TIMEOUT -> tr("common.timed_out", "Timed out")
+                MediaHttpFailure.TOO_LARGE -> tr("common.response_too_large", "Response too large")
+                else -> tr("common.network_error", "Network error")
+            }, retryable = e.failure != MediaHttpFailure.TOO_LARGE && e.failure != MediaHttpFailure.BLOCKED_HOST,
+                offline = e.failure == MediaHttpFailure.OFFLINE))
         }
         when (resp.status) {
             200 -> Unit
@@ -107,11 +110,15 @@ internal object ProviderHttp {
             401, 403 -> return failed(MediaProviderOutcome.Unauthorized)
             429 -> return failed(MediaProviderOutcome.RateLimited(retryAfterMs(resp.header("Retry-After"), now()) ?: 30_000))
             503 -> return failed(MediaProviderOutcome.RateLimited(retryAfterMs(resp.header("Retry-After"), now()) ?: 60_000))
-            in 500..599 -> return failed(MediaProviderOutcome.Failed("Provider error ${resp.status}", retryable = true))
-            else -> return failed(MediaProviderOutcome.Failed("Unexpected status ${resp.status}", retryable = false))
+            in 500..599 -> return failed(MediaProviderOutcome.Failed(tr("media.media_provider.provider_error",
+                "Provider error {status}",
+                resp.status), retryable = true))
+            else -> return failed(MediaProviderOutcome.Failed(tr("media.media_provider.unexpected_status",
+                "Unexpected status {status}",
+                resp.status), retryable = false))
         }
         val json = try { Json.parse(resp.text) } catch (_: MediaJsonException) {
-            return failed(MediaProviderOutcome.BadSchema("Malformed JSON"))
+            return failed(MediaProviderOutcome.BadSchema(tr("media.media_provider.malformed_json", "Malformed JSON")))
         }
         return parsed(json)
     }

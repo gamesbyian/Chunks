@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O104: which transfers on this device hold space that removing them would free, and what that does to sharing.
@@ -106,28 +107,40 @@ internal object LocalSpaceFinder {
     }
 
     fun space(found: Found): String = when {
-        found.frees == null -> "The space this frees could not be measured."
-        found.frees == 0L && found.stays == 0L -> "Holds no storage yet."
-        else -> "Frees about ${Units.bytes(found.frees)}."
+        found.frees == null -> tr("common.the_space_this_frees_could_not_be", "The space this frees could not be measured.")
+        found.frees == 0L && found.stays == 0L -> tr("local_space_finder.holds_no_storage_yet", "Holds no storage yet.")
+        else -> tr("local_space_finder.frees_about", "Frees about {frees}.", Units.bytes(found.frees))
     } + when {
         found.stays == 0L -> ""
-        found.alsoUsedBy != null -> " ${Units.bytes(found.stays)} stays in use, because “${found.alsoUsedBy}” uses the same files."
-        else -> " ${Units.bytes(found.stays)} stays in use, because the same files also have another name."
+        found.alsoUsedBy != null -> tr("local_space_finder.stays_in_use_because_uses_the_same",
+            " {stays} stays in use, because “{alsoUsedBy}” uses the same files.",
+            Units.bytes(found.stays), found.alsoUsedBy)
+        else -> tr("local_space_finder.stays_in_use_because_the_same_files",
+            " {stays} stays in use, because the same files also have another name.",
+            Units.bytes(found.stays))
     }
 
     fun sharing(status: LocalTransferStatus): String {
         val complete = status.progressPpm == 1_000_000
-        if (!complete) return (if (status.stopped) "Stopped" else "Active") +
-            " at ${status.progressPpm / 10_000}%. Removing its data discards what was received."
-        if (status.stopped) return "Complete and stopped. It is not shared now. Without its data it cannot be shared again."
+        if (!complete) return tr("local_space_finder.stopped_at_removing_its_data_discards_what",
+            "{stopped, select, yes {Stopped} other {Active}} at {progressPpm}%. Removing its data discards what was received.",
+            status.stopped, status.progressPpm / 10_000)
+        if (status.stopped) return tr("local_space_finder.complete_and_stopped_it_is_not_shared",
+            "Complete and stopped. It is not shared now. Without its data it cannot be shared again.")
         val ratio = if (status.wantedBytes > 0)
-            " · uploaded ${String.format(java.util.Locale.US, "%.2f", status.payloadUploadedBytes.toDouble() / status.wantedBytes)} times its size" else ""
+            tr("local_space_finder.uploaded_times_its_size",
+                " · uploaded {us} times its size",
+                String.format(java.util.Locale.US, "%.2f", status.payloadUploadedBytes.toDouble() / status.wantedBytes)) else ""
         val seeds = listOfNotNull(status.swarm?.trackerReportedSeeds, status.swarm?.connectedSeeds).maxOrNull()
-        return "Shared now$ratio. Removing it ends sharing from this device." + when {
+        return tr("local_space_finder.shared_now_removing_it_ends_sharing_from",
+            "Shared now{ratio}. Removing it ends sharing from this device.{detail}",
+            ratio, when {
             seeds == null -> ""
-            seeds == 0 -> " No other complete copy was seen."
-            else -> " $seeds other complete ${if (seeds == 1) "copy was" else "copies were"} seen."
-        }
+            seeds == 0 -> tr("local_space_finder.no_other_complete_copy_was_seen", " No other complete copy was seen.")
+            else -> tr("local_space_finder.other_complete_copy_was_seen",
+                " {seeds} other complete {seeds, plural, one {copy was} other {copies were}} seen.",
+                seeds)
+        })
     }
 }
 
@@ -142,7 +155,9 @@ internal fun LocalSpaceFinderPanel(
     var failed by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { if (reading) reading = false else { run++; reading = true } },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("space-finder.find")) {
-        GlyphLabel(if (reading) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_search, if (reading) "Stop" else if (found == null) "Find transfers to free space" else "Check transfers again")
+        GlyphLabel(if (reading) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_search, if (reading) tr("common.stop", "Stop") else if (found == null) tr("local_space_finder.find_transfers_to_free_space",
+            "Find transfers to free space") else tr("local_space_finder.check_transfers_again",
+            "Check transfers again"))
     }
     if (reading) LaunchedEffect(run) {
         val rows = withContext(Dispatchers.IO) {
@@ -155,7 +170,8 @@ internal fun LocalSpaceFinderPanel(
         failed = rows == null
         reading = false
     }
-    if (failed) Text("Couldn't read every transfer on this device. Start the Local engine and try again.",
+    if (failed) Text(tr("local_space_finder.couldnt_read_every_transfer_on_this_device",
+        "Couldn't read every transfer on this device. Start the Local engine and try again."),
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     found?.let { SpaceFinderResults(it, review) }
@@ -167,13 +183,15 @@ private fun SpaceFinderResults(found: List<LocalSpaceFinder.Found>, review: @Com
     var open by remember(found) { mutableStateOf<String?>(null) }
     val matching = found.filter { includeSharing || !it.sharing }
     val shown = matching.take(LocalSpaceFinder.LISTED)
-    Text("Largest first, by the storage each transfer's own files hold now. Nothing is removed until you confirm it.",
+    Text(tr("local_space_finder.largest_first_by_the_storage_each_transfers",
+        "Largest first, by the storage each transfer's own files hold now. Nothing is removed until you confirm it."),
         style = MaterialTheme.typography.bodySmall)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox("LocalSpaceFinder.1", includeSharing, { includeSharing = it }, Modifier.testTag("space-finder.include-sharing"))
-        Text("Include active transfers (${found.count { it.sharing }})")
+        Text(tr("local_space_finder.include_active_transfers", "Include active transfers ({foundCount})", found.count { it.sharing }))
     }
-    if (shown.isEmpty()) Text(if (found.isEmpty()) "No transfers on this device." else "No stopped transfers.")
+    if (shown.isEmpty()) Text(if (found.isEmpty()) tr("local_space_finder.no_transfers_on_this_device", "No transfers on this device.") else tr("local_space_finder.no_stopped_transfers",
+        "No stopped transfers."))
     for (row in shown) key(row.status.infoHash, row.status.nativeReviewToken) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(row.status.name, fontWeight = FontWeight.SemiBold)
@@ -183,12 +201,14 @@ private fun SpaceFinderResults(found: List<LocalSpaceFinder.Found>, review: @Com
             val opened = open == row.status.infoHash
             OutlinedButton(onClick = { open = if (opened) null else row.status.infoHash },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("space-finder.review")) {
-                Text(if (opened) "Hide removal" else "Review removal")
+                Text(if (opened) tr("local_space_finder.hide_removal", "Hide removal") else tr("local_space_finder.review_removal", "Review removal"))
             }
             if (opened) review(row.status)
         }
     }
-    if (matching.size > shown.size) Text("${matching.size - shown.size} smaller transfers are not listed.")
+    if (matching.size > shown.size) Text(tr("local_space_finder.smaller_transfers_are_not_listed",
+        "{matchingCount} smaller transfers are not listed.",
+        matching.size - shown.size))
 }
 
 /** The same Remove review as in Details, bound to the registration that was measured. */

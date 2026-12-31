@@ -19,6 +19,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Screen-lifetime owner of two independently supersedable, read-only probes.
@@ -97,16 +98,20 @@ internal class CombinedDetailProbeOwner(
 
     fun requestCapabilities(rendered: Binding?, probe: suspend () -> RemoteProbe) {
         request(rendered, capability,
-            "The client capability check timed out; no methods were verified.",
-            "The signed-in remote client did not complete the read-only check.") { key ->
+            tr("combined_detail_probe_owner.the_client_capability_check_timed_out_no",
+                "The client capability check timed out; no methods were verified."),
+            tr("combined_detail_probe_owner.the_signed_in_remote_client_did_not",
+                "The signed-in remote client did not complete the read-only check.")) { key ->
             EnvironmentCapabilities.fromProbe(key.environment, probe(), System.currentTimeMillis())
         }
     }
 
     fun requestStall(rendered: Binding?, inspect: suspend (String) -> RemoteStallEvidence) {
         request(rendered, stall,
-            "The exact transfer check timed out. Its current state is unknown.",
-            "The signed-in remote client could not finish the exact transfer check.") { key ->
+            tr("combined_detail_probe_owner.the_exact_transfer_check_timed_out_its",
+                "The exact transfer check timed out. Its current state is unknown."),
+            tr("combined_detail_probe_owner.the_signed_in_remote_client_could_not",
+                "The signed-in remote client could not finish the exact transfer check.")) { key ->
             inspect(key.focus.infoHash)
         }
     }

@@ -53,9 +53,13 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Move opens its review in Details. Remove asks in the place of these actions. Neither changes a transfer by itself. */
-internal enum class TransferRowReview(val label: String) { MOVE("Move"), REMOVE("Remove"), SHARE("Share") }
+internal enum class TransferRowReview(private val labelMessage: Message) { MOVE(message("transfer_row_swipe.move", "Move")), REMOVE(message("common.remove", "Remove")), SHARE(message("common.share", "Share"));
+    val label: String get() = labelMessage.text }
 
 /**
  * One navigation request from a transfer row to the review its exact client already owns.
@@ -114,11 +118,14 @@ internal fun TransferRowReviewNotice(key: UnifiedTransferKey) {
     DisposableEffect(key) { onDispose { TransferRowReviewRequest.closed(key) } }
     unavailable?.let { review ->
         Text(when (review) {
-            TransferRowReview.MOVE -> "Move isn't available for this transfer right now. It needs a current list from its own " +
-                "client and another connected client. Check Connections, then refresh. Nothing was changed."
+            TransferRowReview.MOVE -> tr("transfer_row_swipe.move_isnt_available_for_this_transfer_right",
+                "Move isn't available for this transfer right now. It needs a current list from its own client and another connected " +
+                "client. Check Connections, then refresh. Nothing was changed.")
             // Remove asks where it was pressed and explains itself there.
-            TransferRowReview.REMOVE -> "Remove isn't available for this transfer right now. Nothing was changed."
-            TransferRowReview.SHARE -> "Sharing isn't available for this transfer right now. Nothing was shared."
+            TransferRowReview.REMOVE -> tr("transfer_row_swipe.remove_isnt_available_for_this_transfer_right",
+                "Remove isn't available for this transfer right now. Nothing was changed.")
+            TransferRowReview.SHARE -> tr("transfer_row_swipe.sharing_isnt_available_for_this_transfer_right",
+                "Sharing isn't available for this transfer right now. Nothing was shared.")
         }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -222,8 +229,9 @@ private fun TransferRowReviewTile(review: TransferRowReview, name: String, stack
         TransferRowReview.SHARE -> ChunksColors.Blue to R.drawable.chunks_glyph_share
     }
     ActionTile(review.label, colour, onClick = { onReview(review) },
-        modifier = modifier.semantics { contentDescription = "${review.label} $name. Asks first" +
-            if (available) "" else ". Needs a current list from its client" },
+        modifier = modifier.semantics { contentDescription = tr("transfer_row_swipe.asks_first",
+            "{reviewLabel} {name}. Asks first{available, select, yes {} other {. Needs a current list from its client}}",
+            review.label, name, available) },
         icon = icon, stacked = stacked, unavailable = !available, compact = compact,
         ink = if (review == TransferRowReview.REMOVE) RemovalColours.Ink else ChunksColors.OnAccent)
 }

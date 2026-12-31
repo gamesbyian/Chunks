@@ -7,6 +7,7 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Common filesystem and URI operations for non-exported app-private cache shares. */
 internal object PrivateShareFiles {
@@ -19,7 +20,7 @@ internal object PrivateShareFiles {
             false
         }
         check(Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-            "Cache share root is not a plain private directory"
+            tr("storage.private_share_files.cache_share_root_is_not_a_plain", "Cache share root is not a plain private directory")
         }
         if (created) syncDirectory(path.parent)
         return path

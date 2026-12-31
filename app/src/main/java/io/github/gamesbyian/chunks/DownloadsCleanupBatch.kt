@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O104: one reviewed cleanup of several Downloads copies that Chunks published. Every copy goes
@@ -82,7 +83,8 @@ internal object DownloadsCleanupBatch {
         if (!current()) return null
         val shared = ready.groupBy { it.uri }.filterValues { it.size > 1 }.keys
         return Checked(ready.filter { it.uri !in shared }, kept + ready.filter { it.uri in shared }
-            .map { Copy(it.operationId, it.name, it.sizeBytes) to "Two receipts refer to this file." })
+            .map { Copy(it.operationId, it.name, it.sizeBytes) to tr("downloads_cleanup_batch.two_receipts_refer_to_this_file",
+                "Two receipts refer to this file.") })
     }
 
     /** One at a time. An unconfirmed removal, or leaving the screen, stops the rest; they are not sent. */
@@ -100,9 +102,10 @@ internal object DownloadsCleanupBatch {
     fun report(removed: List<Removed>, space: String): String {
         val gone = removed.count { it.result?.outcome == Outcome.REMOVED }
         return buildList {
-            add("Removed $gone of ${removed.size} copies.")
+            add(tr("downloads_cleanup_batch.removed_of_copies", "Removed {gone} of {removedCount} copies.", gone, removed.size))
             removed.filter { it.result?.outcome != Outcome.REMOVED }.forEach {
-                add("${it.copy.name}: ${it.result?.message ?: "Not removed. The cleanup stopped before it."}")
+                add("${it.copy.name}: ${it.result?.message ?: tr("downloads_cleanup_batch.not_removed_the_cleanup_stopped_before_it",
+                    "Not removed. The cleanup stopped before it.")}")
             }
             if (gone > 0) add(space)
         }.joinToString("\n")
@@ -138,29 +141,33 @@ internal fun DownloadsCleanupBatchPanel(busyElsewhere: Boolean, setBusy: (Boolea
         if (!live()) return@work
         listing = found
         message = when {
-            found == null -> "The saved Downloads export receipts are unavailable."
-            found.copies.isEmpty() -> "No published copies are listed."
+            found == null -> tr("common.the_saved_downloads_export_receipts_are_unavailable",
+                "The saved Downloads export receipts are unavailable.")
+            found.copies.isEmpty() -> tr("downloads_cleanup_batch.no_published_copies_are_listed", "No published copies are listed.")
             else -> null
         }
     }
     fun check(copies: List<DownloadsCleanupBatch.Copy>) = work { live ->
         val found = withContext(Dispatchers.IO) {
             val paths = DownloadsPublicationHistory.localSavePaths()
-            DownloadsCleanupBatch.check(copies, live, { message = "Checking ${it + 1} of ${copies.size} · ${copies[it].name}" }) {
+            DownloadsCleanupBatch.check(copies, live, { message = tr("downloads_cleanup_batch.checking_of",
+                "Checking {value} of {copiesCount} · {copiesName}",
+                it + 1, copies.size, copies[it].name) }) {
                 OwnedMediaStoreCopyRemoval.review(context, it.operationId, paths) { !live() }
             }
         }
         checked = found
-        message = if (found == null) "Stopped. Nothing was removed." else null
+        message = if (found == null) tr("downloads_cleanup_batch.stopped_nothing_was_removed", "Stopped. Nothing was removed.") else null
     }
     fun remove(found: DownloadsCleanupBatch.Checked) = work { live ->
-        message = "Removing ${found.ready.size} copies…"
+        message = tr("downloads_cleanup_batch.removing_copies", "Removing {readyCount} copies…", found.ready.size)
         val outcome = withContext(Dispatchers.IO) {
             val before = DownloadsSpaceChange.sample()
             val removed = DownloadsCleanupBatch.remove(found.ready, live) {
                 OwnedMediaStoreCopyRemoval.remove(context, it, DownloadsPublicationHistory.localSavePaths(), current = live)
             }
-            DownloadsCleanupBatch.report(removed, DownloadsSpaceChange.describe(before, DownloadsSpaceChange.sample(), "Downloads"))
+            DownloadsCleanupBatch.report(removed, DownloadsSpaceChange.describe(before, DownloadsSpaceChange.sample(), tr("common.downloads",
+                "Downloads")))
         }
         listing = null
         checked = null
@@ -169,7 +176,7 @@ internal fun DownloadsCleanupBatchPanel(busyElsewhere: Boolean, setBusy: (Boolea
 
     val enabled = !working && !busyElsewhere
     OutlinedButton(onClick = ::open, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.open")) {
-        Text("Remove several Downloads copies…")
+        Text(tr("downloads_cleanup_batch.remove_several_downloads_copies", "Remove several Downloads copies…"))
     }
     val found = checked
     if (found != null) CleanupConfirm(found, enabled, { checked = null }) { remove(found) }
@@ -181,17 +188,20 @@ internal fun DownloadsCleanupBatchPanel(busyElsewhere: Boolean, setBusy: (Boolea
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$TAG.message"))
     }
     if (working) TextButton(onClick = { stop = true }, enabled = !stop,
-        modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop") }
+        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.stop", "Stop")) }
 }
 
 @Composable
 private fun CleanupChoices(listing: DownloadsCleanupBatch.Listing, chosen: Set<String>, enabled: Boolean,
                            choose: (Set<String>) -> Unit, check: () -> Unit) {
-    Text("Copies Chunks saved to Downloads, largest first. Choose which to check. Nothing is removed yet.",
+    Text(tr("downloads_cleanup_batch.copies_chunks_saved_to_downloads_largest_first",
+        "Copies Chunks saved to Downloads, largest first. Choose which to check. Nothing is removed yet."),
         style = MaterialTheme.typography.bodySmall)
     TextButton(onClick = { choose(if (chosen.size == listing.copies.size) emptySet() else listing.copies.mapTo(HashSet()) { it.operationId }) },
         enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (chosen.size == listing.copies.size) "Clear choices" else "Choose all ${listing.copies.size}")
+        Text(if (chosen.size == listing.copies.size) tr("downloads_cleanup_batch.clear_choices", "Clear choices") else tr("downloads_cleanup_batch.choose_all",
+            "Choose all {copiesCount}",
+            listing.copies.size))
     }
     listing.copies.forEach { copy ->
         val on = copy.operationId in chosen
@@ -200,14 +210,16 @@ private fun CleanupChoices(listing: DownloadsCleanupBatch.Listing, chosen: Set<S
         }.testTag("$TAG.copy.${copy.operationId}")) {
             Checkbox("DownloadsCleanupBatch.1", checked = on, onCheckedChange = null, enabled = enabled)
             Text("${copy.name} · ${io.github.gamesbyian.chunks.model.Units.bytes(copy.sizeBytes)}", style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.exactValues { bytes("Size", copy.sizeBytes) })
+                modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), copy.sizeBytes) })
         }
     }
-    if (listing.limited) Text("Only the ${DownloadsCleanupBatch.MAX_LISTED} most recent copies are listed. Older ones follow once these are removed.",
+    if (listing.limited) Text(tr("downloads_cleanup_batch.only_the_most_recent_copies_are_listed",
+        "Only the {maxLISTED} most recent copies are listed. Older ones follow once these are removed.",
+        DownloadsCleanupBatch.MAX_LISTED),
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = check, enabled = enabled && chosen.isNotEmpty(),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.check")) {
-        Text(if (chosen.size == 1) "Check 1 copy" else "Check ${chosen.size} copies")
+        Text(if (chosen.size == 1) tr("downloads_cleanup_batch.check_1_copy", "Check 1 copy") else tr("downloads_cleanup_batch.check_copies", "Check {chosenCount} copies", chosen.size))
     }
 }
 
@@ -215,27 +227,32 @@ private fun CleanupChoices(listing: DownloadsCleanupBatch.Listing, chosen: Set<S
 private fun CleanupConfirm(found: DownloadsCleanupBatch.Checked, enabled: Boolean, keep: () -> Unit, remove: () -> Unit) {
     val ready = found.ready
     if (found.kept.isNotEmpty()) {
-        Text("These will be kept:", style = MaterialTheme.typography.bodyMedium)
+        Text(tr("downloads_cleanup_batch.these_will_be_kept", "These will be kept:"), style = MaterialTheme.typography.bodyMedium)
         found.kept.forEach { (copy, reason) -> Text("${copy.name}: $reason", style = MaterialTheme.typography.bodySmall) }
     }
-    if (ready.isEmpty()) Text("No chosen copy can be removed.", style = MaterialTheme.typography.bodyMedium)
+    if (ready.isEmpty()) Text(tr("downloads_cleanup_batch.no_chosen_copy_can_be_removed", "No chosen copy can be removed."), style = MaterialTheme.typography.bodyMedium)
     else {
-        Text("Remove these from Downloads?", style = MaterialTheme.typography.bodyMedium)
+        Text(tr("downloads_cleanup_batch.remove_these_from_downloads", "Remove these from Downloads?"), style = MaterialTheme.typography.bodyMedium)
         ready.forEach { copy -> Text("${copy.name} · ${io.github.gamesbyian.chunks.model.Units.bytes(copy.sizeBytes)}", style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.exactValues { bytes("Size", copy.sizeBytes) }) }
-        Text("They are separate copies Chunks made. No transfer on this device saves into that folder, so sharing isn't " +
-            "affected and your transfers' own files stay. " + (found.allocated?.let {
-                "Together they use about ${io.github.gamesbyian.chunks.model.Units.bytes(it)}; the space freed can differ. " } ?: "") +
-            "Each copy is checked again just before it is removed. Chunks can't undo this.", style = MaterialTheme.typography.bodySmall)
+            modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), copy.sizeBytes) }) }
+        Text(tr("downloads_cleanup_batch.they_are_separate_copies_chunks_made_no",
+            "They are separate copies Chunks made. No transfer on this device saves into that folder, so sharing isn't affected and " +
+            "your transfers' own files stay. {allocated}Each copy is checked again just before it is removed. Chunks can't undo this.",
+            (found.allocated?.let {
+                tr("downloads_cleanup_batch.together_they_use_about_the_space_freed",
+                    "Together they use about {unitsBytes}; the space freed can differ. ",
+                    io.github.gamesbyian.chunks.model.Units.bytes(it)) } ?: "")), style = MaterialTheme.typography.bodySmall)
         val confirmSensitive = rememberSensitiveActionGate(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
-        Button(onClick = { confirmSensitive("Delete copies from Downloads", remove) }, enabled = enabled, colors = ButtonDefaults.buttonColors(
+        Button(onClick = { confirmSensitive(tr("downloads_cleanup_batch.delete_copies_from_downloads", "Delete copies from Downloads"), remove) }, enabled = enabled, colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.remove")) {
-            Text(if (ready.size == 1) "Remove 1 copy" else "Remove ${ready.size} copies")
+            Text(if (ready.size == 1) tr("downloads_cleanup_batch.remove_1_copy", "Remove 1 copy") else tr("downloads_cleanup_batch.remove_copies",
+                "Remove {readyCount} copies",
+                ready.size))
         }
     }
     OutlinedButton(onClick = keep, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (ready.isEmpty()) "Back" else "Keep them")
+        Text(if (ready.isEmpty()) tr("common.back", "Back") else tr("common.keep_them", "Keep them"))
     }
 }
 

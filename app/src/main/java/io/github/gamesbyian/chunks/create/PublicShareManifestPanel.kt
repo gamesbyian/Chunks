@@ -29,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The handoff helper requires the real Android main Looper at both authority
@@ -39,7 +40,8 @@ internal suspend fun shareReviewedPublicFeed(
     context: Context, review: PublicShareManifest, format: PublicShareExportFormat,
     current: () -> Boolean
 ) = withContext(Dispatchers.Main.immediate) {
-    check(current()) { "Public feed review is no longer current" }
+    check(current()) { tr("create.public_share_manifest_panel.public_feed_review_is_no_longer_current",
+        "Public feed review is no longer current") }
     OwnedDiagnosticShare.shareReviewed(
         context, format.fileName, review.bytes(format), format.mime, format.label, current
     )
@@ -77,27 +79,30 @@ internal fun PublicShareManifestPanel(
         reviewed = null
         message = null
     }, enabled = !busy, modifier = button) {
-        Text(if (expanded) "Hide sharing options" else "More sharing options")
+        Text(if (expanded) tr("create.public_share_manifest_panel.hide_sharing_options", "Hide sharing options") else tr("create.public_share_manifest_panel.more_sharing_options", "More sharing options"))
     }
     if (!expanded) return
 
     trackerOptions?.invoke()
     BrowserSeederOptions(created, request, !busy) { latestCurrent() && expanded }
-    Text("Subscription feed file (one public torrent)")
-    Text("You can also explicitly save this entry on this device for a later multi-entry export.")
-    Text("Export a portable manifest for this public torrent. The reviewed title, description and " +
-        "full torrent topics will be visible to recipients. Tracker URLs, web seeds, local paths " +
-        "and credentials are not copied from the torrent. Do not enter private information.")
-    Text("Feed export creates a local file. Recipients can keep copies after you share them.")
+    Text(tr("create.public_share_manifest_panel.subscription_feed_file_one_public_torrent", "Subscription feed file (one public torrent)"))
+    Text(tr("create.public_share_manifest_panel.you_can_also_explicitly_save_this_entry",
+        "You can also explicitly save this entry on this device for a later multi-entry export."))
+    Text(tr("create.public_share_manifest_panel.export_a_portable_manifest_for_this_public",
+        "Export a portable manifest for this public torrent. The reviewed title, description and full torrent topics will be visible " +
+        "to recipients. Tracker URLs, web seeds, local paths and credentials are not copied from the torrent. Do not enter private " +
+        "information."))
+    Text(tr("create.public_share_manifest_panel.feed_export_creates_a_local_file_recipients",
+        "Feed export creates a local file. Recipients can keep copies after you share them."))
     OutlinedTextField(value = title, onValueChange = { value ->
         reviewed = null
         if (value.length <= PublicShareManifest.MAX_TITLE) {
             title = value
             message = null
         } else {
-            message = "Public title is limited to 256 characters."
+            message = tr("common.public_title_is_limited_to_256_characters", "Public title is limited to 256 characters.")
         }
-    }, label = { Text("Public title") }, singleLine = true, enabled = !busy,
+    }, label = { Text(tr("create.public_share_manifest_panel.public_title", "Public title")) }, singleLine = true, enabled = !busy,
         modifier = Modifier.fillMaxWidth())
     OutlinedTextField(value = description, onValueChange = { value ->
         reviewed = null
@@ -105,24 +110,26 @@ internal fun PublicShareManifestPanel(
             description = value
             message = null
         } else {
-            message = "Public description is limited to 1,024 characters."
+            message = tr("common.public_description_is_limited_to_1_024", "Public description is limited to 1,024 characters.")
         }
-    }, label = { Text("Public description (optional)") }, enabled = !busy,
+    }, label = { Text(tr("create.public_share_manifest_panel.public_description_optional", "Public description (optional)")) }, enabled = !busy,
         modifier = Modifier.fillMaxWidth())
     OutlinedButton(onClick = {
         reviewed = null
         message = null
         if (!latestCurrent()) {
-            message = "This creation review has changed. Create and review the torrent again."
+            message = tr("create.public_share_manifest_panel.this_creation_review_has_changed_create_and",
+                "This creation review has changed. Create and review the torrent again.")
         } else {
             try {
                 reviewed = PublicShareManifest.review(created, request.private, title, description, Instant.now())
             } catch (failure: IllegalArgumentException) {
-                message = failure.message ?: "The public entry could not be reviewed."
+                message = failure.message ?: tr("create.public_share_manifest_panel.the_public_entry_could_not_be_reviewed",
+                    "The public entry could not be reviewed.")
             }
         }
     }, enabled = !busy && title.isNotBlank(), modifier = button) {
-        Text("Review public feed entry")
+        Text(tr("create.public_share_manifest_panel.review_public_feed_entry", "Review public feed entry"))
     }
 
     reviewed?.let { review ->
@@ -131,13 +138,15 @@ internal fun PublicShareManifestPanel(
         }
         SelectableInformation(clipboard) {
             Column {
-                Text("Reviewed public entry")
-                Text("Title: " + review.title)
-                Text("Description: " + review.description.ifEmpty { "(none)" })
-                Text("Share ID: " + review.shareId)
-                Text("Magnet: " + review.magnet)
-                Text("Reviewed: " + review.reviewedAt)
-                Text("Public · Created in Chunks · Availability unverified")
+                Text(tr("create.public_share_manifest_panel.reviewed_public_entry", "Reviewed public entry"))
+                Text(tr("create.public_share_manifest_panel.title", "Title: {reviewTitle}", review.title))
+                Text(tr("create.public_share_manifest_panel.description",
+                    "Description: {reviewDescription}",
+                    review.description.ifEmpty { "(none)" }))
+                Text(tr("common.share_id", "Share ID: {shareId}", review.shareId))
+                Text(tr("common.magnet_2", "Magnet: {magnet}", review.magnet))
+                Text(tr("common.reviewed", "Reviewed: {reviewedAt}", review.reviewedAt))
+                Text(tr("common.public_created_in_chunks_availability_unverified", "Public · Created in Chunks · Availability unverified"))
             }
         }
         for (format in PublicShareExportFormat.entries) {
@@ -145,7 +154,8 @@ internal fun PublicShareManifestPanel(
                 // The exact reviewed snapshot must still own the current Create result.
                 if (!latestCurrent() || reviewed !== review) {
                     reviewed = null
-                    message = "This creation review has changed. Nothing was shared."
+                    message = tr("create.public_share_manifest_panel.this_creation_review_has_changed_nothing_was",
+                        "This creation review has changed. Nothing was shared.")
                 } else {
                     busy = true
                     message = null
@@ -155,24 +165,29 @@ internal fun PublicShareManifestPanel(
                                 latestCurrent() && expanded && reviewed === review
                             }
                             if (latestCurrent() && reviewed === review) {
-                                message = "Feed file handed to Android for sharing or saving. No feed was hosted or published."
+                                message = tr("create.public_share_manifest_panel.feed_file_handed_to_android_for_sharing",
+                                    "Feed file handed to Android for sharing or saving. No feed was hosted or published.")
                             }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            message = "Could not hand off the reviewed manifest. Nothing will be retried automatically."
+                            message = tr("create.public_share_manifest_panel.could_not_hand_off_the_reviewed_manifest",
+                                "Could not hand off the reviewed manifest. Nothing will be retried automatically.")
                         } finally {
                             busy = false
                         }
                     }
                 }
-            }, enabled = !busy, modifier = button) { Text(if (format == PublicShareExportFormat.JSON) "Export reviewed feed file" else "Export reviewed Atom feed") }
+            }, enabled = !busy, modifier = button) { Text(if (format == PublicShareExportFormat.JSON) tr("create.public_share_manifest_panel.export_reviewed_feed_file",
+                "Export reviewed feed file") else tr("create.public_share_manifest_panel.export_reviewed_atom_feed",
+                "Export reviewed Atom feed")) }
         }
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = {
                 if (!latestCurrent() || reviewed !== review) {
                     reviewed = null
-                    message = "This creation review has changed. Nothing was saved."
+                    message = tr("create.public_share_manifest_panel.this_creation_review_has_changed_nothing_was_2",
+                        "This creation review has changed. Nothing was saved.")
                 } else {
                     busy = true
                     message = null
@@ -189,13 +204,15 @@ internal fun PublicShareManifestPanel(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            message = "The saved change could not be confirmed. Reload the collection."
+                            message = tr("create.public_share_manifest_panel.the_saved_change_could_not_be_confirmed",
+                                "The saved change could not be confirmed. Reload the collection.")
                         } finally { busy = false }
                     }
                 }
-            }, enabled = !busy, modifier = place) { Text("Save reviewed public entry") }
+            }, enabled = !busy, modifier = place) { Text(tr("create.public_share_manifest_panel.save_reviewed_public_entry",
+                "Save reviewed public entry")) }
             OutlinedButton(onClick = { reviewed = null; message = null }, enabled = !busy,
-                modifier = place) { Text("Discard feed review") }
+                modifier = place) { Text(tr("create.public_share_manifest_panel.discard_feed_review", "Discard feed review")) }
         }
     }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

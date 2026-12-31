@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun CompletionWebhookDialog(
@@ -45,39 +46,46 @@ internal fun CompletionWebhookDialog(
     val preview = remember(receipt, omitTime) { CompletionWebhook.preview(receipt, omitTime) }
     ReviewableAlertDialog(
         onDismissRequest = { if (!sending) close() },
-        title = { Text("Review completion webhook") },
+        title = { Text(tr("local_completion_webhook_dialog.review_completion_webhook", "Review completion webhook")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Send this event once to an HTTPS endpoint you are allowed to call. The receiver can act on it. " +
-                    "Chunks sends the event type and a unique ID. You can leave out the UTC time. The name below stays on this device.")
+                Text(tr("local_completion_webhook_dialog.send_this_event_once_to_an_https",
+                    "Send this event once to an HTTPS endpoint you are allowed to call. The receiver can act on it. Chunks sends the " +
+                    "event type and a unique ID. You can leave out the UTC time. The name below stays on this device."))
                 OutlinedTextField(name, { if (it.length <= 48) { name = it; reviewed = null; status = null } },
-                    label = { Text("Destination name") }, singleLine = true, enabled = enabled,
+                    label = { Text(tr("local_completion_webhook_dialog.destination_name", "Destination name")) }, singleLine = true, enabled = enabled,
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(endpoint, { if (it.length <= 1_100) { endpoint = it; reviewed = null; status = null } },
-                    label = { Text("Public HTTPS endpoint") }, singleLine = true, enabled = enabled,
+                    label = { Text(tr("local_completion_webhook_dialog.public_https_endpoint", "Public HTTPS endpoint")) }, singleLine = true, enabled = enabled,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth())
                 HomeServiceAccess(endpoint, HomeServices.Use.WEBHOOK, enabled = enabled)
                 SecurePasswordInput(signingKey, { if (it.length <= 128) { signingKey = it; reviewed = null; status = null } },
-                    label = "Signing key (optional)", enabled = enabled,
+                    label = tr("local_completion_webhook_dialog.signing_key_optional", "Signing key (optional)"), enabled = enabled,
                     modifier = Modifier.fillMaxWidth())
-                Text("With a key, Chunks signs the exact JSON using HMAC-SHA256. The key stays in this review.")
+                Text(tr("local_completion_webhook_dialog.with_a_key_chunks_signs_the_exact",
+                    "With a key, Chunks signs the exact JSON using HMAC-SHA256. The key stays in this review."))
                 androidx.compose.material3.FilterChip(selected = !omitTime, enabled = enabled,
                     onClick = { omitTime = !omitTime; reviewed = null },
-                    label = { Text("Include UTC event time") })
+                    label = { Text(tr("local_completion_webhook_dialog.include_utc_event_time", "Include UTC event time")) })
                 Text(preview)
                 TextButton(onClick = { clipboard.copy(preview) }, enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy exact JSON without sending") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_completion_webhook_dialog.copy_exact_json_without_sending",
+                        "Copy exact JSON without sending")) }
                 status?.let { Text(it) }
-                if (checking) Text("Checking the destination’s address…")
-                if (sending) Text("Sending once…")
-                if (review != null && !sending) Text("Send one POST to ${review.label} at ${review.uri.toASCIIString()}?")
+                if (checking) Text(tr("local_completion_webhook_dialog.checking_the_destinations_address",
+                    "Checking the destination’s address…"))
+                if (sending) Text(tr("local_completion_webhook_dialog.sending_once", "Sending once…"))
+                if (review != null && !sending) Text(tr("local_completion_webhook_dialog.send_one_post_to_at",
+                    "Send one POST to {reviewLabel} at {toASCIIString}?",
+                    review.label, review.uri.toASCIIString()))
                 TextButton(onClick = { if (current()) action(webhook, null, "") }, enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Revoke delivery offer") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_completion_webhook_dialog.revoke_delivery_offer",
+                        "Revoke delivery offer")) }
             }
         },
         dismissButton = {
-            TextButton(onClick = close, enabled = !sending, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            TextButton(onClick = close, enabled = !sending, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
         },
         confirmButton = {
             TextButton(onClick = {
@@ -97,7 +105,9 @@ internal fun CompletionWebhookDialog(
                             val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl, proposedOmission) }
                             if (current() && proposedName == name && proposedUrl == endpoint && proposedOmission == omitTime) {
                                 reviewed = checked
-                                if (checked == null) status = "Use a named HTTPS endpoint without query parameters or sign-in in the URL. A private address must be allowed first."
+                                if (checked == null) status = tr("local_completion_webhook_dialog.use_a_named_https_endpoint_without_query",
+                                    "Use a named HTTPS endpoint without query parameters or sign-in in the URL. A private address " +
+                                    "must be allowed first.")
                             }
                         } finally {
                             checking = false
@@ -106,7 +116,8 @@ internal fun CompletionWebhookDialog(
                 }
             }, enabled = enabled && name.isNotBlank() && endpoint.isNotBlank() && signingKey.all { it.code in 33..126 },
                 modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (review == null) "Check destination" else "Send webhook once")
+                Text(if (review == null) tr("common.check_destination", "Check destination") else tr("local_completion_webhook_dialog.send_webhook_once",
+                    "Send webhook once"))
             }
         }
     )
@@ -136,27 +147,31 @@ internal fun CompletionRuleWebhookFields(
         status = null
         onReviewed(null)
     }
-    Text("After the notice, Chunks sends one POST without asking again. It contains the event type and a unique ID. " +
-        "A lost reply is not retried. The rule and key end when Chunks restarts.")
+    Text(tr("local_completion_webhook_dialog.after_the_notice_chunks_sends_one_post",
+        "After the notice, Chunks sends one POST without asking again. It contains the event type and a unique ID. A lost reply is " +
+        "not retried. The rule and key end when Chunks restarts."))
     androidx.compose.material3.FilterChip(selected = !omitTime, enabled = enabled && !checking,
-        onClick = { omitTime = !omitTime; changed() }, label = { Text("Include UTC event time") })
-    if (omitTime) Text("The receiver can still observe arrival time. Local history keeps the event time.")
+        onClick = { omitTime = !omitTime; changed() }, label = { Text(tr("local_completion_webhook_dialog.include_utc_event_time",
+            "Include UTC event time")) })
+    if (omitTime) Text(tr("local_completion_webhook_dialog.the_receiver_can_still_observe_arrival_time",
+        "The receiver can still observe arrival time. Local history keeps the event time."))
     OutlinedTextField(name, { if (it.length <= 48) { name = it; changed() } },
-        label = { Text("Destination name") }, singleLine = true, enabled = enabled && !checking,
+        label = { Text(tr("local_completion_webhook_dialog.destination_name", "Destination name")) }, singleLine = true, enabled = enabled && !checking,
         modifier = Modifier.fillMaxWidth())
     OutlinedTextField(endpoint, { if (it.length <= 1_100) { endpoint = it; changed() } },
-        label = { Text("Public HTTPS endpoint") }, singleLine = true, enabled = enabled && !checking,
+        label = { Text(tr("local_completion_webhook_dialog.public_https_endpoint", "Public HTTPS endpoint")) }, singleLine = true, enabled = enabled && !checking,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth())
     HomeServiceAccess(endpoint, HomeServices.Use.WEBHOOK, enabled = enabled && !checking)
     SecurePasswordInput(signingKey, { if (it.length <= 128) { signingKey = it; changed() } },
-        label = "Signing key (optional)", enabled = enabled && !checking,
+        label = tr("local_completion_webhook_dialog.signing_key_optional", "Signing key (optional)"), enabled = enabled && !checking,
         modifier = Modifier.fillMaxWidth())
     val review = reviewed
-    if (review != null) Text("Reviewed: ${review.label} at ${review.uri.toASCIIString()}. " +
-        "A changed address answer, redirect or private address blocks the send.")
+    if (review != null) Text(tr("local_completion_webhook_dialog.reviewed_at_a_changed_address_answer_redirect",
+        "Reviewed: {reviewLabel} at {toASCIIString}. A changed address answer, redirect or private address blocks the send.",
+        review.label, review.uri.toASCIIString()))
     status?.let { Text(it) }
-    if (checking) Text("Checking the destination’s address…")
+    if (checking) Text(tr("local_completion_webhook_dialog.checking_the_destinations_address", "Checking the destination’s address…"))
     TextButton(enabled = enabled && !checking && review == null && name.isNotBlank() && endpoint.isNotBlank() &&
         signingKey.all { it.code in 33..126 }, modifier = Modifier.heightIn(min = 48.dp), onClick = {
         checking = true
@@ -169,11 +184,13 @@ internal fun CompletionRuleWebhookFields(
                 val checked = withContext(Dispatchers.IO) { webhook.review(proposedName, proposedUrl, proposedOmission) }
                 if (proposedName != name || proposedUrl != endpoint || proposedKey != signingKey || proposedOmission != omitTime) return@launch
                 reviewed = checked
-                if (checked == null) status = "Use a named HTTPS endpoint without query parameters or sign-in in the URL. A private address must be allowed first."
+                if (checked == null) status = tr("local_completion_webhook_dialog.use_a_named_https_endpoint_without_query",
+                    "Use a named HTTPS endpoint without query parameters or sign-in in the URL. A private address must be allowed " +
+                    "first.")
                 onReviewed(checked?.let { LocalCompletionWatches.WebhookAction(it, proposedKey, privacyRevision, webhook) })
             } finally {
                 checking = false
             }
         }
-    }) { Text("Check destination") }
+    }) { Text(tr("common.check_destination", "Check destination")) }
 }

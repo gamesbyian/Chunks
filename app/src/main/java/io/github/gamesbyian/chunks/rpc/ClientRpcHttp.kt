@@ -23,6 +23,7 @@ import okhttp3.Protocol
 import okhttp3.RequestBody
 import okhttp3.Response
 import okio.BufferedSink
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A one-shot exact client request. Cancellation closes the socket and joins the worker before returning. */
 internal object ClientRpcHttp {
@@ -119,7 +120,7 @@ internal object ClientRpcHttp {
                     // RFC 7616 allows UTF-8 in quoted challenge credentials.
                     // Keep control characters out of the raw HTTP header.
                     require(value.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }) {
-                        "Invalid RPC authorization header"
+                        tr("rpc.client_rpc_http.invalid_rpc_authorization_header", "Invalid RPC authorization header")
                     }
                     requestHeaders.addUnsafeNonAscii(name, value)
                 } else {
@@ -131,7 +132,7 @@ internal object ClientRpcHttp {
             .headers(requestHeaders.build())
             .build()
         if (request.url.encodedPath != url.path || request.url.encodedQuery != url.query)
-            throw IOException("RPC request target changed")
+            throw IOException(tr("rpc.client_rpc_http.rpc_request_target_changed", "RPC request target changed"))
         return client.newCall(request)
     }
 }

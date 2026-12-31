@@ -8,6 +8,7 @@ import org.libtorrent4j.alerts.PortmapAlert
 import org.libtorrent4j.alerts.PortmapErrorAlert
 import org.libtorrent4j.alerts.SocketType
 import java.util.concurrent.ConcurrentHashMap
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The engine's latest listen and port-mapping reports for this run. No address is kept, only its family. */
 internal class LocalListenerReports {
@@ -51,7 +52,8 @@ internal class LocalListenerReports {
 
     private fun method(name: String) = if (name == "UPNP") "UPnP" else "NAT-PMP"
 
-    private fun brief(message: String?) = message.orEmpty().filter { !it.isISOControl() }.take(120).ifEmpty { "no reason given" }
+    private fun brief(message: String?) = message.orEmpty().filter { !it.isISOControl() }.take(120).ifEmpty { tr("engine.local_listener_reports.no_reason_given",
+        "no reason given") }
 
     /** Opened sockets on a port that is no longer the listen port are from before a change. */
     fun listeners(listenPort: Int?): List<LocalReachability.Listener> =

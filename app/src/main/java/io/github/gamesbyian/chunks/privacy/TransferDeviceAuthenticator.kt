@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Only process memory authorizes screens. The service must never inherit a
@@ -23,7 +24,11 @@ internal object TransferPrivacyRuntime {
     /** Bumped when an unlock or lock changes what a scope may show (observable by Compose). */
     var visibilityRevision by mutableIntStateOf(0)
         private set
-    val session = TransferPrivacySession(onVisibilityChanged = { visibilityRevision++ }) { SystemClock.elapsedRealtime() }
+    val session = TransferPrivacySession(onVisibilityChanged = {
+        visibilityRevision++
+        // A sign-in from an imported file waits only while the same screens stay open.
+        io.github.gamesbyian.chunks.SetupCompletion.dropSignIns()
+    }) { SystemClock.elapsedRealtime() }
     /**
      * Bumped on every background and foreground transition. Consequential writes and one-shot
      * reviews compare it so nothing authorized before an app switch runs after it. Drafts, open
@@ -92,7 +97,8 @@ internal object TransferDeviceAuthenticator {
             try {
                 activity.getSystemService(KeyguardManager::class.java)
                     ?.createConfirmDeviceCredentialIntent(title,
-                        "Confirm your Android screen lock for Chunks.")
+                        tr("privacy.transfer_device_authenticator.confirm_your_android_screen_lock_for_chunks",
+                            "Confirm your Android screen lock for Chunks."))
             } catch (_: Exception) { null }
         } else null
 
@@ -123,10 +129,14 @@ internal object TransferDeviceAuthenticator {
             val builder = BiometricPrompt.Builder(activity)
                 .setTitle(title)
                 .setSubtitle(when {
-                    used != method -> "The biometric you chose is not available now. Use your screen lock."
-                    used == TransferUnlockMethod.SCREEN_LOCK_ONLY -> "Use your device screen lock."
-                    used == TransferUnlockMethod.STRONG_BIOMETRIC_ONLY -> "Use your device fingerprint or face."
-                    else -> "Use your device fingerprint, face or screen lock."
+                    used != method -> tr("privacy.transfer_device_authenticator.the_biometric_you_chose_is_not_available",
+                        "The biometric you chose is not available now. Use your screen lock.")
+                    used == TransferUnlockMethod.SCREEN_LOCK_ONLY -> tr("privacy.transfer_device_authenticator.use_your_device_screen_lock",
+                        "Use your device screen lock.")
+                    used == TransferUnlockMethod.STRONG_BIOMETRIC_ONLY -> tr("privacy.transfer_device_authenticator.use_your_device_fingerprint_or_face",
+                        "Use your device fingerprint or face.")
+                    else -> tr("privacy.transfer_device_authenticator.use_your_device_fingerprint_face_or_screen",
+                        "Use your device fingerprint, face or screen lock.")
                 })
             builder.setAllowedAuthenticators(when (used) {
                 TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK -> BiometricManager.Authenticators.BIOMETRIC_STRONG or
@@ -136,7 +146,7 @@ internal object TransferDeviceAuthenticator {
             })
             // Android requires its own cancel button exactly when the screen lock is not offered.
             if (used == TransferUnlockMethod.STRONG_BIOMETRIC_ONLY)
-                builder.setNegativeButton("Cancel", activity.mainExecutor) { _, _ -> once(false) }
+                builder.setNegativeButton(tr("common.cancel", "Cancel"), activity.mainExecutor) { _, _ -> once(false) }
             val signal = CancellationSignal()
             builder.build().authenticate(
                 signal, activity.mainExecutor,

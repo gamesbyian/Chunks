@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** App-wide switches that change only how Chunks looks or explains itself. */
 internal enum class DisplayOption(val key: String, val usual: Boolean) {
@@ -80,7 +81,7 @@ internal fun DisplayOptionSwitch(option: DisplayOption) {
         Text(label, Modifier.weight(1f))
         ChunksSwitch(option.key, option.on, null)
     }
-    if (failed) SelectableMessage("Could not save $label.", color = MaterialTheme.colorScheme.error,
+    if (failed) SelectableMessage(tr("interface_display.could_not_save", "Could not save {label}.", label), color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodySmall)
 }
 

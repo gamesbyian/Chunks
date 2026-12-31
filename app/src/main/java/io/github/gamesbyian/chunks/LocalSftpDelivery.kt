@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 import java.util.UUID
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Separate namespace and one foreground writer. Only an acknowledged EXCL open permits resume. */
 internal object LocalSftpDelivery {
@@ -278,7 +279,8 @@ internal object LocalSftpDelivery {
                 // Still inside beforeCreate. No remote OPEN has been dispatched.
                 if (!current()) {
                     reserved.append(LocalWebDavReceiptJournal.NOT_SENT)
-                    throw java.io.IOException("SFTP authorization ended before create")
+                    throw java.io.IOException(tr("local_sftp_delivery.sftp_authorization_ended_before_create",
+                        "SFTP authorization ended before create"))
                 }
             }
 
@@ -294,7 +296,8 @@ internal object LocalSftpDelivery {
                 handle = reserved
                 if (!current()) {
                     reserved.append(LocalWebDavReceiptJournal.NOT_SENT)
-                    throw java.io.IOException("SFTP authorization ended before resume")
+                    throw java.io.IOException(tr("local_sftp_delivery.sftp_authorization_ended_before_resume",
+                        "SFTP authorization ended before resume"))
                 }
             }
 

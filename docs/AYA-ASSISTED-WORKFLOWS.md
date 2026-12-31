@@ -1,6 +1,6 @@
 # Optional AYA-assisted workflows
 
-**Owner-approved product requirement, 2026-12-31. Pending implementation and acceptance.** Provide useful optional handoffs to a person's own assistant using the existing open-source [AYA project](https://github.com/gamesbyian/AYA), without requiring an AI service, API key, account, provider or model inside Chunks. Ordinary direct setup, help, artwork selection, rule editing, language management and import/export remain fully usable without AI. This is a bounded functional addition to the existing [work queue](WORK-QUEUE.md#owner-approved-independent-review-follow-up-2026-12-31), not a new consolidation campaign, Batch 10 change or retrospective scoring-denominator revision.
+**Owner-approved product requirement, 2026-12-31. Implemented in source; [acceptance is partly outstanding](#implementation-and-evidence-2026-12-31).** Provide useful optional handoffs to a person's own assistant using the existing open-source [AYA project](https://github.com/gamesbyian/AYA), without requiring an AI service, API key, account, provider or model inside Chunks. Ordinary direct setup, help, artwork selection, rule editing, language management and import/export remain fully usable without AI. This is a bounded functional addition to the existing [work queue](WORK-QUEUE.md#owner-approved-independent-review-follow-up-2026-12-31), not a new consolidation campaign, Batch 10 change or retrospective scoring-denominator revision.
 
 ## Reuse, ownership and priority
 
@@ -66,7 +66,7 @@ Offer contextual **Ask your agent** help from the completion experience, using t
 
 ## Acceptance criteria
 
-All are pending owner-approved obligations within the existing unified release acceptance contract, not claims of implementation or additional historical scoring rows. Test proportionately and retain actual evidence.
+All are owner-approved obligations within the existing unified release acceptance contract, not claims of implementation or additional historical scoring rows. Test proportionately and retain actual evidence.
 
 | ID | Required acceptance |
 |---|---|
@@ -80,6 +80,23 @@ All are pending owner-approved obligations within the existing unified release a
 | AY5 | Creative Handoff uses the actual supported role and file constraints, a reviewed sanitized direction and the existing explicit local image import for a valid saved image; verify target identity, selection/persistence, privacy, malformed image rejection, cancellation and no silent override. Unsupported roles are not advertised; do not infer recipient image-generation support. |
 | AY6 | Supported rule-authoring packet uses existing safe format and preview/apply authority. Demonstrate a valid importable rule round trip where offered and refusal of unsupported fields, arbitrary scripts, path escape or destructive scope. Incompatible/nonportable recipes remain manual instructions, not promised import. No action without the relevant existing review, permissions and consent. |
 | AY7 | User explicitly selects a returned artifact; content-based routing sends to the correct actual importer or refuses/asks on ambiguity. Wrong-card, renamed or mislabeled file, unknown file, incompatible version, cancellation and bounded read failures are safe; no automatic retrieval, apply, agent telemetry or new model service. Existing LP1–LP7 remain separately due. |
+
+## Implementation and evidence (2026-12-31)
+
+AYA is compiled from source at the revision named in `third_party/aya/`, checked by `tools/check_aya_pin.py`. That revision is AYA pull request 178, which was open and not merged when it was pinned; its 17 checks had passed. AYA's main branch has changed only documents since then. The host text is in `app/src/aya/`. The build fills in the version, the wording of the real buttons and the examples, so the kits cannot name another version.
+
+| ID | In source, with automated evidence | Outstanding |
+|---|---|---|
+| AY1 | Typed launchers with version guards, one provenance text for all requests, and Copy, Share and Save. `AgentHelpTest` opens each request and checks that nothing is sent and who the text says wrote it. | A share to a real recipient, on a phone. |
+| AY2 | The settings kit has research, question, choice-control, correction and text-fallback instructions, and a list of settings generated from this version. | Trials with real assistants. Nothing is claimed about how one behaves. |
+| AY3 | The minimal and the household example (several clients, preferences, seeding and routing rules) go through the real importer. Rules arrive off. | The same on a phone. |
+| AY3a | One **Complete your setup** screen for the clients still without a sign-in, checked one at a time and only on request, kept through restart without anything typed. `SetupCompletionTest`. | Real accounts. |
+| AY3b | `signInHelp` is optional, bounded, plain text, and tied to a client and field Chunks knows. | Agent output against the instruction. |
+| AY3c | Setup and settings files carry user names unless left out, and passwords, API keys and tokens only when selected, one by one or together, after a warning and an Android confirmation. An imported file shows the name and that a secret is present. A complete file is checked in place on request; otherwise only missing or refused fields are asked for. `PortableSignInsTest` checks the exact bytes, fresh defaults, cancel, two accounts on one server, wrong passwords, refused fields and what a lock forgets. The kits never contain a sign-in. | Real accounts and a phone. A device without a screen lock cannot export a secret. |
+| AY4 | **Ask your agent** in Offline help, after a failed connection and in setup. It names the kind of client, never an address or account. | An independent reading of the guide against the installed app. |
+| AY5 | A custom cover from the artwork picker, returned through the ordinary image import. Only the 2:3 cover is offered, because that is the only role device import supports. | A real generated image. |
+| AY6 | Seeding rules and Smart Routing rules, through the settings file. Folder delivery and naming rules have no import, so the kit says to set them by hand. | |
+| AY7 | One content check decides what a returned file is, whichever button was used, and refuses what it does not know. | |
 
 ## Implementation order
 

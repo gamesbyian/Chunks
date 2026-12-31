@@ -36,6 +36,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O181: one remote client fills the gaps in another's copy of the same torrent. Chunks tells one of them the other's
@@ -92,26 +93,47 @@ internal object ServerToServerFill {
     /** Read-only. [entered] is an address the person gave for the client that is asked for its address. */
     suspend fun plan(receiver: Job, source: Job, entered: String?, resolve: (String) -> List<InetAddress>): Plan {
         fun refused(reason: String, addressOf: String? = null) = Refused(source.label, reason, addressOf)
-        val lacking = receiver.transfer() ?: return refused("${receiver.label} no longer lists this transfer.")
-        val holding = source.transfer() ?: return refused("${source.label} no longer lists this transfer.")
+        val lacking = receiver.transfer() ?: return refused(tr("server_to_server_fill.no_longer_lists_this_transfer",
+            "{receiverLabel} no longer lists this transfer.",
+            receiver.label))
+        val holding = source.transfer() ?: return refused(tr("server_to_server_fill.no_longer_lists_this_transfer_2",
+            "{sourceLabel} no longer lists this transfer.",
+            source.label))
         val held = lacking.completedBytes
         val wanted = lacking.totalBytes
-        if (held == null || wanted == null || wanted <= 0) return refused("${receiver.label} did not report how much of this transfer it has.")
-        if (held >= wanted) return refused("${receiver.label} already has everything it asked for.")
+        if (held == null || wanted == null || wanted <= 0) return refused(tr("server_to_server_fill.did_not_report_how_much_of_this",
+            "{receiverLabel} did not report how much of this transfer it has.",
+            receiver.label))
+        if (held >= wanted) return refused(tr("server_to_server_fill.already_has_everything_it_asked_for",
+            "{receiverLabel} already has everything it asked for.",
+            receiver.label))
         val offered = holding.completedBytes
         val total = holding.totalBytes
-        if (offered == null || total == null || total <= 0) return refused("${source.label} did not report how much of this transfer it has.")
-        if (offered <= 0) return refused("${source.label} has none of this transfer yet.")
-        if (!lacking.running) return refused("${receiver.label} is not running this torrent, so it cannot receive. Start it there first.")
-        if (!holding.running) return refused("${source.label} is not running this torrent, so it cannot send. Start it there first.")
+        if (offered == null || total == null || total <= 0) return refused(tr("server_to_server_fill.did_not_report_how_much_of_this_2",
+            "{sourceLabel} did not report how much of this transfer it has.",
+            source.label))
+        if (offered <= 0) return refused(tr("server_to_server_fill.has_none_of_this_transfer_yet",
+            "{sourceLabel} has none of this transfer yet.",
+            source.label))
+        if (!lacking.running) return refused(tr("server_to_server_fill.is_not_running_this_torrent_so_it",
+            "{receiverLabel} is not running this torrent, so it cannot receive. Start it there first.",
+            receiver.label))
+        if (!holding.running) return refused(tr("server_to_server_fill.is_not_running_this_torrent_so_it_2",
+            "{sourceLabel} is not running this torrent, so it cannot send. Start it there first.",
+            source.label))
         when (private(receiver, source)) {
-            true -> return refused("This is a private torrent. Its peers may come only from its own tracker.")
-            null -> return refused("Neither ${receiver.label} nor ${source.label} said whether this torrent is private, so nothing was sent.")
+            true -> return refused(tr("common.this_is_a_private_torrent_its_peers",
+                "This is a private torrent. Its peers may come only from its own tracker."))
+            null -> return refused(tr("server_to_server_fill.neither_nor_said_whether_this_torrent_is",
+                "Neither {receiverLabel} nor {sourceLabel} said whether this torrent is private, so nothing was sent.",
+                receiver.label, source.label))
             false -> Unit
         }
         if (!receiver.client.supportsPeerAdd && !source.client.supportsPeerAdd)
-            return refused("Neither ${receiver.label} nor ${source.label} takes a peer address from Chunks. Copy the files " +
-                "from ${source.label} to this device, then send this device's pieces.")
+            return refused(tr("server_to_server_fill.neither_nor_takes_a_peer_address_from",
+                "Neither {receiverLabel} nor {sourceLabel} takes a peer address from Chunks. Copy the files from {sourceLabel} to " +
+                "this device, then send this device's pieces.",
+                receiver.label, source.label))
         var problem: Refused? = null
         // The receiver asks first. The other way round can still work when only the receiver is reachable.
         val dials = listOf(receiver to source, source to receiver).filter { it.first.client.supportsPeerAdd }.mapNotNull { (asked, other) ->
@@ -119,18 +141,24 @@ internal object ServerToServerFill {
                 if (problem == null) problem = refused(reason, other.label.takeIf { address })
             }
             val listener = other.listener()
-            if (listener == null) { drop("${other.label} did not report one exact BitTorrent listening port.", false); return@mapNotNull null }
+            if (listener == null) { drop(tr("server_to_server_fill.did_not_report_one_exact_bittorrent_listening",
+                "{otherLabel} did not report one exact BitTorrent listening port.",
+                other.label), false); return@mapNotNull null }
             // An address the person entered belongs to the first client asked for one.
             val at = RemotePeerAddress.resolve(listener, resolve, entered.takeIf { asked === receiver || !receiver.client.supportsPeerAdd })
             when (at) {
                 is RemotePeerAddress.Refused -> { drop(at.reason, at.addressProblem); null }
                 is RemotePeerAddress.At -> if (at.address.isLoopbackAddress && asked.listener()?.rpcHost !in LOOPBACK) {
-                    drop("${other.label}'s address is only reachable on its own machine. Enter the address ${asked.label} can reach it at.", true)
+                    drop(tr("server_to_server_fill.s_address_is_only_reachable_on_its",
+                        "{otherLabel}'s address is only reachable on its own machine. Enter the address {askedLabel} can reach it at.",
+                        other.label, asked.label), true)
                     null
                 } else Dial(asked, other, at.literal, listener.listenPort.toInt(), at.source.label)
             }
         }
-        if (dials.isEmpty()) return problem ?: refused("Chunks could not find an address for ${source.label}.")
+        if (dials.isEmpty()) return problem ?: refused(tr("server_to_server_fill.chunks_could_not_find_an_address_for",
+            "Chunks could not find an address for {sourceLabel}.",
+            source.label))
         return Ready(receiver, source, dials, held, wanted, offered, total)
     }
 
@@ -142,11 +170,15 @@ internal object ServerToServerFill {
         var best = plan.receiverBytes
         var asked = 0
         for (dial in plan.dials) {
-            if (!stillCurrent()) return if (asked == 0) "A client changed. Check again." else "Stopped. ${to.label} has ${Units.bytes(best)}."
+            if (!stillCurrent()) return if (asked == 0) tr("server_to_server_fill.a_client_changed_check_again",
+                "A client changed. Check again.") else tr("server_to_server_fill.stopped_has",
+                "Stopped. {toLabel} has {best}.",
+                to.label, Units.bytes(best))
             // Read again right before the request: a private answer or a missing job must stop it.
             if (private(to, from) != false || to.transfer() == null || from.transfer() == null)
-                return "This transfer changed on a client. Check again before continuing."
-            if (!stillCurrent()) return "A client changed. Check again."
+                return tr("server_to_server_fill.this_transfer_changed_on_a_client_check",
+                    "This transfer changed on a client. Check again before continuing.")
+            if (!stillCurrent()) return tr("server_to_server_fill.a_client_changed_check_again", "A client changed. Check again.")
             try { dial.asked.client.addPeer(dial.asked.hash, dial.address, dial.port) } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: ClientRefusedException) { continue } catch (_: Exception) {
@@ -160,19 +192,27 @@ internal object ServerToServerFill {
                 val has = now?.completedBytes
                 val wanted = now?.totalBytes
                 if (has != null && wanted != null && wanted > 0 && has >= wanted)
-                    return "${to.label} now has everything it asked for: ${Units.bytes(wanted)}, checked by ${to.label} itself."
+                    return tr("server_to_server_fill.now_has_everything_it_asked_for_checked",
+                        "{toLabel} now has everything it asked for: {wanted}, checked by {toLabel} itself.",
+                        to.label, Units.bytes(wanted))
                 if (has != null && has > best) { best = has; idle = 0; onProgress(best) } else idle++
-                if (!stillCurrent()) return "Stopped watching. ${to.label} has ${Units.bytes(best)}. A connection already made can continue."
+                if (!stillCurrent()) return tr("server_to_server_fill.stopped_watching_has_a_connection_already_made",
+                    "Stopped watching. {toLabel} has {best}. A connection already made can continue.",
+                    to.label, Units.bytes(best))
             }
             // Gaining something shows the two are connected. Asking the other way would not add pieces.
             if (best > plan.receiverBytes) break
         }
-        if (asked == 0) return "No client took the peer address. Nothing changed."
+        if (asked == 0) return tr("server_to_server_fill.no_client_took_the_peer_address_nothing",
+            "No client took the peer address. Nothing changed.")
         val gained = best - plan.receiverBytes
-        return if (gained > 0) "${to.label} gained ${Units.bytes(gained)} and then stopped gaining. It has ${Units.bytes(best)} of " +
-            "${Units.bytes(plan.receiverTotal)}. ${from.label} may not hold the rest."
-        else "${to.label} gained nothing from ${from.label}. It may already hold every piece ${from.label} has, or neither " +
-            "client can reach the other's peer port."
+        return if (gained > 0) tr("server_to_server_fill.gained_and_then_stopped_gaining_it_has",
+            "{toLabel} gained {gained} and then stopped gaining. It has {best} of {receiverTotal}. {fromLabel} may not hold the rest.",
+            to.label, Units.bytes(gained), Units.bytes(best), Units.bytes(plan.receiverTotal), from.label)
+        else tr("server_to_server_fill.gained_nothing_from_it_may_already_hold",
+            "{toLabel} gained nothing from {fromLabel}. It may already hold every piece {fromLabel} has, or neither client can reach " +
+            "the other's peer port.",
+            to.label, from.label)
     }
 
     private val LOOPBACK = setOf("localhost", "127.0.0.1", "::1")
@@ -197,7 +237,9 @@ internal fun ServerToServerFillControl(
         busy = true
         scope.launch {
             try { work() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
-                message = "$clientLabel could not be read. Refresh, then check again."
+                message = tr("common.could_not_be_read_refresh_then_check",
+                    "{clientLabel} could not be read. Refresh, then check again.",
+                    clientLabel)
             } finally { busy = false }
         }
     }
@@ -218,7 +260,9 @@ internal fun ServerToServerFillControl(
                                 other to ServerToServerFill.plan(here, it, typed?.takeIf { typedFor == other.label || typedFor == clientLabel }, resolve)
                             }
                     } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
-                        other to ServerToServerFill.Refused(other.label, "${other.label} could not be read.")
+                        other to ServerToServerFill.Refused(other.label, tr("server_to_server_fill.could_not_be_read",
+                            "{otherLabel} could not be read.",
+                            other.label))
                     }
                 } }.awaitAll().filterNotNull()
             }
@@ -227,23 +271,28 @@ internal fun ServerToServerFillControl(
         plans = found.orEmpty()
         addressOf = found.orEmpty().firstNotNullOfOrNull { (it.second as? ServerToServerFill.Refused)?.addressOf } ?: addressOf
         message = when {
-            found == null -> "$clientLabel did not confirm this transfer. Refresh, then check again."
-            found.isEmpty() -> "No other connected client holds this torrent."
+            found == null -> tr("server_to_server_fill.did_not_confirm_this_transfer_refresh_then",
+                "{clientLabel} did not confirm this transfer. Refresh, then check again.",
+                clientLabel)
+            found.isEmpty() -> tr("server_to_server_fill.no_other_connected_client_holds_this_torrent",
+                "No other connected client holds this torrent.")
             else -> null
         }
     }
     fun send(other: ProtocolMoveTarget, ready: ServerToServerFill.Ready) = run {
         plans = emptyList()
-        message = "Connecting $clientLabel and ${other.label}…"
+        message = tr("server_to_server_fill.connecting_and", "Connecting {clientLabel} and {otherLabel}…", clientLabel, other.label)
         message = withContext(Dispatchers.IO) {
             ServerToServerFill.send(ready, { isOwnerCurrent() && other.ownerCurrent() }) { has ->
-                scope.launch { if (busy) message = "$clientLabel has ${Units.bytes(has)} of ${Units.bytes(ready.receiverTotal)}…" }
+                scope.launch { if (busy) message = tr("server_to_server_fill.has_of",
+                    "{clientLabel} has {has} of {receiverTotal}…",
+                    clientLabel, Units.bytes(has), Units.bytes(ready.receiverTotal)) }
             }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(::check, enabled = current && !busy, modifier = Modifier.heightIn(min = 48.dp).testTag(SERVER_FILL_TAG)) {
-            Text("Get missing pieces from another client")
+            Text(tr("server_to_server_fill.get_missing_pieces_from_another_client", "Get missing pieces from another client"))
         }
         plans.forEach { (other, plan) ->
             when (plan) {
@@ -252,8 +301,12 @@ internal fun ServerToServerFillControl(
             }
         }
         addressOf?.let { label ->
-            OutlinedTextField(address, { address = it.take(253) }, label = { Text("Peer address of $label") }, singleLine = true,
-                supportingText = { Text("Enter the address $label listens on, then check again.") })
+            OutlinedTextField(address, { address = it.take(253) }, label = { Text(tr("server_to_server_fill.peer_address_of",
+                "Peer address of {label}",
+                label)) }, singleLine = true,
+                supportingText = { Text(tr("server_to_server_fill.enter_the_address_listens_on_then_check",
+                    "Enter the address {label} listens on, then check again.",
+                    label)) })
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.testTag("$SERVER_FILL_TAG.message").semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -265,14 +318,15 @@ private fun ServerToServerFillReview(ready: ServerToServerFill.Ready, enabled: B
     val to = ready.receiver.label
     val from = ready.source.label
     val first = ready.dials.first()
-    Text("$from has ${Units.bytes(ready.sourceBytes)} of ${Units.bytes(ready.sourceTotal)}. $to has " +
-        "${Units.bytes(ready.receiverBytes)} of ${Units.bytes(ready.receiverTotal)}. Chunks asks ${first.asked.label} to connect to " +
-        "${first.other.label} at ${first.address}:${first.port} (${first.from})" +
-        (ready.dials.getOrNull(1)?.let { ". If nothing arrives, it asks ${it.asked.label} to connect to ${it.address}:${it.port} instead" }.orEmpty()) +
-        ". $to takes only the pieces it lacks and checks each one. The data travels between the two clients, not through " +
-        "this device, and uses $from's upload. Other peers may also contribute.", style = MaterialTheme.typography.bodyMedium)
+    Text(tr("server_to_server_fill.has_of_has_of_chunks_asks_to",
+        "{from} has {sourceBytes} of {sourceTotal}. {to} has {receiverBytes} of {receiverTotal}. Chunks asks {askedLabel} to connect " +
+        "to {otherLabel} at {address}:{port} ({from2}){getOrNull}. {to} takes only the pieces it lacks and checks each one. The data " +
+        "travels between the two clients, not through this device, and uses {from}'s upload. Other peers may also contribute.",
+        from, Units.bytes(ready.sourceBytes), Units.bytes(ready.sourceTotal), to, Units.bytes(ready.receiverBytes), Units.bytes(ready.receiverTotal), first.asked.label, first.other.label, first.address, first.port, first.from, (ready.dials.getOrNull(1)?.let { tr("server_to_server_fill.if_nothing_arrives_it_asks_to_connect",
+            ". If nothing arrives, it asks {askedLabel} to connect to {address}:{port} instead",
+            it.asked.label, it.address, it.port) }.orEmpty())), style = MaterialTheme.typography.bodyMedium)
     OutlinedButton(send, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("$SERVER_FILL_TAG.confirm")) {
-        Text("Get pieces from $from")
+        Text(tr("server_to_server_fill.get_pieces_from", "Get pieces from {from}", from))
     }
 }
 

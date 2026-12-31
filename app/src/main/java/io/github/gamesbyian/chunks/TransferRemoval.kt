@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What is known about one removal. The job and its downloaded files are separate facts. */
 internal enum class RemovalPhase(val jobGone: Boolean = false) {
@@ -138,7 +139,7 @@ internal object TransferRemovals {
     fun start(row: UnifiedTransferObservation, target: RemovalTarget, deleteFiles: Boolean,
               receipts: ProtocolOperationReceiptOwner, forgetMoves: (clientId: String, hash: String) -> Unit): Boolean {
         if (current[row.key]?.phase == RemovalPhase.RUNNING) return false
-        current[row.key] = RemovalRun(row.key, row.displayName, deleteFiles, RemovalPhase.RUNNING, "Removing…")
+        current[row.key] = RemovalRun(row.key, row.displayName, deleteFiles, RemovalPhase.RUNNING, tr("common.removing", "Removing…"))
         scope.launch {
             val result = try { removeTransfer(row, target, deleteFiles, receipts, forgetMoves) }
                 catch (cancel: CancellationException) {
@@ -161,9 +162,12 @@ internal object TransferRemovals {
 }
 
 private fun unconfirmed() = RemovalResult(RemovalPhase.UNCONFIRMED,
-    "Not confirmed. It may already be removed. Refresh before trying again.")
-private fun notRemoved(reason: String) = RemovalResult(RemovalPhase.NOT_REMOVED, "Not removed. $reason")
-private const val CHANGED = "It changed since it was listed. Refresh and try again."
+    tr("transfer_removal.not_confirmed_it_may_already_be_removed", "Not confirmed. It may already be removed. Refresh before trying again."))
+private fun notRemoved(reason: String) = RemovalResult(RemovalPhase.NOT_REMOVED, tr("transfer_removal.not_removed",
+    "Not removed. {reason}",
+    reason))
+private val CHANGED: String get() = tr("transfer_removal.it_changed_since_it_was_listed_refresh",
+    "It changed since it was listed. Refresh and try again.")
 
 /** Asks the transfer's own client once, through the owner it already has. */
 internal suspend fun removeTransfer(
@@ -180,7 +184,9 @@ internal suspend fun removeTransfer(
         return result
     }
     // A list that is refreshing holds the shared lease for a moment. Wait for it instead of refusing the tap.
-    if (!client.lease()) return notRemoved("${client.label} is busy or disconnected. Try again.")
+    if (!client.lease()) return notRemoved(tr("transfer_removal.is_busy_or_disconnected_try_again",
+        "{clientLabel} is busy or disconnected. Try again.",
+        client.label))
     try {
         if (deleteFiles && target.rtorrent != null) {
             val result = removeThroughRuTorrent(row, target.rtorrent, target.serverRow(), receipts, client)
@@ -214,24 +220,28 @@ internal suspend fun fileDeletionProblem(row: UnifiedTransferObservation, target
                 val capability = rtorrent.discoverDeleteDataCapability().takeIf { it.actionable }
                     ?: rtorrent.discoverDeleteDataCapability(force = true)
                 if (capability.isFresh(rtorrent.addAccountScope()) && capability.actionable) null
-                else "This client can't delete files from here."
+                else tr("transfer_removal.this_client_cant_delete_files_from_here", "This client can't delete files from here.")
             }
             else -> withContext(Dispatchers.IO) { clientDeletionProblem(row, target.client) }
         }
     }
-} catch (_: TimeoutCancellationException) { "Could not check whether its files can be deleted." }
+} catch (_: TimeoutCancellationException) { tr("transfer_removal.could_not_check_whether_its_files_can",
+    "Could not check whether its files can be deleted.") }
   catch (cancel: CancellationException) { throw cancel }
-  catch (_: Exception) { "Could not check whether its files can be deleted." }
+  catch (_: Exception) { tr("transfer_removal.could_not_check_whether_its_files_can", "Could not check whether its files can be deleted.") }
 
 private suspend fun clientDeletionProblem(row: UnifiedTransferObservation, target: TypedRemoveTarget): String? {
     val operations = target.createOperations(row.key.infoHash) ?: return CHANGED
     if (row.key.identity.v2 != null) {
         val port = operations.client as? FullIdentityJobPort
         return if (port?.deletesFullJobFiles == true && port.fullJob(row.key.identity)?.directory != null) null
-            else "This client can't delete this transfer's files from here."
+            else tr("transfer_removal.this_client_cant_delete_this_transfers_files",
+                "This client can't delete this transfer's files from here.")
     }
-    if (ClientCapability.REMOVE_WITH_DATA !in operations.session().capabilities) return "This client can't delete files from here."
-    return if (row.reportedSaveFolder == null) "This client doesn't report where the files are." else null
+    if (ClientCapability.REMOVE_WITH_DATA !in operations.session().capabilities) return tr("transfer_removal.this_client_cant_delete_files_from_here",
+        "This client can't delete files from here.")
+    return if (row.reportedSaveFolder == null) tr("transfer_removal.this_client_doesnt_report_where_the_files",
+        "This client doesn't report where the files are.") else null
 }
 
 private suspend fun removeThroughRuTorrent(
@@ -241,9 +251,10 @@ private suspend fun removeThroughRuTorrent(
     if (listed == null || listed.name != row.originalName) return notRemoved(CHANGED)
     val key = ProtocolOperationReceiptOwner.Key(row.key.environment.value, row.key.infoHash.lowercase(Locale.ROOT))
     val ticket = receipts.begin(key, RemoteCredentialLock.capture().toString(), ProtocolOperationKind.REMOVE_DATA)
-        ?: return notRemoved("An earlier request needs checking first.")
+        ?: return notRemoved(tr("transfer_removal.an_earlier_request_needs_checking_first", "An earlier request needs checking first."))
     return try {
-        if (!target.ownerCurrent() || !receipts.possibleWrite(ticket)) return notRemoved("The connection changed.")
+        if (!target.ownerCurrent() || !receipts.possibleWrite(ticket)) return notRemoved(tr("transfer_removal.the_connection_changed",
+            "The connection changed."))
         val outcome = try {
             withTimeout(45_000L) {
                 withContext(RemoteWriteOwnerFence(target.ownerCurrent)) {
@@ -261,40 +272,48 @@ private suspend fun removeThroughRuTorrent(
 internal fun ruTorrentRemoval(hash: String, outcome: RemoteDeleteDataOutcome): Pair<ClientOperationOutcome, RemovalResult> =
     when (outcome) {
         is RemoteDeleteDataOutcome.QueuedForCleanup ->
-            ClientOperationOutcome.Pending(hash, null, "File cleanup was queued", registrationAbsent = outcome.sessionRemoved) to
+            ClientOperationOutcome.Pending(hash, null, tr("transfer_removal.file_cleanup_was_queued", "File cleanup was queued"), registrationAbsent = outcome.sessionRemoved) to
                 if (outcome.sessionRemoved) RemovalResult(RemovalPhase.REMOVED_FILES_UNCONFIRMED,
-                    "Removed. File deletion was requested but isn't confirmed.")
+                    tr("transfer_removal.removed_file_deletion_was_requested_but_isnt",
+                        "Removed. File deletion was requested but isn't confirmed."))
                 else RemovalResult(RemovalPhase.UNCONFIRMED,
-                    "Requested, but it is still listed. Refresh before trying again.")
+                    tr("transfer_removal.requested_but_it_is_still_listed_refresh",
+                        "Requested, but it is still listed. Refresh before trying again."))
         is RemoteDeleteDataOutcome.Partial ->
-            ClientOperationOutcome.Pending(hash, null, "File cleanup was not acknowledged", registrationAbsent = true) to
-                RemovalResult(RemovalPhase.REMOVED_FILES_UNCONFIRMED, "Removed, but its files may still be there.")
-        RemoteDeleteDataOutcome.Unsupported -> "This client can't delete files from here.".let {
+            ClientOperationOutcome.Pending(hash, null, tr("transfer_removal.file_cleanup_was_not_acknowledged",
+                "File cleanup was not acknowledged"), registrationAbsent = true) to
+                RemovalResult(RemovalPhase.REMOVED_FILES_UNCONFIRMED, tr("transfer_removal.removed_but_its_files_may_still_be",
+                    "Removed, but its files may still be there."))
+        RemoteDeleteDataOutcome.Unsupported -> tr("transfer_removal.this_client_cant_delete_files_from_here",
+            "This client can't delete files from here.").let {
             ClientOperationOutcome.Refused(hash, it) to notRemoved(it) }
         is RemoteDeleteDataOutcome.Refused ->
             ClientOperationOutcome.Refused(hash, outcome.reason.explanation) to notRemoved(outcome.reason.explanation)
         is RemoteDeleteDataOutcome.Uncertain ->
-            ClientOperationOutcome.Uncertain(hash, "The reply was lost") to unconfirmed()
+            ClientOperationOutcome.Uncertain(hash, tr("common.the_reply_was_lost", "The reply was lost")) to unconfirmed()
     }
 
 /** This device's engine, under the same lock and exact-registration calls as its other Details changes. */
 private suspend fun removeFromDevice(
     row: UnifiedTransferObservation, engine: () -> LocalDetailsPort?, deleteFiles: Boolean, owner: () -> Boolean
 ): RemovalResult {
-    if (!LocalMutationFence.awaitInventory(row.key.environment.value)) return notRemoved("This device is still finishing another change.")
+    if (!LocalMutationFence.awaitInventory(row.key.environment.value)) return notRemoved(tr("transfer_removal.this_device_is_still_finishing_another_change",
+        "This device is still finishing another change."))
     val done = CompletableDeferred<RemovalResult>()
     val started = LocalDetailsRuns.run(row.key.infoHash, row.key.storedIdentity()) {
         try {
             val port = engine()
             done.complete(when {
-                port == null -> notRemoved("This device's transfers are not running.")
-                !owner() -> notRemoved("The connection changed.")
+                port == null -> notRemoved(tr("transfer_removal.this_devices_transfers_are_not_running",
+                    "This device's transfers are not running."))
+                !owner() -> notRemoved(tr("transfer_removal.the_connection_changed", "The connection changed."))
                 else -> removeOnDevice(row, port, deleteFiles)
             })
         } finally { done.complete(unconfirmed()) }
         null
     }
-    return if (started) done.await() else notRemoved("This device is still finishing another change.")
+    return if (started) done.await() else notRemoved(tr("transfer_removal.this_device_is_still_finishing_another_change",
+        "This device is still finishing another change."))
 }
 
 private suspend fun removeOnDevice(row: UnifiedTransferObservation, port: LocalDetailsPort, deleteFiles: Boolean): RemovalResult {
@@ -310,12 +329,14 @@ private suspend fun removeOnDevice(row: UnifiedTransferObservation, port: LocalD
             else port.removeKeepingDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
         }.getOrNull()
         val problem = localRemoveReadbackFeedback(acknowledged, stillListed())
-        return if (problem == null) RemovalResult(RemovalPhase.REMOVED, "Removed. Its files were kept.")
+        return if (problem == null) RemovalResult(RemovalPhase.REMOVED, tr("transfer_removal.removed_its_files_were_kept",
+            "Removed. Its files were kept."))
             else RemovalResult(RemovalPhase.UNCONFIRMED, problem)
     }
     val receipt = if (comparedByteForByte(row, shown, port)) {
         val approval = runCatching { port.reviewVerifiedDeletion(shown) }.getOrNull()
-            ?: return notRemoved("Its files could not be verified, so nothing was deleted.")
+            ?: return notRemoved(tr("transfer_removal.its_files_could_not_be_verified_so",
+                "Its files could not be verified, so nothing was deleted."))
         runCatching { port.removeVerifiedPayload(shown, approval) }
     } else {
         deviceDeletionProblem(shown, port)?.let { return notRemoved(it) }
@@ -331,16 +352,21 @@ internal fun deviceDeletionResult(
     receipt: LocalDeleteDataReceipt, readback: LocalDeleteDataReadback, stillListed: Boolean?
 ): RemovalResult = when {
     receipt.dispatch == LocalDeleteDataDispatch.REFUSED ->
-        notRemoved(receipt.reason?.trimEnd('.')?.plus(".") ?: "It needs a fresh look first. Refresh and try again.")
-    receipt.dispatch == LocalDeleteDataDispatch.NOT_FOUND -> notRemoved("It is no longer on this device.")
+        notRemoved(receipt.reason?.trimEnd('.')?.plus(".") ?: tr("transfer_removal.it_needs_a_fresh_look_first_refresh",
+            "It needs a fresh look first. Refresh and try again."))
+    receipt.dispatch == LocalDeleteDataDispatch.NOT_FOUND -> notRemoved(tr("transfer_removal.it_is_no_longer_on_this_device",
+        "It is no longer on this device."))
     stillListed != false -> RemovalResult(RemovalPhase.UNCONFIRMED,
-        if (readback == LocalDeleteDataReadback.ABSENT) "Its files are gone, but it is still listed. Refresh before trying again."
+        if (readback == LocalDeleteDataReadback.ABSENT) tr("transfer_removal.its_files_are_gone_but_it_is",
+            "Its files are gone, but it is still listed. Refresh before trying again.")
         else localDeleteDataFeedback(receipt, readback))
     readback == LocalDeleteDataReadback.ABSENT ->
-        RemovalResult(RemovalPhase.REMOVED_WITH_FILES, "Removed. Its files were deleted.")
+        RemovalResult(RemovalPhase.REMOVED_WITH_FILES, tr("transfer_removal.removed_its_files_were_deleted",
+            "Removed. Its files were deleted."))
     readback == LocalDeleteDataReadback.UNAVAILABLE -> RemovalResult(RemovalPhase.REMOVED_FILES_UNCONFIRMED,
-        "Removed. File deletion was requested but isn't confirmed.")
-    else -> RemovalResult(RemovalPhase.REMOVED_FILES_UNCONFIRMED, "Removed, but some of its files are still there.")
+        tr("transfer_removal.removed_file_deletion_was_requested_but_isnt", "Removed. File deletion was requested but isn't confirmed."))
+    else -> RemovalResult(RemovalPhase.REMOVED_FILES_UNCONFIRMED, tr("transfer_removal.removed_but_some_of_its_files_are",
+        "Removed, but some of its files are still there."))
 }
 
 /** A small, stopped, complete v2 transfer is compared with its own hashes before its files go. */
@@ -351,14 +377,15 @@ private fun comparedByteForByte(row: UnifiedTransferObservation, shown: LocalTra
             ?.fileCount?.let { it <= LocalVerifiedDeletion.MAX_FILES } != false
 
 private fun deviceDeletionProblem(row: UnifiedTransferObservation, engine: () -> LocalDetailsPort?): String? {
-    val port = engine() ?: return "This device's transfers are not running."
+    val port = engine() ?: return tr("transfer_removal.this_devices_transfers_are_not_running", "This device's transfers are not running.")
     val shown = port.reviewedStatus(row.key.infoHash, row) ?: return CHANGED
     return if (comparedByteForByte(row, shown, port)) null else deviceDeletionProblem(shown, port)
 }
 
 private fun deviceDeletionProblem(shown: LocalTransferStatus, port: LocalDetailsPort): String? {
-    if (!shown.metadataKnown) return "Its file list isn't known yet."
+    if (!shown.metadataKnown) return tr("transfer_removal.its_file_list_isnt_known_yet", "Its file list isn't known yet.")
     val preview = runCatching { port.previewDeleteWithData(shown) }.getOrNull()
     return if (preview is LocalDeleteDataPreview.Reviewed) null
-        else (preview as? LocalDeleteDataPreview.Blocked)?.reason?.trimEnd('.')?.plus(".") ?: "Its files could not be checked."
+        else (preview as? LocalDeleteDataPreview.Blocked)?.reason?.trimEnd('.')?.plus(".") ?: tr("transfer_removal.its_files_could_not_be_checked",
+            "Its files could not be checked.")
 }

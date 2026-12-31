@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.AliasReviewWrite
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Only entered through the separate settings action after a fresh exact Local observation. */
 internal fun applyLocalSnapshotAlias(
@@ -18,13 +19,17 @@ internal fun applyLocalSnapshotAlias(
     if (alias == null || entry.decision != SnapshotRestorePreviewV1.Decision.ALREADY_PRESENT ||
         observed?.infoHash != hash || !observed.metadataKnown || observed.identityUnresolved ||
         observed.verifiedV2Identity != null || observed.name != entry.originalName) {
-        return "The exact Local transfer could not be confirmed. No alias was applied."
+        return tr("snapshots.snapshot_alias_apply.the_exact_local_transfer_could_not_be",
+            "The exact Local transfer could not be confirmed. No alias was applied.")
     }
     return when (restoreMissingAlias(aliases, TransferCollectionStore.LOCAL_ENGINE_SCOPE, entry, alias)) {
-        AliasRestore.ALREADY_SAVED -> "This transfer already has the saved alias."
-        AliasRestore.EXISTING -> "An existing alias was kept. No alias was replaced."
-        AliasRestore.VERIFIED -> "Saved alias verified on this device."
-        AliasRestore.UNCONFIRMED -> "Alias application could not be verified. Check transfer Details."
+        AliasRestore.ALREADY_SAVED -> tr("snapshots.snapshot_alias_apply.this_transfer_already_has_the_saved_alias",
+            "This transfer already has the saved alias.")
+        AliasRestore.EXISTING -> tr("snapshots.snapshot_alias_apply.an_existing_alias_was_kept_no_alias",
+            "An existing alias was kept. No alias was replaced.")
+        AliasRestore.VERIFIED -> tr("common.saved_alias_verified_on_this_device", "Saved alias verified on this device.")
+        AliasRestore.UNCONFIRMED -> tr("snapshots.snapshot_alias_apply.alias_application_could_not_be_verified_check",
+            "Alias application could not be verified. Check transfer Details.")
     }
 }
 
@@ -32,7 +37,8 @@ internal fun applyLocalSnapshotAlias(
  * No rTorrent command, file rename or transfer-state mutation occurs. */
 internal fun applyRemoteSnapshotAlias(
     aliases: TransferAliasStore, accountScope: String,
-    entry: SnapshotRestorePreviewV1.Entry, observed: RemoteTransfer?
+    entry: SnapshotRestorePreviewV1.Entry, observed: RemoteTransfer?,
+    onVerified: () -> Unit = {}
 ): String {
     val alias = entry.displayAlias
     val hash = entry.infoHashV1
@@ -41,12 +47,19 @@ internal fun applyRemoteSnapshotAlias(
         entry.decision != SnapshotRestorePreviewV1.Decision.ALREADY_PRESENT ||
         observed == null || !observed.hash.equals(hash, ignoreCase = true) ||
         observed.name != entry.originalName)
-        return "The exact account and original transfer could not be confirmed. No alias was applied."
+        return tr("snapshots.snapshot_alias_apply.the_exact_account_and_original_transfer_could",
+            "The exact account and original transfer could not be confirmed. No alias was applied.")
     return when (restoreMissingAlias(aliases, accountScope, entry, alias)) {
-        AliasRestore.ALREADY_SAVED -> "This account already uses the saved alias."
-        AliasRestore.EXISTING -> "This account's existing alias was kept. No alias was replaced."
-        AliasRestore.VERIFIED -> "Saved remote display alias verified on this device."
-        AliasRestore.UNCONFIRMED -> "Alias save could not be verified. Inspect this transfer in Details."
+        AliasRestore.ALREADY_SAVED -> tr("snapshots.snapshot_alias_apply.this_account_already_uses_the_saved_alias",
+            "This account already uses the saved alias.")
+        AliasRestore.EXISTING -> tr("snapshots.snapshot_alias_apply.this_accounts_existing_alias_was_kept_no",
+            "This account's existing alias was kept. No alias was replaced.")
+        AliasRestore.VERIFIED -> {
+            onVerified()
+            tr("main_activity.saved_remote_display_alias_verified_on_this", "Saved remote display alias verified on this device.")
+        }
+        AliasRestore.UNCONFIRMED -> tr("snapshots.snapshot_alias_apply.alias_save_could_not_be_verified_inspect",
+            "Alias save could not be verified. Inspect this transfer in Details.")
     }
 }
 

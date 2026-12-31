@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferDisplayNames
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The source an Add would use now. [key] is its identity in memory only: a different one closes the source controls.
@@ -49,11 +50,14 @@ internal data class UniversalAddChosen(
 ) {
     companion object {
         fun torrent(key: Any, name: String, sizeBytes: Long, files: Int, canChange: Boolean, onClear: (() -> Unit)? = null) =
-            UniversalAddChosen(key, name, Units.bytes(sizeBytes) + " · " + files.coerceAtLeast(1).let { "$it file${if (it == 1) "" else "s"}" },
+            UniversalAddChosen(key, name, Units.bytes(sizeBytes) + " · " + files.coerceAtLeast(1).let { tr("universal_add_layout.file",
+                "{value} file{value, plural, one {} other {s}}",
+                it) },
                 canChange, onClear)
 
-        fun magnet(text: String, name: String?, canChange: Boolean) = UniversalAddChosen(text, name ?: "Magnet link",
-            "Size and files arrive later", canChange)
+        fun magnet(text: String, name: String?, canChange: Boolean) = UniversalAddChosen(text, name ?: tr("common.magnet_link",
+            "Magnet link"),
+            tr("universal_add_layout.size_and_files_arrive_later", "Size and files arrive later"), canChange)
     }
 }
 
@@ -92,10 +96,10 @@ internal fun UniversalAddFooter(submit: UniversalAddAction?, modifier: Modifier 
 @Composable
 internal fun UniversalAddHeader(onBack: (() -> Unit)?, backEnabled: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Add a transfer", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+        Text(tr("common.add_a_transfer", "Add a transfer"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
         if (onBack != null) TextButton(onClick = onBack, enabled = backEnabled,
             modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS)
-                .semantics { contentDescription = "Back to transfers" }) { Text("Back") }
+                .semantics { contentDescription = tr("common.back_to_transfers", "Back to transfers") }) { Text(tr("common.back", "Back")) }
     }
 }
 
@@ -112,11 +116,12 @@ internal fun UniversalAddChosenSource(chosen: UniversalAddChosen, onChange: () -
             Row {
                 chosen.onClear?.let { clear ->
                     TextButton(onClick = clear, enabled = chosen.canChange, modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Clear this source. Nothing has been added." }) { Text("Clear") }
+                        .semantics { contentDescription = tr("universal_add_layout.clear_this_source_nothing_has_been_added",
+                            "Clear this source. Nothing has been added.") }) { Text(tr("common.clear", "Clear")) }
                 }
                 TextButton(onClick = onChange, enabled = chosen.canChange,
                     modifier = Modifier.heightIn(min = 48.dp).testTag(ADD_CHANGE_SOURCE)
-                        .semantics { contentDescription = "Change source" }) { Text("Change") }
+                        .semantics { contentDescription = tr("universal_add_layout.change_source", "Change source") }) { Text(tr("universal_add_layout.change", "Change")) }
             }
         }
     }
@@ -130,16 +135,18 @@ internal fun UniversalAddPlace(line: UniversalAddPlaceLine, open: Boolean, onOpe
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Save to", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                Text(tr("universal_add_layout.save_to", "Save to"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
                 Text(line.text, style = MaterialTheme.typography.bodyMedium,
                     color = if (line.problem) MaterialTheme.colorScheme.error else ChunksColors.TextSecondary,
                     modifier = Modifier.testTag(ChunksSemantics.ADD_REMOTE_SAVE_TO))
             }
             if (!line.problem) OutlinedButton(onClick = { onOpen(!shown) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag(ADD_CHANGE_PLACE).semantics {
-                    contentDescription = if (shown) "Close the destination choices" else "Change destination"
-                    stateDescription = if (shown) "Expanded" else "Collapsed"
-                }) { Text(if (shown) "Done" else "Change") }
+                    contentDescription = if (shown) tr("universal_add_layout.close_the_destination_choices",
+                        "Close the destination choices") else tr("universal_add_layout.change_destination",
+                        "Change destination")
+                    stateDescription = if (shown) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
+                }) { Text(if (shown) tr("common.done", "Done") else tr("universal_add_layout.change", "Change")) }
         }
         if (shown) content()
     }
@@ -150,7 +157,7 @@ internal fun UniversalAddPlace(line: UniversalAddPlaceLine, open: Boolean, onOpe
 internal fun UniversalAddDisplayName(text: String, onText: (String) -> Unit, sourceName: String?, enabled: Boolean) {
     val valid = validUniversalAddAlias(text)
     OutlinedTextField(value = text, onValueChange = { onText(it.take(TransferDisplayNames.MAX_ALIAS_LENGTH + 1)) },
-        label = { Text("Display name in Chunks (optional)") }, maxLines = 3, enabled = enabled, isError = !valid,
+        label = { Text(tr("universal_add_layout.display_name_in_chunks_optional", "Display name in Chunks (optional)")) }, maxLines = 3, enabled = enabled, isError = !valid,
         modifier = Modifier.fillMaxWidth())
     val suggestions = remember(sourceName) {
         sourceName?.let { name -> TransferDisplayNames.suggestions(name)
@@ -161,10 +168,14 @@ internal fun UniversalAddDisplayName(text: String, onText: (String) -> Unit, sou
         suggestions.forEach { suggestion ->
             FilterChip(selected = text == suggestion.name, onClick = { onText(suggestion.name) }, enabled = enabled,
                 label = { Text(suggestion.name) }, modifier = Modifier.heightIn(min = 48.dp).semantics {
-                    contentDescription = "Use display-name suggestion: " + suggestion.name })
+                    contentDescription = tr("universal_add_layout.use_display_name_suggestion",
+                        "Use display-name suggestion: {suggestionName}",
+                        suggestion.name) })
         }
     }
-    Text(if (valid) "Changes only the name in Chunks, after the transfer is added."
-        else "Use a visible name of at most 160 characters without control characters.",
+    Text(if (valid) tr("universal_add_layout.changes_only_the_name_in_chunks_after",
+        "Changes only the name in Chunks, after the transfer is added.")
+        else tr("universal_add_layout.use_a_visible_name_of_at_most",
+            "Use a visible name of at most 160 characters without control characters."),
         color = if (valid) ChunksColors.TextSecondary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 }

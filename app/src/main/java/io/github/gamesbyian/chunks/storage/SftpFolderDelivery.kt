@@ -17,6 +17,7 @@ import net.schmizz.sshj.sftp.OpenMode
 import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.sftp.SFTPException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Copies finished files into one folder it creates itself, and can continue after any interruption. A file appears
@@ -33,11 +34,16 @@ internal class SftpFolderDelivery(
     fun discard(from: State) = connection { sftp ->
         from.part?.let { part ->
             val path = "$folder/$part"
-            if (kind(sftp, path) == FileMode.Type.REGULAR) allowed("remove the unfinished file") { sftp.rm(path) }
-            if (kind(sftp, path) != null) throw Conflict("$path is no longer the file Chunks was writing.")
+            if (kind(sftp, path) == FileMode.Type.REGULAR) allowed(tr("storage.sftp_folder_delivery.remove_the_unfinished_file",
+                "remove the unfinished file")) { sftp.rm(path) }
+            if (kind(sftp, path) != null) throw Conflict(tr("common.is_no_longer_the_file_chunks_was",
+                "{path} is no longer the file Chunks was writing.",
+                path))
         }
         if (!DeliveredNames(files(sftp, sftp), { from }, {}).restore())
-            throw Conflict("A replaced copy of ${from.asideOf} is still there as ${from.aside}.")
+            throw Conflict(tr("common.a_replaced_copy_of_is_still_there",
+                "A replaced copy of {asideOf} is still there as {aside}.",
+                from.asideOf, from.aside))
     }
 
     /** An [IOException] may be tried again with the last saved state. */
@@ -47,13 +53,19 @@ internal class SftpFolderDelivery(
         fun record(next: State) { save(next); state = next }
         connection { writer ->
             if (state.folder != Folder.CREATED) {
-                if (kind(writer, root) != FileMode.Type.DIRECTORY) throw Conflict("The folder $root is not on the server.")
-                if (kind(writer, folder) != null) throw Conflict("$folder already exists. Nothing in it was changed.")
+                if (kind(writer, root) != FileMode.Type.DIRECTORY) throw Conflict(tr("common.the_folder_is_not_on_the_server",
+                    "The folder {root} is not on the server.",
+                    root))
+                if (kind(writer, folder) != null) throw Conflict(tr("common.already_exists_nothing_in_it_was_changed",
+                    "{folder} already exists. Nothing in it was changed.",
+                    folder))
                 active()
                 record(state.copy(folder = Folder.INTENDED))
-                allowed("create a folder there") { writer.mkdir(folder) }
+                allowed(tr("common.create_a_folder_there", "create a folder there")) { writer.mkdir(folder) }
                 record(state.copy(folder = Folder.CREATED))
-            } else if (kind(writer, folder) != FileMode.Type.DIRECTORY) throw Conflict("$folder is no longer on the server.")
+            } else if (kind(writer, folder) != FileMode.Type.DIRECTORY) throw Conflict(tr("common.is_no_longer_on_the_server",
+                "{folder} is no longer on the server.",
+                folder))
             fun discardPart() {
                 val old = state.part ?: return
                 if (kind(writer, "$folder/$old") == FileMode.Type.REGULAR) writer.rm("$folder/$old")
@@ -95,7 +107,7 @@ internal class SftpFolderDelivery(
             val path = "$folder/$part"
             val modes = if (held == null) EnumSet.of(OpenMode.WRITE, OpenMode.CREAT, OpenMode.EXCL)
                 else EnumSet.of(OpenMode.READ, OpenMode.WRITE)
-            allowed("write there") { sftp.open(path, modes) }.use { file ->
+            allowed(tr("common.write_there", "write there")) { sftp.open(path, modes) }.use { file ->
                 if (held != null && (held > member.size || !same(file, input, held, progress))) {
                     usable = false
                     return@use
@@ -120,7 +132,7 @@ internal class SftpFolderDelivery(
     private fun heldSize(sftp: SFTPClient, path: String): Long? = try {
         val stored = sftp.lstat(path)
         if (stored.type != FileMode.Type.REGULAR || !stored.has(FileAttributes.Flag.SIZE))
-            throw Conflict("$path is no longer the file Chunks was writing.")
+            throw Conflict(tr("common.is_no_longer_the_file_chunks_was", "{path} is no longer the file Chunks was writing.", path))
         stored.size
     } catch (failure: SFTPException) {
         if (failure.statusCode != Response.StatusCode.NO_SUCH_FILE && failure.statusCode != Response.StatusCode.NO_SUCH_PATH)
@@ -143,7 +155,7 @@ internal class SftpFolderDelivery(
             when (kind(sftp, path)) {
                 null -> sftp.mkdir(path)
                 FileMode.Type.DIRECTORY -> Unit
-                else -> throw Conflict("$path is not a folder.")
+                else -> throw Conflict(tr("common.is_not_a_folder", "{path} is not a folder.", path))
             }
         }
     }
@@ -155,16 +167,16 @@ internal class SftpFolderDelivery(
             return when (kind(writer, at(path))) {
                 null -> null
                 FileMode.Type.REGULAR -> read(reader, at(path))
-                else -> throw Conflict("${at(path)} is not a file.")
+                else -> throw Conflict(tr("common.is_not_a_file", "{at} is not a file.", at(path)))
             }
         }
         override fun move(from: List<String>, to: List<String>) {
             active()
-            allowed("rename files there") { writer.rename(at(from), at(to)) }
+            allowed(tr("common.rename_files_there", "rename files there")) { writer.rename(at(from), at(to)) }
         }
         override fun remove(path: List<String>) {
             active()
-            allowed("remove files there") { writer.rm(at(path)) }
+            allowed(tr("common.remove_files_there", "remove files there")) { writer.rm(at(path)) }
         }
     }
 
@@ -177,13 +189,17 @@ internal class SftpFolderDelivery(
         catch (failure: SFTPException) {
             when (failure.statusCode) {
                 Response.StatusCode.NO_SUCH_FILE, Response.StatusCode.NO_SUCH_PATH -> null
-                Response.StatusCode.PERMISSION_DENIED -> throw Conflict("The account may not read $path.")
+                Response.StatusCode.PERMISSION_DENIED -> throw Conflict(tr("storage.sftp_folder_delivery.the_account_may_not_read",
+                    "The account may not read {path}.",
+                    path))
                 else -> throw failure
             }
         }
 
     private fun <T> allowed(what: String, action: () -> T): T = try { action() } catch (failure: SFTPException) {
-        if (failure.statusCode == Response.StatusCode.PERMISSION_DENIED) throw Conflict("The account may not $what.")
+        if (failure.statusCode == Response.StatusCode.PERMISSION_DENIED) throw Conflict(tr("common.the_account_may_not",
+            "The account may not {what}.",
+            what))
         throw failure
     }
 
@@ -192,7 +208,7 @@ internal class SftpFolderDelivery(
         return connect().use { ssh -> ssh.newSFTPClient().use(action) }
     }
 
-    private fun active() { if (!current()) throw IOException("Delivery paused") }
+    private fun active() { if (!current()) throw IOException(tr("common.delivery_paused", "Delivery paused")) }
 
     private companion object {
         const val BLOCK = 32 * 1024

@@ -63,12 +63,15 @@ import io.github.gamesbyian.chunks.rpc.RemoteAddAndStart
 import io.github.gamesbyian.chunks.rpc.StoppedRemoteAddPlan
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.rpc.RTorrentDestinationProblem
+import io.github.gamesbyian.chunks.rpc.RTorrentDestinationRefusal
 import io.github.gamesbyian.chunks.rpc.rTorrentAddDestinationProblem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One explicit Add transfer click acquires the existing frozen coordinator ticket
@@ -170,7 +173,8 @@ internal fun VerifiedAddScreen(
     val attemptController = sharedAttemptController
         ?: remember(submitScope) { UniversalAddAttemptController { submitScope } }
     val draft = session ?: remember(remote, finishInOrderScope) { RemoteAddSession(finishInOrderScope) }
-    require(draft.accountScope == finishInOrderScope) { "Add review belongs to another remote account" }
+    require(draft.accountScope == finishInOrderScope) { tr("verified_add_screen.add_review_belongs_to_another_remote_account",
+        "Add review belongs to another remote account") }
     var selectedTorrent by draft::selectedTorrent
     var selectedBytes by draft::selectedBytes
     var useFile by draft::useFile
@@ -264,8 +268,9 @@ internal fun VerifiedAddScreen(
         val verifiedAlias = exactNewAddAlias(draft.frozenAlias, submittedHash.orEmpty(), hash)
         if (verifiedAlias != null) {
             if (!runCatching { onVerifiedAlias(hash, verifiedAlias) }.getOrDefault(false))
-                outcome = outcome.orEmpty() +
-                    " The transfer was verified, but its Chunks display name could not be saved."
+                outcome = tr("verified_add_screen.the_transfer_was_verified_but_its_chunks",
+                    "{outcome} The transfer was verified, but its Chunks display name could not be saved.",
+                    outcome.orEmpty())
             else addAliasState?.let { aliasDraft ->
                 if (aliasDraft.value == verifiedAlias) aliasDraft.value = ""
             }
@@ -290,8 +295,8 @@ internal fun VerifiedAddScreen(
                 },
                 if (!orderLater) null
                 else if (FinishInOrderStore(appContext, requireNotNull(finishInOrderScope)).requestClientOrder(hash))
-                    "Finish in Order will be set up when the file list arrives."
-                else "Finish in Order was not saved for this magnet.",
+                    tr("common.finish_in_order_will_be_set_up", "Finish in Order will be set up when the file list arrives.")
+                else tr("common.finish_in_order_was_not_saved_for", "Finish in Order was not saved for this magnet."),
                 label?.let { (text, credentials) ->
                     AddClientLabel.apply(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote), seedingEnvironment,
                         hash.lowercase(java.util.Locale.ROOT), text, draft.submittedDisplayName ?: "rTorrent",
@@ -372,7 +377,8 @@ internal fun VerifiedAddScreen(
         } catch (_: Exception) {
             fileError = if (runCatching { TorrentMetainfoReader.declaresV2(document) }.getOrDefault(false))
                 SharedTorrentDocument.REMOTE_HYBRID_REFUSED
-            else "The local transfer's torrent definition is not supported v1 metainfo."
+            else tr("verified_add_screen.the_local_transfers_torrent_definition_is_not",
+                "The local transfer's torrent definition is not supported v1 metainfo.")
         }
     }
 
@@ -405,7 +411,8 @@ internal fun VerifiedAddScreen(
                     if (!ownerIsCurrent()) return@launch
                     if (alreadyAttempted || submitting || latestExternalSourceReading.value ||
                         !sourceWitness.stillSelected(currentSource.value, selectedBytes, useFile)) {
-                        fileError = "The source changed while opening the .torrent. Your newer choice was kept."
+                        fileError = tr("verified_add_screen.the_source_changed_while_opening_the_torrent",
+                            "The source changed while opening the .torrent. Your newer choice was kept.")
                         return@launch
                     }
                     if (result.first.v2InfoHash != null) {
@@ -429,8 +436,10 @@ internal fun VerifiedAddScreen(
                 } catch (_: Exception) {
                     if (ownerIsCurrent() && !alreadyAttempted && !submitting &&
                         !latestExternalSourceReading.value && sourceWitness.stillSelected(currentSource.value, selectedBytes, useFile)) {
-                        fileError = "Could not open that .torrent (unsupported v1 metainfo or size limit)." +
-                            if (selectedTorrent != null) " Your previous .torrent remains selected." else ""
+                        fileError = tr("verified_add_screen.could_not_open_that_torrent_unsupported_v1",
+                            "Could not open that .torrent (unsupported v1 metainfo or size limit).{selectedTorrent, select, yes { " +
+                            "Your previous .torrent remains selected.} other {}}",
+                            selectedTorrent != null)
                     }
                 } finally {
                     choosing = false
@@ -480,9 +489,12 @@ internal fun VerifiedAddScreen(
     val linkNeedsFetch = !useFile && sourceText.isNotBlank() &&
         TorrentLinkCheck.inspect(sourceText) !is TorrentLinkCheck.NotALink
     var addGuidance = when {
-        sourceText.isBlank() && !useFile -> "Add a magnet or torrent link, or open a .torrent, to continue."
-        linkNeedsFetch -> "Get the .torrent from this link first (Get torrent from link above)."
-        else -> "Enter a valid v1 magnet or select a .torrent file. The Place override is optional."
+        sourceText.isBlank() && !useFile -> tr("common.add_a_magnet_or_torrent_link_or",
+            "Add a magnet or torrent link, or open a .torrent, to continue.")
+        linkNeedsFetch -> tr("common.get_the_torrent_from_this_link_first",
+            "Get the .torrent from this link first (Get torrent from link above).")
+        else -> tr("verified_add_screen.enter_a_valid_v1_magnet_or_select",
+            "Enter a valid v1 magnet or select a .torrent file. The Place override is optional.")
     }
     val plan = try {
         run {
@@ -493,22 +505,25 @@ internal fun VerifiedAddScreen(
             else StoppedRemoteAddPlan.fromMagnet(link, effectiveDestination)
         }
     } catch (failure: IllegalArgumentException) {
-        // Match only our fixed validation messages, never display arbitrary
+        // Match only our own validation problems, never display arbitrary
         // untrusted magnet input or server-provided exception text.
-        addGuidance = when (failure.message) {
-            "Choose a specific absolute remote destination" -> {
+        addGuidance = when ((failure as? RTorrentDestinationRefusal)?.problem) {
+            RTorrentDestinationProblem.NOT_ABSOLUTE -> {
                 invalidDestination = true
-                "Choose an absolute remote folder starting with / (for example, /downloads)."
+                tr("verified_add_screen.choose_an_absolute_remote_folder_starting_with",
+                    "Choose an absolute remote folder starting with / (for example, /downloads).")
             }
-            "Invalid remote destination path" -> {
+            RTorrentDestinationProblem.SEGMENTS -> {
                 invalidDestination = true
-                "Invalid destination: remove repeated slashes, '.' and '..' path segments."
+                tr("verified_add_screen.invalid_destination_remove_repeated_slashes_and_path",
+                    "Invalid destination: remove repeated slashes, '.' and '..' path segments.")
             }
-            "Unsupported characters in rTorrent destination" -> {
+            RTorrentDestinationProblem.CHARACTERS -> {
                 invalidDestination = true
-                "Invalid destination: this folder path contains unsupported punctuation or control characters."
+                tr("verified_add_screen.invalid_destination_this_folder_path_contains_unsupporte",
+                    "Invalid destination: this folder path contains unsupported punctuation or control characters.")
             }
-            else -> addGuidance
+            null -> addGuidance
         }
         null
     }
@@ -539,11 +554,14 @@ internal fun VerifiedAddScreen(
         when (draft.coordinator.phase) {
             UniversalAddCoordinator.Phase.SESSION_CONFIRMED -> if (verifiedHash == null) {
                 verifiedHash = ticket.intent.source.expectedInfoHash
-                outcome = "The remote client now confirms this exact hash, destination and requested Start. " +
-                    "Which client originally registered it remains unknown; no Start or Add was resent."
+                outcome = tr("verified_add_screen.the_remote_client_now_confirms_this_exact",
+                    "The remote client now confirms this exact hash, destination and requested Start. Which client originally " +
+                    "registered it remains unknown; no Start or Add was resent.")
             }
             UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED ->
-                outcome = "The exact remote job and Place are confirmed, but requested Start is unverified. You may explicitly acknowledge this incomplete result; no Add or Start was resent."
+                outcome = tr("verified_add_screen.the_exact_remote_job_and_place_are",
+                    "The exact remote job and Place are confirmed, but requested Start is unverified. You may explicitly acknowledge " +
+                    "this incomplete result; no Add or Start was resent.")
             else -> Unit
         }
     }
@@ -596,7 +614,8 @@ internal fun VerifiedAddScreen(
                     if (latestExternalSourceReading.value ||
                         !sourceWitness.stillSelected(
                             currentSource.value.trim(), selectedBytes, useFile)) {
-                        fileError = "The draft changed before fetching. Your newer source was kept."
+                        fileError = tr("verified_add_screen.the_draft_changed_before_fetching_your_newer",
+                            "The draft changed before fetching. Your newer source was kept.")
                         return@fetch
                     }
                     linkFetching = true
@@ -610,7 +629,8 @@ internal fun VerifiedAddScreen(
                                         latestExternalSourceReading.value ||
                                         !sourceWitness.stillSelected(
                                             currentSource.value.trim(), selectedBytes, useFile)) {
-                                        fileError = "The draft changed while fetching. The current source was kept."
+                                        fileError = tr("common.the_draft_changed_while_fetching_the_current",
+                                            "The draft changed while fetching. The current source was kept.")
                                         return@launch
                                     }
                                     if (result.preview !is TorrentMetainfoPreview || result.preview.v2InfoHash != null) {
@@ -661,7 +681,9 @@ internal fun VerifiedAddScreen(
             )
             // Only while the file and the text compete; the chosen source is shown on its own otherwise.
             selectedTorrent?.takeIf { sourceText.isNotBlank() }?.let {
-                Text(it.name + " · " + it.fileCount + " files · " + Units.bytes(it.sizeBytes), style = MaterialTheme.typography.bodyMedium)
+                Text(tr("verified_add_screen.files",
+                    "{name} · {fileCount} files · {sizeBytes}",
+                    it.name, it.fileCount, Units.bytes(it.sizeBytes)), style = MaterialTheme.typography.bodyMedium)
             }
             if (selectedTorrent != null && sourceText.isNotBlank()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -669,7 +691,7 @@ internal fun VerifiedAddScreen(
                         selected = !useFile,
                         enabled = !submitting && !choosing && !alreadyAttempted,
                         onClick = { useFile = false; awaitingConfirmation = false },
-                        label = { Text("Magnet") }
+                        label = { Text(tr("verified_add_screen.magnet", "Magnet")) }
                     )
                     FilterChip(
                         selected = useFile,
@@ -685,7 +707,7 @@ internal fun VerifiedAddScreen(
                             onMagnet("")
                             onTorrentAdopted(preview, bytes, draft.originalDocumentFor(bytes), false)
                         },
-                        label = { Text(".torrent file") }
+                        label = { Text(tr("common.torrent_file", ".torrent file")) }
                     )
                 }
             }
@@ -702,7 +724,7 @@ internal fun VerifiedAddScreen(
                 // find peers by DHT/web seeds.
                 val trackers = if (useFile) selectedTorrent?.trackerCount ?: 0
                     else TorrentMetainfoReader.magnetTrackerCount(sourceText)
-                if (trackers == 0) ChunksBanner("No tracker", trackerlessWarning(useFile), ChunksTone.ERROR)
+                if (trackers == 0) ChunksBanner(tr("verified_add_screen.no_tracker", "No tracker"), trackerlessWarning(useFile), ChunksTone.ERROR)
             }
         },
         place = UniversalAddPlaceLine(remoteAddSaveToSummary(destination, savedDefaultPlace, defaultReadComplete, configuredDefault),
@@ -718,7 +740,7 @@ internal fun VerifiedAddScreen(
                         awaitingConfirmation = false
                     }
                 },
-                label = { Text("Custom remote folder (optional)") },
+                label = { Text(tr("verified_add_screen.custom_remote_folder_optional", "Custom remote folder (optional)")) },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
                     autoCorrectEnabled = false,
@@ -733,11 +755,11 @@ internal fun VerifiedAddScreen(
             var defaultSaveProblem by remember { mutableStateOf<String?>(null) }
             ResponsiveActionGroup(maxColumns = 2) { cell ->
                 OutlinedButton(onClick = { showServerFolderPicker = true },
-                    enabled = !submitting && !alreadyAttempted, modifier = cell) { Text("Browse folders") }
+                    enabled = !submitting && !alreadyAttempted, modifier = cell) { Text(tr("common.browse_folders", "Browse folders")) }
                 RemoteDefaultPlaceResetControl(
                     show = destination.isNotBlank() && (configuredDefault != null || savedDefaultPlace != null),
                     enabled = !submitting && !alreadyAttempted,
-                    label = if (savedDefaultPlace != null) "Use saved default" else "Use default",
+                    saved = savedDefaultPlace != null,
                     modifier = cell,
                     onReset = {
                         onDestination("")
@@ -748,18 +770,22 @@ internal fun VerifiedAddScreen(
                 if (typedValid && !alreadyAttempted) OutlinedButton(
                     onClick = {
                         defaultSaveProblem = if (onSaveDefaultPlace(destination)) null
-                            else "That folder could not be saved as this remote client's default."
+                            else tr("verified_add_screen.that_folder_could_not_be_saved_as",
+                                "That folder could not be saved as this remote client's default.")
                         if (defaultSaveProblem == null) { onDestination(""); awaitingConfirmation = false }
                     }, enabled = !submitting, modifier = cell.testTag(ChunksSemantics.ADD_REMOTE_SAVE_DEFAULT)
-                        .semantics { contentDescription = "Always use this folder on this remote client" }
-                ) { Text("Save as default") }
+                        .semantics { contentDescription = tr("verified_add_screen.always_use_this_folder_on_this_remote",
+                            "Always use this folder on this remote client") }
+                ) { Text(tr("common.save_as_default", "Save as default")) }
                 if (usingSavedDefault && !alreadyAttempted) OutlinedButton(
                     onClick = {
                         defaultSaveProblem = if (onSaveDefaultPlace(null)) null
-                            else "The saved default folder could not be cleared."
+                            else tr("verified_add_screen.the_saved_default_folder_could_not_be",
+                                "The saved default folder could not be cleared.")
                     }, enabled = !submitting, modifier = cell.semantics {
-                        contentDescription = "Stop using a saved default folder" }
-                ) { Text("Forget default") }
+                        contentDescription = tr("verified_add_screen.stop_using_a_saved_default_folder",
+                            "Stop using a saved default folder") }
+                ) { Text(tr("common.forget_default", "Forget default")) }
                 if (destination.isBlank() && !alreadyAttempted)
                     (savedDefaultPlace ?: configuredDefault)?.takeIf { it.startsWith("/") }?.let {
                         CopyRemoteAddDefaultPath(it, placeCopy, !submitting, cell)
@@ -788,23 +814,25 @@ internal fun VerifiedAddScreen(
                 TextButton(
                     onClick = { showFolderExplanation = !showFolderExplanation },
                     modifier = Modifier.heightIn(min = 48.dp).semantics {
-                        stateDescription = if (showFolderExplanation) "Expanded" else "Collapsed"
+                        stateDescription = if (showFolderExplanation) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
                     }
                 ) {
-                    Text(if (showFolderExplanation) "Hide remote folder details"
-                        else "About remote folders")
+                    Text(if (showFolderExplanation) tr("verified_add_screen.hide_remote_folder_details", "Hide remote folder details")
+                        else tr("verified_add_screen.about_remote_folders", "About remote folders"))
                 }
                 if (showFolderExplanation) Text(
-                    remoteDefaultUnavailableReason(defaultReport) +
-                        " Chunks will confirm the actual folder after Add. " +
-                        "Leaving the optional folder blank sends no directory override.",
+                    tr("verified_add_screen.chunks_will_confirm_the_actual_folder_after",
+                        "{remoteDefaultUnavailableReas} Chunks will confirm the actual folder after Add. Leaving the optional folder " +
+                        "blank sends no directory override.",
+                        remoteDefaultUnavailableReason(defaultReport)),
                     style = MaterialTheme.typography.bodySmall)
             }
             if (destination.isBlank() && savedDefaultPlace == null && defaultReport is
                 io.github.gamesbyian.chunks.rpc.RTorrentRemote.DefaultDirectoryReport.Failed) TextButton(
                 onClick = { defaultReadRevision++ }, enabled = !submitting && !alreadyAttempted,
                 modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text("Check the remote client's default folder again") }
+            ) { Text(tr("verified_add_screen.check_the_remote_clients_default_folder_again",
+                "Check the remote client's default folder again")) }
             // Existing choices are suggestions, never permission/write probes. Keep
             // the effective default and manually editable custom Place above.
             // Disclosing or hiding a list must not invalidate an Add review or
@@ -815,15 +843,16 @@ internal fun VerifiedAddScreen(
                     enabled = !submitting,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .semantics {
-                            stateDescription = if (showFolderShortcuts) "Expanded" else "Collapsed"
+                            stateDescription = if (showFolderShortcuts) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
                         }
                 ) {
                     val recentCount = recentPlaces.size
                     val observedCount = observedPlaces.take(8).size
                     Text(
-                        (if (showFolderShortcuts) "Hide" else "Show") +
-                            " suggestions · $recentCount recent · $observedCount observed" +
-                            if (pinnedPlace == null) "" else " · 1 pinned"
+                        tr("verified_add_screen.hide_suggestions_recent_observed",
+                            "{showFolderShortcuts, select, yes {Hide} other {Show}} suggestions · {recentCount} recent · " +
+                            "{observedCount} observed{pinnedPlace, select, yes {} other { · 1 pinned}}",
+                            showFolderShortcuts, recentCount, observedCount, pinnedPlace == null)
                     )
                 }
                 if (showFolderShortcuts) RemoteAddFolderText(
@@ -844,9 +873,10 @@ internal fun VerifiedAddScreen(
                     }
                     if (observedPlaces.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Folders seen on this remote client", fontWeight = FontWeight.Bold)
-                            Text("Choose a folder used by an existing transfer. These are client-reported " +
-                                "suggestions, not a filesystem browser or proof that new files can be saved there.",
+                            Text(tr("verified_add_screen.folders_seen_on_this_remote_client", "Folders seen on this remote client"), fontWeight = FontWeight.Bold)
+                            Text(tr("verified_add_screen.choose_a_folder_used_by_an_existing",
+                                "Choose a folder used by an existing transfer. These are client-reported suggestions, not a " +
+                                "filesystem browser or proof that new files can be saved there."),
                                 style = MaterialTheme.typography.bodySmall)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -924,14 +954,16 @@ internal fun VerifiedAddScreen(
                 plan != null && fioStore != null && useFile && (selectedTorrent?.fileCount ?: 0) >= 2 &&
                 skippedFiles.isEmpty()) {
                 FinishInOrderAddChoice(
-                    "Finish in Order", detail = "The first episode or numbered file gets High, then the next, while Chunks is open and connected.",
+                    tr("common.finish_in_order_2", "Finish in Order"), detail = tr("common.the_first_episode_or_numbered_file_gets",
+                        "The first episode or numbered file gets High, then the next, while Chunks is open and connected."),
                     checked = finishInOrderAfterAdd, enabled = !submitting,
                     onChecked = { finishInOrderAfterAdd = it; awaitingConfirmation = false },
                     defaultOn = finishInOrderDefault,
                     onDefault = { on -> if (fioStore.setDefaultForNewAdds(on)) finishInOrderDefault = on })
                 FinishCategoryChoice(fioStore, orderCategory, !submitting)
                 if (finishInOrderAfterAdd && highFiles.isNotEmpty())
-                    Text("Finish in Order will not be set up because you chose file priorities.",
+                    Text(tr("common.finish_in_order_will_not_be_set",
+                        "Finish in Order will not be set up because you chose file priorities."),
                         style = MaterialTheme.typography.bodySmall)
                 else if (finishInOrderAfterAdd) declaredFiles?.let { layout ->
                     AddFinishOrderChoice(layout, emptySet(), draft.arrangedOrder, !submitting, twoBands = true) {
@@ -941,7 +973,8 @@ internal fun VerifiedAddScreen(
                 }
             }
             if (!alreadyAttempted && plan != null && fioStore != null && !useFile) FinishInOrderAddChoice(
-                "Finish in Order", detail = "Episodes or numbered files, once the file list arrives, while Chunks is open and connected.",
+                tr("common.finish_in_order_2", "Finish in Order"), detail = tr("common.episodes_or_numbered_files_once_the_file",
+                    "Episodes or numbered files, once the file list arrives, while Chunks is open and connected."),
                 checked = draft.orderLater?.takeIf { it.first == sourceText }?.second ?: finishInOrderDefault,
                 enabled = !submitting, onChecked = { draft.orderLater = sourceText to it; awaitingConfirmation = false },
                 defaultOn = finishInOrderDefault,
@@ -959,11 +992,12 @@ internal fun VerifiedAddScreen(
             if (!alreadyAttempted) {
                 if (!useFile) (magnetCheck as? MagnetDraftCheck.Valid)?.let { check ->
                     MagnetDraftSummary(check)
-                    Text("Infohash: " + check.infoHash, style = MaterialTheme.typography.bodySmall)
+                    Text(tr("common.infohash", "Infohash: {infoHash}", check.infoHash), style = MaterialTheme.typography.bodySmall)
                 }
-                else selectedTorrent?.let { Text("Infohash: " + it.infoHashV1, style = MaterialTheme.typography.bodySmall) }
-                if (useFile && fromLocal) Text("This .torrent was prepared on this device. Its trackers may contain private " +
-                    "passkeys; it is sent to this client only when you add it. Downloaded files are not copied.",
+                else selectedTorrent?.let { Text(tr("verified_add_screen.infohash", "Infohash: {infoHashV1}", it.infoHashV1), style = MaterialTheme.typography.bodySmall) }
+                if (useFile && fromLocal) Text(tr("verified_add_screen.this_torrent_was_prepared_on_this_device",
+                    "This .torrent was prepared on this device. Its trackers may contain private passkeys; it is sent to this client " +
+                    "only when you add it. Downloaded files are not copied."),
                     style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -1101,10 +1135,12 @@ internal fun VerifiedAddScreen(
                     onInterrupted = { mayHaveWritten ->
                         if (mayHaveWritten) {
                             uncertain = true
-                            outcome = "Add was interrupted; inspect the exact remote state. No retry was sent."
+                            outcome = tr("verified_add_screen.add_was_interrupted_inspect_the_exact_remote",
+                                "Add was interrupted; inspect the exact remote state. No retry was sent.")
                         } else {
                             draft.refusedBeforeAdd()
-                            outcome = "Add was interrupted before anything was sent. Nothing was added."
+                            outcome = tr("verified_add_screen.add_was_interrupted_before_anything_was_sent",
+                                "Add was interrupted before anything was sent. Nothing was added.")
                         }
                     },
                     // Also request readback after a timeout/exception.
@@ -1116,12 +1152,15 @@ internal fun VerifiedAddScreen(
                         if (run.writeMayHaveHappened) {
                             verifiedHash = null
                             uncertain = true
-                            outcome = "Could not verify the operation. Inspect the current remote transfer list before attempting another Add. No automatic retry occurred."
+                            outcome = tr("verified_add_screen.could_not_verify_the_operation_inspect_the",
+                                "Could not verify the operation. Inspect the current remote transfer list before attempting another " +
+                                "Add. No automatic retry occurred.")
                         } else {
                             draft.refusedBeforeAdd()
                             verifiedHash = null
                             uncertain = false
-                            outcome = "The Add could not be prepared. Nothing was added. Review it again."
+                            outcome = tr("verified_add_screen.the_add_could_not_be_prepared_nothing",
+                                "The Add could not be prepared. Nothing was added. Review it again.")
                         }
                         return@admitAndLaunch
                     }
@@ -1130,7 +1169,8 @@ internal fun VerifiedAddScreen(
                             // No RPC was sent. This known refusal can be corrected
                             // without weakening the uncertain-command retry latch.
                             draft.refusedBeforeAdd()
-                            outcome = "The artwork exclusion could not be saved. Nothing was added. Try again or change Artwork & metadata."
+                            outcome = tr("common.the_artwork_exclusion_could_not_be_saved",
+                                "The artwork exclusion could not be saved. Nothing was added. Try again or change Artwork & metadata.")
                             return@admitAndLaunch
                         }
                         io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.PreWriteRefused,
@@ -1142,9 +1182,13 @@ internal fun VerifiedAddScreen(
                             verifiedHash = null
                             uncertain = false
                             outcome = if (execution == io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.NeedsTracker)
-                                "This rTorrent has DHT turned off, so it cannot keep a transfer without trackers. Add a tracker or choose another client. Nothing was added."
+                                tr("verified_add_screen.this_rtorrent_has_dht_turned_off_so",
+                                    "This rTorrent has DHT turned off, so it cannot keep a transfer without trackers. Add a tracker " +
+                                    "or choose another client. Nothing was added.")
                             else if (execution is io.github.gamesbyian.chunks.rpc.RTorrentAddExecutor.Result.TooLarge) execution.reason + "."
-                            else "The remote client refused the Add preflight before any write. Reconnect or refresh and review again. Nothing was added."
+                            else tr("verified_add_screen.the_remote_client_refused_the_add_preflight",
+                                "The remote client refused the Add preflight before any write. Reconnect or refresh and review again. " +
+                                "Nothing was added.")
                             return@admitAndLaunch
                         }
                         else -> Unit
@@ -1163,19 +1207,27 @@ internal fun VerifiedAddScreen(
                         verifiedHash = verifiedAddNavigationHash(result)
                         outcome = when (result) {
                             is RemoteAddAndStart.Started ->
-                                "Verified: added and started on rTorrent. Peer availability and payload bytes still need observation in Transfers."
+                                tr("verified_add_screen.verified_added_and_started_on_rtorrent_peer",
+                                    "Verified: added and started on rTorrent. Peer availability and payload bytes still need " +
+                                    "observation in Transfers.")
                             is RemoteAddAndStart.StartNotVerified ->
-                                "Start after Add was not verified. The torrent may already be registered or started; refresh its exact remote state before another action. No automatic retry."
+                                tr("verified_add_screen.start_after_add_was_not_verified_the",
+                                    "Start after Add was not verified. The torrent may already be registered or started; refresh its " +
+                                    "exact remote state before another action. No automatic retry.")
                             is RemoteAddAndStart.AddedStopped -> when (result.result) {
                                 is RemoteAddOutcome.VerifiedStopped ->
-                                    "Verified: added stopped at " + result.result.destination +
-                                        ". Start from Transfers whenever you're ready."
+                                    tr("verified_add_screen.verified_added_stopped_at_start_from_transfers",
+                                        "Verified: added stopped at {destination}. Start from Transfers whenever you're ready.",
+                                        result.result.destination)
                                 is RemoteAddOutcome.AlreadyPresent ->
-                                    "Already present. No new Add or Start was sent. Inspect the existing transfer."
+                                    tr("verified_add_screen.already_present_no_new_add_or_start",
+                                        "Already present. No new Add or Start was sent. Inspect the existing transfer.")
                                 is RemoteAddOutcome.PendingVerification ->
-                                    "The Add was not fully verified; no Start was sent. Inspect remote state before retrying."
+                                    tr("verified_add_screen.the_add_was_not_fully_verified_no",
+                                        "The Add was not fully verified; no Start was sent. Inspect remote state before retrying.")
                                 is RemoteAddOutcome.Uncertain ->
-                                    "Add uncertain; no Start was sent. Check the remote client before another operation."
+                                    tr("verified_add_screen.add_uncertain_no_start_was_sent_check",
+                                        "Add uncertain; no Start was sent. Check the remote client before another operation.")
                             }
                         }
                         // Continue the newly verified job into Transfers
@@ -1200,8 +1252,9 @@ internal fun VerifiedAddScreen(
                             val saved = runCatching {
                                 onCustomPlaceVerified(plan.destination)
                             }.getOrDefault(false)
-                            if (!saved) outcome = outcome.orEmpty() +
-                                " This folder was used but its Recent shortcut could not be saved."
+                            if (!saved) outcome = tr("verified_add_screen.this_folder_was_used_but_its_recent",
+                                "{outcome} This folder was used but its Recent shortcut could not be saved.",
+                                outcome.orEmpty())
                         }
                     } catch (cancel: kotlinx.coroutines.CancellationException) {
                         // Navigating away during the optional read-only follow-up does
@@ -1211,7 +1264,9 @@ internal fun VerifiedAddScreen(
                         draft.coordinator.requireReadback(ticket)
                         verifiedHash = null
                         uncertain = true
-                        outcome = "Could not verify the operation. Inspect the current remote transfer list before attempting another Add. No automatic retry occurred."
+                        outcome = tr("verified_add_screen.could_not_verify_the_operation_inspect_the",
+                            "Could not verify the operation. Inspect the current remote transfer list before attempting another Add. " +
+                            "No automatic retry occurred.")
                     }
 
                     }
@@ -1224,7 +1279,8 @@ internal fun VerifiedAddScreen(
                         draft.refusedBeforeAdd()
                         submitting = false
                         onMutationSettled()
-                        outcome = "Another Add to this exact remote client is still settling. Nothing was submitted."
+                        outcome = tr("verified_add_screen.another_add_to_this_exact_remote_client",
+                            "Another Add to this exact remote client is still settling. Nothing was submitted.")
                     }
                     is UniversalAddSubmission.Result.Refused, null -> {
                         val decision = (submitted as? UniversalAddSubmission.Result.Refused)?.decision
@@ -1233,7 +1289,10 @@ internal fun VerifiedAddScreen(
                         // The admission reasons are fixed app vocabulary
                         // (never server or source text); name the exact one.
                         val why = decision?.explanation?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-                        outcome = "Add could not be authorized for this exact remote client.$why Refresh the connection and review again; nothing was submitted."
+                        outcome = tr("verified_add_screen.add_could_not_be_authorized_for_this",
+                            "Add could not be authorized for this exact remote client.{why} Refresh the connection and review again; " +
+                            "nothing was submitted.",
+                            why)
                     }
                 }
             }
@@ -1251,7 +1310,8 @@ internal fun VerifiedAddScreen(
                         modifier = Modifier.testTag(ChunksSemantics.ADD_REMOTE_OPERATION_STATUS)
                     ) {
                         if (attemptScope != null)
-                            Text("You can return to Transfers while this client's result is checked.")
+                            Text(tr("verified_add_screen.you_can_return_to_transfers_while_this",
+                                "You can return to Transfers while this client's result is checked."))
                     }
                 }
             }
@@ -1269,7 +1329,7 @@ internal fun VerifiedAddScreen(
                     observedProgress?.traffic?.active == true &&
                     observedProgress?.metadataPending != null && !progressReading && !progressReadFailed
                 val targetName = draft.submittedDisplayName
-                    ?: environmentLabel?.takeIf(String::isNotBlank) ?: "rTorrent"
+                    ?: environmentLabel?.takeIf(String::isNotBlank) ?: tr("common.rtorrent", "rTorrent")
                 // All clients use one projected receipt. A synthetic fallback
                 // is deliberately uncertain and grants no positive Add evidence.
                 val receipt = UniversalAddDisplayProjector.from(
@@ -1279,8 +1339,9 @@ internal fun VerifiedAddScreen(
                     knownNoWrite = !draft.alreadyAttempted
                 ) ?: io.github.gamesbyian.chunks.model.UniversalAddDisplay(
                     stage = io.github.gamesbyian.chunks.model.UniversalAddDisplayStage.UNCONFIRMED,
-                    title = "Add result on $targetName",
-                    explanation = "Check this client's exact transfer state before another action.",
+                    title = tr("verified_add_screen.add_result_on", "Add result on {targetName}", targetName),
+                    explanation = tr("verified_add_screen.check_this_clients_exact_transfer_state_before",
+                        "Check this client's exact transfer state before another action."),
                     verifiedJobObserved = false
                 )
                 UniversalAddReceiptCard(
@@ -1290,25 +1351,34 @@ internal fun VerifiedAddScreen(
                 ) {
                         Text(if (nativePlaceAwaitingConfirmation) {
                             if (observedProgress?.metadataPending == true)
-                                "Waiting for magnet metadata. rTorrent reports this exact transfer active; its payload folder and final Add result are not yet verified. No Add or Start will be repeated."
-                            else "Metadata is available. Check remote state below to confirm the actual payload folder and requested Start. No Add or Start will be repeated."
+                                tr("verified_add_screen.waiting_for_magnet_metadata_rtorrent_reports_this",
+                                    "Waiting for magnet metadata. rTorrent reports this exact transfer active; its payload folder and " +
+                                    "final Add result are not yet verified. No Add or Start will be repeated.")
+                            else tr("verified_add_screen.metadata_is_available_check_remote_state_below",
+                                "Metadata is available. Check remote state below to confirm the actual payload folder and requested " +
+                                "Start. No Add or Start will be repeated.")
                         } else outcome.orEmpty())
                         observedProgress?.let { progress ->
                             if (progressReading || progressReadFailed) {
-                                Text("Last observed (not current): " + progress.summary())
+                                Text(tr("verified_add_screen.last_observed_not_current",
+                                    "Last observed (not current): {summary}",
+                                    progress.summary()))
                             } else {
                                 Text(progress.summary())
                                 val total = progress.payloadSizeBytes
                                 val verified = progress.payloadVerifiedBytes
                                 if (total != null && verified != null)
-                                    Text("Payload: ${Units.bytes(verified)} verified of ${Units.bytes(total)}")
+                                    Text(tr("verified_add_screen.payload_verified_of",
+                                        "Payload: {verified} verified of {total}",
+                                        Units.bytes(verified), Units.bytes(total)))
                             }
                         }
-                        if (progressReading) Text("Reading exact transfer status…")
+                        if (progressReading) Text(tr("verified_add_screen.reading_exact_transfer_status", "Reading exact transfer status…"))
                         else if (progressReadFailed) Text(
-                            "Transfer status could not be refreshed. Check the remote state before another action.")
+                            tr("verified_add_screen.transfer_status_could_not_be_refreshed_check",
+                                "Transfer status could not be refreshed. Check the remote state before another action."))
                         verifiedHash?.let { hash ->
-                            UniversalAddContinuationAction(ChunksSemantics.ADD_VIEW_TRANSFER, "View transfer",
+                            UniversalAddContinuationAction(ChunksSemantics.ADD_VIEW_TRANSFER, tr("common.view_transfer", "View transfer"),
                                 enabled = !submitting && !rechecking) { onViewVerifiedTransfer(hash) }
                         }
                 }
@@ -1321,29 +1391,35 @@ internal fun VerifiedAddScreen(
                     (magnet.isNotBlank() && magnet != draft.attemptSource))) {
                 Text(when {
                     exactSessionConfirmed ->
-                        "A new source is waiting. Acknowledge this confirmed remote session before reviewing it."
+                        tr("verified_add_screen.a_new_source_is_waiting_acknowledge_this",
+                            "A new source is waiting. Acknowledge this confirmed remote session before reviewing it.")
                     registeredStartUnverified ->
-                        "A new source is waiting. The remote client confirms the prior job and Place, but not Start. Acknowledge that incomplete result first."
+                        tr("verified_add_screen.a_new_source_is_waiting_the_remote",
+                            "A new source is waiting. The remote client confirms the prior job and Place, but not Start. Acknowledge " +
+                            "that incomplete result first.")
                     addedByThisAttempt && !uncertain ->
-                        "A new source is waiting. Choose Start another Add to review it."
+                        tr("verified_add_screen.a_new_source_is_waiting_choose_start",
+                            "A new source is waiting. Choose Start another Add to review it.")
                     else ->
-                        "A new source is waiting. Finish checking this Add before starting another draft."
+                        tr("verified_add_screen.a_new_source_is_waiting_finish_checking",
+                            "A new source is waiting. Finish checking this Add before starting another draft.")
                 })
             }
             if (exactSessionConfirmed && verifiedHash != null) {
                 Text(
-                    "The remote client confirms the exact transfer, its destination and requested Start state. " +
-                        "Chunks cannot prove which client originally registered it after the lost reply. " +
-                        "Acknowledging this remote state permits a separate new review; no Add or Start is resent.",
+                    tr("verified_add_screen.the_remote_client_confirms_the_exact_transfer",
+                        "The remote client confirms the exact transfer, its destination and requested Start state. Chunks cannot " +
+                        "prove which client originally registered it after the lost reply. Acknowledging this remote state permits a " +
+                        "separate new review; no Add or Start is resent."),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
             if (registeredStartUnverified) {
                 Text(
-                    "rTorrent confirms this exact transfer and its reviewed destination. " +
-                        "Requested Start is still unverified; metadata or peers may be pending. " +
-                        "Chunks cannot prove who registered the job after the lost reply. " +
-                        "Acknowledging permits a fresh review without replaying Add or Start.",
+                    tr("verified_add_screen.rtorrent_confirms_this_exact_transfer_and_its",
+                        "rTorrent confirms this exact transfer and its reviewed destination. Requested Start is still unverified; " +
+                        "metadata or peers may be pending. Chunks cannot prove who registered the job after the lost reply. " +
+                        "Acknowledging permits a fresh review without replaying Add or Start."),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -1373,7 +1449,8 @@ internal fun VerifiedAddScreen(
             if (alreadyAttempted && attemptedTicket != null &&
                 draft.coordinator.phase != UniversalAddCoordinator.Phase.VERIFIED) {
                 UniversalAddContinuationAction(ChunksSemantics.ADD_CHECK_STATUS,
-                    label = if (rechecking) "Checking remote client…" else "Check remote state (read only)",
+                    label = if (rechecking) tr("common.checking_remote_client", "Checking remote client…") else tr("verified_add_screen.check_remote_state_read_only",
+                        "Check remote state (read only)"),
                     enabled = !submitting && !rechecking
                 ) {
                     val ticket = attemptedTicket
@@ -1388,36 +1465,45 @@ internal fun VerifiedAddScreen(
                                 val custom = ticket.intent.place as? UniversalAddPlace.RemoteCustom
                                 outcome = when {
                                     readback != UniversalAddCoordinator.Readback.EXACT_SESSION_CONFIRMED ->
-                                        "Previous exact-session confirmation is retained. No Start or Add was resent."
+                                        tr("verified_add_screen.previous_exact_session_confirmation_is_retained_no",
+                                            "Previous exact-session confirmation is retained. No Start or Add was resent.")
                                     ticket.intent.startWhenAdded -> {
                                         val saved = custom == null || runCatching {
                                             onCustomPlaceVerified(custom.absolutePath)
                                         }.getOrDefault(false)
-                                        "The remote client now confirms this exact hash, destination and active engine. " +
-                                            "Which client originally registered it remains unknown. No Start or Add was resent." +
-                                            if (saved) "" else " Recent folder shortcut could not be saved."
+                                        tr("verified_add_screen.the_remote_client_now_confirms_this_exact_2",
+                                            "The remote client now confirms this exact hash, destination and active engine. Which " +
+                                            "client originally registered it remains unknown. No Start or Add was resent.{saved, " +
+                                            "select, yes {} other { Recent folder shortcut could not be saved.}}",
+                                            saved)
                                     }
-                                    else -> "Read-only check verified this exact hash is stopped at the reviewed destination. " +
-                                        "Chunks cannot determine which client originally added it."
+                                    else -> tr("verified_add_screen.read_only_check_verified_this_exact_hash",
+                                        "Read-only check verified this exact hash is stopped at the reviewed destination. Chunks " +
+                                        "cannot determine which client originally added it.")
                                 }
                             }
                             UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED -> {
                                 verifiedHash = null
                                 uncertain = true
-                                outcome = "The exact remote job and Place are confirmed, but requested Start is unverified. " +
-                                    "You may explicitly acknowledge this incomplete result; no Add or Start was resent."
+                                outcome = tr("verified_add_screen.the_exact_remote_job_and_place_are",
+                                    "The exact remote job and Place are confirmed, but requested Start is unverified. You may " +
+                                    "explicitly acknowledge this incomplete result; no Add or Start was resent.")
                             }
                             else -> {
                                 verifiedHash = null
                                 uncertain = true
                                 outcome = when {
                                     !shouldProbeContradictoryRecheck(priorPhase) || readback == null ->
-                                        "Read-only check did not confirm this exact hash, destination and requested Start. No Add or Start was resent."
+                                        tr("verified_add_screen.read_only_check_did_not_confirm_this",
+                                            "Read-only check did not confirm this exact hash, destination and requested Start. No Add " +
+                                            "or Start was resent.")
                                     readback == UniversalAddCoordinator.Readback.NOT_OBSERVED ->
-                                        "A newer authenticated exact-job read confirms this hash is absent from the reviewed remote client. " +
-                                            "No Add or Start was resent."
-                                    else -> "A newer authenticated exact-job read could not confirm the reviewed destination. " +
-                                        "No Add or Start was resent."
+                                        tr("verified_add_screen.a_newer_authenticated_exact_job_read_confirms",
+                                            "A newer authenticated exact-job read confirms this hash is absent from the reviewed " +
+                                            "remote client. No Add or Start was resent.")
+                                    else -> tr("verified_add_screen.a_newer_authenticated_exact_job_read_could",
+                                        "A newer authenticated exact-job read could not confirm the reviewed destination. No Add or " +
+                                        "Start was resent.")
                                 }
                             }
                         }
@@ -1439,9 +1525,12 @@ internal fun verifiedAddNavigationHash(result: RemoteAddAndStart): String? = whe
 
 /** Seedhost evidence: some servers silently discard torrents without a tracker. */
 internal fun trackerlessWarning(isFile: Boolean): String =
-    (if (isFile) "This .torrent lists no tracker. " else "This magnet link lists no tracker. ") +
-        "Some remote clients, including the tested Seedhost, silently discard tracker-less torrents, so it may not " +
-        "appear after Add. Chunks will then report it as unconfirmed, not added, and will not retry."
+    tr("verified_add_screen.appear_after_add_chunks_will_then_report",
+        "{detail}appear after Add. Chunks will then report it as unconfirmed, not added, and will not retry.",
+        (if (isFile) tr("verified_add_screen.this_torrent_lists_no_tracker", "This .torrent lists no tracker. ") else tr("verified_add_screen.this_magnet_link_lists_no_tracker",
+        "This magnet link lists no tracker. ")) +
+        tr("verified_add_screen.some_remote_clients_including_the_tested_seedhost",
+            "Some remote clients, including the tested Seedhost, silently discard tracker-less torrents, so it may not "))
 
 
 /**
@@ -1457,7 +1546,7 @@ internal fun RecentRemotePlaces(
     onChoose: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Recent save folders", fontWeight = FontWeight.Bold)
+        Text(tr("verified_add_screen.recent_save_folders", "Recent save folders"), fontWeight = FontWeight.Bold)
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1468,15 +1557,18 @@ internal fun RecentRemotePlaces(
                     onClick = { onChoose(parent) },
                     enabled = enabled,
                     modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Use recent remote folder: $parent" }
+                        .semantics { contentDescription = tr("verified_add_screen.use_recent_remote_folder",
+                            "Use recent remote folder: {parent}",
+                            parent) }
                 ) {
                     Text(parent, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 255.dp))
                 }
             }
         }
-        Text("These folders may have changed on the remote client. Chunks checks the " +
-            "chosen folder again before reporting Add as verified.",
+        Text(tr("verified_add_screen.these_folders_may_have_changed_on_the",
+            "These folders may have changed on the remote client. Chunks checks the chosen folder again before reporting Add as " +
+            "verified."),
             style = MaterialTheme.typography.bodySmall)
         if (onClear != null) ClearRecentRemotePlaces(enabled, onClear)
     }
@@ -1507,23 +1599,27 @@ internal fun RemotePlaceFavorite(
         }
     }
     if (pinned != null) {
-        Text("Pinned save folder", fontWeight = FontWeight.Bold)
+        Text(tr("verified_add_screen.pinned_save_folder", "Pinned save folder"), fontWeight = FontWeight.Bold)
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = { if (owner.current()) onChoose(pinned) }, enabled = enabled && !busy,
-                modifier = place.semantics { contentDescription = "Use pinned remote folder: $pinned" }) {
+                modifier = place.semantics { contentDescription = tr("verified_add_screen.use_pinned_remote_folder",
+                    "Use pinned remote folder: {pinned}",
+                    pinned) }) {
                 Text(pinned)
             }
             TextButton(onClick = { change(null) }, enabled = enabled && !busy,
-                modifier = place) { Text("Unpin folder") }
+                modifier = place) { Text(tr("verified_add_screen.unpin_folder", "Unpin folder")) }
         }
     }
     if (selectedRecent != null && selectedRecent != pinned) {
         TextButton(onClick = { change(selectedRecent) }, enabled = enabled && !busy,
             modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (pinned == null) "Pin selected folder" else "Replace pin with selected folder")
+            Text(if (pinned == null) tr("verified_add_screen.pin_selected_folder", "Pin selected folder") else tr("verified_add_screen.replace_pin_with_selected_folder",
+                "Replace pin with selected folder"))
         }
     }
-    if (failed) SelectableMessage("Could not confirm the folder pin. Reopen this client's Add before trying again.",
+    if (failed) SelectableMessage(tr("verified_add_screen.could_not_confirm_the_folder_pin_reopen",
+        "Could not confirm the folder pin. Reopen this client's Add before trying again."),
         color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
@@ -1534,9 +1630,10 @@ private fun ClearRecentRemotePlaces(enabled: Boolean, onClear: suspend () -> Boo
     var clearing by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     if (confirm) {
-        Text("Clear the recent folder suggestions saved by Chunks for this client?",
+        Text(tr("verified_add_screen.clear_the_recent_folder_suggestions_saved_by",
+            "Clear the recent folder suggestions saved by Chunks for this client?"),
             style = MaterialTheme.typography.bodySmall)
-        LocalTransferConfirmationActions(confirmLabel = "Clear recent folders", cancelLabel = "Cancel",
+        LocalTransferConfirmationActions(confirmLabel = tr("verified_add_screen.clear_recent_folders", "Clear recent folders"), cancelLabel = tr("common.cancel", "Cancel"),
             enabled = enabled && !clearing, onCancel = { confirm = false }, onConfirm = {
                 clearing = true
                 scope.launch {
@@ -1550,9 +1647,11 @@ private fun ClearRecentRemotePlaces(enabled: Boolean, onClear: suspend () -> Boo
             })
     } else {
         TextButton(onClick = { confirm = true; failed = false }, enabled = enabled,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review clearing recent folders") }
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("verified_add_screen.review_clearing_recent_folders",
+                "Review clearing recent folders")) }
     }
-    if (failed) SelectableMessage("Could not clear recent folders. Reopen this client's Add before trying again.",
+    if (failed) SelectableMessage(tr("verified_add_screen.could_not_clear_recent_folders_reopen_this",
+        "Could not clear recent folders. Reopen this client's Add before trying again."),
         color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
@@ -1566,17 +1665,19 @@ private fun ClearRecentRemotePlaces(enabled: Boolean, onClear: suspend () -> Boo
 internal fun RemoteDefaultPlaceResetControl(
     show: Boolean,
     enabled: Boolean,
-    label: String = "Use default",
+    /** The client has a default folder saved on this device. */
+    saved: Boolean = false,
     modifier: Modifier = Modifier,
     onReset: () -> Unit
 ) {
     if (show) OutlinedButton(
         onClick = onReset, enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp)
-            .semantics { contentDescription = if (label != "Use saved default")
-                "Use rTorrent default save folder for this Add"
-                else "Use this remote client's saved default folder for this Add" }
-    ) { Text(label) }
+            .semantics { contentDescription = if (!saved)
+                tr("verified_add_screen.use_rtorrent_default_save_folder_for_this", "Use rTorrent default save folder for this Add")
+                else tr("verified_add_screen.use_this_remote_clients_saved_default_folder",
+                    "Use this remote client's saved default folder for this Add") }
+    ) { Text(if (saved) tr("verified_add_screen.use_saved_default", "Use saved default") else tr("common.use_default", "Use default")) }
 }
 
 /**
@@ -1591,11 +1692,11 @@ internal fun remoteAddSaveToSummary(
     observedAbsoluteDefault: String?
 ): String = when {
     customPlace.isNotBlank() -> customPlace
-    savedDefaultPlace != null -> "$savedDefaultPlace (saved default)"
-    !defaultReadComplete -> "Client default (checking)"
+    savedDefaultPlace != null -> tr("verified_add_screen.saved_default", "{savedDefaultPlace} (saved default)", savedDefaultPlace)
+    !defaultReadComplete -> tr("verified_add_screen.client_default_checking", "Client default (checking)")
     observedAbsoluteDefault != null ->
-        "$observedAbsoluteDefault (default)"
-    else -> "Client default (confirmed after adding)"
+        tr("verified_add_screen.default", "{observedAbsoluteDefault} (default)", observedAbsoluteDefault)
+    else -> tr("verified_add_screen.client_default_confirmed_after_adding", "Client default (confirmed after adding)")
 }
 
 /** Explain an unknown preview without making the optional override mandatory. */
@@ -1603,14 +1704,18 @@ internal fun remoteDefaultUnavailableReason(
     report: io.github.gamesbyian.chunks.rpc.RTorrentRemote.DefaultDirectoryReport?
 ): String = when (report) {
     io.github.gamesbyian.chunks.rpc.RTorrentRemote.DefaultDirectoryReport.Unset ->
-        "rTorrent has no default download folder configured; its native working directory will be used."
+        tr("verified_add_screen.rtorrent_has_no_default_download_folder_configured",
+            "rTorrent has no default download folder configured; its native working directory will be used.")
     io.github.gamesbyian.chunks.rpc.RTorrentRemote.DefaultDirectoryReport.NotAbsolute ->
-        "rTorrent reports a relative default folder; its remote working directory must also be observed."
+        tr("verified_add_screen.rtorrent_reports_a_relative_default_folder_its",
+            "rTorrent reports a relative default folder; its remote working directory must also be observed.")
     io.github.gamesbyian.chunks.rpc.RTorrentRemote.DefaultDirectoryReport.Unsupported ->
-        "This rTorrent does not expose its default-folder getter."
+        tr("verified_add_screen.this_rtorrent_does_not_expose_its_default", "This rTorrent does not expose its default-folder getter.")
     is io.github.gamesbyian.chunks.rpc.RTorrentRemote.DefaultDirectoryReport.Failed ->
-        "The remote client's default folder could not be read (connection or permission). You can check again."
-    else -> "The remote client's default folder has not yet been observed."
+        tr("verified_add_screen.the_remote_clients_default_folder_could_not",
+            "The remote client's default folder could not be read (connection or permission). You can check again.")
+    else -> tr("verified_add_screen.the_remote_clients_default_folder_has_not",
+        "The remote client's default folder has not yet been observed.")
 }
 
 /**

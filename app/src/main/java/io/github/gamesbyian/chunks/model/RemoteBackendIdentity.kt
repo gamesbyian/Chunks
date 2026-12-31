@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import java.net.URI
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A remote profile identity is protocol + exact endpoint + exact account,
@@ -31,38 +32,44 @@ internal object RemoteBackendIdentity {
         delugeDaemonHostId: String? = null
     ): EnvironmentId {
         require(endpoint == endpoint.trim() && endpoint.length in 1..2048) {
-            "Remote profile endpoint must be exact and bounded"
+            tr("model.remote_backend_identity.remote_profile_endpoint_must_be_exact_and",
+                "Remote profile endpoint must be exact and bounded")
         }
         require(username.length <= 512 && !username.any { it.isISOControl() }) {
-            "Remote profile principal is invalid"
+            tr("model.remote_backend_identity.remote_profile_principal_is_invalid", "Remote profile principal is invalid")
         }
         val uri = try { URI(endpoint) } catch (_: Exception) {
-            throw IllegalArgumentException("Invalid remote profile endpoint")
+            throw IllegalArgumentException(tr("model.remote_backend_identity.invalid_remote_profile_endpoint",
+                "Invalid remote profile endpoint"))
         }
         require(uri.scheme.equals("https", true) ||
             (uri.scheme.equals("http", true) && uri.host in setOf("127.0.0.1", "localhost", "[::1]", "::1"))) {
-            "Remote profile requires HTTPS except loopback"
+            tr("model.remote_backend_identity.remote_profile_requires_https_except_loopback",
+                "Remote profile requires HTTPS except loopback")
         }
         require(!uri.host.isNullOrBlank() && uri.userInfo == null &&
             uri.rawQuery == null && uri.rawFragment == null && uri.rawPath.orEmpty().startsWith("/")) {
-            "Invalid remote profile endpoint identity"
+            tr("model.remote_backend_identity.invalid_remote_profile_endpoint_identity", "Invalid remote profile endpoint identity")
         }
-        require(endpoint.none { it.isISOControl() }) { "Invalid remote profile endpoint" }
+        require(endpoint.none { it.isISOControl() }) { tr("model.remote_backend_identity.invalid_remote_profile_endpoint",
+            "Invalid remote profile endpoint") }
         if (kind == RemoteBackendKind.BIGLYBT) {
-            require(username.isNotBlank()) { "BiglyBT requires the WebUI username" }
+            require(username.isNotBlank()) { tr("model.remote_backend_identity.biglybt_requires_the_webui_username",
+                "BiglyBT requires the WebUI username") }
             io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc.validateEndpoint(endpoint)
         }
         if (kind == RemoteBackendKind.ARIA2) {
-            require(username.isEmpty()) { "aria2 uses a daemon RPC secret without a username" }
+            require(username.isEmpty()) { tr("model.remote_backend_identity.aria2_uses_a_daemon_rpc_secret_without",
+                "aria2 uses a daemon RPC secret without a username") }
             io.github.gamesbyian.chunks.rpc.Aria2Rpc.validateEndpoint(endpoint)
         }
         when (kind) {
             RemoteBackendKind.DELUGE -> require(delugeDaemonHostId != null &&
                 DELUGE_DAEMON_ID.matches(delugeDaemonHostId)) {
-                    "Explicit Deluge daemon identity required"
+                    tr("model.remote_backend_identity.explicit_deluge_daemon_identity_required", "Explicit Deluge daemon identity required")
                 }
             else -> require(delugeDaemonHostId == null) {
-                "A daemon ID cannot be attached to another backend"
+                tr("model.remote_backend_identity.a_daemon_id_cannot_be_attached_to", "A daemon ID cannot be attached to another backend")
             }
         }
         if (kind == RemoteBackendKind.RTORRENT) {
@@ -95,14 +102,16 @@ internal object NewRemoteReadOnlyCapabilities {
         observedAtEpochMillis: Long? = null
     ): EnvironmentCapabilitySnapshot {
         require(kind != RemoteBackendKind.RTORRENT) {
-            "rTorrent capabilities must continue using its own negotiated probe"
+            tr("model.remote_backend_identity.rtorrent_capabilities_must_continue_using_its_own",
+                "rTorrent capabilities must continue using its own negotiated probe")
         }
         require(environment != EnvironmentSnapshots.LOCAL) {
-            "A remote capability snapshot cannot authorize the local engine"
+            tr("model.remote_backend_identity.a_remote_capability_snapshot_cannot_authorize_the",
+                "A remote capability snapshot cannot authorize the local engine")
         }
         return EnvironmentCapabilitySnapshot(
             environment = environment,
-            source = kind.name.lowercase() + " read-only adapter",
+            source = tr("model.remote_backend_identity.read_only_adapter", "{kindName} read-only adapter", kind.name.lowercase()),
             observedAtEpochMillis = observedAtEpochMillis,
             evidence = EnvironmentOperation.entries.associateWith { operation ->
                 when (operation) {

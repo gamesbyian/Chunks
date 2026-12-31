@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import java.io.File
 import java.io.RandomAccessFile
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Metadata-only ZIP member-type check. java.util.zip.ZipEntry does not expose
@@ -23,7 +24,7 @@ internal object ZipCentralDirectoryTypes {
         val reason = RandomAccessFile(file, "r").use { input ->
             val length = input.length()
             val tailLength = minOf(length, 22L + 65535L).toInt()
-            if (tailLength < 22) return@use "ZIP end record is missing"
+            if (tailLength < 22) return@use tr("model.zip_central_directory_types.zip_end_record_is_missing", "ZIP end record is missing")
             val tail = ByteArray(tailLength)
             val start = length - tailLength
             input.seek(start)
@@ -37,7 +38,7 @@ internal object ZipCentralDirectoryTypes {
                     break
                 }
             }
-            if (endOffset < 0) return@use "ZIP end record is invalid"
+            if (endOffset < 0) return@use tr("model.zip_central_directory_types.zip_end_record_is_invalid", "ZIP end record is invalid")
 
             val disk = u16(tail, endOffset + 4)
             val directoryDisk = u16(tail, endOffset + 6)
@@ -46,63 +47,77 @@ internal object ZipCentralDirectoryTypes {
             var directorySize = u32(tail, endOffset + 12)
             var directoryOffset = u32(tail, endOffset + 16)
             if (disk != 0 && disk != 0xffff || directoryDisk != 0 && directoryDisk != 0xffff || onDiskCount.toLong() != total)
-                return@use "Split or multi-volume ZIP archives are not supported"
+                return@use tr("model.zip_central_directory_types.split_or_multi_volume_zip_archives_are",
+                    "Split or multi-volume ZIP archives are not supported")
             var recordsStart = start + endOffset
             if (disk == 0xffff || directoryDisk == 0xffff || total == 0xffffL || directorySize == 0xffffffffL ||
                 directoryOffset == 0xffffffffL) {
-                val large = largeTotals(input, recordsStart) ?: return@use "ZIP64 end record is invalid"
+                val large = largeTotals(input, recordsStart) ?: return@use tr("model.zip_central_directory_types.zip64_end_record_is_invalid",
+                    "ZIP64 end record is invalid")
                 if (total != 0xffffL && total != large.count || directorySize != 0xffffffffL && directorySize != large.size ||
                     directoryOffset != 0xffffffffL && directoryOffset != large.offset)
-                    return@use "ZIP64 end record contradicts the ZIP end record"
+                    return@use tr("model.zip_central_directory_types.zip64_end_record_contradicts_the_zip_end",
+                        "ZIP64 end record contradicts the ZIP end record")
                 total = large.count
                 directorySize = large.size
                 directoryOffset = large.offset
                 recordsStart = large.start
             }
-            if (total > maxEntries) return@use "ZIP entry count exceeds preview limit"
+            if (total > maxEntries) return@use tr("model.zip_central_directory_types.zip_entry_count_exceeds_preview_limit",
+                "ZIP entry count exceeds preview limit")
             val count = total.toInt()
 
             val directoryEnd = directoryOffset + directorySize
             if (directoryEnd > recordsStart || directoryEnd > length ||
                 directoryEnd < directoryOffset)
-                return@use "ZIP central directory extent is invalid"
+                return@use tr("model.zip_central_directory_types.zip_central_directory_extent_is_invalid",
+                    "ZIP central directory extent is invalid")
             var cursor = directoryOffset
             val fixed = ByteArray(46)
             repeat(count) {
                 if (cursor + fixed.size > directoryEnd)
-                    return@use "ZIP central directory entry is incomplete"
+                    return@use tr("model.zip_central_directory_types.zip_central_directory_entry_is_incomplete",
+                        "ZIP central directory entry is incomplete")
                 input.seek(cursor)
                 input.readFully(fixed)
                 if (u32(fixed, 0) != 0x02014b50L)
-                    return@use "ZIP central directory entry signature is invalid"
+                    return@use tr("model.zip_central_directory_types.zip_central_directory_entry_signature_is_invalid",
+                        "ZIP central directory entry signature is invalid")
                 // ZIP64 can appear on individual members even when the EOCD contains normal 16/32-bit
                 // totals. Every sentinel field needs its value in the member's own ZIP64 extra field.
                 val sentinels = zip64MemberFields.count { u32(fixed, it) == 0xffffffffL }
                 val extraLength = u16(fixed, 30)
                 if (sentinels > 0) {
                     val extraAt = cursor + fixed.size + u16(fixed, 28)
-                    if (extraAt + extraLength > directoryEnd) return@use "ZIP central directory member extent is invalid"
+                    if (extraAt + extraLength > directoryEnd) return@use tr("model.zip_central_directory_types.zip_central_directory_member_extent_is_invalid",
+                        "ZIP central directory member extent is invalid")
                     input.seek(extraAt)
                     val extra = ByteArray(extraLength)
                     input.readFully(extra)
-                    if (!hasLargeValues(extra, sentinels)) return@use "ZIP64 member metadata is missing or invalid"
+                    if (!hasLargeValues(extra, sentinels)) return@use tr("model.zip_central_directory_types.zip64_member_metadata_is_missing_or_invalid",
+                        "ZIP64 member metadata is missing or invalid")
                 }
                 if (u16(fixed, 34) != 0)
-                    return@use "Split ZIP member disk references are unsupported"
+                    return@use tr("model.zip_central_directory_types.split_zip_member_disk_references_are_unsupported",
+                        "Split ZIP member disk references are unsupported")
                 val flags = u16(fixed, 8)
                 if ((flags and 1) != 0) encrypted = true
                 val type = (u32(fixed, 38) ushr 16).toInt() and 0xf000
                 if (type == 0xa000)
-                    return@use "ZIP symlink member is unsafe for extraction"
+                    return@use tr("model.zip_central_directory_types.zip_symlink_member_is_unsafe_for_extraction",
+                        "ZIP symlink member is unsafe for extraction")
                 if (type != 0 && type != 0x8000 && type != 0x4000)
-                    return@use "ZIP special-file member type is unsupported"
+                    return@use tr("model.zip_central_directory_types.zip_special_file_member_type_is_unsupported",
+                        "ZIP special-file member type is unsupported")
                 val variable = u16(fixed, 28) + extraLength + u16(fixed, 32)
                 cursor += fixed.size + variable
                 if (cursor > directoryEnd)
-                    return@use "ZIP central directory member extent is invalid"
+                    return@use tr("model.zip_central_directory_types.zip_central_directory_member_extent_is_invalid",
+                        "ZIP central directory member extent is invalid")
             }
             if (cursor != directoryEnd)
-                return@use "ZIP central directory contains unrecognized trailing metadata"
+                return@use tr("model.zip_central_directory_types.zip_central_directory_contains_unrecognized_trailing_met",
+                    "ZIP central directory contains unrecognized trailing metadata")
             null
         }
         return Scan(reason, encrypted)

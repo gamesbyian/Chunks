@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.ClientFileCheck
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** O102: what Details still has to learn about one transfer's files after a command was accepted. */
 internal class ClientFileCheckState {
@@ -50,11 +51,17 @@ internal fun ClientFileCheckPanel(state: ClientFileCheckState, client: TorrentCl
     LaunchedEffect(state, request, client, hash) {
         if (request == state.followed) return@LaunchedEffect
         fun ownsCheck() = state.request == request && current()
-        state.text = "Waiting for $clientLabel to check the files…"
+        state.text = tr("client_file_check_panel.waiting_for_to_check_the_files",
+            "Waiting for {clientLabel} to check the files…",
+            clientLabel)
         val result = ClientFileCheck.follow(client, hash, ::ownsCheck) { row ->
             val total = row.totalBytes?.takeIf { it > 0 }
             val done = row.completedBytes?.takeIf { total != null }
-            state.text = "$clientLabel is checking the files" + if (total == null || done == null) "…" else ". Found so far: ${done * 100 / total}%"
+            state.text = tr("client_file_check_panel.is_checking_the_files",
+                "{clientLabel} is checking the files{detail}",
+                clientLabel, if (total == null || done == null) "…" else tr("client_file_check_panel.found_so_far",
+                ". Found so far: {done}%",
+                done * 100 / total))
         }
         if (!ownsCheck()) return@LaunchedEffect
         state.text = ClientFileCheck.text(result, clientLabel)
@@ -63,10 +70,12 @@ internal fun ClientFileCheckPanel(state: ClientFileCheckState, client: TorrentCl
     }
     state.text?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (state.moved && canCheck) {
-        Text("$clientLabel reports the new folder. To make sure every file arrived whole, let it check them there. " +
-            "Until then, do not remove anything from the old folder.")
+        Text(tr("client_file_check_panel.reports_the_new_folder_to_make_sure",
+            "{clientLabel} reports the new folder. To make sure every file arrived whole, let it check them there. Until then, do not " +
+            "remove anything from the old folder.",
+            clientLabel))
         OutlinedButton(onClick = check, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Check the files in the new folder")
+            Text(tr("client_file_check_panel.check_the_files_in_the_new_folder", "Check the files in the new folder"))
         }
     }
 }

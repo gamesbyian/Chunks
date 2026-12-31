@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.UnifiedBatchLifecycle
 import io.github.gamesbyian.chunks.model.describe
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A failure outside an individual adapter's guarded outcome path may happen
@@ -29,9 +30,9 @@ internal suspend fun describeCombinedBatchSafely(
     throw cancel
 } catch (_: Exception) {
     listOf(
-        "Batch outcome unknown. One or more changes may already have applied. " +
-            "Refresh each owning client and inspect its current transfer state " +
-            "before considering another action. Nothing was retried automatically."
+        tr("combined_batch_feedback.batch_outcome_unknown_one_or_more_changes",
+            "Batch outcome unknown. One or more changes may already have applied. Refresh each owning client and inspect its current " +
+            "transfer state before considering another action. Nothing was retried automatically.")
     )
 }
 
@@ -39,12 +40,14 @@ internal suspend fun describeCombinedBatchSafely(
 @Composable
 internal fun CombinedBatchFeedback(running: Boolean, outcomes: List<String>) {
     if (running) {
-        Text("Working… each client's list will refresh afterwards.",
+        Text(tr("combined_batch_feedback.working_each_clients_list_will_refresh_afterwards",
+            "Working… each client's list will refresh afterwards."),
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodySmall)
     } else if (outcomes.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Batch result available. Review outcomes for each client.",
+            Text(tr("combined_batch_feedback.batch_result_available_review_outcomes_for_each",
+                "Batch result available. Review outcomes for each client."),
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodySmall)
             outcomes.forEach { outcome ->

@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * F08.12 for a remote client: the outcome of that client's own latest announces for one exact transfer, as it
  * reports them, read once on request. Counts only: a tracker address (where a private tracker keeps a personal
@@ -18,7 +20,8 @@ object RemoteTrackerStatus {
         private var failing = 0
 
         fun tracker(outcome: Outcome) {
-            require(++total <= MAX_TRACKERS) { "Too many trackers in one reply" }
+            require(++total <= MAX_TRACKERS) { tr("model.remote_tracker_status.too_many_trackers_in_one_reply",
+                "Too many trackers in one reply") }
             when (outcome) {
                 Outcome.WORKING -> working++
                 Outcome.UPDATING -> updating++
@@ -33,19 +36,28 @@ object RemoteTrackerStatus {
 
 /** Plain-language lines for one remote client's tracker outcomes: tested facts, then what they mean. */
 fun remoteTrackerLines(facts: TrackerFacts, clientLabel: String): List<String> = buildList {
-    if (facts.total == 0) add("This transfer has no trackers on $clientLabel, so peers can come only from DHT, " +
-        "peer exchange or local discovery.")
+    if (facts.total == 0) add(tr("model.remote_tracker_status.this_transfer_has_no_trackers_on_so",
+        "This transfer has no trackers on {clientLabel}, so peers can come only from DHT, peer exchange or local discovery.",
+        clientLabel))
     else {
-        add("Trackers on $clientLabel: ${facts.total}. ${facts.working} answered their latest announce, " +
-            "${facts.updating} announcing now, ${facts.failing} failed, ${facts.notContacted} not contacted yet.")
+        add(tr("model.remote_tracker_status.trackers_on_answered_their_latest_announce_announcing",
+            "Trackers on {clientLabel}: {total}. {working} answered their latest announce, {updating} announcing now, {failing} " +
+            "failed, {notContacted} not contacted yet.",
+            clientLabel, facts.total, facts.working, facts.updating, facts.failing, facts.notContacted))
         when {
-            facts.working > 0 -> add("Tested: at least one tracker is answering $clientLabel for this transfer.")
-            facts.failing == facts.total -> add("Tested: every tracker failed its latest announce, so no new peers are " +
-                "coming from trackers. A tracker may be down, or unreachable from $clientLabel.")
-            else -> add("Unknown: no tracker has answered yet. The first announce can take a minute.")
+            facts.working > 0 -> add(tr("model.remote_tracker_status.tested_at_least_one_tracker_is_answering",
+                "Tested: at least one tracker is answering {clientLabel} for this transfer.",
+                clientLabel))
+            facts.failing == facts.total -> add(tr("model.remote_tracker_status.tested_every_tracker_failed_its_latest_announce",
+                "Tested: every tracker failed its latest announce, so no new peers are coming from trackers. A tracker may be down, " +
+                "or unreachable from {clientLabel}.",
+                clientLabel))
+            else -> add(tr("model.remote_tracker_status.unknown_no_tracker_has_answered_yet_the",
+                "Unknown: no tracker has answered yet. The first announce can take a minute."))
         }
     }
-    add("Read from the client now. Tracker addresses are not shown or kept. No announce was sent.")
+    add(tr("model.remote_tracker_status.read_from_the_client_now_tracker_addresses",
+        "Read from the client now. Tracker addresses are not shown or kept. No announce was sent."))
 }
 
 /** A transfer-level tracker status without per-tracker counts or a timestamp. */
@@ -55,10 +67,20 @@ enum class LatestTrackerAnnounce {
 
 internal fun latestTrackerLines(report: LatestTrackerAnnounce, clientLabel: String): List<String> = listOf(
     when (report) {
-        LatestTrackerAnnounce.ANNOUNCE_OK -> "$clientLabel reports Announce OK."
-        LatestTrackerAnnounce.SENT -> "$clientLabel reports that it sent an announce."
-        LatestTrackerAnnounce.WARNING -> "$clientLabel reports a tracker warning."
-        LatestTrackerAnnounce.ERROR -> "$clientLabel reports a tracker error."
+        LatestTrackerAnnounce.ANNOUNCE_OK -> tr("model.remote_tracker_status.reports_announce_ok",
+            "{clientLabel} reports Announce OK.",
+            clientLabel)
+        LatestTrackerAnnounce.SENT -> tr("model.remote_tracker_status.reports_that_it_sent_an_announce",
+            "{clientLabel} reports that it sent an announce.",
+            clientLabel)
+        LatestTrackerAnnounce.WARNING -> tr("model.remote_tracker_status.reports_a_tracker_warning",
+            "{clientLabel} reports a tracker warning.",
+            clientLabel)
+        LatestTrackerAnnounce.ERROR -> tr("model.remote_tracker_status.reports_a_tracker_error",
+            "{clientLabel} reports a tracker error.",
+            clientLabel)
     },
-    "$clientLabel provides one tracker status for this transfer. Checking sends no announce."
+    tr("model.remote_tracker_status.provides_one_tracker_status_for_this_transfer",
+        "{clientLabel} provides one tracker status for this transfer. Checking sends no announce.",
+        clientLabel)
 )

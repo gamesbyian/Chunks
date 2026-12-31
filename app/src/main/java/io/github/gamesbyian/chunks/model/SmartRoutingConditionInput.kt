@@ -1,15 +1,25 @@
 package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.routing.RoutingCondition
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** Values entered as rule settings. Observed torrent names, paths and tracker URLs are never saved. */
-internal enum class SmartRoutingConditionInput(val label: String) {
-    DISPLAY_NAME("Exact Add display name"), NAME_CONTAINS("Name contains"), FILE_EXTENSION("File extension"), FOLDER("Folder name"),
-    TRACKER_HOST("Tracker hostname"), MIN_SIZE("Minimum size in bytes"), MAX_SIZE("Maximum size in bytes"),
-    EVERY_EXTENSION("Every file has extension"), FILE_COUNT("Exact file count excluding padding (1–2000)"),
-    NAME_EXCLUDES("Name does not contain"), PRIVATE_TORRENT("Private torrent"),
-    NAME_ANY("Name contains any of"), EXTENSION_ANY("File extension is any of"), TRACKER_ANY("Tracker hostname is any of"),
-    MIN_FILES("At least this many files"), MAX_FILES("At most this many files");
+internal enum class SmartRoutingConditionInput(private val labelMessage: Message) {
+    DISPLAY_NAME(message("model.smart_routing_condition_input.exact_add_display_name", "Exact Add display name")), NAME_CONTAINS(message("model.smart_routing_condition_input.name_contains", "Name contains")), FILE_EXTENSION(message("model.smart_routing_condition_input.file_extension",
+        "File extension")), FOLDER(message("common.folder_name",
+        "Folder name")),
+    TRACKER_HOST(message("model.smart_routing_condition_input.tracker_hostname", "Tracker hostname")), MIN_SIZE(message("model.smart_routing_condition_input.minimum_size_in_bytes", "Minimum size in bytes")), MAX_SIZE(message("model.smart_routing_condition_input.maximum_size_in_bytes",
+        "Maximum size in bytes")),
+    EVERY_EXTENSION(message("model.smart_routing_condition_input.every_file_has_extension", "Every file has extension")), FILE_COUNT(message("model.smart_routing_condition_input.exact_file_count_excluding_padding_1_2000",
+        "Exact file count excluding padding (1–2000)")),
+    NAME_EXCLUDES(message("model.smart_routing_condition_input.name_does_not_contain", "Name does not contain")), PRIVATE_TORRENT(message("common.private_torrent", "Private torrent")),
+    NAME_ANY(message("model.smart_routing_condition_input.name_contains_any_of", "Name contains any of")), EXTENSION_ANY(message("model.smart_routing_condition_input.file_extension_is_any_of",
+        "File extension is any of")), TRACKER_ANY(message("model.smart_routing_condition_input.tracker_hostname_is_any_of",
+        "Tracker hostname is any of")),
+    MIN_FILES(message("model.smart_routing_condition_input.at_least_this_many_files", "At least this many files")), MAX_FILES(message("model.smart_routing_condition_input.at_most_this_many_files",
+        "At most this many files"));
+    val label: String get() = labelMessage.text
 
     /** These take several values, separated by commas. */
     val takesSeveral get() = this == NAME_ANY || this == EXTENSION_ANY || this == TRACKER_ANY

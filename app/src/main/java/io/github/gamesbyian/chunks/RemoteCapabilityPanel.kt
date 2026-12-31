@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.RemoteCapabilities
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Read-only "what does this server support" check; sends no torrent command. */
 @Composable
@@ -42,11 +43,13 @@ internal fun RemoteCapabilityPanel(remote: RTorrentRemote) {
                         capabilityEvidenceLabel(g)
                     }
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { listOf("The remote client did not answer the read-only capability check.") }
+                catch (_: Exception) { listOf(tr("remote_capability_panel.the_remote_client_did_not_answer_the",
+                    "The remote client did not answer the read-only capability check.")) }
                 checking = false
             }
         }, enabled = !checking, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(if (checking) "Checking remote client…" else "Check client capabilities")
+            Text(if (checking) tr("common.checking_remote_client", "Checking remote client…") else tr("remote_capability_panel.check_client_capabilities",
+                "Check client capabilities"))
         }
         RemoteCapabilityResultAnnouncements(visibleCapabilityLines(lines, showCapabilityDetails))
         if (lines != null && requireNotNull(lines).size > 1) {
@@ -54,11 +57,13 @@ internal fun RemoteCapabilityPanel(remote: RTorrentRemote) {
                 onClick = { showCapabilityDetails = !showCapabilityDetails },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .semantics {
-                        stateDescription = if (showCapabilityDetails) "Expanded" else "Collapsed"
+                        stateDescription = if (showCapabilityDetails) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
                     }
             ) {
-                Text(if (showCapabilityDetails) "Hide capability details" else
-                    "Show capability details (${requireNotNull(lines).size - 1})")
+                Text(if (showCapabilityDetails) tr("remote_capability_panel.hide_capability_details", "Hide capability details") else
+                    tr("remote_capability_panel.show_capability_details",
+                        "Show capability details ({requireNotNullCount})",
+                        requireNotNull(lines).size - 1))
             }
         }
     }
@@ -71,11 +76,15 @@ internal fun visibleCapabilityLines(lines: List<String>?, expanded: Boolean): Li
 /** Introspection is read-only evidence, not proof that a command is authorized or works. */
 internal fun capabilityEvidenceLabel(graded: RemoteCapabilities.Graded): String = when (graded.status) {
     RemoteCapabilities.Status.ADVERTISED ->
-        "Advertised, not yet verified: ${graded.feature.label}"
+        tr("remote_capability_panel.advertised_not_yet_verified", "Advertised, not yet verified: {featureLabel}", graded.feature.label)
     RemoteCapabilities.Status.MISSING ->
-        "Not advertised: ${graded.feature.label} (missing ${graded.missing.joinToString()})"
+        tr("remote_capability_panel.not_advertised_missing",
+            "Not advertised: {featureLabel} (missing {missing})",
+            graded.feature.label, graded.missing.joinToString())
     RemoteCapabilities.Status.UNKNOWN ->
-        "Unknown: ${graded.feature.label} (remote client did not expose a method list)"
+        tr("remote_capability_panel.unknown_remote_client_did_not_expose_a",
+            "Unknown: {featureLabel} (remote client did not expose a method list)",
+            graded.feature.label)
 }
 
 /**

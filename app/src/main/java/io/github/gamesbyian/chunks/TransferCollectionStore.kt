@@ -6,6 +6,7 @@ import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Explicit Collections remain exclusively on this device. The storage key is
@@ -27,12 +28,13 @@ internal class TransferCollectionStore(context: Context) {
         private fun validatedStored(value: Any?): Set<String> {
             if (value == null) return emptySet()
             check(value is Set<*> && value.size <= CollectionMembershipRules.MAX_PER_TRANSFER) {
-                "Invalid stored collection membership"
+                tr("transfer_collection_store.invalid_stored_collection_membership", "Invalid stored collection membership")
             }
             val keys = HashSet<String>(value.size)
             for (member in value) {
                 check(member is String && CollectionMembershipRules.cleanName(member) == member &&
-                    keys.add(CollectionMembershipRules.nameKey(member))) { "Invalid stored collection membership" }
+                    keys.add(CollectionMembershipRules.nameKey(member))) { tr("transfer_collection_store.invalid_stored_collection_membership",
+                        "Invalid stored collection membership") }
             }
             // Android's stored sets are borrowed read-only. Edits always take a copy.
             @Suppress("UNCHECKED_CAST")
@@ -80,7 +82,7 @@ internal class TransferCollectionStore(context: Context) {
 
     /** Confirmed read only; callers must not mistake an uncertain cached value for a durable one. */
     fun readForEdit(scope: String, infoHash: String): List<String> = observeForEdit(scope, infoHash).let {
-        check(!it.writeUnverified) { "Membership write not verified" }
+        check(!it.writeUnverified) { tr("transfer_collection_store.membership_write_not_verified", "Membership write not verified") }
         it.names
     }
 

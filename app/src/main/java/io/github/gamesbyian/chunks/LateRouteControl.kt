@@ -16,6 +16,7 @@ import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.*
 import kotlinx.coroutines.*
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed: LocalJobRegistration, pending: Boolean?, enabled: Boolean,
@@ -41,19 +42,25 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
     var selected by remember(choices) { mutableIntStateOf(0) }
     val rule = choices[selected]
     val proposed = draft
-    if (problem) Text("Automatic copy stopped. Check the rule, Local job and destination again.")
+    if (problem) Text(tr("late_route_control.automatic_copy_stopped_check_the_rule_local",
+        "Automatic copy stopped. Check the rule, Local job and destination again."))
     if (proposed == null) {
         if (pending == true && choices.size > 1) {
-            Text("Choose one rule to review. Earlier matching rules still take priority.")
+            Text(tr("late_route_control.choose_one_rule_to_review_earlier_matching",
+                "Choose one rule to review. Earlier matching rules still take priority."))
             var open by remember { mutableStateOf(false) }
             androidx.compose.foundation.layout.Box {
                 OutlinedButton({ open = true }, enabled = enabled && !loading) {
-                    Text("Rule ${snapshot.policy.rules.indexOf(rule) + 1} · ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))}")
+                    Text(tr("late_route_control.rule",
+                        "Rule {indexOf} · {requireNotNull}",
+                        snapshot.policy.rules.indexOf(rule) + 1, SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))))
                 }
                 androidx.compose.material3.DropdownMenu(open, { open = false }) {
                     choices.forEachIndexed { index, choice ->
                         androidx.compose.material3.DropdownMenuItem(text = {
-                            Text("Rule ${snapshot.policy.rules.indexOf(choice) + 1} · ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(choice.kind))}")
+                            Text(tr("late_route_control.rule",
+                                "Rule {indexOf} · {requireNotNull}",
+                                snapshot.policy.rules.indexOf(choice) + 1, SmartRoutingAddSuggestion.kindLabel(requireNotNull(choice.kind))))
                         }, onClick = { if (!loading && draft == null) selected = index; open = false })
                     }
                 }
@@ -96,7 +103,10 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
                 }
             }
         }, enabled = enabled && !loading, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (send == null) "Copy this job to ${target.label} when its details arrive…" else "Review automatic job copy after metadata…")
+            Text(if (send == null) tr("late_route_control.copy_this_job_to_when_its_details",
+                "Copy this job to {targetLabel} when its details arrive…",
+                target.label) else tr("late_route_control.review_automatic_job_copy_after_metadata",
+                "Review automatic job copy after metadata…"))
         }
         return
     }
@@ -117,20 +127,25 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         draft = null
         armed = false
     }
-    Text("Rule ${snapshot.policy.rules.indexOf(rule) + 1} must match first. No fallback will run.")
+    Text(tr("late_route_control.rule_must_match_first_no_fallback_will",
+        "Rule {indexOf} must match first. No fallback will run.",
+        snapshot.policy.rules.indexOf(rule) + 1))
     for (condition in rule.conditions) {
         SmartRoutingConditionInput.from(condition)?.let { (type, value) -> Text("${type.label} · $value") }
     }
-    Text("When metadata arrives, copy this job once to ${target.label} in ${proposed.directory} if the " +
-        "saved ${SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind))} rule matches at ${maxOf(90, rule.minimumConfidence)}% classification confidence or higher. " +
-        "Every file must be wanted and match that category; subtitles and release notes may come with them. " +
-        "The client receives the names, folders and sizes of its files and its piece hashes. Priorities are not copied. " +
-        (if (send == null) "Only a stopped public job qualifies. If it turns out to be a hybrid (v1 and v2) torrent, the " +
-            "client must be able to take it by its full identity, and a link with only a v1 infohash may never prove that identity: nothing is then sent. " else "Only a stopped public v1 job qualifies. ") +
-        "Trackers are omitted. The client may check existing files. No Start or payload copy. " +
-        "A Local automatic artwork and metadata opt-out will also apply at the destination, even if Add is unconfirmed. " +
-        "The Local job stays unless you separately allow or confirm its removal." + (if (send == null) "" else
-            " If you allow it here only, keep this view open; that permission ends after ${LateRoute.GRANT_MILLIS / 60_000} minutes."))
+    Text(tr("late_route_control.when_metadata_arrives_copy_this_job_once",
+        "When metadata arrives, copy this job once to {targetLabel} in {directory} if the saved {requireNotNull} rule matches at " +
+        "{maxOf}% classification confidence or higher. Every file must be wanted and match that category; subtitles and release notes " +
+        "may come with them. The client receives the names, folders and sizes of its files and its piece hashes. Priorities are not " +
+        "copied. {send, select, yes {Only a stopped public job qualifies. If it turns out to be a hybrid (v1 and v2) torrent, the " +
+        "client must be able to take it by its full identity, and a link with only a v1 infohash may never prove that identity: " +
+        "nothing is then sent. } other {Only a stopped public v1 job qualifies. }}Trackers are omitted. The client may check existing " +
+        "files. No Start or payload copy. A Local automatic artwork and metadata opt-out will also apply at the destination, even if " +
+        "Add is unconfirmed. The Local job stays unless you separately allow or confirm its removal.{detail}",
+        target.label, proposed.directory, SmartRoutingAddSuggestion.kindLabel(requireNotNull(rule.kind)), maxOf(90, rule.minimumConfidence), send == null, (if (send == null) "" else
+            tr("late_route_control.if_you_allow_it_here_only_keep",
+                " If you allow it here only, keep this view open; that permission ends after {grantMILLIS} minutes.",
+                LateRoute.GRANT_MILLIS / 60_000))))
     if (!armed && send != null) OutlinedButton(onClick = {
         if (loading || !enabled || draft !== proposed || !proposed.current() || pending != true)
             return@OutlinedButton
@@ -144,14 +159,16 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
                 } else { draft = null; problem = true }
             } finally { loading = false }
         }
-    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Allow one stopped copy to ${target.label}") }
+    }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("late_route_control.allow_one_stopped_copy_to",
+        "Allow one stopped copy to {targetLabel}",
+        target.label)) }
     if (!armed) LateRouteGrantOffer(proposed, target, enabled && !loading, pending, savedClient) { saved ->
         draft = null
         problem = !saved
     }
-    if (armed) Text("Waiting for metadata on this device…")
+    if (armed) Text(tr("late_route_control.waiting_for_metadata_on_this_device", "Waiting for metadata on this device…"))
     OutlinedButton(onClick = { draft = null; armed = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Cancel automatic copy")
+        Text(tr("late_route_control.cancel_automatic_copy", "Cancel automatic copy"))
     }
 }
 
@@ -206,11 +223,13 @@ internal fun LateRouteGrantRow(grant: LateRouteGrant, clientLabel: String, store
     var busy by remember(grant) { mutableStateOf(false) }
     var failed by remember(grant) { mutableStateOf(false) }
     val waiting = grant.state == LateRouteGrant.State.WAITING
-    Text("Automatic job copy to $clientLabel: ${grant.state.text}." +
-        (if (waiting && grant.carryRules) " Its speed and seeding rules go with it." else "") +
-        (if (waiting && grant.removeHere) " The job here is then removed; files stay." else "") +
-        if (waiting) " Allowed until ${outcomeTime(grant.expiresAt)}. Works while Chunks is open and connected to that client." else "")
-    if (failed) Text("The change could not be saved.")
+    Text(tr("late_route_control.automatic_job_copy_to_its_speed_and",
+        "Automatic job copy to {clientLabel}: {stateText}.{waiting, select, yes { Its speed and seeding rules go with it.} other " +
+        "{}}{waiting2, select, yes { The job here is then removed; files stay.} other {}}{detail}",
+        clientLabel, grant.state.text, waiting && grant.carryRules, waiting && grant.removeHere, if (waiting) tr("late_route_control.allowed_until_works_while_chunks_is_open",
+            " Allowed until {outcomeTime}. Works while Chunks is open and connected to that client.",
+            outcomeTime(grant.expiresAt)) else ""))
+    if (failed) Text(tr("common.the_change_could_not_be_saved", "The change could not be saved."))
     OutlinedButton(onClick = {
         if (!busy) {
             busy = true
@@ -220,7 +239,7 @@ internal fun LateRouteGrantRow(grant: LateRouteGrant, clientLabel: String, store
             }
         }
     }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (waiting) "Cancel automatic copy to $clientLabel" else "Clear this result")
+        Text(if (waiting) tr("late_route_control.cancel_automatic_copy_to", "Cancel automatic copy to {clientLabel}", clientLabel) else tr("common.clear_this_result", "Clear this result"))
     }
 }
 
@@ -239,19 +258,27 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
         binding = withContext(Dispatchers.IO) { savedClient(app, target.id) }?.binding
     }
     val saved = binding ?: return
-    Text("You can also leave this view. Chunks then copies the job once when metadata arrives in the next 7 days, from any " +
-        "screen while it is open and connected to ${target.label}, " +
-        "or in a background check if you allowed automation there. Changing Smart Routing rules ends it.")
-    SwitchRow("Then also remove the job here", removeHere) { if (!saving) removeHere = it }
-    if (removeHere) Text("Once ${target.label} shows the stopped copy, Chunks removes the job from this device, one time. " +
-        "Files are never deleted. If the removal cannot be confirmed, both jobs stay and Chunks says so.")
-    SwitchRow("Carry speed and seeding rules", carryRules) { if (!saving) carryRules = it }
-    if (carryRules) Text("The copy gets this job's own speed limits and seeding rule as they are then. If ${target.label} cannot hold one " +
-        "exactly, it is left out, Chunks says so and the job here is kept.")
-    SwitchRow("Also do this for later magnets", always) { if (!saving) always = it }
-    if (always) Text("Each magnet you later add stopped on this device is copied once to ${target.label} in ${proposed.directory} " +
-        "without asking again, if a rule for that client is the first to match its details within 7 days. The same limits apply. " +
-        "You can keep a single job here, or end this in Options, Smart Routing. A change to the rules pauses it.")
+    Text(tr("late_route_control.you_can_also_leave_this_view_chunks",
+        "You can also leave this view. Chunks then copies the job once when metadata arrives in the next 7 days, from any screen " +
+        "while it is open and connected to {targetLabel}, or in a background check if you allowed automation there. Changing Smart " +
+        "Routing rules ends it.",
+        target.label))
+    SwitchRow(tr("late_route_control.then_also_remove_the_job_here", "Then also remove the job here"), removeHere) { if (!saving) removeHere = it }
+    if (removeHere) Text(tr("late_route_control.once_shows_the_stopped_copy_chunks_removes",
+        "Once {targetLabel} shows the stopped copy, Chunks removes the job from this device, one time. Files are never deleted. If " +
+        "the removal cannot be confirmed, both jobs stay and Chunks says so.",
+        target.label))
+    SwitchRow(tr("common.carry_speed_and_seeding_rules", "Carry speed and seeding rules"), carryRules) { if (!saving) carryRules = it }
+    if (carryRules) Text(tr("late_route_control.the_copy_gets_this_jobs_own_speed",
+        "The copy gets this job's own speed limits and seeding rule as they are then. If {targetLabel} cannot hold one exactly, it is " +
+        "left out, Chunks says so and the job here is kept.",
+        target.label))
+    SwitchRow(tr("late_route_control.also_do_this_for_later_magnets", "Also do this for later magnets"), always) { if (!saving) always = it }
+    if (always) Text(tr("late_route_control.each_magnet_you_later_add_stopped_on",
+        "Each magnet you later add stopped on this device is copied once to {targetLabel} in {directory} without asking again, if a " +
+        "rule for that client is the first to match its details within 7 days. The same limits apply. You can keep a single job here, " +
+        "or end this in Options, Smart Routing. A change to the rules pauses it.",
+        target.label, proposed.directory))
     OutlinedButton(onClick = {
         if (saving || !enabled || pending != true || !proposed.current()) return@OutlinedButton
         saving = true
@@ -277,7 +304,7 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
             }
         }
     }, enabled = enabled && !saving, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Allow for 7 days and leave this view")
+        Text(tr("late_route_control.allow_for_7_days_and_leave_this", "Allow for 7 days and leave this view"))
     }
 }
 
@@ -290,11 +317,11 @@ internal fun LateRouteGrantList(labels: Map<String, String>) {
     var grants by remember { mutableStateOf<List<LateRouteGrant>>(emptyList()) }
     LaunchedEffect(revision) { grants = withContext(Dispatchers.IO) { store.read() }.orEmpty() }
     if (grants.isEmpty()) return
-    Text("Automatic job copies after metadata", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+    Text(tr("late_route_control.automatic_job_copies_after_metadata", "Automatic job copies after metadata"), style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
     grants.asReversed().forEach { grant ->
         key(grant.id) {
-            Text("Magnet ${grant.hash.take(8)}…", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
-            LateRouteGrantRow(grant, labels[grant.targetId] ?: "a removed client", store)
+            Text(tr("late_route_control.magnet", "Magnet {hash}…", grant.hash.take(8)), style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+            LateRouteGrantRow(grant, labels[grant.targetId] ?: tr("common.a_removed_client", "a removed client"), store)
         }
     }
 }

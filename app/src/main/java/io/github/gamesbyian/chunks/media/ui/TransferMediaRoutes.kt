@@ -37,14 +37,16 @@ import io.github.gamesbyian.chunks.media.providers.TmdbProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The Identification modal of one transfer. Hosts pass only identity and the original torrent name. */
 @Composable
 internal fun TransferIdentificationDialog(key: MediaTransferKey, originalName: String, files: List<MediaFileHint> = emptyList(),
                                           onDismiss: () -> Unit) {
-    io.github.gamesbyian.chunks.ChunksModal("Identification", onDismiss, footer = {
+    io.github.gamesbyian.chunks.ChunksModal(tr("common.identification", "Identification"), onDismiss, footer = {
         io.github.gamesbyian.chunks.Button(onClick = onDismiss,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(io.github.gamesbyian.chunks.ChunksSemantics.MODAL_APPLY)) { Text("Done") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(io.github.gamesbyian.chunks.ChunksSemantics.MODAL_APPLY)) { Text(tr("common.done",
+                "Done")) }
     }) { place ->
         TransferMediaIdentifyRoute(key, originalName, files, place.verticalScroll(rememberScrollState()).padding(14.dp))
     }
@@ -108,8 +110,9 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
         },
         onSaveRule = { seasonOnly -> controller.saveRuleFrom(key, seasonOnly); ruleVersion++ },
         ruleSummary = remember(state.assignment, ruleVersion) { controller.ruleFor(key)?.let { r ->
-            (r.season?.let { "Future season $it transfers" } ?: "Future transfers with this name") + " use “${r.candidate.title}”" +
-                (ruleImageNames(r)?.let { " with your chosen $it." } ?: ".") } },
+            (r.season?.let { tr("ui.transfer_media_routes.future_season_transfers", "Future season {value} transfers", it) } ?: tr("ui.transfer_media_routes.future_transfers_with_this_name",
+                "Future transfers with this name")) + " use “${r.candidate.title}”" +
+                (ruleImageNames(r)?.let { tr("ui.transfer_media_routes.with_your_chosen", " with your chosen {value}.", it) } ?: ".") } },
         onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },
         onRefreshDetails = if (canRefresh && !refreshAnswered) ({
             refreshing = true
@@ -117,9 +120,12 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
                 val outcome = controller.refreshDetails(key)
                 refreshAnswered = outcome != null
                 refreshMessage = when (outcome) {
-                    true -> "Details updated."
-                    false -> "No newer details were found."
-                    null -> "Could not reach ${state.match?.attribution?.providerName ?: "the provider"} right now. Try again later."
+                    true -> tr("ui.transfer_media_routes.details_updated", "Details updated.")
+                    false -> tr("ui.transfer_media_routes.no_newer_details_were_found", "No newer details were found.")
+                    null -> tr("ui.transfer_media_routes.could_not_reach_right_now_try_again",
+                        "Could not reach {providerName} right now. Try again later.",
+                        state.match?.attribution?.providerName ?: tr("ui.transfer_media_routes.the_provider",
+                        "the provider"))
                 }
                 refreshing = false
             }
@@ -159,7 +165,7 @@ internal fun TransferArtworkDialog(key: MediaTransferKey, originalName: String, 
     val scope = rememberCoroutineScope()
     // The read belongs to the picker, not to this screen: it goes on while the photo picker is in front.
     val devicePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) controller.addImageToPicker(open, "Your image") {
+        if (uri != null) controller.addImageToPicker(open, tr("common.your_image", "Your image")) {
             ProviderDocumentRead.read<ByteArray?>(context.contentResolver, uri, { null }, { null }) { input, read ->
                 input.readAtMost(ArtworkBytesPolicy.MAX_BYTES + 1, read.checkActive)
             }
@@ -169,13 +175,16 @@ internal fun TransferArtworkDialog(key: MediaTransferKey, originalName: String, 
     val video = remember(files) { files.filter { it.path.substringAfterLast('.').lowercase() in VIDEO_FRAME_EXTENSIONS }
         .maxByOrNull { it.sizeBytes ?: 0L } }
     val own = buildList {
-        add(OwnImageSource("From device") { devicePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
-        state.embeddedTags?.picture?.let { bytes -> add(OwnImageSource("Cover in the files") {
-            controller.addImageToPicker(open, "This transfer's files") { bytes } }) }
+        add(OwnImageSource(tr("ui.transfer_media_routes.from_device", "From device")) { devicePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+        state.embeddedTags?.picture?.let { bytes -> add(OwnImageSource(tr("ui.transfer_media_routes.cover_in_the_files",
+            "Cover in the files")) {
+            controller.addImageToPicker(open, tr("ui.transfer_media_routes.this_transfers_files", "This transfer's files")) { bytes } }) }
         if (cover != null && readLocalFile != null) add(OwnImageSource(cover.path.substringAfterLast('/').take(24)) {
-            controller.addImageToPicker(open, "This transfer's files") { withContext(Dispatchers.IO) { readLocalFile(cover) } } })
-        if (video != null && openLocalFile != null) add(OwnImageSource("Video frame") {
-            controller.addImageToPicker(open, "Video frame") { withContext(Dispatchers.IO) { videoFrameImage(video, openLocalFile) { !open.closed } } } })
+            controller.addImageToPicker(open, tr("ui.transfer_media_routes.this_transfers_files", "This transfer's files")) { withContext(Dispatchers.IO) { readLocalFile(cover) } } })
+        if (video != null && openLocalFile != null) add(OwnImageSource(tr("ui.transfer_media_routes.video_frame", "Video frame")) {
+            controller.addImageToPicker(open, tr("ui.transfer_media_routes.video_frame", "Video frame")) { withContext(Dispatchers.IO) { videoFrameImage(video, openLocalFile) { !open.closed } } } })
+        if (activity != null) add(OwnImageSource(tr("agent.artwork", "Ask your agent for a cover")) {
+            io.github.gamesbyian.chunks.AgentHelp.problem(io.github.gamesbyian.chunks.AgentHelp.artwork(activity))?.let(open::say) })
     }
     ArtworkPickerDialog(shown, state.assignment, open::choose, own, onImageLink = { controller.addLinkToPicker(open, it) },
         onDismiss = onDismiss, onApply = { scope.launch { if (controller.applyPicker(open)) onDismiss() } })
@@ -193,7 +202,7 @@ private suspend fun videoFrameImage(file: MediaFileHint,
     val source = try { open(file) } catch (_: java.io.IOException) { null } catch (_: SecurityException) { null } ?: return null
     val duration = try {
         io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(source.withReadFence {
-            if (!allowed()) throw java.io.IOException("Artwork review expired")
+            if (!allowed()) throw java.io.IOException(tr("ui.transfer_media_routes.artwork_review_expired", "Artwork review expired"))
         })?.durationMs
     } catch (_: java.io.IOException) { null } catch (_: SecurityException) { null }
     val preview = io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(source, duration, allowed) ?: return null

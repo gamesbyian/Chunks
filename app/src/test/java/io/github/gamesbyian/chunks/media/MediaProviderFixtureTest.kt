@@ -162,7 +162,7 @@ class MediaProviderFixtureTest {
         assertTrue(p.search(query, FakeMediaHttp().on("search", body = "<html>")) is MediaProviderOutcome.BadSchema)
         assertTrue(p.search(query, FakeMediaHttp().on("search", body = "{\"a\":1}")) is MediaProviderOutcome.BadSchema)
         val off = FakeMediaHttp().apply { offline = true }
-        assertEquals(MediaProviderOutcome.Failed("Offline", true), p.search(query, off))
+        assertEquals(MediaProviderOutcome.Failed("Offline", true, offline = true), p.search(query, off))
     }
 
     @Test fun providerArtworkFromForeignHostsIsDropped() {

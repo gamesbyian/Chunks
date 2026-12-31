@@ -57,6 +57,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The device's own libtorrent engine on the ONE shared [TorrentClient] port,
@@ -98,7 +99,7 @@ internal class LocalTorrentClient(
     override suspend fun session(): ClientSessionInfo = withContext(io) {
         ClientSessionInfo(
             kind = kind,
-            version = "libtorrent (libtorrent4j)",
+            version = tr("local_torrent_client.libtorrent_libtorrent4j", "libtorrent (libtorrent4j)"),
             defaultDownloadDirectory = places.defaultDirectory(),
             capabilities = CAPABILITIES,
             filePriorities = ClientFilePriority.entries.toSet()
@@ -108,7 +109,8 @@ internal class LocalTorrentClient(
     override suspend fun torrents(): List<ClientTorrent> = withContext(io) {
         val running = engine() ?: throw IOException(ENGINE_UNAVAILABLE)
         // A dropped native handle must never look like an absent transfer.
-        val rows = running.completePolicyInventory() ?: throw IOException("The local inventory is not complete right now")
+        val rows = running.completePolicyInventory() ?: throw IOException(tr("local_torrent_client.the_local_inventory_is_not_complete_right",
+            "The local inventory is not complete right now"))
         rows.map(::torrentOf)
     }
 
@@ -120,25 +122,31 @@ internal class LocalTorrentClient(
     }
 
     override suspend fun setNativeQueue(reviewed: NativeQueue, field: QueueField, target: QueueTarget) {
-        val observed = reviewed.localActivity ?: throw ClientRefusedException("Refresh this device’s queue")
-        val save = saveQueue ?: throw ClientRefusedException("Local queue settings unavailable")
+        val observed = reviewed.localActivity ?: throw ClientRefusedException(tr("local_torrent_client.refresh_this_devices_queue",
+            "Refresh this device’s queue"))
+        val save = saveQueue ?: throw ClientRefusedException(tr("local_torrent_client.local_queue_settings_unavailable",
+            "Local queue settings unavailable"))
         ClientQueueEditor.representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
         val slot = when (field) {
             QueueField.DOWNLOADS -> LocalSlot.DOWNLOADS
             QueueField.SEEDS -> LocalSlot.SEEDS
             QueueField.TOTAL -> LocalSlot.OVERALL
             QueueField.CHECKING -> LocalSlot.CHECKING
-            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> throw ClientRefusedException("qBittorrent setting only")
-            QueueField.STALLED_MINUTES, QueueField.QUEUEING, QueueField.EXEMPT_SLOW -> throw ClientRefusedException("Use Local queue settings")
+            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> throw ClientRefusedException(tr("common.qbittorrent_setting_only",
+                "qBittorrent setting only"))
+            QueueField.STALLED_MINUTES, QueueField.QUEUEING, QueueField.EXEMPT_SLOW -> throw ClientRefusedException(tr("local_torrent_client.use_local_queue_settings",
+                "Use Local queue settings"))
         }
         val count = when (target) {
             QueueTarget.Unlimited -> -1
             is QueueTarget.Slots -> target.count.toInt()
-            is QueueTarget.StoredSlots, is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a limit")
+            is QueueTarget.StoredSlots, is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException(tr("common.choose_a_limit",
+                "Choose a limit"))
         }
         write { running ->
             if (!save(running, observed, slot, count))
-                throw ClientRefusedException("Queue or management state changed. Review again")
+                throw ClientRefusedException(tr("local_torrent_client.queue_or_management_state_changed_review_again",
+                    "Queue or management state changed. Review again"))
         }
     }
 
@@ -167,18 +175,23 @@ internal class LocalTorrentClient(
         val key = ProtocolOperationReceiptOwner.Key(environment.value, id)
         val locator = local.identity.legacyLocator()
         if (local.identity.v2 == null || local.token.isBlank() || !current() || reviewed.move(locator, target, local) == null)
-            return@withContext ClientOperationOutcome.Refused(id, "Review this stopped registration again")
+            return@withContext ClientOperationOutcome.Refused(id, tr("local_torrent_client.review_this_stopped_registration_again",
+                "Review this stopped registration again"))
         val ticket = owner.begin(key, local.token, ProtocolOperationKind.QUEUE_ORDER)
-            ?: return@withContext ClientOperationOutcome.Refused(id, "Check the previous operation first")
+            ?: return@withContext ClientOperationOutcome.Refused(id, tr("common.check_the_previous_operation_first",
+                "Check the previous operation first"))
         try {
             val result = withContext(ClientOperationWriteBoundary {
-                if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException("Queue review changed")
+                if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException(tr("local_torrent_client.queue_review_changed",
+                    "Queue review changed"))
             }) { moveStopped(locator, reviewed, target, local) }
-            val outcome = if (result.hash != locator) ClientOperationOutcome.Uncertain(id, "Unexpected queue response")
+            val outcome = if (result.hash != locator) ClientOperationOutcome.Uncertain(id, tr("local_torrent_client.unexpected_queue_response",
+                "Unexpected queue response"))
                 else result.under(id)
             owner.complete(ticket, outcome)
             if (owner.receipt(key)?.clearancePending == true)
-                ClientOperationOutcome.Uncertain(id, "Queue receipt could not be cleared") else outcome
+                ClientOperationOutcome.Uncertain(id, tr("local_torrent_client.queue_receipt_could_not_be_cleared",
+                    "Queue receipt could not be cleared")) else outcome
         } finally { owner.cancel(ticket) }
     }
 
@@ -218,20 +231,25 @@ internal class LocalTorrentClient(
     override suspend fun files(hash: String): List<ClientFile> = withContext(io) {
         val exact = ClientHashes.requireHash(hash)
         val running = engine() ?: throw IOException(ENGINE_UNAVAILABLE)
-        val status = running.status(exact) ?: throw IOException("Transfer is not in this client")
+        val status = running.status(exact) ?: throw IOException(tr("common.transfer_is_not_in_this_client",
+            "Transfer is not in this client"))
         if (!status.metadataKnown) return@withContext emptyList()
-        val files = running.files(exact) ?: throw IOException("This transfer's files could not be read")
+        val files = running.files(exact) ?: throw IOException(tr("local_torrent_client.this_transfers_files_could_not_be_read",
+            "This transfer's files could not be read"))
         files.map(::fileOf)
     }
 
     override suspend fun searchFiles(hash: String, maxFiles: Int): List<ClientFile> = withContext(io) {
         val exact = ClientHashes.requireHash(hash)
         val running = engine() ?: throw IOException(ENGINE_UNAVAILABLE)
-        val status = running.status(exact) ?: throw IOException("Transfer is not in this client")
+        val status = running.status(exact) ?: throw IOException(tr("common.transfer_is_not_in_this_client",
+            "Transfer is not in this client"))
         if (!status.metadataKnown) return@withContext emptyList()
         val files = running.readSearchFiles(exact, maxFiles)
-            ?: throw IOException("This transfer's file roster could not be confirmed")
-        if (engine() !== running) throw IOException("Local engine changed during file search")
+            ?: throw IOException(tr("local_torrent_client.this_transfers_file_roster_could_not_be",
+                "This transfer's file roster could not be confirmed"))
+        if (engine() !== running) throw IOException(tr("local_torrent_client.local_engine_changed_during_file_search",
+            "Local engine changed during file search"))
         files.map(::fileOf)
     }
 
@@ -239,16 +257,19 @@ internal class LocalTorrentClient(
         val hash = request.source.infoHash
         if (request.hasFileChoices) {
             val source = request.source as? ClientAddSource.TorrentFile
-                ?: throw ClientRefusedException("File choices need reviewed metainfo")
+                ?: throw ClientRefusedException(tr("common.file_choices_need_reviewed_metainfo", "File choices need reviewed metainfo"))
             if (!ClientFileLayout.reviewMatches(source.preview, request.reviewedChoices.mapValues { it.value.path }))
-                throw ClientRefusedException("File choices no longer match the reviewed metainfo; nothing was added")
+                throw ClientRefusedException(tr("common.file_choices_no_longer_match_the_reviewed",
+                    "File choices no longer match the reviewed metainfo; nothing was added"))
         }
         val folder = withContext(io) {
             RemoteWriteOwnerFence.check()
             places.resolve(request.directory)
         } ?: throw ClientRefusedException(
-                if (request.directory == null) "No verified download location on this device"
-                else "That folder is not a verified download location on this device")
+                if (request.directory == null) tr("local_torrent_client.no_verified_download_location_on_this_device",
+                    "No verified download location on this device")
+                else tr("local_torrent_client.that_folder_is_not_a_verified_download",
+                    "That folder is not a verified download location on this device"))
         write(forAdd = true) { running ->
             if (request.startNow) requireStartLimits(running)
             RemoteWriteOwnerFence.check()
@@ -256,7 +277,8 @@ internal class LocalTorrentClient(
                 // A Refused after the native write boundary (read-back or
                 // stop-enforcement failure) can leave a registered handle.
                 if (running.status(hash) == null) throw ClientRefusedException(added.reason)
-                throw ClientWriteUncertainException("The local engine did not confirm this Add")
+                throw ClientWriteUncertainException(tr("local_torrent_client.the_local_engine_did_not_confirm_this",
+                    "The local engine did not confirm this Add"))
             }
             when (val source = request.source) {
                 is ClientAddSource.Magnet -> {
@@ -283,11 +305,13 @@ internal class LocalTorrentClient(
                     (result.added as? LocalAddResult.Refused)?.let(::refusedOrUncertain)
                     if (result.skipOutcome == LocalFileBatchOutcome.UNCERTAIN ||
                         result.priorityOutcome == LocalFileBatchOutcome.UNCERTAIN)
-                        throw ClientWriteUncertainException("Added stopped; file choices not confirmed")
+                        throw ClientWriteUncertainException(tr("local_torrent_client.added_stopped_file_choices_not_confirmed",
+                            "Added stopped; file choices not confirmed"))
                     // Not confirmed: registered stopped; the shared readback reports it.
                     when (result.start?.outcome) {
                         LocalCommandOutcome.VERIFIED -> notifyStarted()
-                        LocalCommandOutcome.UNCERTAIN -> throw ClientWriteUncertainException("Added; Start was not confirmed")
+                        LocalCommandOutcome.UNCERTAIN -> throw ClientWriteUncertainException(tr("common.added_start_was_not_confirmed",
+                            "Added; Start was not confirmed"))
                         // Registered stopped (e.g. the destination holds unreviewed
                         // files). The shared readback reports Start as not observed.
                         else -> Unit
@@ -301,10 +325,12 @@ internal class LocalTorrentClient(
         setStartedReviewed(hash, started, torrent(hash)?.localRegistration)
 
     private fun reviewedV1(running: LocalTorrentEngine, exact: String, registration: LocalJobRegistration?): LocalTransferStatus {
-        val row = running.exactStatus(exact) ?: throw ClientRefusedException("Transfer is not in this client")
+        val row = running.exactStatus(exact) ?: throw ClientRefusedException(tr("common.transfer_is_not_in_this_client",
+            "Transfer is not in this client"))
         if (row.nativeReviewToken.isBlank() || torrentOf(row).localRegistration != registration ||
             row.verifiedV2Identity != null || (row.metadataKnown && row.identityUnresolved))
-            throw ClientRefusedException("Review this registration in Local Details")
+            throw ClientRefusedException(tr("local_torrent_client.review_this_registration_in_local_details",
+                "Review this registration in Local Details"))
         return row
     }
 
@@ -347,8 +373,10 @@ internal class LocalTorrentClient(
             }
             val row = reviewedV1(running, exact, registration)
             if (started && !row.metadataKnown && running.exportMagnetWithoutMetadata(exact) == null)
-                throw ClientRefusedException("Review magnet topics and selected files in Local Details first")
-            if (started && row.selectionHeld) throw ClientRefusedException("Review selected files in Local Details first")
+                throw ClientRefusedException(tr("local_torrent_client.review_magnet_topics_and_selected_files_in",
+                    "Review magnet topics and selected files in Local Details first"))
+            if (started && row.selectionHeld) throw ClientRefusedException(tr("local_torrent_client.review_selected_files_in_local_details_first",
+                "Review selected files in Local Details first"))
             if (row.stopped != started) return@write
             val result = running.toggleReviewed(row)
             when (result.outcome) {
@@ -356,25 +384,30 @@ internal class LocalTorrentClient(
                     // Best-effort durable Stop checkpoint; a failed save never
                     // turns a verified Stop into an unknown command.
                     else result.status?.let { stopped -> runCatching { running.saveReviewedStop(stopped) } }
-                LocalCommandOutcome.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
+                LocalCommandOutcome.NOT_FOUND -> throw ClientRefusedException(tr("common.transfer_is_not_in_this_client",
+                    "Transfer is not in this client"))
                 LocalCommandOutcome.REFUSED -> throw ClientRefusedException(
-                    result.refusalReason ?: if (started) "The local engine refused Start; review this transfer's folder first"
-                    else "The local engine refused Stop")
-                LocalCommandOutcome.UNCERTAIN -> throw ClientWriteUncertainException("Local lifecycle change not confirmed")
+                    result.refusalReason ?: if (started) tr("local_torrent_client.the_local_engine_refused_start_review_this",
+                        "The local engine refused Start; review this transfer's folder first")
+                    else tr("local_torrent_client.the_local_engine_refused_stop", "The local engine refused Stop"))
+                LocalCommandOutcome.UNCERTAIN -> throw ClientWriteUncertainException(tr("local_torrent_client.local_lifecycle_change_not_confirmed",
+                    "Local lifecycle change not confirmed"))
             }
         }
     }
 
     private fun requireStartLimits(running: LocalTorrentEngine) {
         if (!speedConfirmedForStart(running)) throw ClientRefusedException(
-            "The Local speed limits could not be verified. Review Speed limits before starting.")
+            tr("common.the_local_speed_limits_could_not_be",
+                "The Local speed limits could not be verified. Review Speed limits before starting."))
     }
 
     override suspend fun remove(hash: String, deleteData: Boolean) =
         removeReviewed(hash, deleteData, torrent(hash)?.localRegistration)
 
     override suspend fun removeReviewed(hash: String, deleteData: Boolean, registration: LocalJobRegistration?) {
-        if (registration == null) throw ClientRefusedException("Missing Local removal review")
+        if (registration == null) throw ClientRefusedException(tr("local_torrent_client.missing_local_removal_review",
+            "Missing Local removal review"))
         removeChecked(hash, deleteData, reviewedOwner = registration) {}
     }
 
@@ -393,12 +426,15 @@ internal class LocalTorrentClient(
             // Throws, before anything changes, when the reviewed connections are no longer current.
             RemoteWriteOwnerFence.check()
             if (target !in 0..LocalTransferCap.MAX)
-                ClientOperationOutcome.Refused(key, "This limit is outside what this device can hold")
+                ClientOperationOutcome.Refused(key, tr("local_torrent_client.this_limit_is_outside_what_this_device",
+                    "This limit is outside what this device can hold"))
             else when (withContext(io) { running.applyTransferCap(cap, target.toInt()) { true } }) {
                 LocalCapResult.SAVED, LocalCapResult.UNCHANGED -> ClientOperationOutcome.Verified(key, null)
-                LocalCapResult.LIVE -> ClientOperationOutcome.Pending(key, null, "The limit applies now but was not saved for a restart")
-                LocalCapResult.REFUSED -> ClientOperationOutcome.Refused(key, "The transfer changed")
-                LocalCapResult.UNKNOWN -> ClientOperationOutcome.Uncertain(key, "The limit was not confirmed")
+                LocalCapResult.LIVE -> ClientOperationOutcome.Pending(key, null, tr("local_torrent_client.the_limit_applies_now_but_was_not",
+                    "The limit applies now but was not saved for a restart"))
+                LocalCapResult.REFUSED -> ClientOperationOutcome.Refused(key, tr("common.the_transfer_changed", "The transfer changed"))
+                LocalCapResult.UNKNOWN -> ClientOperationOutcome.Uncertain(key, tr("common.the_limit_was_not_confirmed",
+                    "The limit was not confirmed"))
             }
         }
     }
@@ -413,12 +449,15 @@ internal class LocalTorrentClient(
         val locator = identity.legacyLocator()
         val row = running.exactStatus(locator) ?: run {
             val inventory = running.completeIdentityInventory()
-                ?: throw IOException("The local inventory is not complete right now")
-            if (locator in inventory) throw IOException("The local inventory changed during the read")
+                ?: throw IOException(tr("local_torrent_client.the_local_inventory_is_not_complete_right",
+                    "The local inventory is not complete right now"))
+            if (locator in inventory) throw IOException(tr("local_torrent_client.the_local_inventory_changed_during_the_read",
+                "The local inventory changed during the read"))
             return null
         }
         if (row.verifiedV2Identity != identity || row.identityUnresolved || !row.metadataKnown ||
-            row.nativeReviewToken.isBlank()) throw IOException("Review this registration in Local Details")
+            row.nativeReviewToken.isBlank()) throw IOException(tr("local_torrent_client.review_this_registration_in_local_details",
+                "Review this registration in Local Details"))
         return FullJob(identity, row.name.ifBlank { locator }, runStateOf(row), row.savePath,
             LocalJobRegistration(row.nativeReviewToken, row.savePath))
     }
@@ -436,12 +475,15 @@ internal class LocalTorrentClient(
         var sent = false
         return try {
             val folder = withContext(io) { places.resolve(null) }
-                ?: return ClientOperationOutcome.Refused(key, "No verified download location on this device")
+                ?: return ClientOperationOutcome.Refused(key, tr("local_torrent_client.no_verified_download_location_on_this_device",
+                    "No verified download location on this device"))
             if (approvedFolder != null && folder.path != approvedFolder)
-                return ClientOperationOutcome.Refused(key, "This device's download location changed; nothing was added")
+                return ClientOperationOutcome.Refused(key, tr("local_torrent_client.this_devices_download_location_changed_nothing_was",
+                    "This device's download location changed; nothing was added"))
             var added: LocalAddResult? = null
             write(forAdd = true) { running ->
-                if (fullJobIn(running, identity) != null) throw ClientRefusedException("This device already has this job")
+                if (fullJobIn(running, identity) != null) throw ClientRefusedException(tr("local_torrent_client.this_device_already_has_this_job",
+                    "This device already has this job"))
                 RemoteWriteOwnerFence.check()
                 beforeWrite()
                 sent = true
@@ -452,19 +494,23 @@ internal class LocalTorrentClient(
             (added as? LocalAddResult.Refused)?.let {
                 // Nothing registered is a refusal; anything left behind stays uncertain.
                 return if (row == null) ClientOperationOutcome.Refused(key, it.reason)
-                else ClientOperationOutcome.Uncertain(key, "The local engine did not confirm this Add")
+                else ClientOperationOutcome.Uncertain(key, tr("local_torrent_client.the_local_engine_did_not_confirm_this",
+                    "The local engine did not confirm this Add"))
             }
             // A stopped Add may still be hash-checking files already in the folder; it stops by itself.
             if (row != null && row.runState in setOf(ClientRunState.STOPPED, ClientRunState.CHECKING))
                 ClientOperationOutcome.Verified(key, null)
-            else ClientOperationOutcome.Pending(key, null, "Check the stopped registration on this device")
+            else ClientOperationOutcome.Pending(key, null, tr("local_torrent_client.check_the_stopped_registration_on_this_device",
+                "Check the stopped registration on this device"))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (refused: ClientRefusedException) {
-            ClientOperationOutcome.Refused(key, refused.message ?: "Nothing was added")
+            ClientOperationOutcome.Refused(key, refused.message ?: tr("local_torrent_client.nothing_was_added", "Nothing was added"))
         } catch (_: Exception) {
-            if (sent) ClientOperationOutcome.Uncertain(key, "The local engine did not confirm this Add")
-            else ClientOperationOutcome.Refused(key, "This device could not be checked; nothing was added")
+            if (sent) ClientOperationOutcome.Uncertain(key, tr("local_torrent_client.the_local_engine_did_not_confirm_this",
+                "The local engine did not confirm this Add"))
+            else ClientOperationOutcome.Refused(key, tr("local_torrent_client.this_device_could_not_be_checked_nothing",
+                "This device could not be checked; nothing was added"))
         }
     }
 
@@ -476,27 +522,30 @@ internal class LocalTorrentClient(
             write { running ->
                 val row = running.exactStatus(locator)
                 if (row == null || fullJobIn(running, job.identity)?.registration != job.registration)
-                    throw ClientRefusedException("The source job changed; source kept")
+                    throw ClientRefusedException(tr("common.the_source_job_changed_source_kept", "The source job changed; source kept"))
                 RemoteWriteOwnerFence.check()
                 beforeWrite()
                 sent = true
                 if (!running.removeKeepingDataIfMatching(locator, row.name, row.savePath, row.nativeReviewToken))
-                    throw ClientWriteUncertainException("Local Remove not confirmed")
+                    throw ClientWriteUncertainException(tr("local_torrent_client.local_remove_not_confirmed", "Local Remove not confirmed"))
             }
             if (fullJob(job.identity) == null) ClientOperationOutcome.Verified(key, null)
-            else ClientOperationOutcome.Pending(key, null, "Still registered")
+            else ClientOperationOutcome.Pending(key, null, tr("common.still_registered", "Still registered"))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (refused: ClientRefusedException) {
-            ClientOperationOutcome.Refused(key, refused.message ?: "Source job kept")
+            ClientOperationOutcome.Refused(key, refused.message ?: tr("local_torrent_client.source_job_kept", "Source job kept"))
         } catch (_: Exception) {
-            if (sent) ClientOperationOutcome.Uncertain(key, "Check the original job without retrying")
-            else ClientOperationOutcome.Refused(key, "Could not verify the source before removing its job")
+            if (sent) ClientOperationOutcome.Uncertain(key, tr("common.check_the_original_job_without_retrying",
+                "Check the original job without retrying"))
+            else ClientOperationOutcome.Refused(key, tr("common.could_not_verify_the_source_before_removing",
+                "Could not verify the source before removing its job"))
         }
     }
 
     override suspend fun removeCopiedJob(hash: String, original: LocalJobRegistration?, beforeWrite: () -> Unit) {
-        if (original == null) throw ClientRefusedException("Missing Local Copy receipt")
+        if (original == null) throw ClientRefusedException(tr("local_torrent_client.missing_local_copy_receipt",
+            "Missing Local Copy receipt"))
         removeChecked(hash, deleteData = false, original = original, beforeWrite = beforeWrite)
     }
 
@@ -504,41 +553,54 @@ internal class LocalTorrentClient(
         original: LocalJobRegistration? = null, reviewedOwner: LocalJobRegistration? = null, beforeWrite: () -> Unit) {
         val exact = ClientHashes.requireHash(hash)
         write { running ->
-            val reviewed = running.status(exact) ?: throw ClientRefusedException("Transfer is not in this client")
+            val reviewed = running.status(exact) ?: throw ClientRefusedException(tr("common.transfer_is_not_in_this_client",
+                "Transfer is not in this client"))
             if (reviewed.nativeReviewToken.isBlank() || !reviewed.savePath.startsWith("/"))
-                throw ClientRefusedException("This transfer's identity cannot be verified right now")
+                throw ClientRefusedException(tr("local_torrent_client.this_transfers_identity_cannot_be_verified_right",
+                    "This transfer's identity cannot be verified right now"))
             if (reviewedOwner != null && (reviewedOwner != torrentOf(reviewed).localRegistration ||
                     reviewed.verifiedV2Identity != null || reviewed.metadataKnown && reviewed.identityUnresolved))
-                throw ClientRefusedException("Review this registration in Local Details before removing it")
+                throw ClientRefusedException(tr("local_torrent_client.review_this_registration_in_local_details_before",
+                    "Review this registration in Local Details before removing it"))
             if (original != null && (original != torrentOf(reviewed).localRegistration ||
                     (reviewed.metadataKnown && reviewed.identityUnresolved) || reviewed.verifiedV2Identity != null ||
                     (!reviewed.metadataKnown && running.exportMagnetWithoutMetadata(exact) == null)))
-                throw ClientRefusedException("The copied Local registration changed. Source kept.")
+                throw ClientRefusedException(tr("local_torrent_client.the_copied_local_registration_changed_source_kept",
+                    "The copied Local registration changed. Source kept."))
             if (!deleteData) {
                 beforeWrite()
                 if (!running.removeKeepingDataIfMatching(
                         exact, reviewed.name, reviewed.savePath, reviewed.nativeReviewToken)) {
                     if (running.status(exact)?.nativeReviewToken != reviewed.nativeReviewToken)
-                        throw ClientWriteUncertainException("Local Remove not confirmed")
-                    throw ClientRefusedException("The local engine refused Remove")
+                        throw ClientWriteUncertainException(tr("local_torrent_client.local_remove_not_confirmed",
+                            "Local Remove not confirmed"))
+                    throw ClientRefusedException(tr("local_torrent_client.the_local_engine_refused_remove",
+                        "The local engine refused Remove"))
                 }
                 return@write
             }
             if (!reviewed.metadataKnown)
-                throw ClientRefusedException("Remove + data needs this transfer's file list")
+                throw ClientRefusedException(tr("local_torrent_client.remove_data_needs_this_transfers_file_list",
+                    "Remove + data needs this transfer's file list"))
             val receipt = running.removeReviewedPayload(reviewed)
             when (receipt.dispatch) {
                 LocalDeleteDataDispatch.REFUSED ->
-                    throw ClientRefusedException("Remove + data refused: " + (receipt.reason ?: "review is stale"))
-                LocalDeleteDataDispatch.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
+                    throw ClientRefusedException(tr("local_torrent_client.remove_data_refused",
+                        "Remove + data refused: {reason}",
+                        (receipt.reason ?: tr("local_torrent_client.review_is_stale",
+                        "review is stale"))))
+                LocalDeleteDataDispatch.NOT_FOUND -> throw ClientRefusedException(tr("common.transfer_is_not_in_this_client",
+                    "Transfer is not in this client"))
                 LocalDeleteDataDispatch.REQUESTED, LocalDeleteDataDispatch.UNCERTAIN -> Unit
             }
             when (receipt.awaitReadback(deleteReadbackTimeoutMs)) {
                 LocalDeleteDataReadback.ABSENT -> Unit
                 LocalDeleteDataReadback.UNAVAILABLE -> throw ClientPostWritePendingException(
-                    "Deletion of downloaded files is not yet independently verified")
+                    tr("local_torrent_client.deletion_of_downloaded_files_is_not_yet",
+                        "Deletion of downloaded files is not yet independently verified"))
                 LocalDeleteDataReadback.STILL_PRESENT, LocalDeleteDataReadback.NATIVE_FAILED ->
-                    throw ClientWriteUncertainException("Native deletion did not finish; some files remain")
+                    throw ClientWriteUncertainException(tr("local_torrent_client.native_deletion_did_not_finish_some_files",
+                        "Native deletion did not finish; some files remain"))
             }
         }
     }
@@ -553,10 +615,11 @@ internal class LocalTorrentClient(
     ) {
         val exact = ClientHashes.requireHash(hash)
         write { running ->
-            val current = running.files(exact) ?: throw ClientRefusedException("Files are not available")
+            val current = running.files(exact) ?: throw ClientRefusedException(tr("local_torrent_client.files_are_not_available",
+                "Files are not available"))
             if (!current.map { it.index }.toSet().containsAll(priorities.keys) ||
                 !validateSnapshot(current.map(::fileOf)))
-                throw ClientRefusedException("File list changed; refresh first")
+                throw ClientRefusedException(tr("common.file_list_changed_refresh_first", "File list changed; refresh first"))
             val changes = current.mapNotNull { file ->
                 val wanted = priorities[file.index] ?: return@mapNotNull null
                 if (priorityOf(file) == wanted) return@mapNotNull null
@@ -565,15 +628,19 @@ internal class LocalTorrentClient(
             RemoteWriteOwnerFence.check()
             when (running.applyClientPriorities(exact, current, changes, verified)) {
                 LocalFileBatchOutcome.VERIFIED, LocalFileBatchOutcome.UNCHANGED -> Unit
-                LocalFileBatchOutcome.STALE_REVIEW -> throw ClientRefusedException("Review this transfer in Local Details")
-                LocalFileBatchOutcome.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
-                LocalFileBatchOutcome.UNCERTAIN -> throw ClientWriteUncertainException("Local file priorities or save not confirmed")
+                LocalFileBatchOutcome.STALE_REVIEW -> throw ClientRefusedException(tr("local_torrent_client.review_this_transfer_in_local_details",
+                    "Review this transfer in Local Details"))
+                LocalFileBatchOutcome.NOT_FOUND -> throw ClientRefusedException(tr("common.transfer_is_not_in_this_client",
+                    "Transfer is not in this client"))
+                LocalFileBatchOutcome.UNCERTAIN -> throw ClientWriteUncertainException(tr("local_torrent_client.local_file_priorities_or_save_not_confirmed",
+                    "Local file priorities or save not confirmed"))
             }
         }
     }
 
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) {
-        throw ClientRefusedException("Changing a local transfer's folder is not supported here")
+        throw ClientRefusedException(tr("local_torrent_client.changing_a_local_transfers_folder_is_not",
+            "Changing a local transfer's folder is not supported here"))
     }
 
     override val observesRecheckCompletionOnReturn = true
@@ -585,9 +652,12 @@ internal class LocalTorrentClient(
         write { running ->
             when (running.recheckRegistration(reviewedV1(running, exact, registration)).outcome) {
                 LocalCommandOutcome.VERIFIED -> Unit
-                LocalCommandOutcome.REFUSED -> throw ClientRefusedException("Stop this transfer before rechecking it")
-                LocalCommandOutcome.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
-                LocalCommandOutcome.UNCERTAIN -> throw ClientWriteUncertainException("Local recheck not confirmed")
+                LocalCommandOutcome.REFUSED -> throw ClientRefusedException(tr("local_torrent_client.stop_this_transfer_before_rechecking_it",
+                    "Stop this transfer before rechecking it"))
+                LocalCommandOutcome.NOT_FOUND -> throw ClientRefusedException(tr("common.transfer_is_not_in_this_client",
+                    "Transfer is not in this client"))
+                LocalCommandOutcome.UNCERTAIN -> throw ClientWriteUncertainException(tr("local_torrent_client.local_recheck_not_confirmed",
+                    "Local recheck not confirmed"))
             }
         }
     }
@@ -622,8 +692,9 @@ internal class LocalTorrentClient(
         }
 
     internal companion object {
-        const val ENGINE_UNAVAILABLE = "The local engine is not running"
-        const val LOCKED = "Another change to this device's transfers is in progress; refresh first"
+        val ENGINE_UNAVAILABLE: String get() = tr("common.the_local_engine_is_not_running", "The local engine is not running")
+        val LOCKED: String get() = tr("local_torrent_client.another_change_to_this_devices_transfers_is",
+            "Another change to this device's transfers is in progress; refresh first")
         private val QUEUE_READBACK_DELAYS_MS = listOf(0L, 100L, 300L, 600L)
 
         val CAPABILITIES = setOf(

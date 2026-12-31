@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Proposed qBittorrent topics cannot display or replace a prior document's name. */
 internal val UnifiedTransferObservation.aliasOwner: UnifiedTransferKey?
@@ -29,7 +30,8 @@ internal data class CombinedAliasRequest(
     val key: UnifiedTransferKey,
     val aliasScope: String
 ) {
-    init { require(aliasScope.isNotBlank()) { "Alias lookups need an explicit environment scope" } }
+    init { require(aliasScope.isNotBlank()) { tr("transfer_alias_projection.alias_lookups_need_an_explicit_environment_scope",
+        "Alias lookups need an explicit environment scope") } }
 }
 
 /**

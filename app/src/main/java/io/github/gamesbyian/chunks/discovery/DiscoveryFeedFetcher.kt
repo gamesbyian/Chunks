@@ -18,6 +18,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
 import java.net.UnknownHostException
+import io.github.gamesbyian.chunks.l10n.tr
 
 sealed class FeedFetch {
     data class Fetched(val parse: FeedParse.Parsed, val fetchedAtMillis: Long) : FeedFetch()
@@ -68,7 +69,7 @@ class DiscoveryFeedFetcher private constructor(
         if (!current()) return FeedFetch.Stopped
         val start = when (val check = TorrentLinkCheck.inspect(feedUrl)) {
             is TorrentLinkCheck.Fetchable -> check.uri
-            is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.message))
+            is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.kind))
             TorrentLinkCheck.NotALink -> return FeedFetch.Refused(NOT_HTTPS)
         }
         val signIn = source?.signIn
@@ -90,7 +91,7 @@ class DiscoveryFeedFetcher private constructor(
             val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {
                 is TorrentLinkCheck.Fetchable -> check
                 is TorrentLinkCheck.Problem -> return FeedFetch.Refused(
-                    if (check.message == TorrentLinkCheck.PLAIN_HTTP) DOWNGRADE else feedProblem(check.message))
+                    if (check.kind == TorrentLinkCheck.Problem.Kind.PLAIN_HTTP) DOWNGRADE else feedProblem(check.kind))
                 TorrentLinkCheck.NotALink -> return FeedFetch.Refused(UNEXPECTED)
             }
             // A redirect may introduce a Chunks snapshot but cannot remove or replace its digest.
@@ -143,10 +144,10 @@ class DiscoveryFeedFetcher private constructor(
             } catch (refused: TorrentLinkTransportRefusal) {
                 if (!current()) return FeedFetch.Stopped
                 if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
-                return FeedFetch.Refused(when (refused.reason) {
-                    TorrentLinkResult.LOCAL_NETWORK -> LOCAL_NETWORK
-                    TorrentLinkResult.PROXY -> PROXY
-                    else -> UNEXPECTED
+                return FeedFetch.Refused(when (refused.kind) {
+                    TorrentLinkTransportRefusal.Kind.LOCAL_NETWORK -> LOCAL_NETWORK
+                    TorrentLinkTransportRefusal.Kind.PROXY -> PROXY
+                    TorrentLinkTransportRefusal.Kind.OTHER -> UNEXPECTED
                 })
             } catch (failure: IOException) {
                 if (!current()) return FeedFetch.Stopped
@@ -169,10 +170,10 @@ class DiscoveryFeedFetcher private constructor(
         return "$scheme://$host:$port"
     }
 
-    private fun feedProblem(message: String) = when (message) {
-        TorrentLinkCheck.PLAIN_HTTP -> NOT_HTTPS
-        TorrentLinkCheck.CREDENTIALS -> CREDENTIALS
-        else -> UNSUPPORTED
+    private fun feedProblem(kind: TorrentLinkCheck.Problem.Kind) = when (kind) {
+        TorrentLinkCheck.Problem.Kind.PLAIN_HTTP -> NOT_HTTPS
+        TorrentLinkCheck.Problem.Kind.CREDENTIALS -> CREDENTIALS
+        TorrentLinkCheck.Problem.Kind.OTHER -> UNSUPPORTED
     }
 
     companion object {
@@ -183,24 +184,44 @@ class DiscoveryFeedFetcher private constructor(
 
         internal fun intake(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate, feedRoute(WebTraffic.INTAKE_FEEDS))
 
-        const val SNAPSHOT_CHANGED = "The feed does not match the Chunks snapshot link. Ask the publisher for a current link."
-        const val NOT_HTTPS = "Chunks reads feeds over HTTPS only. Use the feed's https:// address."
-        const val CREDENTIALS = "This feed address contains a username or password. Chunks does not send those."
-        const val UNSUPPORTED = "This feed address cannot be used. Check that it is a complete https:// address."
-        const val CROSS_SITE = "This source redirected to a different site. Chunks stopped to keep its address and sign-in private."
-        const val DOWNGRADE = "The feed redirected to an insecure http:// address, so Chunks stopped."
-        const val LOCAL_NETWORK = "This source is on a private network or this device. Allow a private address where you add sources, or use a public HTTPS address."
-        const val PROXY = "Chunks cannot verify the destination behind this network proxy, so the feed was not read."
-        const val NO_HOST = "The feed's site could not be found. Check the address or your connection."
-        const val TIMEOUT = "The feed's site did not answer in time. You can try again."
-        const val OFFLINE = "The feed could not be read. Check your connection and try again."
-        const val TOO_MANY_REDIRECTS = "The feed redirected too many times."
-        const val REFUSED = "The site refused this feed. Its key may have expired or been revoked."
-        const val SIGN_IN_REQUIRED = "This feed requires its own sign-in. Save a sign-in for this source before reading it."
-        const val SIGN_IN_EXPIRED = "This feed’s saved sign-in expired. Replace it before reading this source."
-        const val SIGN_IN_REFUSED = "The feed refused this sign-in. Check its permission or replace it for this source."
-        const val NOT_FOUND = "The site says this feed no longer exists."
-        const val BUSY = "The feed's site is busy or limiting requests. Try again later."
-        const val UNEXPECTED = "The feed's site returned an unexpected response."
+        val SNAPSHOT_CHANGED: String get() = tr("discovery.discovery_feed_fetcher.the_feed_does_not_match_the_chunks",
+            "The feed does not match the Chunks snapshot link. Ask the publisher for a current link.")
+        val NOT_HTTPS: String get() = tr("discovery.discovery_feed_fetcher.chunks_reads_feeds_over_https_only_use",
+            "Chunks reads feeds over HTTPS only. Use the feed's https:// address.")
+        val CREDENTIALS: String get() = tr("discovery.discovery_feed_fetcher.this_feed_address_contains_a_username_or",
+            "This feed address contains a username or password. Chunks does not send those.")
+        val UNSUPPORTED: String get() = tr("discovery.discovery_feed_fetcher.this_feed_address_cannot_be_used_check",
+            "This feed address cannot be used. Check that it is a complete https:// address.")
+        val CROSS_SITE: String get() = tr("discovery.discovery_feed_fetcher.this_source_redirected_to_a_different_site",
+            "This source redirected to a different site. Chunks stopped to keep its address and sign-in private.")
+        val DOWNGRADE: String get() = tr("discovery.discovery_feed_fetcher.the_feed_redirected_to_an_insecure_http",
+            "The feed redirected to an insecure http:// address, so Chunks stopped.")
+        val LOCAL_NETWORK: String get() = tr("discovery.discovery_feed_fetcher.this_source_is_on_a_private_network",
+            "This source is on a private network or this device. Allow a private address where you add sources, or use a public HTTPS " +
+            "address.")
+        val PROXY: String get() = tr("discovery.discovery_feed_fetcher.chunks_cannot_verify_the_destination_behind_this",
+            "Chunks cannot verify the destination behind this network proxy, so the feed was not read.")
+        val NO_HOST: String get() = tr("discovery.discovery_feed_fetcher.the_feeds_site_could_not_be_found",
+            "The feed's site could not be found. Check the address or your connection.")
+        val TIMEOUT: String get() = tr("discovery.discovery_feed_fetcher.the_feeds_site_did_not_answer_in",
+            "The feed's site did not answer in time. You can try again.")
+        val OFFLINE: String get() = tr("discovery.discovery_feed_fetcher.the_feed_could_not_be_read_check",
+            "The feed could not be read. Check your connection and try again.")
+        val TOO_MANY_REDIRECTS: String get() = tr("discovery.discovery_feed_fetcher.the_feed_redirected_too_many_times",
+            "The feed redirected too many times.")
+        val REFUSED: String get() = tr("discovery.discovery_feed_fetcher.the_site_refused_this_feed_its_key",
+            "The site refused this feed. Its key may have expired or been revoked.")
+        val SIGN_IN_REQUIRED: String get() = tr("discovery.discovery_feed_fetcher.this_feed_requires_its_own_sign_in",
+            "This feed requires its own sign-in. Save a sign-in for this source before reading it.")
+        val SIGN_IN_EXPIRED: String get() = tr("discovery.discovery_feed_fetcher.this_feeds_saved_sign_in_expired_replace",
+            "This feed’s saved sign-in expired. Replace it before reading this source.")
+        val SIGN_IN_REFUSED: String get() = tr("discovery.discovery_feed_fetcher.the_feed_refused_this_sign_in_check",
+            "The feed refused this sign-in. Check its permission or replace it for this source.")
+        val NOT_FOUND: String get() = tr("discovery.discovery_feed_fetcher.the_site_says_this_feed_no_longer",
+            "The site says this feed no longer exists.")
+        val BUSY: String get() = tr("discovery.discovery_feed_fetcher.the_feeds_site_is_busy_or_limiting",
+            "The feed's site is busy or limiting requests. Try again later.")
+        val UNEXPECTED: String get() = tr("discovery.discovery_feed_fetcher.the_feeds_site_returned_an_unexpected_response",
+            "The feed's site returned an unexpected response.")
     }
 }

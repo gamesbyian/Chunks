@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One transfer's own limits, reviewed in any run state. Piece order can be changed only while it is stopped, so a
@@ -68,7 +69,8 @@ internal data class ClientTransferLimits(
 
     suspend fun change(field: String, target: Long, read: suspend () -> ClientTransferLimits,
         write: suspend (beforeWrite: () -> Unit) -> Unit): ClientOperationOutcome {
-        fun refused() = ClientOperationOutcome.Refused(hash, "Review the transfer and its settings again.")
+        fun refused() = ClientOperationOutcome.Refused(hash, tr("rpc.client_transfer_limits.review_the_transfer_and_its_settings_again",
+            "Review the transfer and its settings again."))
         val context = currentCoroutineContext()
         val boundary = context[ClientOperationWriteBoundary] ?: return refused()
         val expected = proposed(field, target) ?: return refused()
@@ -82,11 +84,13 @@ internal data class ClientTransferLimits(
                 sent = true
             }
             if (sent && read() == expected) ClientOperationOutcome.Verified(hash, null)
-            else ClientOperationOutcome.Pending(hash, null, "The transfer settings were not confirmed.")
+            else ClientOperationOutcome.Pending(hash, null, tr("rpc.client_transfer_limits.the_transfer_settings_were_not_confirmed",
+                "The transfer settings were not confirmed."))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (sent) ClientOperationOutcome.Uncertain(hash, "Check the transfer settings before continuing.") else refused()
+            if (sent) ClientOperationOutcome.Uncertain(hash, tr("rpc.client_transfer_limits.check_the_transfer_settings_before_continuing",
+                "Check the transfer settings before continuing.")) else refused()
         }
     }
 

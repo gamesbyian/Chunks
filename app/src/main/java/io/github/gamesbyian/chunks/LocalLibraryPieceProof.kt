@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Match native payload ordinals (excluding padding) once, before wanted/Skip filtering. */
 internal class LocalLibraryPieceProof private constructor(
@@ -19,27 +20,30 @@ internal class LocalLibraryPieceProof private constructor(
     val identity get() = definition.identity
     val pieceLength get() = definition.pieceLength
     fun member(file: File) = indices[file]?.let { definition.files[it] }
-    class PieceMismatch : IOException("File piece failed verification")
+    class PieceMismatch : IOException(tr("local_library_piece_proof.file_piece_failed_verification", "File piece failed verification"))
 
     /** Positional reads leave the publisher's descriptor offset at zero. */
     fun verify(file: File, expectedSize: Long, expectedSha256: String, cancelled: () -> Boolean,
                read: (offset: Long, block: ByteArray, count: Int) -> Unit) {
-        val index = indices[file] ?: throw IOException("Unreviewed library file")
-        if (definition.files[index].length != expectedSize) throw IOException("File length changed")
+        val index = indices[file] ?: throw IOException(tr("local_library_piece_proof.unreviewed_library_file", "Unreviewed library file"))
+        if (definition.files[index].length != expectedSize) throw IOException(tr("local_library_piece_proof.file_length_changed",
+            "File length changed"))
         val digest = MessageDigest.getInstance("SHA-256")
         var position = 0L
         var ordinal = 0L
         while (position < expectedSize) {
-            val piece = definition.piece(index, ordinal++) ?: throw IOException("Missing file piece")
+            val piece = definition.piece(index, ordinal++) ?: throw IOException(tr("local_library_piece_proof.missing_file_piece",
+                "Missing file piece"))
             if (piece.offsetInFile != position || !piece.matchesBlocks { offset, block, count ->
-                    if (cancelled() || piece.offsetInFile + offset != position) throw IOException("Interrupted file proof")
+                    if (cancelled() || piece.offsetInFile + offset != position) throw IOException(tr("local_library_piece_proof.interrupted_file_proof",
+                        "Interrupted file proof"))
                     read(position, block, count)
                     digest.update(block, 0, count)
                     position += count
                 }) throw PieceMismatch()
         }
         if (cancelled() || position != expectedSize || digest.digest().toHexString() != expectedSha256)
-            throw IOException("Pinned source changed")
+            throw IOException(tr("local_library_piece_proof.pinned_source_changed", "Pinned source changed"))
     }
 
     companion object {

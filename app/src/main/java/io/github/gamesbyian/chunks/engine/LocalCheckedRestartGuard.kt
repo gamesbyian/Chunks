@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Non-mutating restart containment for a checked native job which has already
@@ -27,14 +28,17 @@ internal object LocalCheckedRestartGuard {
         if (nativePaths.isEmpty() || nativePaths.size > maxPaths ||
             verifiedFileBytes.size != nativePaths.size || maxPaths <= 0 ||
             verifiedFileBytes.any { it < 0L }) {
-            return Result.Refused("Native per-file verification state is unavailable")
+            return Result.Refused(tr("engine.local_checked_restart_guard.native_per_file_verification_state_is_unavailable",
+                "Native per-file verification state is unavailable"))
         }
         // Missing or existing regular payload files are conventional torrent
         // inputs. The native piece hashes, not a previous Chunks ownership
         // receipt, decide which bytes can be trusted as complete.
         return when (val all = LocalPayloadCollisionSurvey.inspect(root, nativePaths, maxPaths)) {
             is LocalPayloadCollisionSurvey.Result.Unknown ->
-                Result.Refused("Cannot verify backing paths before restart: " + all.problem)
+                Result.Refused(tr("engine.local_checked_restart_guard.cannot_verify_backing_paths_before_restart",
+                    "Cannot verify backing paths before restart: {problem}",
+                    all.problem))
             else -> Result.ClearAtObservation
         }
     }

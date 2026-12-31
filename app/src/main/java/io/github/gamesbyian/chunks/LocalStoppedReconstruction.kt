@@ -17,12 +17,15 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** An independent copy. Neither original nor any existing destination is opened for writing. */
 internal object LocalStoppedReconstruction {
     private val idPattern = Regex("[a-f0-9]{32}")
-    private const val REFUSED = "The stopped jobs, storage or verified pieces changed. No folder switch was attempted."
-    private const val UNCERTAIN = "Check the destination folder and run Recheck files before starting. No retry occurred."
+    private val REFUSED: String get() = tr("local_stopped_reconstruction.the_stopped_jobs_storage_or_verified_pieces",
+        "The stopped jobs, storage or verified pieces changed. No folder switch was attempted.")
+    private val UNCERTAIN: String get() = tr("local_stopped_reconstruction.check_the_destination_folder_and_run_recheck",
+        "Check the destination folder and run Recheck files before starting. No retry occurred.")
     fun newId() = UUID.randomUUID().toString().replace("-", "")
     fun destination(root: File, id: String): File {
         require(idPattern.matches(id))
@@ -110,7 +113,7 @@ internal object LocalStoppedReconstruction {
 
     // Record a fresh independent checkpoint separately. Never reopen the interrupted
     // journal for writing, infer whether its original command succeeded, or retry it.
-    private fun confirmation(lines: List<String>) = "CHECKPOINT " + digest(lines.joinToString("\n").toByteArray())
+    private fun confirmation(lines: List<String>) = "CHECKPOINT ${digest(lines.joinToString("\n").toByteArray())}"
 
     private fun confirmed(root: File, id: String, lines: List<String>): Boolean {
         val directory = File(root, "stopped-merge-checkpoints")
@@ -204,30 +207,45 @@ internal object LocalStoppedReconstruction {
                 return@mapNotNull null
             }
             if (receipt.target != owner) return@mapNotNull null
-            val remainder = if (receipt.remaining > 0) " ${receipt.remaining} bytes were missing at staging." else ""
+            val remainder = if (receipt.remaining > 0) tr("local_stopped_reconstruction.bytes_were_missing_at_staging",
+                " {remaining} bytes were missing at staging.",
+                receipt.remaining) else ""
             val expected = destination(root, log.nameWithoutExtension)
             val stage = when (receipt.stage) {
-                LocalStoppedMergeReceipt.Stage.VERIFIED -> "Previously verified ${receipt.gained} recovered bytes. " +
-                    "At that check, ${receipt.size - receipt.remaining} of ${receipt.size} bytes verified.$remainder"
-                LocalStoppedMergeReceipt.Stage.REFUSED -> "Folder switch refused. Existing originals were kept."
+                LocalStoppedMergeReceipt.Stage.VERIFIED -> tr("local_stopped_reconstruction.previously_verified_recovered_bytes_at_that_check",
+                    "Previously verified {gained} recovered bytes. At that check, {receiptCount} of {receiptCount2} bytes " +
+                    "verified.{remainder}",
+                    receipt.gained, receipt.size - receipt.remaining, receipt.size, remainder)
+                LocalStoppedMergeReceipt.Stage.REFUSED -> tr("local_stopped_reconstruction.folder_switch_refused_existing_originals_were_kept",
+                    "Folder switch refused. Existing originals were kept.")
                 LocalStoppedMergeReceipt.Stage.SWITCH -> if (confirmed(root, log.nameWithoutExtension, requireNotNull(lines)))
-                    "Interrupted switch. A later stopped checkpoint was verified.$remainder"
+                    tr("local_stopped_reconstruction.interrupted_switch_a_later_stopped_checkpoint_was",
+                        "Interrupted switch. A later stopped checkpoint was verified.{remainder}",
+                        remainder)
                 else {
                     unresolved++
                     if (before.savePath == expected.path && confirmedOnDisk(expected, engine, receipt, token, cancelled = cancelled)) {
                         pending = Interrupted(owner, token, expected.path, confirmation(lines), before.doneBytes)
-                        "Interrupted switch. The current stopped piece map independently verifies.$remainder No action was repeated."
+                        tr("local_stopped_reconstruction.interrupted_switch_the_current_stopped_piece_map",
+                            "Interrupted switch. The current stopped piece map independently verifies.{remainder} No action was " +
+                            "repeated.",
+                            remainder)
                     } else if (before.savePath != expected.path && original(engine, receipt, token, before.savePath) != null) {
                         pending = Interrupted(owner, token, before.savePath, confirmation(lines), before.doneBytes, true)
-                        "Interrupted switch. The original folder is still selected. No recovered bytes credited."
-                    } else "Folder switch unconfirmed. Recheck the current destination before starting."
+                        tr("local_stopped_reconstruction.interrupted_switch_the_original_folder_is_still",
+                            "Interrupted switch. The original folder is still selected. No recovered bytes credited.")
+                    } else tr("local_stopped_reconstruction.folder_switch_unconfirmed_recheck_the_current_destinatio",
+                        "Folder switch unconfirmed. Recheck the current destination before starting.")
                 }
-                LocalStoppedMergeReceipt.Stage.STAGED_INTENT -> "Interrupted before switching. An incomplete copy may remain."
+                LocalStoppedMergeReceipt.Stage.STAGED_INTENT -> tr("local_stopped_reconstruction.interrupted_before_switching_an_incomplete_copy_may",
+                    "Interrupted before switching. An incomplete copy may remain.")
             }
-            val location = if (before.savePath == expected.path) "Current destination." else "Not the current destination."
+            val location = if (before.savePath == expected.path) tr("local_stopped_reconstruction.current_destination",
+                "Current destination.") else tr("local_stopped_reconstruction.not_the_current_destination",
+                "Not the current destination.")
             val donors = receipt.sources.joinToString("\n") { source ->
                 val topics = listOfNotNull(source.v1?.let { "v1 $it" }, source.v2?.let { "v2 $it" })
-                "Reviewed source · ${topics.joinToString(" · ")}"
+                tr("local_stopped_reconstruction.reviewed_source", "Reviewed source · {topics}", topics.joinToString(" · "))
             }
             "$stage $location ${expected.path}\n$donors"
         }
@@ -235,7 +253,9 @@ internal object LocalStoppedReconstruction {
         if (unreadable == 0 && unresolved == 1 && logs.size < 256 && engine.registrationStillStopped(before))
             pending?.let(offer)
         if (unreadable == 0) return entries
-        return entries + "Local merge history is incomplete. Unreadable records across all transfers: $unreadable. No retry occurred."
+        return entries + tr("local_stopped_reconstruction.local_merge_history_is_incomplete_unreadable_records",
+            "Local merge history is incomplete. Unreadable records across all transfers: {unreadable}. No retry occurred.",
+            unreadable)
     }
 
     /** Called under LocalDetailsRuns. After native dispatch, settle by observation even if the screen closes. */
@@ -266,7 +286,8 @@ internal object LocalStoppedReconstruction {
             if (directory.mkdir()) sync(root)
             if (directory.canonicalFile != directory || !directory.isDirectory || cancelled()) return@prepare blocked(REFUSED)
             if (!readyForNextMerge(root, engine, target.key.identity, target.token, target.place, cancelled))
-                return@prepare blocked("Review earlier stopped merge receipts first. Nothing was copied.")
+                return@prepare blocked(tr("local_stopped_reconstruction.review_earlier_stopped_merge_receipts_first_nothing",
+                    "Review earlier stopped merge receipts first. Nothing was copied."))
             ExclusiveFsyncJournal.create(directory.toPath(), id).use { journal ->
                 val pins = "$imageDigest:${originalScope(review.b)}:${review.targetDigest}"
                 // Receipts track registrations. File pins belong only to this approval.
@@ -302,7 +323,9 @@ internal object LocalStoppedReconstruction {
                 }
                 check(identical(cancelled) && LocalStoppedSwarmReview.unchanged(engine, review) && !cancelled())
                 switching()
-                if (cancelled()) return@use blocked("Stopped before switching. Independent copy kept at ${folder.path}.")
+                if (cancelled()) return@use blocked(tr("local_stopped_reconstruction.stopped_before_switching_independent_copy_kept_at",
+                    "Stopped before switching. Independent copy kept at {path}.",
+                    folder.path))
                 journal.append("SWITCH")
                 attempted = true
                 // The switch marker must reach disk before native dispatch. Revalidate after
@@ -313,7 +336,9 @@ internal object LocalStoppedReconstruction {
                 }
                 if (result is LocalMovedFolderRebind.Refused) {
                     journal.append("REFUSED")
-                    return@use blocked("The folder switch was refused. Independent copy kept at ${folder.path}.")
+                    return@use blocked(tr("local_stopped_reconstruction.the_folder_switch_was_refused_independent_copy",
+                        "The folder switch was refused. Independent copy kept at {path}.",
+                        folder.path))
                 }
                 check(result is LocalMovedFolderRebind.Rebound && result.persisted && result.untouched)
                 val moved = requireNotNull(engine.status(hash))
@@ -335,15 +360,21 @@ internal object LocalStoppedReconstruction {
                         job.matches(requireNotNull(engine.status(job.key.identity.legacyLocator())))
                     })
                 journal.append("VERIFIED")
-                val coverage = if (review.completeTarget) "Every piece verified." else "${review.remaining} bytes still missing. Refresh Transfers and compare another stopped source to recover more pieces."
+                val coverage = if (review.completeTarget) tr("local_stopped_reconstruction.every_piece_verified", "Every piece verified.") else tr("local_stopped_reconstruction.bytes_still_missing_refresh_transfers_and_compare",
+                    "{remaining} bytes still missing. Refresh Transfers and compare another stopped source to recover more pieces.",
+                    review.remaining)
                 Result(review.evidence.compatible.toLong(),
-                    "Recovered ${review.evidence.compatible} bytes. $coverage Destination stopped in ${folder.path}. Existing originals were kept.")
+                    tr("local_stopped_reconstruction.recovered_bytes_destination_stopped_in_existing_original",
+                        "Recovered {compatible} bytes. {coverage} Destination stopped in {path}. Existing originals were kept.",
+                        review.evidence.compatible, coverage, folder.path))
             }
             } ?: blocked(REFUSED)
         } catch (_: Exception) {
             blocked(when {
-                attempted -> "$UNCERTAIN Check ${folder.path}."
-                created -> "Stopped before switching. A partial copy may remain in ${folder.path}. Existing originals were kept."
+                attempted -> tr("local_stopped_reconstruction.check", "{uncertain} Check {path}.", UNCERTAIN, folder.path)
+                created -> tr("local_stopped_reconstruction.stopped_before_switching_a_partial_copy_may",
+                    "Stopped before switching. A partial copy may remain in {path}. Existing originals were kept.",
+                    folder.path)
                 else -> REFUSED
             })
         }

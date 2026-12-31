@@ -13,6 +13,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal object LocalCompletionNotices {
     val watches = LocalCompletionWatches()
@@ -141,10 +142,17 @@ internal object LocalCompletionNotices {
                 ?.notification?.extras?.getInt(EVERY_COUNT, 0) ?: 0
             val count = unread + added
             val notification = Notification.Builder(context, AppNoticeChannel.localEvent(error).id)
-                .setContentTitle(if (error) "Chunks transfer errors" else "Chunks downloads finished")
+                .setContentTitle(if (error) tr("local_completion_notices.chunks_transfer_errors", "Chunks transfer errors") else tr("local_completion_notices.chunks_downloads_finished",
+                    "Chunks downloads finished"))
                 .setContentText(if (error) {
-                    if (count == 1) "1 transfer on this device reported an error." else "$count transfer errors on this device."
-                } else if (count == 1) "1 download finished on this device." else "$count downloads finished on this device.")
+                    if (count == 1) tr("local_completion_notices.1_transfer_on_this_device_reported_an",
+                        "1 transfer on this device reported an error.") else tr("local_completion_notices.transfer_errors_on_this_device",
+                        "{count} transfer errors on this device.",
+                        count)
+                } else if (count == 1) tr("local_completion_notices.1_download_finished_on_this_device",
+                    "1 download finished on this device.") else tr("local_completion_notices.downloads_finished_on_this_device",
+                    "{count} downloads finished on this device.",
+                    count))
                 .addExtras(android.os.Bundle().apply { putInt(EVERY_COUNT, count) })
                 .setSmallIcon(if (error) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
                 .setVisibility(Notification.VISIBILITY_SECRET)
@@ -183,12 +191,19 @@ internal object LocalCompletionNotices {
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val notification = Notification.Builder(context, AppNoticeChannel.localEvent(failure).id)
-                        .setContentTitle(if (files) "Chunks file milestone" else if (failure) "Chunks download error" else "Chunks download finished")
-                        .setContentText(if (files) "The selected file count reached its verification target." else if (failure) {
-                            if (count == 1) "A watched download reported an engine error."
-                            else "$count watched downloads reported engine errors."
-                        } else if (count == 1) "The selected files finished downloading."
-                            else "$count watched downloads finished.")
+                        .setContentTitle(if (files) tr("local_completion_notices.chunks_file_milestone", "Chunks file milestone") else if (failure) tr("local_completion_notices.chunks_download_error",
+                            "Chunks download error") else tr("local_completion_notices.chunks_download_finished",
+                            "Chunks download finished"))
+                        .setContentText(if (files) tr("local_completion_notices.the_selected_file_count_reached_its_verification",
+                            "The selected file count reached its verification target.") else if (failure) {
+                            if (count == 1) tr("local_completion_notices.a_watched_download_reported_an_engine_error",
+                                "A watched download reported an engine error.")
+                            else tr("local_completion_notices.watched_downloads_reported_engine_errors",
+                                "{count} watched downloads reported engine errors.",
+                                count)
+                        } else if (count == 1) tr("local_completion_notices.the_selected_files_finished_downloading",
+                            "The selected files finished downloading.")
+                            else tr("local_completion_notices.watched_downloads_finished", "{count} watched downloads finished.", count))
                         .setSmallIcon(if (failure) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
                         .setVisibility(Notification.VISIBILITY_SECRET)
                         .setContentIntent(open).setAutoCancel(true).build()

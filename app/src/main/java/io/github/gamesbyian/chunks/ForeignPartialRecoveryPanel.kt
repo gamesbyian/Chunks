@@ -28,6 +28,7 @@ import io.github.gamesbyian.chunks.model.Units
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import androidx.compose.ui.semantics.liveRegion
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Optional "Review recovery" step inside the existing local Add review
@@ -43,7 +44,7 @@ internal fun ForeignPartialRecoveryPanel(
 ) {
     Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.ADD_FOREIGN_PARTIAL),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Partial files from another app", style = MaterialTheme.typography.titleSmall,
+        Text(tr("foreign_partial_recovery_panel.partial_files_from_another_app", "Partial files from another app"), style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
         ForeignPartialOfferFacts(offer)
         if (enabled) ForeignPartialCopyReview(offer, offer) { enabled }
@@ -56,12 +57,12 @@ internal fun ForeignPartialRecoveryPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Reuse these partial files", Modifier.weight(1f))
+                Text(tr("foreign_partial_recovery_panel.reuse_these_partial_files", "Reuse these partial files"), Modifier.weight(1f))
                 ChunksSwitch(identity = "reuse-partial", checked = useRecovery, onCheckedChange = null, enabled = enabled)
             }
-            Text("When you add, Chunks renames them to the torrent's file names and then checks every " +
-                "piece. Only pieces that pass are kept and the rest download again. Nothing is deleted, " +
-                "and Chunks tries to restore unchanged files if Add is refused.",
+            Text(tr("foreign_partial_recovery_panel.when_you_add_chunks_renames_them_to",
+                "When you add, Chunks renames them to the torrent's file names and then checks every piece. Only pieces that pass are " +
+                "kept and the rest download again. Nothing is deleted, and Chunks tries to restore unchanged files if Add is refused."),
                 style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -117,7 +118,7 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
     Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_FOREIGN_PARTIAL),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (current != null) {
-            Text("Partial files from another app", style = MaterialTheme.typography.titleSmall,
+            Text(tr("foreign_partial_recovery_panel.partial_files_from_another_app", "Partial files from another app"), style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() })
             ForeignPartialOfferFacts(current)
             if (!busy && !pendingChange && copyOwner != null) {
@@ -125,7 +126,8 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                     !busy && offer == current && scannedAtRevision == scanned && fence.isCurrent(scanned) &&
                         copyOwner.current()
                 } else OutlinedButton(onClick = { if (copyOwner.current()) revision++ },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh partial file scan") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("foreign_partial_recovery_panel.refresh_partial_file_scan",
+                        "Refresh partial file scan")) }
             }
             if (current.reusable.isNotEmpty() && current.restriction == null) {
                 ResponsiveActionGroup(maxColumns = 2) { place ->
@@ -145,12 +147,16 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                                     }
                                 } finally { LocalMutationFence.revision.settledMutation() }
                                 outcome = when (result) {
-                                    null -> "Another change to this device's transfers is in progress. Nothing was renamed."
+                                    null -> tr("common.another_change_to_this_devices_transfers_is",
+                                        "Another change to this device's transfers is in progress. Nothing was renamed.")
                                     is ForeignPartialAddPlan.Adoption.Renamed ->
-                                        "Renamed " + result.receipt.count + " partial " +
-                                            (if (result.receipt.count == 1) "file" else "files") +
-                                            ". The transfer stays stopped; Start checks every piece before downloading what is missing."
-                                    is ForeignPartialAddPlan.Adoption.Refused -> result.problem + ". Check the folder before trying again."
+                                        tr("foreign_partial_recovery_panel.renamed_partial_file_the_transfer_stays_stopped",
+                                            "Renamed {receiptCount} partial {receiptCount, plural, one {file} other {files}}. The " +
+                                            "transfer stays stopped; Start checks every piece before downloading what is missing.",
+                                            result.receipt.count)
+                                    is ForeignPartialAddPlan.Adoption.Refused -> tr("foreign_partial_recovery_panel.check_the_folder_before_trying_again",
+                                        "{problem}. Check the folder before trying again.",
+                                        result.problem)
                                     ForeignPartialAddPlan.Adoption.NotRequested -> null
                                 }
                                 busy = false
@@ -160,12 +166,13 @@ internal fun LocalForeignPartialStartRecovery(infoHash: String, copyOwner: Detai
                         enabled = !busy && !pendingChange && fence.isCurrent(scanned) && copyOwner != null,
                         modifier = place
                             .testTag(ChunksSemantics.DETAILS_FOREIGN_PARTIAL_REUSE)
-                    ) { Text("Reuse partial files and check on Start") }
+                    ) { Text(tr("foreign_partial_recovery_panel.reuse_partial_files_and_check_on_start",
+                        "Reuse partial files and check on Start")) }
                     if (busy) OutlinedButton(onClick = { cancel.set(true) },
-                        modifier = place) { Text("Cancel before piece check") }
+                        modifier = place) { Text(tr("foreign_partial_recovery_panel.cancel_before_piece_check", "Cancel before piece check")) }
                 }
-                Text("Chunks renames them to this torrent's file names; nothing is deleted. Only pieces " +
-                    "that pass the check are kept.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("foreign_partial_recovery_panel.chunks_renames_them_to_this_torrents_file",
+                    "Chunks renames them to this torrent's file names; nothing is deleted. Only pieces that pass the check are kept."), style = MaterialTheme.typography.bodySmall)
             }
         }
         outcome?.let {
@@ -182,24 +189,31 @@ private fun ForeignPartialOfferFacts(offer: ForeignPartialAddPlan.Offer) {
 
 private fun foreignPartialOfferLines(offer: ForeignPartialAddPlan.Offer): List<String> = buildList {
     offer.restriction?.let { add(it) }
-    offer.suffix?.let { add("Additional suffix checked · $it") }
+    offer.suffix?.let { add(tr("foreign_partial_recovery_panel.additional_suffix_checked", "Additional suffix checked · {value}", it)) }
     val count = offer.reusable.size
-    if (count > 0) add("Found " + count + (if (count == 1) " partial file" else " partial files") + " (" +
-        Units.bytes(offer.reusableBytes) + ") matching " +
-        offer.clients.joinToString { ForeignPartialAddPlan.clientLabel(it) } +
-        " next to this torrent's file names.")
-    if (offer.ambiguousFiles > 0) add(offer.ambiguousFiles.toString() +
-        (if (offer.ambiguousFiles == 1) " file has" else " files have") +
-        " more than one possible partial copy and will be left untouched.")
-    if (offer.untouchedAuxiliary > 0) add(offer.untouchedAuxiliary.toString() +
-        (if (offer.untouchedAuxiliary == 1) " control or fragment file is" else " control or fragment files are") +
-        " not supported and will be left untouched.")
-    if (offer.partFile) add("This folder also holds a .parts file for this torrent, with loose pieces of files that an app skipped. " +
-        "Chunks does not import it. Pieces that are only there may be downloaded again.")
-    if (offer.linkedFiles > 0) add(offer.linkedFiles.toString() +
-        (if (offer.linkedFiles == 1) " partial file shares" else " partial files share") +
-        " its data with another file name and will be left untouched, so that file cannot change.")
-    if (offer.truncated) add("Only the first partial files were listed.")
+    if (count > 0) add(tr("foreign_partial_recovery_panel.found_partial_file_matching_next_to_this",
+        "Found {count}{count, plural, one { partial file} other { partial files}} ({reusableBytes}) matching {clients} next to this " +
+        "torrent's file names.",
+        count, Units.bytes(offer.reusableBytes), offer.clients.joinToString { ForeignPartialAddPlan.clientLabel(it) }))
+    if (offer.ambiguousFiles > 0) add(tr("foreign_partial_recovery_panel.more_than_one_possible_partial_copy_and",
+        "{ambiguousFiles} more than one possible partial copy and will be left untouched.",
+        offer.ambiguousFiles.toString() +
+        (if (offer.ambiguousFiles == 1) tr("foreign_partial_recovery_panel.file_has", " file has") else tr("foreign_partial_recovery_panel.files_have", " files have"))))
+    if (offer.untouchedAuxiliary > 0) add(tr("foreign_partial_recovery_panel.not_supported_and_will_be_left_untouched",
+        "{untouchedAuxiliary} not supported and will be left untouched.",
+        offer.untouchedAuxiliary.toString() +
+        (if (offer.untouchedAuxiliary == 1) tr("foreign_partial_recovery_panel.control_or_fragment_file_is", " control or fragment file is") else tr("foreign_partial_recovery_panel.control_or_fragment_files_are",
+            " control or fragment files are"))))
+    if (offer.partFile) add(tr("foreign_partial_recovery_panel.this_folder_also_holds_a_parts_file",
+        "This folder also holds a .parts file for this torrent, with loose pieces of files that an app skipped. Chunks does not " +
+        "import it. Pieces that are only there may be downloaded again."))
+    if (offer.linkedFiles > 0) add(tr("foreign_partial_recovery_panel.its_data_with_another_file_name_and",
+        "{linkedFiles} its data with another file name and will be left untouched, so that file cannot change.",
+        offer.linkedFiles.toString() +
+        (if (offer.linkedFiles == 1) tr("foreign_partial_recovery_panel.partial_file_shares", " partial file shares") else tr("foreign_partial_recovery_panel.partial_files_share",
+            " partial files share"))))
+    if (offer.truncated) add(tr("foreign_partial_recovery_panel.only_the_first_partial_files_were_listed",
+        "Only the first partial files were listed."))
 }
 
 @Composable
@@ -207,25 +221,33 @@ private fun ForeignPartialCopyReview(offer: ForeignPartialAddPlan.Offer, generat
     var reviewing by remember(offer, generation) { mutableStateOf(false) }
     if (!reviewing) {
         OutlinedButton(onClick = { if (current()) reviewing = true },
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review partial file details") }
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("foreign_partial_recovery_panel.review_partial_file_details",
+                "Review partial file details")) }
         return
     }
     val report = remember(offer) {
         buildList {
-            add("Partial file scan")
+            add(tr("foreign_partial_recovery_panel.partial_file_scan", "Partial file scan"))
             addAll(foreignPartialOfferLines(offer))
-            add("Files still require a piece check before reuse.")
+            add(tr("foreign_partial_recovery_panel.files_still_require_a_piece_check_before",
+                "Files still require a piece check before reuse."))
             if (offer.reusable.isNotEmpty()) {
-                add("Candidates in the download folder")
+                add(tr("foreign_partial_recovery_panel.candidates_in_the_download_folder", "Candidates in the download folder"))
                 val listed = offer.reusable.take(10)
                 listed.forEach { file ->
                     if (reportablePartialPath(file.relativeCandidatePath) && reportablePartialPath(file.declaredPath)) {
-                        add("Found · ${file.relativeCandidatePath} · ${file.sizeBytes} bytes")
-                        add("Torrent path · ${file.declaredPath}")
-                    } else add("Candidate path text is unavailable · ${file.sizeBytes} bytes")
+                        add(tr("foreign_partial_recovery_panel.found_bytes",
+                            "Found · {relativeCandidatePath} · {sizeBytes} bytes",
+                            file.relativeCandidatePath, file.sizeBytes))
+                        add(tr("foreign_partial_recovery_panel.torrent_path", "Torrent path · {declaredPath}", file.declaredPath))
+                    } else add(tr("foreign_partial_recovery_panel.candidate_path_text_is_unavailable_bytes",
+                        "Candidate path text is unavailable · {sizeBytes} bytes",
+                        file.sizeBytes))
                 }
                 if (offer.reusable.size > listed.size) {
-                    add("Showing the first ${listed.size} of ${offer.reusable.size} candidates.")
+                    add(tr("foreign_partial_recovery_panel.showing_the_first_of_candidates",
+                        "Showing the first {listedCount} of {reusableCount} candidates.",
+                        listed.size, offer.reusable.size))
                 }
             }
         }.joinToString("\n")
@@ -235,10 +257,10 @@ private fun ForeignPartialCopyReview(offer: ForeignPartialAddPlan.Offer, generat
     SelectableInformation(clipboard) { Text(report, style = MaterialTheme.typography.bodySmall) }
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(onClick = { clipboard.copy(report) }, modifier = place) {
-            Text("Copy partial file details")
+            Text(tr("foreign_partial_recovery_panel.copy_partial_file_details", "Copy partial file details"))
         }
         OutlinedButton(onClick = { reviewing = false }, modifier = place) {
-            Text("Close partial file details")
+            Text(tr("foreign_partial_recovery_panel.close_partial_file_details", "Close partial file details"))
         }
     }
 }
@@ -261,22 +283,29 @@ internal fun PartialSuffixReview(active: String?, enabled: Boolean, found: Boole
     var text by remember { mutableStateOf(active.orEmpty()) }
     if (!opened) {
         OutlinedButton({ opened = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Check another partial file suffix")
+            Text(tr("foreign_partial_recovery_panel.check_another_partial_file_suffix", "Check another partial file suffix"))
         }
         return
     }
-    Text("Check one extra suffix next to missing files in this folder. Use an incomplete file marker such as .az!, .!client or .incomplete. No folders or control files.")
+    Text(tr("foreign_partial_recovery_panel.check_one_extra_suffix_next_to_missing",
+        "Check one extra suffix next to missing files in this folder. Use an incomplete file marker such as .az!, .!client or " +
+        ".incomplete. No folders or control files."))
     OutlinedTextField(text, { if (it.length <= 32) text = it },
-        enabled = enabled, singleLine = true, label = { Text("Suffix including the dot") })
+        enabled = enabled, singleLine = true, label = { Text(tr("foreign_partial_recovery_panel.suffix_including_the_dot",
+            "Suffix including the dot")) })
     val valid = io.github.gamesbyian.chunks.engine.ForeignPartialLayoutScanner.validSuffix(text)
-    if (text.isNotEmpty() && !valid) Text("Choose a supported marker outside the standard scan.")
+    if (text.isNotEmpty() && !valid) Text(tr("foreign_partial_recovery_panel.choose_a_supported_marker_outside_the_standard",
+        "Choose a supported marker outside the standard scan."))
     OutlinedButton({ scan(text) }, enabled = enabled && valid && active != text, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Check standard suffixes and $text")
+        Text(tr("foreign_partial_recovery_panel.check_standard_suffixes_and", "Check standard suffixes and {text}", text))
     }
-    if (active != null && !found) Text("No confirmed offer yet for the scan including $active.")
+    if (active != null && !found) Text(tr("foreign_partial_recovery_panel.no_confirmed_offer_yet_for_the_scan",
+        "No confirmed offer yet for the scan including {active}.",
+        active))
     OutlinedButton({
         if (active != null) scan(null)
         text = ""
         opened = false
-    }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use standard scan") }
+    }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("foreign_partial_recovery_panel.use_standard_scan",
+        "Use standard scan")) }
 }

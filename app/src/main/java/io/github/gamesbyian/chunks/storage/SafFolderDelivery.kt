@@ -20,6 +20,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** An Android folder a delivery goes to, saved in its rule beside the `sftp:` and `webdav:` addresses. */
 internal data class SafRoute(val tree: String, val label: String) {
@@ -40,7 +41,8 @@ internal data class SafRoute(val tree: String, val label: String) {
             resolver.query(document, arrayOf(Document.COLUMN_DISPLAY_NAME), null as android.os.Bundle?, null)?.use { rows ->
                 if (rows.moveToFirst()) rows.openableName() else null
             }
-        }.getOrNull()?.filterNot(Char::isISOControl)?.take(200)?.ifBlank { null } ?: "Chosen folder"
+        }.getOrNull()?.filterNot(Char::isISOControl)?.take(200)?.ifBlank { null } ?: tr("storage.saf_folder_delivery.chosen_folder",
+            "Chosen folder")
     }
 }
 
@@ -64,11 +66,12 @@ internal class SafFolderDelivery(
     private val folders = HashMap<List<String>, String>()
     private val names = DeliveredNames(object : DeliveredNames.Files {
         override fun held(path: List<String>, expected: Long): Held? = find(path)?.let { found ->
-            if (found.folder) throw Conflict("${path.joinToString("/")} is not a file.")
+            if (found.folder) throw Conflict(tr("common.is_not_a_file_2", "{path} is not a file.", path.joinToString("/")))
             read(found)
         }
         override fun move(from: List<String>, to: List<String>) =
-            rename(requireNotNull(folder(from.dropLast(1))), find(from) ?: throw IOException("A file to rename is gone."), shown(to.last()))
+            rename(requireNotNull(folder(from.dropLast(1))), find(from) ?: throw IOException(tr("storage.saf_folder_delivery.a_file_to_rename_is_gone",
+                "A file to rename is gone.")), shown(to.last()))
         override fun remove(path: List<String>) { find(path)?.let { delete(it, path) } }
     }, { state }, ::record)
 
@@ -80,23 +83,30 @@ internal class SafFolderDelivery(
         granted()
         folders[emptyList()] = child(root(), shown(name))?.id ?: return
         removePart()
-        if (!names.restore()) throw Conflict("A replaced copy of ${from.asideOf} is still there as ${from.aside}.")
+        if (!names.restore()) throw Conflict(tr("common.a_replaced_copy_of_is_still_there",
+            "A replaced copy of {asideOf} is still there as {aside}.",
+            from.asideOf, from.aside))
     }
 
     fun run(members: List<Member>, from: State, progress: (Long) -> Unit): State {
         require(members.isNotEmpty() && members.map { it.key }.toSet().size == members.size)
         if (members.map { it.path.map(::shown).joinToString("/").lowercase(Locale.ROOT) }.toSet().size != members.size)
-            throw Conflict("Two of these files would get the same name in this folder.")
+            throw Conflict(tr("storage.saf_folder_delivery.two_of_these_files_would_get_the",
+                "Two of these files would get the same name in this folder."))
         state = from
         granted()
         val root = root()
         val existing = child(root, shown(name))
         if (state.folder != Folder.CREATED) {
-            if (existing != null) throw Conflict("${shown(name)} already exists there. Nothing in it was changed.")
+            if (existing != null) throw Conflict(tr("storage.saf_folder_delivery.already_exists_there_nothing_in_it_was",
+                "{shown} already exists there. Nothing in it was changed.",
+                shown(name)))
             record(state.copy(folder = Folder.INTENDED))
             folders[emptyList()] = create(root, Document.MIME_TYPE_DIR, shown(name)).id
             record(state.copy(folder = Folder.CREATED))
-        } else folders[emptyList()] = existing?.takeIf { it.folder }?.id ?: throw Conflict("${shown(name)} is no longer there.")
+        } else folders[emptyList()] = existing?.takeIf { it.folder }?.id ?: throw Conflict(tr("storage.saf_folder_delivery.is_no_longer_there",
+            "{shown} is no longer there.",
+            shown(name)))
         val waiting = names.remainingPart(members)
         if (waiting == null || state.partHeld == null || !names.mayBeTaken(waiting.key) && find(waiting.key.split('/')) != null)
             discardPart()
@@ -114,8 +124,9 @@ internal class SafFolderDelivery(
         var sent = if (kept != null) requireNotNull(state.partHeld).size else 0L
         var written = sha256
         var whole = ""
-        (kept ?: provider { resolver.openOutputStream(uri((child(parent, part) ?: throw IOException("The new file is not listed.")).id), "w")
-            ?: throw IOException("The file could not be written.") }).use { output ->
+        (kept ?: provider { resolver.openOutputStream(uri((child(parent, part) ?: throw IOException(tr("storage.saf_folder_delivery.the_new_file_is_not_listed",
+            "The new file is not listed."))).id), "w")
+            ?: throw IOException(tr("storage.saf_folder_delivery.the_file_could_not_be_written", "The file could not be written.")) }).use { output ->
             var saved = sent
             fun keep() {
                 if (state.restarts || sent == 0L || sent == saved) return
@@ -141,13 +152,14 @@ internal class SafFolderDelivery(
         }
         if (kept != null && written != whole) {
             discardPart()
-            throw IOException("The file on this device changed")
+            throw IOException(tr("common.the_file_on_this_device_changed", "The file on this device changed"))
         }
         active()
         record(state.copy(sent = state.sent + (member.key to written),
             partHeld = Held(sent, whole).takeIf { !state.restarts && sent > 0 }))
         names.makeRoom(member)
-        rename(parent, child(parent, part) ?: throw IOException("The new file is not listed."), shown(member.path.last()))
+        rename(parent, child(parent, part) ?: throw IOException(tr("storage.saf_folder_delivery.the_new_file_is_not_listed",
+            "The new file is not listed.")), shown(member.path.last()))
         record(state.copy(part = null, partOf = null, partHeld = null))
     }
 
@@ -159,7 +171,8 @@ internal class SafFolderDelivery(
         val made = create(parent, "application/octet-stream", part)
         if (made.flags and NEEDED != NEEDED) {
             if (made.flags and Document.FLAG_SUPPORTS_DELETE != 0) discardPart()
-            throw Conflict("The app behind this folder does not let Chunks write, rename and remove files there.")
+            throw Conflict(tr("storage.saf_folder_delivery.the_app_behind_this_folder_does_not",
+                "The app behind this folder does not let Chunks write, rename and remove files there."))
         }
         return part
     }
@@ -205,7 +218,7 @@ internal class SafFolderDelivery(
             active()
             val skipped = input.skip(left)
             if (skipped > 0) left -= skipped
-            else if (input.read() < 0) throw IOException("The file on this device changed") else left--
+            else if (input.read() < 0) throw IOException(tr("common.the_file_on_this_device_changed", "The file on this device changed")) else left--
         }
     }
 
@@ -218,23 +231,29 @@ internal class SafFolderDelivery(
     private fun removePart() {
         val path = state.partOf.orEmpty().split('/').dropLast(1) + (state.part ?: return)
         val left = find(path) ?: return
-        if (left.folder) throw Conflict("${state.part} is no longer the file Chunks was writing.")
+        if (left.folder) throw Conflict(tr("common.is_no_longer_the_file_chunks_was_2",
+            "{part} is no longer the file Chunks was writing.",
+            state.part))
         delete(left, path)
     }
 
     private fun delete(doc: Doc, path: List<String>) {
         active()
         if (!provider { DocumentsContract.deleteDocument(resolver, uri(doc.id)) } || find(path) != null)
-            throw IOException("A file there was not removed.")
+            throw IOException(tr("storage.saf_folder_delivery.a_file_there_was_not_removed", "A file there was not removed."))
     }
 
     /** Never onto a taken name. The app could still pick another one, so the result is looked up. */
     private fun rename(parent: String, doc: Doc, to: String) {
-        if (child(parent, to) != null) throw IOException("The name $to was just taken.")
+        if (child(parent, to) != null) throw IOException(tr("storage.saf_folder_delivery.the_name_was_just_taken",
+            "The name {to} was just taken.",
+            to))
         active()
         val moved = provider { DocumentsContract.renameDocument(resolver, uri(doc.id), to) }
         val id = moved?.let(DocumentsContract::getDocumentId) ?: doc.id
-        if (child(parent, to)?.id != id) throw Conflict("The app behind this folder did not give a file the name $to.")
+        if (child(parent, to)?.id != id) throw Conflict(tr("storage.saf_folder_delivery.the_app_behind_this_folder_did_not",
+            "The app behind this folder did not give a file the name {to}.",
+            to))
     }
 
     private fun create(parent: String, mime: String, wanted: String): Doc {
@@ -242,16 +261,23 @@ internal class SafFolderDelivery(
         scanChildren(parent) { _, id -> before.add(id) }
         active()
         val made = provider { DocumentsContract.createDocument(resolver, uri(parent), mime, wanted) }
-            ?: throw IOException("The folder's app did not create a file.")
+            ?: throw IOException(tr("storage.saf_folder_delivery.the_folders_app_did_not_create_a",
+                "The folder's app did not create a file."))
         val id = DocumentsContract.getDocumentId(made)
-        if (id in before) throw Conflict("The app behind this folder offered an existing file as a new one. Nothing was written.")
-        val doc = oneChild(parent, { IOException("The new file is not listed exactly once.") }) { _, listedId ->
+        if (id in before) throw Conflict(tr("storage.saf_folder_delivery.the_app_behind_this_folder_offered_an",
+            "The app behind this folder offered an existing file as a new one. Nothing was written."))
+        val doc = oneChild(parent, { IOException(tr("storage.saf_folder_delivery.the_new_file_is_not_listed_exactly",
+            "The new file is not listed exactly once.")) }) { _, listedId ->
             listedId == id
-        } ?: throw IOException("The new file is not listed.")
-        if (doc.name != wanted) throw Conflict("The app behind this folder used the name ${doc.name} instead of $wanted.")
+        } ?: throw IOException(tr("storage.saf_folder_delivery.the_new_file_is_not_listed", "The new file is not listed."))
+        if (doc.name != wanted) throw Conflict(tr("storage.saf_folder_delivery.the_app_behind_this_folder_used_the",
+            "The app behind this folder used the name {docName} instead of {wanted}.",
+            doc.name, wanted))
         if (doc.folder != (mime == Document.MIME_TYPE_DIR) || !doc.folder && (doc.size ?: 0) != 0L ||
             doc.folder && scanChildren(id) { _, _ -> } != 0)
-            throw Conflict("The app behind this folder did not create an empty $wanted. Nothing was written.")
+            throw Conflict(tr("storage.saf_folder_delivery.the_app_behind_this_folder_did_not_2",
+                "The app behind this folder did not create an empty {wanted}. Nothing was written.",
+                wanted))
         return doc
     }
 
@@ -267,14 +293,16 @@ internal class SafFolderDelivery(
     private fun folder(path: List<String>): String? = folders[path] ?: run {
         val parent = folder(path.dropLast(1)) ?: return null
         val found = child(parent, shown(path.last())) ?: return null
-        if (!found.folder) throw Conflict("${path.joinToString("/")} is not a folder.")
+        if (!found.folder) throw Conflict(tr("common.is_not_a_folder", "{path} is not a folder.", path.joinToString("/")))
         found.id.also { folders[path] = it }
     }
 
     private fun find(path: List<String>): Doc? = folder(path.dropLast(1))?.let { child(it, shown(path.last())) }
 
     private fun child(parent: String, name: String): Doc? =
-        oneChild(parent, { Conflict("There are several files named $name.") }) { row, _ ->
+        oneChild(parent, { Conflict(tr("storage.saf_folder_delivery.there_are_several_files_named",
+            "There are several files named {name}.",
+            name)) }) { row, _ ->
             row.name == name
         }
 
@@ -296,15 +324,18 @@ internal class SafFolderDelivery(
         active()
         return provider {
             resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent), DocumentTreeRow.writableColumns, null as android.os.Bundle?, null)?.use { rows ->
-                if (rows.extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true) throw IOException("The folder is still loading.")
+                if (rows.extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true) throw IOException(tr("storage.saf_folder_delivery.the_folder_is_still_loading",
+                    "The folder is still loading."))
                 val row = DocumentTreeRow(rows)
                 var count = 0
                 while (rows.moveToNext()) {
-                    if (++count > MAX_ROWS) throw Conflict("This folder has too many files to check.")
-                    observe(row, row.id ?: throw IOException("The folder could not be read."))
+                    if (++count > MAX_ROWS) throw Conflict(tr("storage.saf_folder_delivery.this_folder_has_too_many_files_to",
+                        "This folder has too many files to check."))
+                    observe(row, row.id ?: throw IOException(tr("storage.saf_folder_delivery.the_folder_could_not_be_read",
+                        "The folder could not be read.")))
                 }
                 count
-            } ?: throw IOException("The folder could not be read.")
+            } ?: throw IOException(tr("storage.saf_folder_delivery.the_folder_could_not_be_read", "The folder could not be read."))
         }
     }
 
@@ -320,16 +351,20 @@ internal class SafFolderDelivery(
 
     private fun granted() {
         if (resolver.persistedUriPermissions.none { it.uri == tree && it.isReadPermission && it.isWritePermission })
-            throw Conflict("Chunks can no longer write to this folder. End this delivery and choose the folder again.")
+            throw Conflict(tr("storage.saf_folder_delivery.chunks_can_no_longer_write_to_this",
+                "Chunks can no longer write to this folder. End this delivery and choose the folder again."))
     }
 
     /** Another app answers here, and may refuse with any runtime error. */
     private inline fun <T> provider(action: () -> T): T = try { action() }
-        catch (_: SecurityException) { throw Conflict("Chunks can no longer write to this folder. End this delivery and choose the folder again.") }
-        catch (_: UnsupportedOperationException) { throw Conflict("The app behind this folder does not support this.") }
-        catch (failure: RuntimeException) { throw IOException("The folder's app failed", failure) }
+        catch (_: SecurityException) { throw Conflict(tr("storage.saf_folder_delivery.chunks_can_no_longer_write_to_this",
+            "Chunks can no longer write to this folder. End this delivery and choose the folder again.")) }
+        catch (_: UnsupportedOperationException) { throw Conflict(tr("storage.saf_folder_delivery.the_app_behind_this_folder_does_not_2",
+            "The app behind this folder does not support this.")) }
+        catch (failure: RuntimeException) { throw IOException(tr("storage.saf_folder_delivery.the_folders_app_failed",
+            "The folder's app failed"), failure) }
 
-    private fun active() { if (!current()) throw IOException("Delivery paused") }
+    private fun active() { if (!current()) throw IOException(tr("common.delivery_paused", "Delivery paused")) }
 
     companion object {
         private const val BLOCK = 64 * 1024

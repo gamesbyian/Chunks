@@ -18,6 +18,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.PortableNativeSettings.Client
 import io.github.gamesbyian.chunks.rpc.NetworkField
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun plainSettingSearch(text: String): String = buildString(text.length) {
     var boundary = false
@@ -63,7 +65,7 @@ internal object NativeSettingSearch {
             "download_slots_per_torrent" to "throttle.max_downloads", "global_upload_ceiling" to "throttle.max_uploads.global",
             "global_download_ceiling" to "throttle.max_downloads.global"))
 
-    private val native: Map<Client, Map<String, String>> = network + mapOf(
+    private val native: Map<Client, Map<String, String>> by localized { network + mapOf(
         Client.TRANSMISSION_BANDWIDTH to mapOf("download-policy" to "speed-limit-down-enabled", "upload-policy" to "speed-limit-up-enabled",
             "download-stored" to "speed-limit-down", "upload-stored" to "speed-limit-up", "alternate-download" to "alt-speed-down",
             "alternate-upload" to "alt-speed-up", "alternate-active" to "alt-speed-enabled"),
@@ -106,7 +108,7 @@ internal object NativeSettingSearch {
         Client.ARIA2 to PortableNativeSettings.labels(Client.ARIA2).mapValues { it.key },
         Client.BIGLYBT to PortableNativeSettings.labels(Client.BIGLYBT).mapValues { it.key }) +
         listOf(Client.TRANSMISSION_ADVANCED, Client.QBITTORRENT_ADVANCED, Client.DELUGE_ADVANCED, Client.RTORRENT_ADVANCED)
-            .associateWith { section -> PortableNativeSettings.labels(section).mapValues { it.key } }
+            .associateWith { section -> PortableNativeSettings.labels(section).mapValues { it.key } } }
 
     class Setting(
         val section: Client, val key: String, val label: String, val nativeNames: Set<String>, val comparable: Boolean
@@ -122,7 +124,7 @@ internal object NativeSettingSearch {
     }
 
     private val networkFields = NetworkField.entries.associateBy { it.name.lowercase() }
-    private val index by lazy {
+    private val index by localized {
         Client.entries.associateWith { section ->
             val portable = PortableNativeSettings.labels(section)
             val networkLabels = if (section in network) native[section].orEmpty().keys.mapNotNull { key ->
@@ -134,7 +136,7 @@ internal object NativeSettingSearch {
             }
         }
     }
-    private val nativeAliases by lazy {
+    private val nativeAliases by localized {
         native.values.flatMap { fields -> fields.values.flatMap { names -> names.split(' ') } }.toSet()
     }
 
@@ -188,17 +190,20 @@ internal fun NativeSettingSearchField(readings: Map<Client, Map<String, Long>>, 
     var query by remember { mutableStateOf(requested.value.orEmpty()) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedTextField(query, { if (current()) { query = it.take(80); requested.value = null } }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text("Find a setting on this client") })
+            label = { Text(tr("native_setting_search.find_a_setting_on_this_client", "Find a setting on this client")) })
         if (query.isBlank()) return@Column
         val found = remember(readings, query) { NativeSettingSearch.find(readings, query) }
         Text(when {
-            found.total == 0 -> "No loaded setting matches. A section that is still loading or not reported is not searched."
-            found.total > found.shown.size -> "Showing ${found.shown.size} of ${found.total} matches"
-            else -> "${found.total} ${if (found.total == 1) "match" else "matches"}"
+            found.total == 0 -> tr("native_setting_search.no_loaded_setting_matches_a_section_that",
+                "No loaded setting matches. A section that is still loading or not reported is not searched.")
+            found.total > found.shown.size -> tr("native_setting_search.showing_of_matches",
+                "Showing {shownCount} of {total} matches",
+                found.shown.size, found.total)
+            else -> tr("native_setting_search.match", "{total} {total, plural, one {match} other {matches}}", found.total)
         }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         found.shown.forEach { match ->
             TextButton(onClick = { if (current()) show(match) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("${match.label} · ${match.value ?: "see section"} · ${match.section.title}", Modifier.fillMaxWidth())
+                Text("${match.label} · ${match.value ?: tr("native_setting_search.see_section", "see section")} · ${match.section.title}", Modifier.fillMaxWidth())
             }
         }
     }

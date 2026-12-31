@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.media
 
 import java.text.Normalizer
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The only data that may leave the device for a metadata lookup: a sanitized title plus typed
@@ -79,9 +80,13 @@ object MediaQuerySanitizer {
     )
 
     fun fromRecognition(r: MediaRecognition): MediaQueryDecision {
-        if (r.isSensitive) return MediaQueryDecision.Refused("Adult content is never looked up online by default")
-        if (r.kind !in lookupKinds) return MediaQueryDecision.Refused("${r.kind.label} transfers are not looked up online")
-        if (r.confidence == MediaConfidence.NONE || r.title == null) return MediaQueryDecision.Refused("Not enough information to identify")
+        if (r.isSensitive) return MediaQueryDecision.Refused(tr("media.media_lookup_query.adult_content_is_never_looked_up_online",
+            "Adult content is never looked up online by default"))
+        if (r.kind !in lookupKinds) return MediaQueryDecision.Refused(tr("media.media_lookup_query.transfers_are_not_looked_up_online",
+            "{kindLabel} transfers are not looked up online",
+            r.kind.label))
+        if (r.confidence == MediaConfidence.NONE || r.title == null) return MediaQueryDecision.Refused(tr("media.media_lookup_query.not_enough_information_to_identify",
+            "Not enough information to identify"))
         // A "Season 1-5" pack is the show itself: look up the series, not its first season.
         val multiSeason = r.kind == MediaKind.TV_SEASON && "multi-season-pack" in r.ambiguities
         val kind = if (r.kind == MediaKind.VIDEO) MediaKind.MOVIE else if (multiSeason) MediaKind.TV_SERIES else r.kind
@@ -113,20 +118,25 @@ object MediaQuerySanitizer {
 
     fun manual(kind: MediaKind, text: String, year: Int? = null, season: Int? = null, episode: Int? = null,
                creator: String? = null): MediaQueryDecision {
-        if (kind == MediaKind.ADULT) return MediaQueryDecision.Refused("Adult content is never looked up online by default")
+        if (kind == MediaKind.ADULT) return MediaQueryDecision.Refused(tr("media.media_lookup_query.adult_content_is_never_looked_up_online",
+            "Adult content is never looked up online by default"))
         val effective = if (kind in manualKinds) kind else MediaKind.MOVIE
         return build(effective, text, year, season, episode, creator, null, manual = true)
     }
 
     private fun build(kind: MediaKind, rawTitle: String, year: Int?, season: Int?, episode: Int?, creator: String?,
                       issue: Int?, manual: Boolean, animeHint: Boolean = false, isbn: String? = null): MediaQueryDecision {
-        val title = tidy(rawTitle) ?: return MediaQueryDecision.Refused("Search text is empty")
+        val title = tidy(rawTitle) ?: return MediaQueryDecision.Refused(tr("media.media_lookup_query.search_text_is_empty",
+            "Search text is empty"))
         val cleanCreator = creator?.let { tidy(it) }
         for (part in listOfNotNull(title, cleanCreator)) {
-            if (part.length > MAX_TITLE_CHARS || part.split(' ').size > MAX_WORDS) return MediaQueryDecision.Refused("Search text is too long")
-            if (sensitive.any { it.containsMatchIn(part) }) return MediaQueryDecision.Refused("Search text looks like a link, path, address or secret")
+            if (part.length > MAX_TITLE_CHARS || part.split(' ').size > MAX_WORDS) return MediaQueryDecision.Refused(tr("media.media_lookup_query.search_text_is_too_long",
+                "Search text is too long"))
+            if (sensitive.any { it.containsMatchIn(part) }) return MediaQueryDecision.Refused(tr("media.media_lookup_query.search_text_looks_like_a_link_path",
+                "Search text looks like a link, path, address or secret"))
         }
-        if (year != null && year !in 1870..2100) return MediaQueryDecision.Refused("Year out of range")
+        if (year != null && year !in 1870..2100) return MediaQueryDecision.Refused(tr("media.media_lookup_query.year_out_of_range",
+            "Year out of range"))
         return MediaQueryDecision.Allowed(MediaLookupQuery.create(kind, title, year, season?.takeIf { it in 0..99 },
             episode?.takeIf { it in 0..9999 }, cleanCreator, issue, manual, animeHint, isbn))
     }

@@ -8,6 +8,7 @@ import android.content.Intent
 import io.github.gamesbyian.chunks.media.CompletionHandoff
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** O113: what an automatic rule does on this device instead of sending something. Nothing here changes a transfer. */
 internal object CompletionRuleHere {
@@ -37,8 +38,12 @@ internal object CompletionRuleHere {
         } catch (_: RuntimeException) { false }
     }
 
-    fun words(rule: CompletionHandoff.Rule, count: Int) = (if (count == 1) "1 transfer" else "$count transfers") +
-        (if (rule.onError) " stopped with an error" else " finished") + if (rule.device) " on this device" else " on a remote client"
+    fun words(rule: CompletionHandoff.Rule, count: Int) = (if (count == 1) "1 transfer" else tr("common.transfers_2",
+        "{count} transfers",
+        count)) +
+        (if (rule.onError) tr("completion_rule_here.stopped_with_an_error", " stopped with an error") else tr("completion_rule_here.finished", " finished")) + if (rule.device) tr("completion_rule_here.on_this_device",
+            " on this device") else tr("completion_rule_here.on_a_remote_client",
+            " on a remote client")
 
     fun collect(context: Context, rule: CompletionHandoff.Rule, identity: String, current: () -> Boolean): Boolean {
         val collections = TransferCollectionStore(context)

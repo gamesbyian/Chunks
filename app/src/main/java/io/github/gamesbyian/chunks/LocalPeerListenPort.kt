@@ -32,6 +32,7 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Only the future Local listening socket is configured. Zero delegates the port to Android. */
 internal class LocalPeerListenPortStore(context: Context) {
@@ -96,24 +97,31 @@ internal fun LocalPeerListenPortOptions(modifier: Modifier = Modifier) {
         SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
         val current = saved
         if (current == null) {
-            Text(if (loaded) "The saved listening port is unavailable." else "Reading the listening port…")
+            Text(if (loaded) tr("local_peer_listen_port.the_saved_listening_port_is_unavailable",
+                "The saved listening port is unavailable.") else tr("local_peer_listen_port.reading_the_listening_port",
+                "Reading the listening port…"))
             return@Column
         }
         var draft by remember(current) { mutableStateOf(current.toString()) }
         var review by remember(current) { mutableStateOf<Int?>(null) }
         val port = draft.toIntOrNull()?.takeIf { it in 0..65535 }
-        Text("This setting applies when the next Local engine session starts. Use 0 for an automatic port.")
+        Text(tr("local_peer_listen_port.this_setting_applies_when_the_next_local",
+            "This setting applies when the next Local engine session starts. Use 0 for an automatic port."))
         OutlinedTextField(draft, { if (it.length <= 5 && it.all { digit -> digit in '0'..'9' }) draft = it },
-            label = { Text("Listening port") }, enabled = !busy && review == null, singleLine = true,
+            label = { Text(tr("local_peer_listen_port.listening_port", "Listening port")) }, enabled = !busy && review == null, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         OutlinedButton(onClick = { review = port; notice = null },
             enabled = !busy && review == null && port != null && port != current,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review listening port") }
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_peer_listen_port.review_listening_port", "Review listening port")) }
         val reviewed = review
         if (reviewed != null) {
-            Text(if (reviewed == 0) "Use an automatic port for the next Local engine session?"
-                else "Use port " + reviewed + " for the next Local engine session? If binding fails, the engine will leave it unavailable.")
-            LocalTransferConfirmationActions(confirmLabel = "Save listening port", cancelLabel = "Cancel port review",
+            Text(if (reviewed == 0) tr("local_peer_listen_port.use_an_automatic_port_for_the_next",
+                "Use an automatic port for the next Local engine session?")
+                else tr("local_peer_listen_port.use_port_for_the_next_local_engine",
+                    "Use port {reviewed} for the next Local engine session? If binding fails, the engine will leave it unavailable.",
+                    reviewed))
+            LocalTransferConfirmationActions(confirmLabel = tr("local_peer_listen_port.save_listening_port", "Save listening port"), cancelLabel = tr("local_peer_listen_port.cancel_port_review",
+                "Cancel port review"),
                 enabled = !busy, onCancel = { if (!busy) review = null }, onConfirm = {
                     if (!busy && review == reviewed) {
                         busy = true
@@ -124,8 +132,10 @@ internal fun LocalPeerListenPortOptions(modifier: Modifier = Modifier) {
                                 }
                                 saved = latest
                                 review = null
-                                notice = if (changed) "Listening port saved for the next session."
-                                    else "The listening port could not be confirmed. Review the current setting."
+                                notice = if (changed) tr("local_peer_listen_port.listening_port_saved_for_the_next_session",
+                                    "Listening port saved for the next session.")
+                                    else tr("local_peer_listen_port.the_listening_port_could_not_be_confirmed",
+                                        "The listening port could not be confirmed. Review the current setting.")
                             } finally {
                                 busy = false
                             }
@@ -141,14 +151,19 @@ internal fun LocalPeerListenPortOptions(modifier: Modifier = Modifier) {
                         observed = withContext(Dispatchers.IO) {
                             val engine = LocalEngineHolder.current()
                             when {
-                                engine == null -> "The Local engine is idle."
-                                engine.peerProxy() != null -> "The peer proxy currently keeps direct incoming connections closed."
+                                engine == null -> tr("local_peer_listen_port.the_local_engine_is_idle", "The Local engine is idle.")
+                                engine.peerProxy() != null -> tr("local_peer_listen_port.the_peer_proxy_currently_keeps_direct_incoming",
+                                    "The peer proxy currently keeps direct incoming connections closed.")
                                 else -> {
                                     val bound = engine.listenPort()
                                     when {
-                                        LocalEngineHolder.current() !== engine -> "The Local engine changed. Check its port again."
-                                        bound in 1..65535 -> "The current Local engine listens on TCP port " + bound + "."
-                                        else -> "The current Local engine has no reported TCP listening port."
+                                        LocalEngineHolder.current() !== engine -> tr("local_peer_listen_port.the_local_engine_changed_check_its_port",
+                                            "The Local engine changed. Check its port again.")
+                                        bound in 1..65535 -> tr("local_peer_listen_port.the_current_local_engine_listens_on_tcp",
+                                            "The current Local engine listens on TCP port {bound}.",
+                                            bound)
+                                        else -> tr("local_peer_listen_port.the_current_local_engine_has_no_reported",
+                                            "The current Local engine has no reported TCP listening port.")
                                     }
                                 }
                             }
@@ -159,7 +174,7 @@ internal fun LocalPeerListenPortOptions(modifier: Modifier = Modifier) {
                 }
             }
         }, enabled = !busy && reviewed == null, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Check current listening port")
+            Text(tr("local_peer_listen_port.check_current_listening_port", "Check current listening port"))
         }
         listOfNotNull(notice, observed).forEach {
             Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rememberBackgroundInventorySearch
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun CreationFileReview(source: CreateTorrentSource, enabled: Boolean, change: (CreateTorrentSource) -> Unit) {
@@ -33,13 +34,18 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
     var query by remember { mutableStateOf("") }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton({ open = !open }, button, enabled = enabled) {
-        Text((if (open) "Hide file choices" else "Review files to include") +
-            " · ${source.selectedCount} of ${catalog.size}")
+        Text(tr("create.creation_file_review.hide_file_choices_of",
+            "{open, select, yes {Hide file choices} other {Review files to include}} · {selectedCount} of {catalogCount}",
+            open, source.selectedCount, catalog.size))
     }
-    if (source.selectedCount != catalog.size) Text("Excluded files stay on your device and are left out of this torrent. Picking the folder again starts with every file.")
+    if (source.selectedCount != catalog.size) Text(tr("create.creation_file_review.excluded_files_stay_on_your_device_and",
+        "Excluded files stay on your device and are left out of this torrent. Picking the folder again starts with every file."))
     if (!open) return
-    Text("Only checked paths will be hashed and shared. Keep at least one file. Changing the selection resets web seeds, alignment, DHT nodes and public torrent links.")
-    OutlinedTextField(query, { query = it.take(256); page = 0 }, label = { Text("Filter paths without changing selection") },
+    Text(tr("create.creation_file_review.only_checked_paths_will_be_hashed_and",
+        "Only checked paths will be hashed and shared. Keep at least one file. Changing the selection resets web seeds, alignment, " +
+        "DHT nodes and public torrent links."))
+    OutlinedTextField(query, { query = it.take(256); page = 0 }, label = { Text(tr("create.creation_file_review.filter_paths_without_changing_selection",
+        "Filter paths without changing selection")) },
         singleLine = true, enabled = enabled)
     val filter = query.trim()
     val matches = if (filter.isEmpty()) null else {
@@ -54,7 +60,8 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
         } ?: return
     }
     val count = matches?.size ?: catalog.size
-    if (count == 0) Text("No matching paths. Other files remain selected.")
+    if (count == 0) Text(tr("create.creation_file_review.no_matching_paths_other_files_remain_selected",
+        "No matching paths. Other files remain selected."))
     val start = page * 12
     for (position in start until minOf(start + 12, count)) {
         val index = matches?.get(position) ?: position
@@ -68,14 +75,16 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
             Text("${index + 1}. ${entry.path.joinToString("/")} · ${Units.bytes(entry.sizeBytes)}")
         }
         if (source.selectedCount > 1 || !included) TextButton({ change(source.only(index)) }, button, enabled = enabled) {
-            Text("Include only file ${index + 1}")
+            Text(tr("create.creation_file_review.include_only_file", "Include only file {index}", index + 1))
         }
     }
     if (count > 12) {
-        Text("Page ${page + 1} of ${(count + 11) / 12}")
+        Text(tr("create.creation_file_review.page_of", "Page {page} of {count}", page + 1, (count + 11) / 12))
         ResponsiveActionGroup(maxColumns = 2) { place ->
-            OutlinedButton({ if (page > 0) page-- }, place, enabled = enabled && page > 0) { Text("Previous paths") }
-            OutlinedButton({ if ((page + 1) * 12 < count) page++ }, place, enabled = enabled && start + 12 < count) { Text("Next paths") }
+            OutlinedButton({ if (page > 0) page-- }, place, enabled = enabled && page > 0) { Text(tr("create.creation_file_review.previous_paths",
+                "Previous paths")) }
+            OutlinedButton({ if ((page + 1) * 12 < count) page++ }, place, enabled = enabled && start + 12 < count) { Text(tr("create.creation_file_review.next_paths",
+                "Next paths")) }
         }
     }
 }
@@ -94,7 +103,8 @@ internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current
         foreground == io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision &&
         policy == io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore.revision
     val button = Modifier.heightIn(min = 48.dp)
-    OutlinedButton({ if (allowed()) open = true }, button, enabled = enabled) { Text("Select included file text") }
+    OutlinedButton({ if (allowed()) open = true }, button, enabled = enabled) { Text(tr("create.creation_file_review.select_included_file_text",
+        "Select included file text")) }
     if (!open) return
     DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -109,33 +119,48 @@ internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current
     val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(source to shown, sensitive = true) {
         open && page == shown && allowed()
     }
-    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Included paths · page ${shown + 1}") },
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text(tr("create.creation_file_review.included_paths_page",
+        "Included paths · page {shown}",
+        shown + 1)) },
         text = {
             key(shown) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Other apps or synced devices may read your clipboard. Paths are relative to this selection.")
+                    Text(tr("create.creation_file_review.other_apps_or_synced_devices_may_read",
+                        "Other apps or synced devices may read your clipboard. Paths are relative to this selection."))
                     io.github.gamesbyian.chunks.SelectableInformation(clipboard) { Text(source.name) }
                     ResponsiveActionGroup(maxColumns = 2) { place ->
-                        OutlinedButton({ clipboard.copy(source.name) }, place) { Text("Copy torrent name") }
-                        OutlinedButton({ clipboard.copy(source.totalBytes.toString()) }, place) { Text("Copy total bytes") }
+                        OutlinedButton({ clipboard.copy(source.name) }, place) { Text(tr("create.creation_file_review.copy_torrent_name",
+                            "Copy torrent name")) }
+                        OutlinedButton({ clipboard.copy(source.totalBytes.toString()) }, place) { Text(tr("create.creation_file_review.copy_total_bytes",
+                            "Copy total bytes")) }
                     }
                     entries.forEachIndexed { index, entry ->
                         val i = shown * 12 + index
                         val path = entry.path.joinToString("/")
                         val size = Units.bytes(entry.sizeBytes)
                         io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
-                            Text("${i + 1}. $path\n$size · ${entry.sizeBytes} bytes")
+                            Text(tr("create.creation_file_review.bytes",
+                                "{i}. {path}\n{size} · {sizeBytes} bytes",
+                                i + 1, path, size, entry.sizeBytes))
                         }
                         ResponsiveActionGroup(maxColumns = 2) { place ->
-                            OutlinedButton({ clipboard.copy(path) }, place) { Text("Copy path ${i + 1}") }
-                            OutlinedButton({ clipboard.copy(size) }, place) { Text("Copy displayed size ${i + 1}") }
-                            OutlinedButton({ clipboard.copy(entry.sizeBytes.toString()) }, place) { Text("Copy exact bytes ${i + 1}") }
+                            OutlinedButton({ clipboard.copy(path) }, place) { Text(tr("create.creation_file_review.copy_path",
+                                "Copy path {i}",
+                                i + 1)) }
+                            OutlinedButton({ clipboard.copy(size) }, place) { Text(tr("create.creation_file_review.copy_displayed_size",
+                                "Copy displayed size {i}",
+                                i + 1)) }
+                            OutlinedButton({ clipboard.copy(entry.sizeBytes.toString()) }, place) { Text(tr("create.creation_file_review.copy_exact_bytes",
+                                "Copy exact bytes {i}",
+                                i + 1)) }
                         }
                     }
-                    if (shown > 0) OutlinedButton({ page = shown - 1 }, button) { Text("Previous included paths") }
+                    if (shown > 0) OutlinedButton({ page = shown - 1 }, button) { Text(tr("create.creation_file_review.previous_included_paths",
+                        "Previous included paths")) }
                     if ((shown + 1) * 12 < source.selectedCount)
-                        OutlinedButton({ page = shown + 1 }, button) { Text("Next included paths") }
+                        OutlinedButton({ page = shown + 1 }, button) { Text(tr("create.creation_file_review.next_included_paths",
+                            "Next included paths")) }
                 }
             }
-        }, confirmButton = { OutlinedButton({ open = false }, button) { Text("Done selecting") } })
+        }, confirmButton = { OutlinedButton({ open = false }, button) { Text(tr("common.done_selecting", "Done selecting")) } })
 }

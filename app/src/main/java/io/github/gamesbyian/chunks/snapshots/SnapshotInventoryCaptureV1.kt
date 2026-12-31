@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.time.Instant
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only, capability-honest snapshot capture from existing immutable list
@@ -123,7 +124,8 @@ internal object SnapshotInventoryCaptureV1 {
                 if (index % MAX_CLIENT_TRANSFERS == 0) part.clear()
                 val hash = observedV1(row.hash, row.reportedBep52 != null, part) ?: return@forEachIndexed
                 if (validName(row.name)) {
-                    require(accepted.add(hash)) { "Duplicate infohash in source inventory" }
+                    require(accepted.add(hash)) { tr("snapshots.snapshot_inventory_capture_v1.duplicate_infohash_in_source_inventory",
+                        "Duplicate infohash in source inventory") }
                     add(hash to row.name)
                 }
             }
@@ -134,7 +136,8 @@ internal object SnapshotInventoryCaptureV1 {
         if (unresolved) return null
         val hash = raw.lowercase(Locale.ROOT)
         if (!v1.matches(hash)) return null
-        require(seen.add(hash)) { "Duplicate infohash in source inventory" }
+        require(seen.add(hash)) { tr("snapshots.snapshot_inventory_capture_v1.duplicate_infohash_in_source_inventory",
+            "Duplicate infohash in source inventory") }
         return hash
     }
 
@@ -151,7 +154,8 @@ internal object SnapshotInventoryCaptureV1 {
         includeHistoricalDirectories: Boolean
     ): Capture {
         require(entries.size <= MAX_INPUTS) {
-            "Too many transfers for a single bounded snapshot: split the selection"
+            tr("snapshots.snapshot_inventory_capture_v1.too_many_transfers_for_a_single_bounded",
+                "Too many transfers for a single bounded snapshot: split the selection")
         }
         val seen = HashSet<String>()
         val items = ArrayList<SnapshotManifestV1.Item>()

@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferDisplayNames
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal class TransferAliasEditSession(initialAlias: String?) {
     var editing by mutableStateOf(false)
@@ -84,19 +85,20 @@ internal fun TransferNameDialog(naming: TransferNaming, editor: TransferAliasEdi
         try {
             val proposed = name?.let(TransferDisplayNames::validateAlias)
             if (naming.onSave(proposed.takeUnless { it == original })) close()
-            else editor.problem = "Could not save the local display name."
+            else editor.problem = tr("transfer_alias_editor.could_not_save_the_local_display_name",
+                "Could not save the local display name.")
         } catch (failure: IllegalArgumentException) {
-            editor.problem = failure.message ?: "Invalid display name."
+            editor.problem = failure.message ?: tr("transfer_alias_editor.invalid_display_name", "Invalid display name.")
         }
     }
-    ChunksModal("Name", ::close, tall = false, footer = {
-        ModalActions("Cancel", ::close, "Save name", editor.draft.isNotBlank()) { save(editor.draft) }
+    ChunksModal(tr("common.name", "Name"), ::close, tall = false, footer = {
+        ModalActions(tr("common.cancel", "Cancel"), ::close, tr("common.save_name", "Save name"), editor.draft.isNotBlank()) { save(editor.draft) }
     }) { place ->
         Column(place.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = editor.draft,
                 onValueChange = { editor.draft = it; editor.problem = null },
-                label = { Text("Name shown in Chunks") },
+                label = { Text(tr("transfer_alias_editor.name_shown_in_chunks", "Name shown in Chunks")) },
                 placeholder = { Text(original) },
                 modifier = Modifier.fillMaxWidth().testTag("transfer-name-input"),
                 maxLines = 3,
@@ -108,20 +110,22 @@ internal fun TransferNameDialog(naming: TransferNaming, editor: TransferAliasEdi
                 OutlinedButton(
                     onClick = { editor.draft = suggestion.name; editor.problem = null },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Use list-name suggestion: " + suggestion.name }
+                        .semantics { contentDescription = tr("transfer_alias_editor.use_list_name_suggestion",
+                            "Use list-name suggestion: {suggestionName}",
+                            suggestion.name) }
                 ) {
                     // Never conceal the significant suffix of a long episode
                     // or movie title after two lines, especially at large text.
                     Text(suggestion.name, maxLines = Int.MAX_VALUE)
                 }
             }
-            Text("Original: $original", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            Text(tr("transfer_alias_editor.original", "Original: {original}", original), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             // Also offered while the original shows, because choosing it is what keeps automatic naming away.
             OutlinedButton(onClick = { save(null) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag("transfer-name-restore")) { Text("Restore original name") }
-            Text("Automatic naming leaves a restored name alone.", style = MaterialTheme.typography.bodySmall,
+                .testTag("transfer-name-restore")) { Text(tr("transfer_alias_editor.restore_original_name", "Restore original name")) }
+            Text(tr("transfer_alias_editor.automatic_naming_leaves_a_restored_name_alone", "Automatic naming leaves a restored name alone."), style = MaterialTheme.typography.bodySmall,
                 color = ChunksColors.TextSecondary)
-            Text("Files and sharing keep the original name.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            Text(tr("transfer_alias_editor.files_and_sharing_keep_the_original_name", "Files and sharing keep the original name."), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
     }
 }

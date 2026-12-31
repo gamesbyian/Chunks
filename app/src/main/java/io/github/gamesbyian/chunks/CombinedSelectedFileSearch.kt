@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only admission for the existing canonical selection. The caller supplies
@@ -51,8 +52,9 @@ internal fun CombinedSelectedFileSearch(
     if (selectedSearch) SelectedFilePriorityReceipt(priorityRun)
     if (selectedSearch && selected.isEmpty()) return
     if (selectedSearch && selected.size > SelectedFileSearch.MAX_TRANSFERS) {
-        androidx.compose.material3.Text("Find files: select at most " +
-            SelectedFileSearch.MAX_TRANSFERS + " transfers for one search.")
+        androidx.compose.material3.Text(tr("combined_selected_file_search.find_files_select_at_most_transfers_for",
+            "Find files: select at most {maxTRANSFERS} transfers for one search.",
+            SelectedFileSearch.MAX_TRANSFERS))
         return
     }
     val visibleByKey = remember(visible, selected, selectedSearch) {
@@ -60,7 +62,8 @@ internal fun CombinedSelectedFileSearch(
     }
     // Do not silently narrow a previously selected batch after filters change.
     if (selectedSearch && visibleByKey.keys != selected) {
-        androidx.compose.material3.Text("Some selected transfers are hidden. Clear the selection before finding files.")
+        androidx.compose.material3.Text(tr("combined_selected_file_search.some_selected_transfers_are_hidden_clear_the",
+            "Some selected transfers are hidden. Clear the selection before finding files."))
         return
     }
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -121,10 +124,13 @@ internal fun CombinedSelectedFileSearch(
             if (!currentSource) null else when {
                 env == EnvironmentSnapshots.LOCAL && localAllowed && localEngine != null -> {
                     { withContext(Dispatchers.IO) {
-                        if (LocalEngineHolder.current() !== localEngine) throw java.io.IOException("Local engine changed")
+                        if (LocalEngineHolder.current() !== localEngine) throw java.io.IOException(tr("combined_selected_file_search.local_engine_changed",
+                            "Local engine changed"))
                         val files = localEngine.readSearchFiles(exact.identity, SelectedFileSearch.MAX_FILES_PER_TRANSFER)
-                            ?: throw java.io.IOException("Could not confirm the selected Local identity and files")
-                        if (LocalEngineHolder.current() !== localEngine) throw java.io.IOException("Local engine changed")
+                            ?: throw java.io.IOException(tr("combined_selected_file_search.could_not_confirm_the_selected_local_identity",
+                                "Could not confirm the selected Local identity and files"))
+                        if (LocalEngineHolder.current() !== localEngine) throw java.io.IOException(tr("combined_selected_file_search.local_engine_changed",
+                            "Local engine changed"))
                         files.map { LocalTorrentClient.fileOf(it) }
                     } }
                 }
@@ -133,13 +139,16 @@ internal fun CombinedSelectedFileSearch(
                     {
                         val operations = requireNotNull(profile.operations).invoke()
                         val client = operations.client as? io.github.gamesbyian.chunks.rpc.QBittorrentClient
-                            ?: throw java.io.IOException("Changed file search client")
+                            ?: throw java.io.IOException(tr("combined_selected_file_search.changed_file_search_client",
+                                "Changed file search client"))
                         val version = withContext(Dispatchers.IO) { operations.session().version }
                         if (!ownerCheck() || !viewNow.value() || exact !in visibleNow.value ||
                             sourceNow.value[env]?.canClaimCompleteLiveInventory != true)
-                            throw java.io.IOException("File search owner changed")
+                            throw java.io.IOException(tr("combined_selected_file_search.file_search_owner_changed",
+                                "File search owner changed"))
                         withContext(Dispatchers.IO) { client.reportedSearchFiles(registration, version) }
-                            ?: throw java.io.IOException("Unable to verify both remote file observations")
+                            ?: throw java.io.IOException(tr("combined_selected_file_search.unable_to_verify_both_remote_file_observations",
+                                "Unable to verify both remote file observations"))
                     }
                 }
                 exact.identity.v2 != null -> null
@@ -163,7 +172,7 @@ internal fun CombinedSelectedFileSearch(
         val routeRow = row.takeIf { selectedSearch && ordered.size == 1 }
         SelectedFileSearch.Target(
             key = exact,
-            clientLabel = labels[env] ?: "Client",
+            clientLabel = labels[env] ?: tr("common.client", "Client"),
             transferName = row.displayName,
             metadataPending = row.metadataPending,
             read = read,
@@ -280,5 +289,7 @@ internal fun SelectAllForFileSearch(selected: Set<UnifiedTransferKey>, shown: Li
     val all = androidx.compose.runtime.remember(shown) { shown.mapTo(HashSet()) { it.key } }
     if (all.isEmpty() || all.size > SelectedFileSearch.MAX_TRANSFERS || selected == all) return
     OutlinedButton(onClick = { select(all.toSet()) }, modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp)
-        .testTag("transfers-find-files-all")) { androidx.compose.material3.Text("Select all ${all.size} shown") }
+        .testTag("transfers-find-files-all")) { androidx.compose.material3.Text(tr("combined_selected_file_search.select_all_shown",
+            "Select all {allCount} shown",
+            all.size)) }
 }

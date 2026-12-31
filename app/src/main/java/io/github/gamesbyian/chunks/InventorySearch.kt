@@ -28,6 +28,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.RandomAccess
+import io.github.gamesbyian.chunks.l10n.tr
 
 private const val IMMEDIATE_TRANSFER_COUNT = 128
 
@@ -82,7 +83,9 @@ internal fun matchingFileIndices(
 
 private class AllFileIndices(override val size: Int) : AbstractList<Int>(), RandomAccess {
     override fun get(index: Int): Int {
-        if (index < 0 || index >= size) throw IndexOutOfBoundsException("File index $index outside $size")
+        if (index < 0 || index >= size) throw IndexOutOfBoundsException(tr("inventory_search.file_index_outside",
+            "File index {index} outside {size}",
+            index, size))
         return index
     }
 }
@@ -99,7 +102,7 @@ internal fun <T> rememberMatchingFileIndices(files: List<T>, rawQuery: String, p
 
 @Composable
 internal fun TransferSearchPending() {
-    Text("Searching transfers…", style = MaterialTheme.typography.bodySmall,
+    Text(tr("inventory_search.searching_transfers", "Searching transfers…"), style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 

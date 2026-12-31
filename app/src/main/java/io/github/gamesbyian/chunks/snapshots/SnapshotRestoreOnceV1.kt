@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A real, explicitly confirmed *single-definition* local restore transaction.
@@ -26,7 +27,7 @@ internal object SnapshotRestoreOnceV1 {
     fun itemArchiveFingerprint(archiveFingerprint: String, infoHashV1: String): String {
         require(archiveFingerprint.matches(Regex("[a-f0-9]{64}")) &&
             infoHashV1.matches(Regex("[a-f0-9]{40}"))) {
-            "Unsupported restore journal identity"
+            tr("snapshots.snapshot_restore_once_v1.unsupported_restore_journal_identity", "Unsupported restore journal identity")
         }
         val bytes = ("chunks.restore.item.v1:" + archiveFingerprint + ":" + infoHashV1)
             .toByteArray(java.nio.charset.StandardCharsets.US_ASCII)

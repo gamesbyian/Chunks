@@ -24,6 +24,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.TransferRowDensity
 import io.github.gamesbyian.chunks.model.TransferSortOrdering
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal object PortableTransferDisplay {
     private const val HEADER = "CHUNKS-TRANSFER-DISPLAY-V1\n"
@@ -100,8 +101,12 @@ private fun RemapTransferView(template: PortableViewScope, current: UnifiedTrans
                               apply: (UnifiedTransferQuery) -> Unit) {
     var chosen by remember(template, labels, current) { mutableStateOf(emptySet<EnvironmentId>()) }
     val local = EnvironmentSnapshots.LOCAL
-    Text("Proposed client filter · ${template.filter.label()} · Local ${if (template.local) "included" else "excluded"}")
-    Text("Choose ${template.remotes} remote accounts here. Selected ${chosen.size}. The current search stays in place.")
+    Text(tr("portable_transfer_display.proposed_client_filter_local_included",
+        "Proposed client filter · {filterLabel} · Local {local, select, yes {included} other {excluded}}",
+        template.filter.label(), template.local))
+    Text(tr("portable_transfer_display.choose_remote_accounts_here_selected_the_current",
+        "Choose {remotes} remote accounts here. Selected {chosenCount}. The current search stays in place.",
+        template.remotes, chosen.size))
     if (template.remotes > 0) labels.forEach { (id, label) ->
         if (id != local && available(EnvironmentViewScope.Only(setOf(id)))) {
             val picked = id in chosen
@@ -112,13 +117,17 @@ private fun RemapTransferView(template: PortableViewScope, current: UnifiedTrans
         }
     }
     if (chosen.isNotEmpty()) TextButton(onClick = { chosen = emptySet() },
-        modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear account selection") }
+        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("portable_transfer_display.clear_account_selection", "Clear account selection")) }
     val ready = template.remap(current, chosen, available)
-    if (ready == null) Text("Every required client must be available and selected before applying this view.")
-    else Text("Show only " + (ready.scope as EnvironmentViewScope.Only).ids.joinToString(" · ") { labels.getValue(it) })
+    if (ready == null) Text(tr("portable_transfer_display.every_required_client_must_be_available_and",
+        "Every required client must be available and selected before applying this view."))
+    else Text(tr("portable_transfer_display.show_only",
+        "Show only {ids}",
+        (ready.scope as EnvironmentViewScope.Only).ids.joinToString(" · ") { labels.getValue(it) }))
     OutlinedButton(enabled = ready != null, onClick = {
         template.remap(current, chosen, available)?.let(apply)
-    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Apply view to selected clients") }
+    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("portable_transfer_display.apply_view_to_selected_clients",
+        "Apply view to selected clients")) }
 }
 
 @Composable
@@ -134,10 +143,10 @@ internal fun PortableTransferDisplayControls(query: UnifiedTransferQuery,
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Another device", style = MaterialTheme.typography.labelLarge)
+        Text(tr("portable_transfer_display.another_device", "Another device"), style = MaterialTheme.typography.labelLarge)
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = { exporting = !exporting; importing = false }, modifier = place) {
-                Text(if (exporting) "Hide copy" else "Copy from here")
+                Text(if (exporting) tr("portable_transfer_display.hide_copy", "Hide copy") else tr("portable_transfer_display.copy_from_here", "Copy from here"))
             }
             OutlinedButton(onClick = {
                 importing = !importing
@@ -145,59 +154,67 @@ internal fun PortableTransferDisplayControls(query: UnifiedTransferQuery,
                 input = ""
                 preview = null
                 outcome = null
-            }, modifier = place) { Text(if (importing) "Hide paste" else "Paste to here") }
+            }, modifier = place) { Text(if (importing) tr("portable_transfer_display.hide_paste", "Hide paste") else tr("portable_transfer_display.paste_to_here", "Paste to here")) }
         }
         if (exporting) {
             val template = PortableViewScope.from(query)?.takeIf { available(query.scope) }
             var includeScope by remember(template) { mutableStateOf(false) }
             if (template != null) {
                 OutlinedButton(onClick = { includeScope = !includeScope }, modifier = target) {
-                    Text(if (includeScope) "Exclude client scope and filter" else "Include client scope and filter")
+                    Text(if (includeScope) tr("portable_transfer_display.exclude_client_scope_and_filter",
+                        "Exclude client scope and filter") else tr("portable_transfer_display.include_client_scope_and_filter",
+                        "Include client scope and filter"))
                 }
-                if (includeScope) Text("Includes the filter, Local selection and remote count only. Choose accounts again on import.")
-            } else Text("Choose an available client subset to include its scope and filter.")
+                if (includeScope) Text(tr("portable_transfer_display.includes_the_filter_local_selection_and_remote",
+                    "Includes the filter, Local selection and remote count only. Choose accounts again on import."))
+            } else Text(tr("portable_transfer_display.choose_an_available_client_subset_to_include",
+                "Choose an available client subset to include its scope and filter."))
             val exact = if (includeScope && template != null) template.encode() else PortableTransferDisplay.export(query)
             val clipboard = rememberInformationClipboard(exact, sensitive = includeScope) {
                 exporting && (!includeScope || available(query.scope))
             }
-            Text("Copy the current sorting, grouping and row display to another device.",
+            Text(tr("portable_transfer_display.copy_the_current_sorting_grouping_and_row",
+                "Copy the current sorting, grouping and row display to another device."),
                 style = MaterialTheme.typography.bodySmall)
             SelectableInformation(clipboard) {
                 Text(exact, style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = { clipboard.copy(exact) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Copy display preferences")
+                Text(tr("portable_transfer_display.copy_display_preferences", "Copy display preferences"))
             }
         }
         if (importing) OutlinedTextField(value = input, onValueChange = {
             input = it.take(PortableTransferDisplay.MAX_CHARS + 1)
             preview = null
             outcome = null
-        }, label = { Text("Display preferences text") }, modifier = Modifier.fillMaxWidth())
+        }, label = { Text(tr("portable_transfer_display.display_preferences_text", "Display preferences text")) }, modifier = Modifier.fillMaxWidth())
         if (importing) OutlinedButton(onClick = {
             scoped = PortableViewScope.parse(input)
             preview = scoped?.display ?: PortableTransferDisplay.parse(input)
-            outcome = if (preview == null) "These display preferences could not be read." else null
+            outcome = if (preview == null) tr("portable_transfer_display.these_display_preferences_could_not_be_read",
+                "These display preferences could not be read.") else null
             input = ""
-        }, enabled = input.isNotBlank(), modifier = target) { Text("Review display import") }
+        }, enabled = input.isNotBlank(), modifier = target) { Text(tr("portable_transfer_display.review_display_import",
+            "Review display import")) }
 
         preview?.let { reviewed ->
-            Text("Current: " + describeDisplay(query), style = MaterialTheme.typography.bodySmall)
-            Text("Proposed: " + describeDisplay(reviewed), style = MaterialTheme.typography.bodySmall)
+            Text(tr("portable_transfer_display.current", "Current: {describeDisplay}", describeDisplay(query)), style = MaterialTheme.typography.bodySmall)
+            Text(tr("portable_transfer_display.proposed", "Proposed: {describeDisplay}", describeDisplay(reviewed)), style = MaterialTheme.typography.bodySmall)
             val mapping = scoped
             if (mapping != null) RemapTransferView(mapping, query, labels, { scope ->
                 scope is EnvironmentViewScope.Only && labels.keys.containsAll(scope.ids) && available(scope)
             }) {
                 onApply(it)
                 preview = null
-                outcome = "Clients, filter and display are ready to apply."
+                outcome = tr("portable_transfer_display.clients_filter_and_display_are_ready_to",
+                    "Clients, filter and display are ready to apply.")
             } else OutlinedButton(onClick = {
                 onApply(PortableTransferDisplay.applyTo(query, reviewed))
                 preview = null
-                outcome = "Display preferences are ready to apply."
-            }, modifier = target) { Text("Use display preferences") }
+                outcome = tr("portable_transfer_display.display_preferences_are_ready_to_apply", "Display preferences are ready to apply.")
+            }, modifier = target) { Text(tr("portable_transfer_display.use_display_preferences", "Use display preferences")) }
             TextButton(onClick = { preview = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Cancel display import")
+                Text(tr("portable_transfer_display.cancel_display_import", "Cancel display import"))
             }
         }
         outcome?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -208,8 +225,10 @@ internal fun describeDisplay(query: UnifiedTransferQuery): String {
     val sort = CombinedSortChoices.first { it.first == query.sortKey }.second
     val ordering = TransferSortOrdering.label(query.sortKey.orderingKind(), query.direction)
     val presentation = query.rowPresentation
-    val kind = if (presentation.textOnly) "Text only" else "With artwork"
+    val kind = if (presentation.textOnly) tr("common.text_only", "Text only") else tr("common.with_artwork", "With artwork")
     val fields = presentation.fields.sortedBy { it.ordinal }.joinToString(", ") { it.label() }
-    return listOfNotNull(sort, ordering, combinedGroupingLabel(query), presentation.density.label() + " cards",
+    return listOfNotNull(sort, ordering, combinedGroupingLabel(query), tr("portable_transfer_display.cards",
+        "{densityLabel} cards",
+        presentation.density.label()),
         kind, fields.takeIf(String::isNotEmpty)).joinToString(" · ")
 }

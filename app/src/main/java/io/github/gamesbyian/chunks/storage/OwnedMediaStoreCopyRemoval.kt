@@ -15,6 +15,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O104: reviewed removal of one independent Downloads copy that Chunks itself
@@ -147,7 +148,8 @@ internal object OwnedMediaStoreCopyRemoval {
     /** Current state of the latest dispatched attempt, from a fresh read; null if none was sent. */
     fun status(context: Context, operationId: String): Result? {
         val recorded = attempts(context, operationId)
-            ?: return Result(Outcome.UNCERTAIN, "The removal record for this copy couldn't be read.")
+            ?: return Result(Outcome.UNCERTAIN, tr("storage.owned_media_store_copy_removal.the_removal_record_for_this_copy_couldnt",
+                "The removal record for this copy couldn't be read."))
         return status(context, operationId, recorded)
     }
 
@@ -155,20 +157,25 @@ internal object OwnedMediaStoreCopyRemoval {
         val sent = recorded.lastOrNull { it.state != AttemptState.PREPARED } ?: return null
         val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, operationId)
         if (!matchesReceipt(recorded, evidence))
-            return Result(Outcome.UNCERTAIN, "The removal history could not be matched to this Downloads copy.")
+            return Result(Outcome.UNCERTAIN, tr("storage.owned_media_store_copy_removal.the_removal_history_could_not_be_matched",
+                "The removal history could not be matched to this Downloads copy."))
         val uri = Uri.parse(sent.uri)
         return when (rowAbsent(context, uri)) {
-            true -> Result(Outcome.REMOVED, "Removed. Checked now: this copy is no longer in Downloads.")
+            true -> Result(Outcome.REMOVED, tr("storage.owned_media_store_copy_removal.removed_checked_now_this_copy_is_no",
+                "Removed. Checked now: this copy is no longer in Downloads."))
             false -> stillPresent(sent.answeredCount)
             null -> Result(Outcome.UNCERTAIN,
-                "Removal was requested, but Android couldn't confirm the result. Chunks won't try again by itself.")
+                tr("storage.owned_media_store_copy_removal.removal_was_requested_but_android_couldnt_confirm",
+                    "Removal was requested, but Android couldn't confirm the result. Chunks won't try again by itself."))
         }
     }
 
     internal fun stillPresent(answeredCount: Int?): Result =
-        if (answeredCount == 0) Result(Outcome.NOT_REMOVED, "Not removed. Android still lists this copy in Downloads.")
+        if (answeredCount == 0) Result(Outcome.NOT_REMOVED, tr("storage.owned_media_store_copy_removal.not_removed_android_still_lists_this_copy",
+            "Not removed. Android still lists this copy in Downloads."))
         else Result(Outcome.UNCERTAIN,
-            "Android still lists the row, but the removal request could not be reconciled. Check Downloads.")
+            tr("storage.owned_media_store_copy_removal.android_still_lists_the_row_but_the",
+                "Android still lists the row, but the removal request could not be reconciled. Check Downloads."))
 
     internal fun matchesReceipt(history: List<Attempt>, evidence: OwnedMediaStorePublicationJournal.Evidence?) =
         evidence != null && history.isNotEmpty() && history.all {
@@ -199,27 +206,36 @@ internal object OwnedMediaStoreCopyRemoval {
      */
     fun review(context: Context, operationId: String, transferSavePaths: List<String>?,
                cancelled: () -> Boolean = { false }): Review {
-        if (Build.VERSION.SDK_INT < 29) return Review.Blocked("Removing copies needs Android 10 or later.")
+        if (Build.VERSION.SDK_INT < 29) return Review.Blocked(tr("storage.owned_media_store_copy_removal.removing_copies_needs_android_10_or_later",
+            "Removing copies needs Android 10 or later."))
         val recorded = attempts(context, operationId)
-            ?: return Review.Blocked("The removal record for this copy couldn't be read.")
+            ?: return Review.Blocked(tr("storage.owned_media_store_copy_removal.the_removal_record_for_this_copy_couldnt",
+                "The removal record for this copy couldn't be read."))
         if (recorded.any { it.state != AttemptState.PREPARED }) {
             when (status(context, operationId, recorded)?.outcome) {
-                Outcome.REMOVED -> return Review.Blocked("This copy was already removed.")
+                Outcome.REMOVED -> return Review.Blocked(tr("storage.owned_media_store_copy_removal.this_copy_was_already_removed",
+                    "This copy was already removed."))
                 Outcome.UNCERTAIN, null ->
-                    return Review.Blocked("An earlier removal isn't confirmed yet. Check this copy again first.")
+                    return Review.Blocked(tr("storage.owned_media_store_copy_removal.an_earlier_removal_isnt_confirmed_yet_check",
+                        "An earlier removal isn't confirmed yet. Check this copy again first."))
                 else -> {}
             }
         }
         if (recorded.size >= MAX_ATTEMPTS)
-            return Review.Blocked("Chunks has already tried to remove this copy $MAX_ATTEMPTS times.")
+            return Review.Blocked(tr("storage.owned_media_store_copy_removal.chunks_has_already_tried_to_remove_this",
+                "Chunks has already tried to remove this copy {maxATTEMPTS} times.",
+                MAX_ATTEMPTS))
         val evidence = OwnedMediaStorePublicationJournal.assess(context, operationId, cancelled).publishedEvidence
         if (evidence?.rowUri == null)
-            return Review.Blocked("Chunks couldn't confirm this exact copy and its bytes, so it can't be removed here.")
+            return Review.Blocked(tr("storage.owned_media_store_copy_removal.chunks_couldnt_confirm_this_exact_copy_and",
+                "Chunks couldn't confirm this exact copy and its bytes, so it can't be removed here."))
         val uri = Uri.parse(evidence.rowUri)
         val observed = observe(context, uri, evidence.expectedSize)
-            ?: return Review.Blocked("This copy has other links or couldn't be read exactly, so removing it might not free space.")
+            ?: return Review.Blocked(tr("storage.owned_media_store_copy_removal.this_copy_has_other_links_or_couldnt",
+                "This copy has other links or couldn't be read exactly, so removing it might not free space."))
         if (transferSavePaths == null)
-            return Review.Blocked("Chunks couldn't read every transfer on this device, so it can't rule out that one uses this file.")
+            return Review.Blocked(tr("storage.owned_media_store_copy_removal.chunks_couldnt_read_every_transfer_on_this",
+                "Chunks couldn't read every transfer on this device, so it can't rule out that one uses this file."))
         // The verified row is in Downloads/Chunks Exports on the primary volume. Check that public
         // folder and the descriptor's own folder, which can be a lower-level path on Android 10.
         @Suppress("DEPRECATION")
@@ -228,7 +244,8 @@ internal object OwnedMediaStoreCopyRemoval {
             observed.file.parentFile)
         if (observed.file.parentFile == null ||
             folders.any { sharesTransferFolder(it, transferSavePaths) })
-            return Review.Blocked("A transfer on this device saves into this folder, so Chunks won't remove files there.")
+            return Review.Blocked(tr("storage.owned_media_store_copy_removal.a_transfer_on_this_device_saves_into",
+                "A transfer on this device saves into this folder, so Chunks won't remove files there."))
         return Review.Ready(Reviewed(operationId, uri, evidence.requestedName, evidence.expectedSize,
             evidence.expectedSha256, observed.dateModified, observed.allocated, recorded.size))
     }
@@ -236,7 +253,8 @@ internal object OwnedMediaStoreCopyRemoval {
     /** Explicit, already-confirmed removal of the reviewed copy only. */
     @Synchronized fun remove(context: Context, target: Reviewed, transferSavePaths: List<String>?,
                current: () -> Boolean = { true }, beforeRequest: () -> Unit = {}): Result {
-        val stopped = Result(Outcome.BLOCKED, "The removal review ended. Nothing was removed.")
+        val stopped = Result(Outcome.BLOCKED, tr("storage.owned_media_store_copy_removal.the_removal_review_ended_nothing_was_removed",
+            "The removal review ended. Nothing was removed."))
         if (!current()) return stopped
         val fresh = review(context, target.operationId, transferSavePaths) { !current() }
         if (!current()) return stopped
@@ -244,7 +262,8 @@ internal object OwnedMediaStoreCopyRemoval {
         val now = fresh.target
         if (now.uri != target.uri || now.name != target.name || now.sizeBytes != target.sizeBytes ||
             now.sha256 != target.sha256 || now.dateModified != target.dateModified || now.attempt != target.attempt)
-            return Result(Outcome.BLOCKED, "This copy changed after you reviewed it. Nothing was removed.")
+            return Result(Outcome.BLOCKED, tr("storage.owned_media_store_copy_removal.this_copy_changed_after_you_reviewed_it",
+                "This copy changed after you reviewed it. Nothing was removed."))
         val dir = root(context)
         val journal = try {
             try { Files.createDirectory(dir) } catch (_: FileAlreadyExistsException) {}
@@ -252,7 +271,8 @@ internal object OwnedMediaStoreCopyRemoval {
             FileChannel.open(context.filesDir.toPath(), StandardOpenOption.READ).use { it.force(true) }
             ExclusiveFsyncJournal.create(dir, attemptId(target.operationId, target.attempt))
         } catch (_: Exception) {
-            return Result(Outcome.BLOCKED, "Chunks couldn't record this removal first, so nothing was removed.")
+            return Result(Outcome.BLOCKED, tr("storage.owned_media_store_copy_removal.chunks_couldnt_record_this_removal_first_so",
+                "Chunks couldn't record this removal first, so nothing was removed."))
         }
         journal.use { record ->
             try {
@@ -262,7 +282,8 @@ internal object OwnedMediaStoreCopyRemoval {
                 if (!current()) return stopped
                 record.append("$VERSION\tREQUESTED")
             } catch (_: Exception) {
-                return Result(Outcome.BLOCKED, "Chunks couldn't record this removal first, so nothing was removed.")
+                return Result(Outcome.BLOCKED, tr("storage.owned_media_store_copy_removal.chunks_couldnt_record_this_removal_first_so",
+                    "Chunks couldn't record this removal first, so nothing was removed."))
             }
             if (!current()) {
                 runCatching { record.append("$VERSION\tANSWERED\t0") }
@@ -281,12 +302,19 @@ internal object OwnedMediaStoreCopyRemoval {
             }
             if (count != null) runCatching { record.append("$VERSION\tANSWERED\t$count") }
             return when (rowAbsent(context, target.uri)) {
-                true -> Result(Outcome.REMOVED, "Removed ${target.name}. " + (target.allocatedBytes?.let {
-                    "Before removal, Android reported $it bytes of storage allocated to it; the space actually freed can differ."
-                } ?: "Android didn't report how much storage it used."))
+                true -> Result(Outcome.REMOVED, tr("storage.owned_media_store_copy_removal.removed",
+                    "Removed {targetName}. {allocatedBytes}",
+                    target.name, (target.allocatedBytes?.let {
+                    tr("storage.owned_media_store_copy_removal.before_removal_android_reported_bytes_of_storage",
+                        "Before removal, Android reported {value} bytes of storage allocated to it; the space actually freed can " +
+                        "differ.",
+                        it)
+                } ?: tr("storage.owned_media_store_copy_removal.android_didnt_report_how_much_storage_it",
+                    "Android didn't report how much storage it used."))))
                 false -> stillPresent(count)
                 null -> Result(Outcome.UNCERTAIN,
-                    "Removal was requested, but Android couldn't confirm the result. Chunks won't try again by itself.")
+                    tr("storage.owned_media_store_copy_removal.removal_was_requested_but_android_couldnt_confirm",
+                        "Removal was requested, but Android couldn't confirm the result. Chunks won't try again by itself."))
             }
         }
     }

@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Chunks-only naming. These values never enter torrent metainfo, RPC calls or filesystem paths.
  * A suggestion is an untrusted candidate to review, never permission to mutate anything.
@@ -24,9 +26,12 @@ object TransferDisplayNames {
 
     fun validateAlias(input: String): String {
         val alias = input.trim()
-        require(alias.isNotEmpty()) { "Enter a display name or choose Use original." }
-        require(alias.length <= MAX_ALIAS_LENGTH) { "Display name is too long (160 characters maximum)." }
-        require(alias.none { it.isISOControl() || it.isBidiFormattingControl() }) { "Display name contains hidden control characters." }
+        require(alias.isNotEmpty()) { tr("model.transfer_display_names.enter_a_display_name_or_choose_use",
+            "Enter a display name or choose Use original.") }
+        require(alias.length <= MAX_ALIAS_LENGTH) { tr("model.transfer_display_names.display_name_is_too_long_160_characters",
+            "Display name is too long (160 characters maximum).") }
+        require(alias.none { it.isISOControl() || it.isBidiFormattingControl() }) { tr("model.transfer_display_names.display_name_contains_hidden_control_characters",
+            "Display name contains hidden control characters.") }
         return alias
     }
 
@@ -73,21 +78,26 @@ object TransferDisplayNames {
             val code = "S" + season.toString().padStart(2, '0') +
                 "E" + number.toString().padStart(2, '0')
             if (title.isNotEmpty()) {
-                add(title + " " + code, "Extracted show title, season and episode from filename")
+                add(title + " " + code, tr("model.transfer_display_names.extracted_show_title_season_and_episode_from",
+                    "Extracted show title, season and episode from filename"))
                 if (tail.isNotEmpty()) {
                     add(title + ": " + tail + " (" + code + ")",
-                        "Also retained words present after the episode number")
+                        tr("model.transfer_display_names.also_retained_words_present_after_the_episode",
+                            "Also retained words present after the episode number"))
                 }
-                add(title + " · Season " + season + ", Episode " + number,
-                    "Expanded season and episode for readability")
+                add(tr("model.transfer_display_names.season_episode", "{title} · Season {season}, Episode {number}", title, season, number),
+                    tr("model.transfer_display_names.expanded_season_and_episode_for_readability",
+                        "Expanded season and episode for readability"))
             }
         } else {
             val film = filmYear.matchEntire(meaningful)
             if (film != null && film.groupValues[1].isNotBlank()) {
                 add(readable(film.groupValues[1]) + " (" + film.groupValues[2] + ")",
-                    "Formatted a year already present in the filename")
+                    tr("model.transfer_display_names.formatted_a_year_already_present_in_the",
+                        "Formatted a year already present in the filename"))
             }
-            add(clean, "Removed filename separators and recognizable encoding tags")
+            add(clean, tr("model.transfer_display_names.removed_filename_separators_and_recognizable_encoding_ta",
+                "Removed filename separators and recognizable encoding tags"))
         }
         return candidates.map { (name, why) -> DisplayNameSuggestion(name, why) }.take(3)
     }

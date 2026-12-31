@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /** Which files a job-only Copy skips or ranks at its destination. Payload is never involved. */
 internal object JobFileChoices {
     class Plan(
@@ -17,18 +19,24 @@ internal object JobFileChoices {
         fun plan(skipped: Map<Int, String> = emptyMap(), levels: Map<Int, ReviewedFilePriority> = emptyMap(),
                  note: String? = null, skipsLost: Boolean = false) =
             Plan(skipped, levels, note, skipsLost, target.capabilities, target.defaultDownloadDirectory)
-        if (files == null) return if (known) plan(note = "Its file choices could not be read, so check them there", skipsLost = true) else plan()
+        if (files == null) return if (known) plan(note = tr("rpc.job_file_choices.its_file_choices_could_not_be_read",
+            "Its file choices could not be read, so check them there"), skipsLost = true) else plan()
         val chosen = files.filter { it.priority != ClientFilePriority.NORMAL }
         if (chosen.isEmpty()) return plan()
         val skips = chosen.filter { it.priority == ClientFilePriority.SKIP }
-        val lost = if (skips.isEmpty()) "Its file priorities could not be copied"
-            else "Its ${skips.size} skipped files could not be copied, so choose files there before you start it"
+        val lost = if (skips.isEmpty()) tr("rpc.job_file_choices.its_file_priorities_could_not_be_copied",
+            "Its file priorities could not be copied")
+            else tr("rpc.job_file_choices.its_skipped_files_could_not_be_copied",
+                "Its {skipsCount} skipped files could not be copied, so choose files there before you start it",
+                skips.size)
         val declared = (form as? ClientAddSource.TorrentFile)?.let { declared(it.preview, files) }
         if (declared == null || !target.canSelectFilesAtAdd) return plan(note = lost, skipsLost = skips.isNotEmpty())
         val levels = chosen.filter { it.priority != ClientFilePriority.SKIP && it.priority in target.filePriorities }
         return plan(skips.associate { it.index to declared[it.index].path },
             levels.associate { it.index to ReviewedFilePriority(declared[it.index].path, it.priority) },
-            "The destination has no such level for ${chosen.size - skips.size - levels.size} files, so they are Normal there"
+            tr("rpc.job_file_choices.the_destination_has_no_such_level_for",
+                "The destination has no such level for {chosenCount} files, so they are Normal there",
+                chosen.size - skips.size - levels.size)
                 .takeIf { levels.size + skips.size < chosen.size })
     }
 

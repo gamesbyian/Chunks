@@ -17,11 +17,12 @@ import java.math.BigDecimal
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A portable rule template has no rule identity, custom name, assigned client, saved order,
  *  future-client consent, manual assignments, tracker URLs or enforcement authority. */
 internal object PortableSeedingTemplate {
-    private const val FORMAT = "chunks-seeding-template-v1"
+    const val FORMAT = "chunks-seeding-template-v1"
     const val MAX_CHARS = 20_000
     private val label = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
     private val ratioText = Regex("[0-9]{1,80}(?:\\.[0-9]{1,20})?")
@@ -91,17 +92,21 @@ internal fun ExportSeedingRuleTemplate(rule: SeedingRule) {
     val credential = RemoteCredentialLock.capture()
     var open by remember(rule, privacy, TransferPrivacyRuntime.visibilityRevision, credential) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
-        GlyphLabel(R.drawable.chunks_glyph_save, if (open) "Hide seeding template export" else "Review seeding template export")
+        GlyphLabel(R.drawable.chunks_glyph_save, if (open) tr("portable_seeding_template.hide_seeding_template_export",
+            "Hide seeding template export") else tr("portable_seeding_template.review_seeding_template_export",
+            "Review seeding template export"))
     }
     if (!open) return
-    Text("Includes the tracker host names and seeding limits. Tracker hosts may be private. No client assignments, URLs, rule name, credentials or enforcement state.")
+    Text(tr("portable_seeding_template.includes_the_tracker_host_names_and_seeding",
+        "Includes the tracker host names and seeding limits. Tracker hosts may be private. No client assignments, URLs, rule name, " +
+        "credentials or enforcement state."))
     val clipboard = rememberInformationClipboard(listOf(rule.id, document, privacy, lifecycle, credential), sensitive = true) {
         open && privacy == TransferPrivacyPolicyStore.revision &&
             lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(credential)
     }
     SelectableInformation(clipboard) { Text(document) }
     OutlinedButton(onClick = { clipboard.copy(document) }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Copy seeding template")
+        Text(tr("portable_seeding_template.copy_seeding_template", "Copy seeding template"))
     }
 }
 
@@ -115,12 +120,16 @@ internal fun PasteSeedingRuleTemplate(enabled: Boolean, review: (PortableSeeding
         open = !open
         input = ""
         invalid = false
-    }) { GlyphLabel(R.drawable.chunks_glyph_restore, if (open) "Cancel seeding template import" else "Import seeding template") }
+    }) { GlyphLabel(R.drawable.chunks_glyph_restore, if (open) tr("portable_seeding_template.cancel_seeding_template_import",
+        "Cancel seeding template import") else tr("portable_seeding_template.import_seeding_template",
+        "Import seeding template")) }
     if (!open) return
-    Text("Review the conditions and choose clients yourself. Import never assigns or activates a rule.")
+    Text(tr("portable_seeding_template.review_the_conditions_and_choose_clients_yourself",
+        "Review the conditions and choose clients yourself. Import never assigns or activates a rule."))
     OutlinedTextField(input, { input = it.take(PortableSeedingTemplate.MAX_CHARS + 1); invalid = false },
-        enabled = enabled, maxLines = 6, isError = invalid, label = { Text("Seeding template text") })
-    if (invalid) Text("Invalid or unsupported seeding template.")
+        enabled = enabled, maxLines = 6, isError = invalid, label = { Text(tr("portable_seeding_template.seeding_template_text",
+            "Seeding template text")) })
+    if (invalid) Text(tr("portable_seeding_template.invalid_or_unsupported_seeding_template", "Invalid or unsupported seeding template."))
     OutlinedButton(enabled = enabled && input.isNotBlank(), modifier = touch, onClick = {
         val candidate = PortableSeedingTemplate.decode(input)
         if (candidate == null) invalid = true
@@ -129,5 +138,5 @@ internal fun PasteSeedingRuleTemplate(enabled: Boolean, review: (PortableSeeding
             open = false
             review(candidate)
         }
-    }) { Text("Review imported seeding template") }
+    }) { Text(tr("portable_seeding_template.review_imported_seeding_template", "Review imported seeding template")) }
 }

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F04.21 / O070 client-wide disk, cache and file settings that the client itself reports. Only
@@ -80,17 +81,22 @@ internal class ClientDiskCacheEditor(
                 field !in reviewed.readOnlyReasons
 
         fun representable(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget): String? {
-            if (field !in reviewed.values) return "This client has no such disk setting"
+            if (field !in reviewed.values) return tr("rpc.client_disk_cache_edit.this_client_has_no_such_disk_setting",
+                "This client has no such disk setting")
             if (cacheField(field)) reviewed.cacheIgnoredReason?.let { return it }
             reviewed.readOnlyReasons[field]?.let { return it }
             return when (target) {
                 DiskCacheTarget.Auto ->
                     if (field == DiskCacheField.CACHE_SIZE && reviewed.autoCacheExpressible) null
-                    else "This client needs a number for this setting"
+                    else tr("rpc.client_disk_cache_edit.this_client_needs_a_number_for_this", "This client needs a number for this setting")
                 is DiskCacheTarget.Value -> when {
-                    target.value !in bounds(field) -> "Choose a value from ${bounds(field).first} to ${bounds(field).last}"
+                    target.value !in bounds(field) -> tr("rpc.client_disk_cache_edit.choose_a_value_from_to",
+                        "Choose a value from {boundsFirst} to {boundsLast}",
+                        bounds(field).first, bounds(field).last)
                     field.size && field != DiskCacheField.DISK_QUEUE && target.value % reviewed.sizeStepKiB != 0L ->
-                        "This client stores sizes in steps of ${reviewed.sizeStepKiB} KiB"
+                        tr("rpc.client_disk_cache_edit.this_client_stores_sizes_in_steps_of",
+                            "This client stores sizes in steps of {sizeStepKiB} KiB",
+                            reviewed.sizeStepKiB)
                     else -> null
                 }
             }

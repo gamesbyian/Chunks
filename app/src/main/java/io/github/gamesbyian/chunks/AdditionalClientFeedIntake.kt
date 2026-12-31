@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O027: feed rules of a saved aria2 or BiglyBT client, through the same Add that the person uses in Add. Both register
@@ -60,7 +61,8 @@ internal object AdditionalClientFeedIntake {
         val login = profile.credentials
         if (profile.backend == RemoteBackendKind.ARIA2) return Aria2Rpc(login.endpoint, login.password).AddClient(profile.id, ownerCurrent)
         val rpc = bigly()
-        val instance = rpc.transfers().instance ?: throw IOException("BiglyBT did not identify this session")
+        val instance = rpc.transfers().instance ?: throw IOException(tr("common.biglybt_did_not_identify_this_session",
+            "BiglyBT did not identify this session"))
         val client = rpc.AddClient(instance, ownerCurrent)
         // This Add must name its folder, so a rule without one uses the folder BiglyBT reports as its own.
         return object : TorrentClient by client {

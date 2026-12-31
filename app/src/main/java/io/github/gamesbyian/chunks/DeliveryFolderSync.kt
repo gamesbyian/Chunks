@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.sha256
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Saved selection is a draft, never a credential or authority to dispatch after restart.
  * The individual fsynced intents, including uncertain submissions, take precedence. */
@@ -31,8 +32,9 @@ internal class DeliveryFolderSync(
         check(current() && folder.unchanged(rows) && current())
         val planned = target.plan(members)
         val completed = mutableListOf<String>()
-        fun result(reason: String) = "${completed.size} of ${rows.size} verified at the destination. $reason" +
-            completed.joinToString("") { "\n$it" }
+        fun result(reason: String) = tr("delivery_folder_sync.of_verified_at_the_destination",
+            "{completedCount} of {rowsCount} verified at the destination. {reason}{completed}",
+            completed.size, rows.size, reason, completed.joinToString("") { "\n$it" })
         for ((index, row) in rows.withIndex()) {
             val prior = planned[index]
             val source = sources[index]
@@ -45,18 +47,24 @@ internal class DeliveryFolderSync(
                     !to.owner.verify(to, existing.name, existing.size, existing.digest, existing.etag,
                         current = LocalWebDavDelivery.periodically(current, ::active)) ||
                     !target.unchanged(listOf(prior)) || !active())
-                    return result("Stopped. Review pending or conflicting destination receipts before continuing.")
-                completed += "${source.memberPath} → ${existing.name} · already present"
+                    return result(tr("delivery_folder_sync.stopped_review_pending_or_conflicting_destination_receip",
+                        "Stopped. Review pending or conflicting destination receipts before continuing."))
+                completed += tr("common.already_present",
+                    "{memberPath} → {existingName} · already present",
+                    source.memberPath, existing.name)
                 continue
             }
             when (val outcome = LocalWebDavDelivery.relay(context, source, destination, receipt, to, current = current)) {
                 is LocalWebDavDelivery.Outcome.Verified -> completed += "${source.memberPath} → ${outcome.name}"
                 is LocalWebDavDelivery.Outcome.Held ->
-                    return result("Check ${outcome.name} at the destination before continuing. Do not resend.")
-                else -> return result("Copy stopped. Review the source and destination receipts.")
+                    return result(tr("common.check_at_the_destination_before_continuing_do",
+                        "Check {outcomeName} at the destination before continuing. Do not resend.",
+                        outcome.name))
+                else -> return result(tr("delivery_folder_sync.copy_stopped_review_the_source_and_destination",
+                    "Copy stopped. Review the source and destination receipts."))
             }
         }
-        return result("No files replaced.")
+        return result(tr("common.no_files_replaced", "No files replaced."))
     }
 
     fun retrieve(rows: List<DeliveryFolderCheck.Plan>, current: () -> Boolean,

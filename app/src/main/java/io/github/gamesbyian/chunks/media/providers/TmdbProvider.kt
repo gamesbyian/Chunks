@@ -14,6 +14,8 @@ import io.github.gamesbyian.chunks.media.MediaProviderInfo
 import io.github.gamesbyian.chunks.media.MediaProviderOutcome
 import io.github.gamesbyian.chunks.media.ProviderHttp
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * TMDB v3 movie/TV search. Requires the **user's own** API key or read-access token: Chunks never
@@ -24,8 +26,10 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
     override val info = MediaProviderInfo(
         id = ID, displayName = "TMDB",
         kinds = setOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE),
-        license = "TMDB terms (noncommercial, attribution required)",
-        attribution = "This product uses the TMDB API but is not endorsed or certified by TMDB",
+        license = tr("providers.tmdb_provider.tmdb_terms_noncommercial_attribution_required",
+            "TMDB terms (noncommercial, attribution required)"),
+        attribution = tr("providers.tmdb_provider.this_product_uses_the_tmdb_api_but",
+            "This product uses the TMDB API but is not endorsed or certified by TMDB"),
         termsUrl = "https://www.themoviedb.org/api-terms-of-use", minIntervalMs = 250,
         apiHosts = setOf("api.themoviedb.org"), artworkHosts = setOf("image.tmdb.org"),
         requiresUserKey = true)
@@ -41,7 +45,8 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         return api.search(
             "$path?query=${ProviderHttp.enc(query.title)}$yearParam&include_adult=false"
         ) { json ->
-            val results = json.get("results") as? Json.Arr ?: return@search MediaProviderOutcome.BadSchema("Missing results")
+            val results = json.get("results") as? Json.Arr ?: return@search MediaProviderOutcome.BadSchema(tr("providers.tmdb_provider.missing_results",
+                "Missing results"))
             val candidates = results.items.take(10).mapNotNull { r ->
                 val id = r["id"]?.long ?: return@mapNotNull null
                 if (r["adult"]?.bool == true) return@mapNotNull null
@@ -214,7 +219,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         private val IMAGE_PATH = Regex("/[A-Za-z0-9_-]{1,120}\\.(?:jpg|png)")
         private val LANGUAGE = Regex("[a-z]{2}")
         private val MEDIA_ID = Regex("\\d{1,12}")
-        private val WRITING_JOBS = setOf("Screenplay", "Writer", "Story", "Novel", "Author", "Characters")
+        private val WRITING_JOBS by localized { setOf("Screenplay", "Writer", "Story", "Novel", "Author", "Characters") }
         fun isPlausibleCredential(s: String): Boolean {
             val t = s.trim()
             return t.matches(Regex("[0-9a-f]{32}")) || t.matches(Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"))

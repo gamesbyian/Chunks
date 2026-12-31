@@ -9,6 +9,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Inert presets. An optional selection fingerprint can restrict reuse but never authorize an action. */
 internal object LocalCompletionTemplates {
@@ -199,7 +200,7 @@ internal object LocalCompletionTemplates {
                     0 -> Rule.Match.ALL
                     1 -> Rule.Match.ANY
                     2 -> Rule.Match.NONE
-                    else -> throw IOException("Unknown condition group")
+                    else -> throw IOException(tr("local_completion_templates.unknown_condition_group", "Unknown condition group"))
                 }
                 val rule = Rule(Rule.SUGGESTED_NAME, flag(), flag(), flag(), match,
                     input.readUnsignedByte().takeUnless { it == 0 }, flag(), onError = version != FORMAT && flag(),

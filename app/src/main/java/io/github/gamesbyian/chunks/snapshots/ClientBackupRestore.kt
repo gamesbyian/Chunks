@@ -51,6 +51,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O122: the definitions of one snapshot that a client does not hold, registered there stopped.
@@ -185,8 +186,10 @@ internal suspend fun restoreBackupTo(
         val source: ClientAddSource? = if (plan.isMagnet(hash)) plan.magnet(hash)
             else plan.archive.verifiedMetainfo(hash)?.let { runCatching { ClientAddSource.TorrentFile(it) }.getOrNull() }
         if (source == null || source.infoHash != hash) {
-            onResult(ClientBatchResult(name, if (plan.isMagnet(hash)) "Not changed. Review its magnet in Add instead"
-                else "Not changed. Its definition no longer matches", done = false))
+            onResult(ClientBatchResult(name, if (plan.isMagnet(hash)) tr("snapshots.client_backup_restore.not_changed_review_its_magnet_in_add",
+                "Not changed. Review its magnet in Add instead")
+                else tr("snapshots.client_backup_restore.not_changed_its_definition_no_longer_matches",
+                    "Not changed. Its definition no longer matches"), done = false))
             continue
         }
         val definition = source as? ClientAddSource.TorrentFile
@@ -205,21 +208,26 @@ internal suspend fun restoreBackupTo(
     }
 }
 
-private fun notAttempted(name: String, left: Int) = ClientBatchResult(name, "Not attempted" + (if (left > 1) ", with ${left - 1} more" else "") +
-    ". The connection changed or an earlier request needs checking", done = false, stopped = true)
+private fun notAttempted(name: String, left: Int) = ClientBatchResult(name, tr("snapshots.client_backup_restore.not_attempted_the_connection_changed_or_an",
+    "Not attempted{detail}. The connection changed or an earlier request needs checking",
+    (if (left > 1) tr("snapshots.client_backup_restore.with_more",
+    ", with {left} more",
+    left - 1) else "")), done = false, stopped = true)
 
 private fun interrupted(name: String) = ClientBatchResult(name,
-    "Not confirmed. The connection changed. Nothing is repeated. Check this transfer in Details", done = false, stopped = true)
+    tr("snapshots.client_backup_restore.not_confirmed_the_connection_changed_nothing_is",
+        "Not confirmed. The connection changed. Nothing is repeated. Check this transfer in Details"), done = false, stopped = true)
 
 /** [chosen] is null when the snapshot has no file choices for the job and false when this client does not hold them. */
 private suspend fun added(plan: ClientBackupPlan, key: String, name: String, chosen: Boolean?,
                           saveName: suspend (String, String) -> Boolean, ownerCurrent: () -> Boolean): ClientBatchResult {
     val alias = plan.alias(key)
     val named = alias == null || ownerCurrent() && saveName(key, alias)
-    return ClientBatchResult(name, "Added stopped" + (if (plan.isMagnet(key)) " as a magnet. It has no file list until you start it" else "") +
-        (if (chosen == true) " with its file choices" else "") +
-        (if (chosen == false) ". Its file choices were not restored. Check them before starting it" else "") +
-        (if (named) "" else ". Its display name was not restored"), done = true, attention = !named || chosen == false)
+    return ClientBatchResult(name, tr("snapshots.client_backup_restore.added_stopped_as_a_magnet_it_has",
+        "Added stopped{isMagnet, select, yes { as a magnet. It has no file list until you start it} other {}}{chosen, select, yes { " +
+        "with its file choices} other {}}{chosen2, select, yes {. Its file choices were not restored. Check them before starting it} " +
+        "other {}}{named, select, yes {} other {. Its display name was not restored}}",
+        plan.isMagnet(key), chosen == true, chosen == false, named), done = true, attention = !named || chosen == false)
 }
 
 private suspend fun restoreFull(
@@ -229,7 +237,8 @@ private suspend fun restoreFull(
 ): ClientBatchResult {
     val stored = row.identity.storedIdentity()
     val definition = withContext(Dispatchers.Default) { runCatching { plan.archive.originalDefinition(row) }.getOrNull() }
-    if (definition == null || port == null) return ClientBatchResult(name, "Not changed. Its definition cannot be used here", done = false)
+    if (definition == null || port == null) return ClientBatchResult(name, tr("snapshots.client_backup_restore.not_changed_its_definition_cannot_be_used",
+        "Not changed. Its definition cannot be used here"), done = false)
     return restoreStep(receipts, clientId, plan, stored, name, left, ProtocolOperationKind.FULL_COPY_TARGET,
         saveName, ownerCurrent, add = { beforeWrite -> port.add(row, definition, directory, beforeWrite).under(stored) },
         restoreChoices = { verified ->
@@ -251,7 +260,8 @@ private suspend fun restoreStep(
     val ticket = if (!ownerCurrent()) null else receipts.begin(ProtocolOperationReceiptOwner.Key(clientId, hash),
         RemoteCredentialLock.capture().toString(), kind)
     if (ticket == null) return notAttempted(name, left)
-    val sequence = receipts.writeSequence(ticket, ownerCurrent, "The selected connection changed")
+    val sequence = receipts.writeSequence(ticket, ownerCurrent, tr("common.the_selected_connection_changed",
+        "The selected connection changed"))
     return try {
         withContext(sequence.context) {
             val outcome = add(sequence.beforeWrite)
@@ -259,9 +269,12 @@ private suspend fun restoreStep(
             receipts.complete(ticket, outcome)
             when (outcome) {
                 is ClientOperationOutcome.Verified -> added(plan, hash, name, choices, saveName, ownerCurrent)
-                is ClientOperationOutcome.Refused -> ClientBatchResult(name, "Not changed. ${outcome.reason}", done = false)
+                is ClientOperationOutcome.Refused -> ClientBatchResult(name, tr("common.not_changed",
+                    "Not changed. {reason}",
+                    outcome.reason), done = false)
                 is ClientOperationOutcome.Pending, is ClientOperationOutcome.Uncertain -> ClientBatchResult(name,
-                    "Not confirmed. The restore stopped here and nothing is repeated. Check this transfer in Details",
+                    tr("snapshots.client_backup_restore.not_confirmed_the_restore_stopped_here_and",
+                        "Not confirmed. The restore stopped here and nothing is repeated. Check this transfer in Details"),
                     done = false, stopped = true)
             }
         }
@@ -323,24 +336,35 @@ internal fun ClientBackupRestorePanel(
     fun compare(load: suspend () -> ClientBackupPlan) {
         if (busy || !current()) return
         busy = true
-        notice = "Checking the snapshot and $label…"
+        notice = tr("snapshots.client_backup_restore.checking_the_snapshot_and", "Checking the snapshot and {label}…", label)
         scope.launch {
             try {
                 val found = load()
                 if (!current()) return@launch
                 plan = found
                 folder = found.defaultDirectory.orEmpty()
-                val left = if (found.unsupported == 0) "" else " ${found.unsupported} v2 or hybrid transfers cannot be restored here."
-                val links = if (found.unsupportedMagnets == 0) "" else " ${found.unsupportedMagnets} magnets cannot be added stopped here."
+                val left = if (found.unsupported == 0) "" else tr("snapshots.client_backup_restore.v2_or_hybrid_transfers_cannot_be_restored",
+                    " {unsupported} v2 or hybrid transfers cannot be restored here.",
+                    found.unsupported)
+                val links = if (found.unsupportedMagnets == 0) "" else tr("snapshots.client_backup_restore.magnets_cannot_be_added_stopped_here",
+                    " {unsupportedMagnets} magnets cannot be added stopped here.",
+                    found.unsupportedMagnets)
                 notice = when {
-                    found.missing.isEmpty() && found.present == 0 -> "This snapshot has no .torrent definitions or magnets to restore here."
-                    found.missing.isEmpty() -> "$label already has all ${found.present} transfers with definitions or magnets in this snapshot."
-                    else -> "${found.missing.size} missing on $label · ${found.present} already there"
+                    found.missing.isEmpty() && found.present == 0 -> tr("snapshots.client_backup_restore.this_snapshot_has_no_torrent_definitions_or",
+                        "This snapshot has no .torrent definitions or magnets to restore here.")
+                    found.missing.isEmpty() -> tr("snapshots.client_backup_restore.already_has_all_transfers_with_definitions_or",
+                        "{label} already has all {present} transfers with definitions or magnets in this snapshot.",
+                        label, found.present)
+                    else -> tr("snapshots.client_backup_restore.missing_on_already_there",
+                        "{missingCount} missing on {label} · {present} already there",
+                        found.missing.size, label, found.present)
                 } + left + links
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = "Could not verify this snapshot or read $label. Nothing was changed."
+                notice = tr("snapshots.client_backup_restore.could_not_verify_this_snapshot_or_read",
+                    "Could not verify this snapshot or read {label}. Nothing was changed.",
+                    label)
             } finally { busy = false }
         }
     }
@@ -350,8 +374,10 @@ internal fun ClientBackupRestorePanel(
         if (uri != null) compare { read(uri) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Restore transfers to $label from a Chunks snapshot. Only transfers with an original .torrent definition or a magnet that " +
-            "$label does not have are offered. They are added stopped, without any files.")
+        Text(tr("snapshots.client_backup_restore.restore_transfers_to_from_a_chunks_snapshot",
+            "Restore transfers to {label} from a Chunks snapshot. Only transfers with an original .torrent definition or a magnet " +
+            "that {label} does not have are offered. They are added stopped, without any files.",
+            label))
         OutlinedButton(enabled = !busy && !awaiting, modifier = touch, onClick = {
             if (!busy && !awaiting && current()) {
                 plan = null; chosen = emptyMap(); results = emptyList(); notice = ""
@@ -359,34 +385,45 @@ internal fun ClientBackupRestorePanel(
                 awaiting = true
                 try { picker.launch(arrayOf("*/*")) } catch (_: Exception) {
                     awaiting = false
-                    notice = "Could not open the document picker."
+                    notice = tr("common.could_not_open_the_document_picker", "Could not open the document picker.")
                 }
             }
-        }) { Text(if (given != null) "Compare the snapshot with $label" else "Choose a snapshot to restore from") }
+        }) { Text(if (given != null) tr("snapshots.client_backup_restore.compare_the_snapshot_with",
+            "Compare the snapshot with {label}",
+            label) else tr("snapshots.client_backup_restore.choose_a_snapshot_to_restore_from",
+            "Choose a snapshot to restore from")) }
         val ready = plan
         if (ready != null && ready.missing.isNotEmpty()) {
             SnapshotSelection(ready.missing, chosen, !busy, ClientBackupPlan.MAX_ITEMS, minimum = 1) { if (!busy) chosen = it }
             OutlinedTextField(folder, { if (!busy) folder = it.take(4096) }, enabled = !busy, singleLine = true,
-                label = { Text("Folder on $label") }, modifier = Modifier.fillMaxWidth())
+                label = { Text(tr("snapshots.client_backup_restore.folder_on", "Folder on {label}", label)) }, modifier = Modifier.fillMaxWidth())
             OutlinedButton(enabled = !busy && chosen.isNotEmpty() && ClientHashes.usableDirectory(folder), modifier = touch,
-                onClick = { if (current()) reviewing = true }) { Text("Review restore of ${chosen.size}…") }
+                onClick = { if (current()) reviewing = true }) { Text(tr("snapshots.client_backup_restore.review_restore_of",
+                    "Review restore of {chosenCount}…",
+                    chosen.size)) }
         }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         results.forEach { Text("${it.name}: ${it.text}") }
     }
     val ready = plan
     if (reviewing && ready != null) ReviewableAlertDialog(onDismissRequest = { reviewing = false },
-        title = { Text("Restore ${chosen.size} to $label?") },
+        title = { Text(tr("snapshots.client_backup_restore.restore_to", "Restore {chosenCount} to {label}?", chosen.size, label)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Added stopped in $folder. $label may check files that are already there. No files are copied and nothing is started. " +
-                    "It stops at the first result it cannot confirm.")
+                Text(tr("snapshots.client_backup_restore.added_stopped_in_may_check_files_that",
+                    "Added stopped in {folder}. {label} may check files that are already there. No files are copied and nothing is " +
+                    "started. It stops at the first result it cannot confirm.",
+                    folder, label))
                 val links = chosen.keys.count(ready::isMagnet)
-                if (links > 0) Text("$links of these ${if (links == 1) "is a magnet" else "are magnets"}. $label gets the file list from other " +
-                    "peers only after you start it, so check the files then.")
-                Text("Definitions and magnets can hold private tracker addresses, which $label receives. File choices and display names saved in the " +
-                    "snapshot are restored where $label can store them. An existing display name is kept.")
-                chosen.forEach { (hash, name) -> Text((if (ready.isMagnet(hash)) "Magnet · " else "") + "$name · $hash") }
+                if (links > 0) Text(tr("snapshots.client_backup_restore.of_these_is_a_magnet_gets_the",
+                    "{links} of these {links, plural, one {is a magnet} other {are magnets}}. {label} gets the file list from other " +
+                    "peers only after you start it, so check the files then.",
+                    links, label))
+                Text(tr("snapshots.client_backup_restore.definitions_and_magnets_can_hold_private_tracker",
+                    "Definitions and magnets can hold private tracker addresses, which {label} receives. File choices and display " +
+                    "names saved in the snapshot are restored where {label} can store them. An existing display name is kept.",
+                    label))
+                chosen.forEach { (hash, name) -> Text((if (ready.isMagnet(hash)) tr("snapshots.client_backup_restore.magnet", "Magnet · ") else "") + "$name · $hash") }
             }
         },
         confirmButton = {
@@ -397,18 +434,20 @@ internal fun ClientBackupRestorePanel(
                     val items = chosen.keys.toList()
                     val place = folder
                     results = emptyList()
-                    notice = "Restoring to $label…"
+                    notice = tr("snapshots.client_backup_restore.restoring_to", "Restoring to {label}…", label)
                     scope.launch {
                         try {
                             restore(ready, items, place) { results = results + it }
-                            notice = "${results.count { it.done }} of ${items.size} restored to $label."
+                            notice = tr("snapshots.client_backup_restore.of_restored_to",
+                                "{resultsCount} of {itemsCount} restored to {label}.",
+                                results.count { it.done }, items.size, label)
                             // The list was read before these changes. Another restore starts from a new read.
                             plan = null
                             chosen = emptyMap()
                         } finally { busy = false }
                     }
                 }
-            }) { Text("Restore stopped") }
+            }) { Text(tr("common.restore_stopped", "Restore stopped")) }
         },
-        dismissButton = { TextButton(modifier = touch, onClick = { reviewing = false }) { Text("Cancel") } })
+        dismissButton = { TextButton(modifier = touch, onClick = { reviewing = false }) { Text(tr("common.cancel", "Cancel")) } })
 }

@@ -54,6 +54,7 @@ import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One read of a client's limits: configured values, or (qBittorrent fallback) the active mode's effective ones. */
 internal sealed interface BandwidthReading {
@@ -195,7 +196,7 @@ internal fun ProtocolBandwidthSettingsEntry(profile: CombinedReadOnlyProtocolPro
                         io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.explain(
                             io.github.gamesbyian.chunks.seeding.SeedingResolution(policy,
                                 io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null,
-                                listOf("Chunks default for this client")),
+                                listOf(tr("native_bandwidth_settings.chunks_default_for_this_client", "Chunks default for this client"))),
                             kind, limits, try {
                                 client.nativeBandwidth()
                             } catch (cancel: CancellationException) {
@@ -267,11 +268,14 @@ internal fun savedSettingsReady(profile: CombinedReadOnlyProtocolProfile): Boole
             listing?.witness == profile.identityWitness && RemoteCredentialLock.current(generation)
         if (!ready) {
             val busy = listing?.loading == true
-            Text(if (listing?.failed == true) "Could not verify this saved client. Check the connection before trying again."
-                else "Read the saved client’s inventory to verify this account before opening settings.")
+            Text(if (listing?.failed == true) tr("native_bandwidth_settings.could_not_verify_this_saved_client_check",
+                "Could not verify this saved client. Check the connection before trying again.")
+                else tr("native_bandwidth_settings.read_the_saved_clients_inventory_to_verify",
+                    "Read the saved client’s inventory to verify this account before opening settings."))
             OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
                 if (RemoteCredentialLock.current(generation)) source.reload(id)
-            }) { Text(if (busy) "Checking saved account…" else "Reconnect for settings") }
+            }) { Text(if (busy) tr("native_bandwidth_settings.checking_saved_account", "Checking saved account…") else tr("native_bandwidth_settings.reconnect_for_settings",
+                "Reconnect for settings")) }
         }
         ready
     }
@@ -280,7 +284,8 @@ internal fun savedSettingsReady(profile: CombinedReadOnlyProtocolProfile): Boole
 @Composable
 private fun BandwidthSettingsToggle(opened: Boolean, onToggle: () -> Unit) {
     OutlinedButton(onClick = onToggle, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (opened) "Close speed, queue and network" else "Speed, queue and network")
+        Text(if (opened) tr("native_bandwidth_settings.close_speed_queue_and_network", "Close speed, queue and network") else tr("native_bandwidth_settings.speed_queue_and_network",
+            "Speed, queue and network"))
     }
 }
 
@@ -323,22 +328,26 @@ internal fun NativeBandwidthSettings(
     val configured = (reading as? BandwidthReading.Configured)?.value
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         EnvironmentBadge(label, server = true, environment = identity)
-        Text("$kind · Speed & bandwidth", style = MaterialTheme.typography.titleMedium)
+        Text(tr("native_bandwidth_settings.speed_bandwidth", "{kind} · Speed & bandwidth", kind), style = MaterialTheme.typography.titleMedium)
         Text(when {
-            applying -> "Changing this client's limit…"
-            loading -> "Reading this client's bandwidth limits…"
-            reading != null -> if (editor != null && configured != null) "Limits confirmed by this client."
-                else "Read-only limits confirmed by this client."
-            else -> "Could not confirm bandwidth limits for this client."
+            applying -> tr("native_bandwidth_settings.changing_this_clients_limit", "Changing this client's limit…")
+            loading -> tr("native_bandwidth_settings.reading_this_clients_bandwidth_limits", "Reading this client's bandwidth limits…")
+            reading != null -> if (editor != null && configured != null) tr("native_bandwidth_settings.limits_confirmed_by_this_client",
+                "Limits confirmed by this client.")
+                else tr("native_bandwidth_settings.read_only_limits_confirmed_by_this_client", "Read-only limits confirmed by this client.")
+            else -> tr("native_bandwidth_settings.could_not_confirm_bandwidth_limits_for_this",
+                "Could not confirm bandwidth limits for this client.")
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         when (val current = reading) {
             is BandwidthReading.Configured -> CopyableClientSettingValues(identity to editor,
-                configuredBandwidthLines(current.value), "Copy exact bandwidth limits",
+                configuredBandwidthLines(current.value), tr("native_bandwidth_settings.copy_exact_bandwidth_limits",
+                    "Copy exact bandwidth limits"),
                 configuredBandwidthLines(current.value, ::exactRate)) {
                 reading === current && !loading && !applying
             }
             is BandwidthReading.Effective -> CopyableClientSettingValues(identity to editor,
-                effectiveBandwidthLines(current.value), "Copy exact bandwidth limits",
+                effectiveBandwidthLines(current.value), tr("native_bandwidth_settings.copy_exact_bandwidth_limits",
+                    "Copy exact bandwidth limits"),
                 effectiveBandwidthLines(current.value, ::exactRate)) {
                 reading === current && !loading && !applying
             }
@@ -379,9 +388,11 @@ internal fun NativeBandwidthSettings(
         val switchTo = modeTarget
         if (modeEditor != null && configured != null && alternate != null && switchTo != null && !loading && !applying) {
             // O037/O043: switching the mode now is reviewed like any client-wide change.
-            Text("Switch $label to its ${if (switchTo) "alternative" else "normal"} limits now? This changes the client " +
-                "itself and applies to every transfer on it. While its speed schedule is on, the client switches again " +
-                "at the window's next start or end; turning the schedule off does not switch back by itself.")
+            Text(tr("native_bandwidth_settings.switch_to_its_alternative_limits_now_this",
+                "Switch {label} to its {switchTo, select, yes {alternative} other {normal}} limits now? This changes the client " +
+                "itself and applies to every transfer on it. While its speed schedule is on, the client switches again at the " +
+                "window's next start or end; turning the schedule off does not switch back by itself.",
+                label, switchTo))
             if (timed != null && switchTo) TimedSwitchChoice(duration) { duration = it }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
@@ -392,7 +403,8 @@ internal fun NativeBandwidthSettings(
                         } catch (cancel: CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
-                            SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                            SettingEditOutcome.Uncertain(tr("common.the_clients_reply_was_lost_refresh_before",
+                                "The client's reply was lost; refresh before trying again"))
                         }
                         result = speedModeOutcomeText(switchTo, outcome)
                         if (timed != null) recordManualSwitch(context, timed, duration.takeIf { switchTo }, outcome)
@@ -402,20 +414,26 @@ internal fun NativeBandwidthSettings(
                         applying = false
                         refresh++
                     }
-                }, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.native_bandwidth.mode.apply")) { Text("Apply change") }
-                OutlinedButton(onClick = { modeTarget = null; duration = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                }, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.native_bandwidth.mode.apply")) { Text(tr("common.apply_change",
+                    "Apply change")) }
+                OutlinedButton(onClick = { modeTarget = null; duration = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel",
+                    "Cancel")) }
             }
         } else if (editor != null && configured != null && !loading && !applying) {
             if (field == null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     editableFields(configured).forEach { candidate ->
                         OutlinedButton(onClick = { result = null; importedTarget = null; editing = candidate },
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${fieldName(candidate)}") }
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("native_bandwidth_settings.change",
+                                "Change {fieldName}",
+                                fieldName(candidate))) }
                     }
                     if (modeEditor != null && alternate != null) {
                         OutlinedButton(onClick = { result = null; duration = null; modeTarget = !alternate.enabled },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.native_bandwidth.mode")) {
-                            Text(if (alternate.enabled) "Switch to normal limits now" else "Switch to alternative limits now")
+                            Text(if (alternate.enabled) tr("native_bandwidth_settings.switch_to_normal_limits_now",
+                                "Switch to normal limits now") else tr("native_bandwidth_settings.switch_to_alternative_limits_now",
+                                "Switch to alternative limits now"))
                         }
                     }
                 }
@@ -429,7 +447,8 @@ internal fun NativeBandwidthSettings(
                         } catch (cancel: CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
-                            BandwidthEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                            BandwidthEditOutcome.Uncertain(tr("common.the_clients_reply_was_lost_refresh_before",
+                                "The client's reply was lost; refresh before trying again"))
                         }
                         result = editOutcomeText(fieldName(field), outcome)
                         if (timed != null) TimedLimits.record(context, timed, field, configured, target, until, outcome)
@@ -444,7 +463,8 @@ internal fun NativeBandwidthSettings(
             }
         }
         OutlinedButton(onClick = { loading = true; refresh++ }, enabled = !loading && !applying,
-            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh bandwidth limits") }
+            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("native_bandwidth_settings.refresh_bandwidth_limits",
+                "Refresh bandwidth limits")) }
     }
 }
 
@@ -468,33 +488,40 @@ private fun BandwidthEditReview(
     if (chosen == null) {
         val steps = draft.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
         OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(10) },
-            label = { Text("New ${fieldName(field)} ($stepName)") }, singleLine = true,
+            label = { Text(tr("native_bandwidth_settings.new", "New {fieldName} ({stepName})", fieldName(field), stepName)) }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { target = BandwidthTarget.Limit(requireNotNull(steps) * step) }, enabled = steps != null,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.review_limit", "Review limit")) }
             if (unlimitedAllowed) OutlinedButton(onClick = { target = BandwidthTarget.Unlimited },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
-            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.review_unlimited", "Review unlimited")) }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
         }
     } else {
         val value = when (chosen) {
-            BandwidthTarget.Unlimited -> "unlimited"
-            is BandwidthTarget.Stored -> "${chosen.bytesPerSecond / step} $stepName (saved only)"
+            BandwidthTarget.Unlimited -> tr("common.unlimited_2", "unlimited")
+            is BandwidthTarget.Stored -> tr("native_bandwidth_settings.saved_only",
+                "{bytesPerSecond} {stepName} (saved only)",
+                chosen.bytesPerSecond / step, stepName)
             is BandwidthTarget.Limit -> rate(chosen.bytesPerSecond)
         }
         if (chosen is BandwidthTarget.Stored) {
-            Text("Restore the ${fieldName(field)} on $label to $value? The normal limit stays off. " +
-                "Alternative speeds and their schedule stay unchanged.")
-        } else Text("Set the ${fieldName(field)} on $label to $value? This changes the client itself and applies to " +
-            "every transfer on it, not only those added with Chunks." + restartNote?.let { " $it" }.orEmpty())
+            Text(tr("native_bandwidth_settings.restore_the_on_to_the_normal_limit",
+                "Restore the {fieldName} on {label} to {value}? The normal limit stays off. Alternative speeds and their schedule " +
+                "stay unchanged.",
+                fieldName(field), label, value))
+        } else Text(tr("native_bandwidth_settings.set_the_on_to_this_changes_the",
+            "Set the {fieldName} on {label} to {value}? This changes the client itself and applies to every transfer on it, not only " +
+            "those added with Chunks.{restartNote}",
+            fieldName(field), label, value, restartNote?.let { " $it" }.orEmpty()))
         if (timed && chosen !is BandwidthTarget.Stored && (field == BandwidthField.DOWNLOAD || field == BandwidthField.UPLOAD))
             TimedSwitchChoice(until, limit = true) { until = it }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onApply(chosen, until) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
-            OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
-            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            Button(onClick = { onApply(chosen, until) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.apply_change",
+                "Apply change")) }
+            OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.back", "Back")) }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
         }
     }
 }
@@ -509,35 +536,53 @@ private fun editableFields(value: NativeBandwidth): List<BandwidthField> = build
 }
 
 private fun fieldName(field: BandwidthField): String = when (field) {
-    BandwidthField.DOWNLOAD -> "download limit"
-    BandwidthField.UPLOAD -> "upload limit"
-    BandwidthField.ALTERNATE_DOWNLOAD -> "alternative download limit"
-    BandwidthField.ALTERNATE_UPLOAD -> "alternative upload limit"
+    BandwidthField.DOWNLOAD -> tr("common.download_limit", "download limit")
+    BandwidthField.UPLOAD -> tr("common.upload_limit", "upload limit")
+    BandwidthField.ALTERNATE_DOWNLOAD -> tr("native_bandwidth_settings.alternative_download_limit", "alternative download limit")
+    BandwidthField.ALTERNATE_UPLOAD -> tr("native_bandwidth_settings.alternative_upload_limit", "alternative upload limit")
 }
 
 private fun speedModeOutcomeText(alternative: Boolean, outcome: SettingEditOutcome<NativeBandwidth>): String {
-    val mode = if (alternative) "alternative" else "normal"
+    val mode = if (alternative) tr("native_bandwidth_settings.alternative", "alternative") else tr("native_bandwidth_settings.normal", "normal")
     return when (outcome) {
-        is SettingEditOutcome.Verified -> "Switched: the client now reports its $mode limits active."
-        is SettingEditOutcome.Unchanged -> "No change sent: the client already reports its $mode limits active."
+        is SettingEditOutcome.Verified -> tr("native_bandwidth_settings.switched_the_client_now_reports_its_limits",
+            "Switched: the client now reports its {mode} limits active.",
+            mode)
+        is SettingEditOutcome.Unchanged -> tr("native_bandwidth_settings.no_change_sent_the_client_already_reports",
+            "No change sent: the client already reports its {mode} limits active.",
+            mode)
         is SettingEditOutcome.ChangedSinceReview ->
-            "No change sent: the client's limits or mode changed since you reviewed them. Check the current values."
-        is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
-        is SettingEditOutcome.Pending -> "Sent, but the client does not yet report its $mode limits active. Refresh to check."
-        is SettingEditOutcome.Uncertain -> "Not confirmed: ${outcome.reason.removeSuffix(".")}. Nothing will be re-sent."
+            tr("native_bandwidth_settings.no_change_sent_the_clients_limits_or",
+                "No change sent: the client's limits or mode changed since you reviewed them. Check the current values.")
+        is SettingEditOutcome.Refused -> tr("common.no_change_sent", "No change sent: {removeSuffix}.", outcome.reason.removeSuffix("."))
+        is SettingEditOutcome.Pending -> tr("native_bandwidth_settings.sent_but_the_client_does_not_yet",
+            "Sent, but the client does not yet report its {mode} limits active. Refresh to check.",
+            mode)
+        is SettingEditOutcome.Uncertain -> tr("native_bandwidth_settings.not_confirmed_nothing_will_be_re_sent",
+            "Not confirmed: {removeSuffix}. Nothing will be re-sent.",
+            outcome.reason.removeSuffix("."))
     }
 }
 
 private fun editOutcomeText(name: String, outcome: BandwidthEditOutcome): String = when (outcome) {
-    is BandwidthEditOutcome.Verified -> "Changed: the client now reports the new $name."
-    is BandwidthEditOutcome.Unchanged -> "No change sent: the client already reports that $name."
+    is BandwidthEditOutcome.Verified -> tr("common.changed_the_client_now_reports_the_new",
+        "Changed: the client now reports the new {name}.",
+        name)
+    is BandwidthEditOutcome.Unchanged -> tr("common.no_change_sent_the_client_already_reports",
+        "No change sent: the client already reports that {name}.",
+        name)
     is BandwidthEditOutcome.ChangedSinceReview ->
-        "No change sent: the client's limits changed since you reviewed them. Check the current values."
-    is BandwidthEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
+        tr("native_bandwidth_settings.no_change_sent_the_clients_limits_changed",
+            "No change sent: the client's limits changed since you reviewed them. Check the current values.")
+    is BandwidthEditOutcome.Refused -> tr("common.no_change_sent", "No change sent: {removeSuffix}.", outcome.reason.removeSuffix("."))
     is BandwidthEditOutcome.Pending ->
-        "The client accepted the request but does not yet report exactly the new $name. Check before trying again."
+        tr("common.the_client_accepted_the_request_but_does",
+            "The client accepted the request but does not yet report exactly the new {name}. Check before trying again.",
+            name)
     is BandwidthEditOutcome.Uncertain ->
-        "Not confirmed: the client may have changed the $name. Check the current values before trying again."
+        tr("common.not_confirmed_the_client_may_have_changed",
+            "Not confirmed: the client may have changed the {name}. Check the current values before trying again.",
+            name)
 }
 
 private fun rate(bytes: Long): String = "${Units.bytes(bytes)}/s"
@@ -547,33 +592,40 @@ private fun rate(bytes: Long): String = "${Units.bytes(bytes)}/s"
  * per-transfer peer limit revert to rtorrent.rc on restart. Transmission, qBittorrent and Deluge
  * persisted every family across a real daemon restart.
  */
-internal const val RTORRENT_LIVE_ONLY_NOTE =
-    "rTorrent forgets this change when it restarts unless its configuration file sets the same value."
+internal val RTORRENT_LIVE_ONLY_NOTE: String get() =
+    tr("native_bandwidth_settings.rtorrent_forgets_this_change_when_it_restarts",
+        "rTorrent forgets this change when it restarts unless its configuration file sets the same value.")
 
 private fun configuredBandwidthLines(value: NativeBandwidth, rate: (Long) -> String = ::rate): List<String> = buildList {
     fun limit(label: String, limit: NativeBandwidth.Limit): String = when {
-        limit.enabled -> "$label limit · ${rate(limit.bytesPerSecond)}"
-        limit.bytesPerSecond > 0 -> "$label limit off · saved ${rate(limit.bytesPerSecond)}"
-        else -> "$label limit off"
+        limit.enabled -> tr("native_bandwidth_settings.limit", "{label} limit · {bytesPerSecond}", label, rate(limit.bytesPerSecond))
+        limit.bytesPerSecond > 0 -> tr("native_bandwidth_settings.limit_off_saved",
+            "{label} limit off · saved {bytesPerSecond}",
+            label, rate(limit.bytesPerSecond))
+        else -> tr("native_bandwidth_settings.limit_off", "{label} limit off", label)
     }
-    add(limit("Download", value.download))
-    add(limit("Upload", value.upload))
+    add(limit(tr("common.download", "Download"), value.download))
+    add(limit(tr("common.upload", "Upload"), value.upload))
     value.alternate?.let {
-        add(if (it.enabled) "Alternative limits active" else "Alternative limits inactive")
-        fun alternate(bytes: Long) = if (it.zeroIsUnlimited && bytes == 0L) "Unlimited" else rate(bytes)
-        add("Alternative download · ${alternate(it.downloadBytesPerSecond)}")
-        add("Alternative upload · ${alternate(it.uploadBytesPerSecond)}")
+        add(if (it.enabled) tr("native_bandwidth_settings.alternative_limits_active", "Alternative limits active") else tr("native_bandwidth_settings.alternative_limits_inactive",
+            "Alternative limits inactive"))
+        fun alternate(bytes: Long) = if (it.zeroIsUnlimited && bytes == 0L) tr("common.unlimited", "Unlimited") else rate(bytes)
+        add(tr("native_bandwidth_settings.alternative_download", "Alternative download · {alternate}", alternate(it.downloadBytesPerSecond)))
+        add(tr("native_bandwidth_settings.alternative_upload", "Alternative upload · {alternate}", alternate(it.uploadBytesPerSecond)))
     }
 }
 
 private fun effectiveBandwidthLines(value: EffectiveBandwidth, rate: (Long) -> String = ::rate): List<String> = listOf(
-    if (value.alternateMode) "Alternative limits active" else "Normal limits active",
-    "Effective download · ${effectiveRate(value.downloadBytesPerSecond, rate)}",
-    "Effective upload · ${effectiveRate(value.uploadBytesPerSecond, rate)}",
-    "Saved limits for the inactive mode are unavailable from this client."
+    if (value.alternateMode) tr("native_bandwidth_settings.alternative_limits_active", "Alternative limits active") else tr("native_bandwidth_settings.normal_limits_active", "Normal limits active"),
+    tr("native_bandwidth_settings.effective_download",
+        "Effective download · {effectiveRate}",
+        effectiveRate(value.downloadBytesPerSecond, rate)),
+    tr("native_bandwidth_settings.effective_upload", "Effective upload · {effectiveRate}", effectiveRate(value.uploadBytesPerSecond, rate)),
+    tr("native_bandwidth_settings.saved_limits_for_the_inactive_mode_are",
+        "Saved limits for the inactive mode are unavailable from this client.")
 )
 
 private fun effectiveRate(bytes: Long, rate: (Long) -> String = ::rate): String =
-    if (bytes == 0L) "Unlimited" else rate(bytes)
+    if (bytes == 0L) tr("common.unlimited", "Unlimited") else rate(bytes)
 
 private fun exactRate(bytes: Long): String = "$bytes B/s"

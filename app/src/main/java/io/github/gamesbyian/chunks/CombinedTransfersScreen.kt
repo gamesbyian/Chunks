@@ -107,6 +107,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Exact-principal match only. A user-selected display name takes precedence
@@ -118,7 +120,7 @@ internal fun connectedServerFriendlyLabel(
     serverId: EnvironmentId,
     savedProfiles: List<CombinedSavedProfile>
 ): String = savedProfiles.firstOrNull { it.id == serverId.value }
-    ?.let { "Remote · " + it.label }
+    ?.let { remoteLabel(it.label) }
     ?: serverEnvironmentLabel(aliasScope)
 
 /** The connected server's latest accepted list, as the server screen holds it. */
@@ -273,12 +275,13 @@ internal fun distinctAccountLabels(labels: Map<EnvironmentId, String>): Map<Envi
     for (id in labels.keys.sortedBy { it.value }) {
         if (id == EnvironmentSnapshots.LOCAL || counts.getValue(keys.getValue(id)) == 1) continue
         val original = labels.getValue(id)
-        val prefix = if (original.startsWith("Remote · ")) "Remote · " else ""
-        val reference = protocolAccountReference(id.value)?.let { "Account $it" } ?: "Account"
+        val plain = original.withoutRemotePrefix()
+        val known = protocolAccountReference(id.value)
+        val reference = known?.let { tr("common.account", "Account {value}", it) } ?: tr("common.account_2", "Account")
         var ordinal = 1
         while (true) {
-            val suffix = if (reference == "Account" || ordinal > 1) " ($ordinal)" else ""
-            val name = "$prefix$reference$suffix · " + original.removePrefix(prefix)
+            val suffix = if (known == null || ordinal > 1) " ($ordinal)" else ""
+            val name = "$reference$suffix · $plain".let { if (plain == original) it else remoteLabel(it) }
             if (reserved.add(displayKey(id, name))) {
                 result[id] = name
                 break
@@ -321,7 +324,7 @@ internal fun compactServerLabel(aliasScope: String): String {
     val user = aliasScope.substringAfter('\u0000', "").trim()
     val host = try { java.net.URI(endpoint.trim()).host } catch (_: Exception) { null }
         ?.takeIf { it.isNotBlank() } ?: return serverEnvironmentLabel(aliasScope)
-    return "Remote · " + (if (user.isEmpty()) host else "$user @ $host")
+    return remoteLabel(if (user.isEmpty()) host else "$user @ $host")
 }
 
 /** One read-only fetch of another saved server: never a command, never a sign-in switch. */
@@ -342,21 +345,23 @@ internal data class SavedServerListing(
 }
 
 internal fun listingFailure(failure: Throwable): String = when (failure) {
-    is kotlinx.coroutines.TimeoutCancellationException -> "did not answer in time"
+    is kotlinx.coroutines.TimeoutCancellationException -> tr("combined_transfers_screen.did_not_answer_in_time", "did not answer in time")
     // A read timeout is an unresponsive server, not a generic network fault.
-    is java.net.SocketTimeoutException -> "did not answer in time"
-    is java.net.UnknownHostException -> "host name not found"
-    is java.net.ConnectException -> "connection refused"
-    is javax.net.ssl.SSLException -> "secure connection failed"
+    is java.net.SocketTimeoutException -> tr("combined_transfers_screen.did_not_answer_in_time", "did not answer in time")
+    is java.net.UnknownHostException -> tr("combined_transfers_screen.host_name_not_found", "host name not found")
+    is java.net.ConnectException -> tr("combined_transfers_screen.connection_refused", "connection refused")
+    is javax.net.ssl.SSLException -> tr("combined_transfers_screen.secure_connection_failed", "secure connection failed")
     // Only a genuine transport-observed status is classified; sign-in
     // rejection and a gateway without its rTorrent need different actions.
     is io.github.gamesbyian.chunks.rpc.RpcHttpStatusException -> when (failure.status) {
-        401, 403 -> "sign-in rejected; check this saved login"
-        502, 503, 504 -> "web gateway reached but rTorrent did not answer (HTTP ${failure.status})"
-        else -> "client returned HTTP ${failure.status}"
+        401, 403 -> tr("combined_transfers_screen.sign_in_rejected_check_this_saved_login", "sign-in rejected; check this saved login")
+        502, 503, 504 -> tr("combined_transfers_screen.web_gateway_reached_but_rtorrent_did_not",
+            "web gateway reached but rTorrent did not answer (HTTP {status})",
+            failure.status)
+        else -> tr("combined_transfers_screen.client_returned_http", "client returned HTTP {status}", failure.status)
     }
-    is java.io.IOException -> "network error"
-    else -> "unexpected reply"
+    is java.io.IOException -> tr("combined_transfers_screen.network_error", "network error")
+    else -> tr("combined_transfers_screen.unexpected_reply", "unexpected reply")
 }
 
 /**
@@ -417,16 +422,17 @@ internal fun savedListingIsStale(listing: SavedServerListing, now: Long): Boolea
         EnvironmentSnapshots.serverInventoryIsOutOfDate(listing.observedAtEpochMillis, now)
 
 /** Shared sort keys. A row whose client does not report the value sorts last in both directions. */
-internal val CombinedSortChoices = listOf(
-    UnifiedSortKey.NAME to "Name", UnifiedSortKey.ADDED_AT to "Date added",
-    UnifiedSortKey.FINISHED_AT to "Date finished",
-    UnifiedSortKey.PROGRESS to "Progress", UnifiedSortKey.SIZE to "Size",
-    UnifiedSortKey.DOWNLOAD_SPEED to "Download speed", UnifiedSortKey.UPLOAD_SPEED to "Upload speed",
-    UnifiedSortKey.PEERS to "Peers", UnifiedSortKey.RATIO to "Ratio",
-    UnifiedSortKey.REMAINING to "Remaining", UnifiedSortKey.SEEDS to "Seeds",
-    UnifiedSortKey.AVAILABILITY to "Availability", UnifiedSortKey.TIME_LEFT to "Time left",
-    UnifiedSortKey.UPLOADED to "Uploaded", UnifiedSortKey.LAST_ACTIVE to "Last active",
-    UnifiedSortKey.QUEUE_PLACE to "Queue place")
+internal val CombinedSortChoices by localized { listOf(
+    UnifiedSortKey.NAME to tr("common.name", "Name"), UnifiedSortKey.ADDED_AT to tr("combined_transfers_screen.date_added", "Date added"),
+    UnifiedSortKey.FINISHED_AT to tr("combined_transfers_screen.date_finished", "Date finished"),
+    UnifiedSortKey.PROGRESS to tr("common.progress", "Progress"), UnifiedSortKey.SIZE to tr("common.size", "Size"),
+    UnifiedSortKey.DOWNLOAD_SPEED to tr("combined_transfers_screen.download_speed", "Download speed"), UnifiedSortKey.UPLOAD_SPEED to tr("combined_transfers_screen.upload_speed",
+        "Upload speed"),
+    UnifiedSortKey.PEERS to tr("common.peers_2", "Peers"), UnifiedSortKey.RATIO to tr("common.ratio_2", "Ratio"),
+    UnifiedSortKey.REMAINING to tr("combined_transfers_screen.remaining", "Remaining"), UnifiedSortKey.SEEDS to tr("common.seeds", "Seeds"),
+    UnifiedSortKey.AVAILABILITY to tr("combined_transfers_screen.availability", "Availability"), UnifiedSortKey.TIME_LEFT to tr("combined_transfers_screen.time_left", "Time left"),
+    UnifiedSortKey.UPLOADED to tr("common.uploaded", "Uploaded"), UnifiedSortKey.LAST_ACTIVE to tr("combined_transfers_screen.last_active", "Last active"),
+    UnifiedSortKey.QUEUE_PLACE to tr("combined_transfers_screen.queue_place", "Queue place")) }
 
 internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (this) {
     UnifiedSortKey.NAME -> TransferSortOrdering.Kind.NAME
@@ -446,21 +452,25 @@ internal fun UnifiedSortKey.orderingKind(): TransferSortOrdering.Kind = when (th
 }
 
 internal fun availabilityText(source: EnvironmentTransferSnapshot): String = when (source.availability) {
-    EnvironmentAvailability.LIVE -> if (source.canClaimCompleteLiveInventory) "Live" else "Live, list may be incomplete"
-    EnvironmentAvailability.STALE -> "Out of date, showing last list"
+    EnvironmentAvailability.LIVE -> if (source.canClaimCompleteLiveInventory) tr("combined_transfers_screen.live", "Live") else tr("combined_transfers_screen.live_list_may_be_incomplete",
+        "Live, list may be incomplete")
+    EnvironmentAvailability.STALE -> tr("combined_transfers_screen.out_of_date_showing_last_list", "Out of date, showing last list")
     EnvironmentAvailability.OFFLINE -> if (source.environment == EnvironmentSnapshots.LOCAL)
-        "Engine not running; open transfers on this device" else "Not connected"
-    EnvironmentAvailability.LOCKED -> "Locked, open it to unlock"
+        tr("combined_transfers_screen.engine_not_running_open_transfers_on_this", "Engine not running; open transfers on this device") else tr("common.not_connected", "Not connected")
+    EnvironmentAvailability.LOCKED -> tr("combined_transfers_screen.locked_open_it_to_unlock", "Locked, open it to unlock")
 }
 
 /** Facts from a stale/incomplete source remain visible, never advertised as current row status. */
 internal fun combinedRowFreshnessLabel(source: EnvironmentTransferSnapshot?): String? = when {
-    source == null -> "Source unavailable; status unverified"
+    source == null -> tr("combined_transfers_screen.source_unavailable_status_unverified", "Source unavailable; status unverified")
     source.canClaimCompleteLiveInventory -> null
-    source.availability == EnvironmentAvailability.LOCKED -> "Locked; current status hidden"
-    source.availability == EnvironmentAvailability.OFFLINE -> "Offline; last known facts only"
-    source.availability == EnvironmentAvailability.STALE -> "Out of date; last known facts only"
-    else -> "List not verified complete; last known facts only"
+    source.availability == EnvironmentAvailability.LOCKED -> tr("combined_transfers_screen.locked_current_status_hidden",
+        "Locked; current status hidden")
+    source.availability == EnvironmentAvailability.OFFLINE -> tr("combined_transfers_screen.offline_last_known_facts_only",
+        "Offline; last known facts only")
+    source.availability == EnvironmentAvailability.STALE -> tr("combined_transfers_screen.out_of_date_last_known_facts_only",
+        "Out of date; last known facts only")
+    else -> tr("combined_transfers_screen.list_not_verified_complete_last_known_facts", "List not verified complete; last known facts only")
 }
 
 private data class CombinedEnvironmentPresentation(
@@ -481,7 +491,7 @@ private fun rememberCombinedEnvironmentPresentation(
             put(EnvironmentSnapshots.LOCAL, LOCAL_ENVIRONMENT_LABEL)
             if (serverAliasScope != null && serverId != null)
                 put(serverId, connectedServerFriendlyLabel(serverAliasScope, serverId, savedProfiles))
-            savedProfiles.forEach { profile -> putIfAbsent(EnvironmentId(profile.id), "Remote · " + profile.label) }
+            savedProfiles.forEach { profile -> putIfAbsent(EnvironmentId(profile.id), remoteLabel(profile.label)) }
             protocolProfiles.forEach { profile ->
                 putIfAbsent(profile.environment,
                     profile.backend.name.lowercase().replaceFirstChar { it.uppercase() } + " · " + profile.label)
@@ -492,7 +502,7 @@ private fun rememberCombinedEnvironmentPresentation(
         compactEnvironmentLabels(labels, buildMap {
             put(EnvironmentSnapshots.LOCAL, LOCAL_ENVIRONMENT_LABEL)
             savedProfiles.forEach { profile ->
-                profile.shortLabel?.let { put(EnvironmentId(profile.id), "Remote · $it") }
+                profile.shortLabel?.let { put(EnvironmentId(profile.id), remoteLabel(it)) }
             }
             protocolProfiles.forEach { profile -> put(profile.environment, profile.label) }
             if (serverAliasScope != null && serverId != null && serverId !in this)
@@ -1178,7 +1188,7 @@ internal fun CombinedTransfersScreen(
                 ?.takeIf { localPrivacy.mayShow && inventory.localRunning }
                 ?.let { RemovalTarget(it, local = { LocalEngineHolder.current()?.let(::EngineLocalDetailsPort) }) }
             environment == serverId -> rtorrentRemoveTarget({ latestDetailScope.value.server }, serverId,
-                    labels[serverId]?.removePrefix("Remote · ") ?: "rTorrent")[environment]
+                    labels[serverId]?.withoutRemotePrefix() ?: "rTorrent")[environment]
                 ?.takeIf { serverPrivacy?.mayShow == true }
                 ?.let { RemovalTarget(it, rtorrent = verifiedCombinedLifecycleOwner(server, serverId),
                     serverRow = { authenticatedExactRemovalRow(row.key, latestDetailScope.value.server, serverId) }) }
@@ -1218,13 +1228,17 @@ internal fun CombinedTransfersScreen(
         val key = row.key
         val live = sourcesByEnvironment[key.environment]?.availability == EnvironmentAvailability.LIVE
         return when {
-            row.started == null -> "This transfer's running state is not known yet. Refresh before changing it."
+            row.started == null -> tr("combined_transfers_screen.this_transfers_running_state_is_not_known",
+                "This transfer's running state is not known yet. Refresh before changing it.")
             lifecycleEligible(key, live) || typedCommandsReady(key) -> null
             key.environment != EnvironmentSnapshots.LOCAL && key.environment != serverId ->
-                "Connect to this remote client in Connections to control its transfers."
+                tr("combined_transfers_screen.connect_to_this_remote_client_in_connections",
+                    "Connect to this remote client in Connections to control its transfers.")
             key.environment == EnvironmentSnapshots.LOCAL && !inventory.localRunning ->
-                "Open transfers on this device to start the local client."
-            else -> "This transfer list is out of date. Refresh or reconnect before making changes."
+                tr("combined_transfers_screen.open_transfers_on_this_device_to_start",
+                    "Open transfers on this device to start the local client.")
+            else -> tr("combined_transfers_screen.this_transfer_list_is_out_of_date",
+                "This transfer list is out of date. Refresh or reconnect before making changes.")
         }
     }
     // One exact transfer's Start or Stop, the same in its list row and in Details.
@@ -1234,8 +1248,8 @@ internal fun CombinedTransfersScreen(
         val typed = typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment),
             protocolSources.registration)
         val running = batchControls.quickRunning == key && !batchControls.quickRecheck
-        val label = if (known == true) "Stop" else "Start"
-        ActionTile(if (running) (if (known == true) "Stopping…" else "Starting…") else label,
+        val label = if (known == true) tr("common.stop", "Stop") else tr("common.start", "Start")
+        ActionTile(if (running) (if (known == true) tr("common.stopping", "Stopping…") else tr("combined_transfers_screen.starting", "Starting…")) else label,
             if (known == true) ChunksColors.Purple else ChunksColors.Green, onClick = {
             val start = known != true
             batchControls.quickRunning = key
@@ -1273,7 +1287,7 @@ internal fun CombinedTransfersScreen(
             modifier = cell.semantics {
                 contentDescription = "$label ${row.displayName}"
             }, icon = if (known == true) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_play,
-            stacked = compact, compact = compact, identity = "Start/Stop")
+            stacked = compact, compact = compact, identity = tr("common.start_stop", "Start/Stop"))
     }
     if (focusedKey != null) {
         // The same observed source collection is the only detail authority.
@@ -1356,7 +1370,7 @@ internal fun CombinedTransfersScreen(
                 LocalTorrentClient.forApp(context, startForExplicitUse = true)) }
         }
         val localMoveConnection = if (localPrivacy.mayShow)
-            ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, "This device",
+            ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, tr("common.this_device_2", "This device"),
                 aliasScopes[EnvironmentSnapshots.LOCAL], ownerCurrent = { latestDetailScope.value.localMayShow },
                 createOperations = localTargetOperations) else null
         val localMoveTarget = localMoveConnection?.takeUnless { inventory.localRunning && inventory.localFrame.stale }
@@ -1364,7 +1378,7 @@ internal fun CombinedTransfersScreen(
             serverId != null && serverPrivacy?.mayShow == true && it.addAccountScope() == server?.aliasScope
         }?.let { remote ->
             ProtocolMoveTarget(requireNotNull(serverId).value,
-                labels[serverId]?.removePrefix("Remote · ") ?: "rTorrent", aliasScopes[serverId],
+                labels[serverId]?.withoutRemotePrefix() ?: "rTorrent", aliasScopes[serverId],
                 connectionWitness = remote, ownerCurrent = {
                     latestDetailScope.value.server?.authenticatedSession === remote &&
                         latestDetailScope.value.serverId == serverId && latestDetailScope.value.serverMayShow
@@ -1441,12 +1455,17 @@ internal fun CombinedTransfersScreen(
                         job.registeredAt, focusedKey, job.reportedDirectory, TransferPrivacyPolicyStore.revision,
                         TransferPrivacyRuntime.lifecycleRevision) { mutableStateOf(false) }
                     if (!reviewed) OnDetailsDashboard {
-                        Text("BiglyBT · Read-only transfer. Start can allocate files and contact peers. Stop can leave partial files.")
+                        Text(tr("combined_transfers_screen.biglybt_read_only_transfer_start_can_allocate",
+                            "BiglyBT · Read-only transfer. Start can allocate files and contact peers. Stop can leave partial files."))
                         OutlinedButton(onClick = { reviewed = true }, enabled = fresh,
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Review BiglyBT controls") }
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("combined_transfers_screen.review_biglybt_controls",
+                                "Review BiglyBT controls")) }
                     } else {
                         OnDetailsDashboard {
-                            Text("Where available, Files offers priority changes and Skip for files without reported bytes while stopped. Start may allocate files and contact peers. A complete seed can upload to peers. BiglyBT may keep a started job waiting, and can start a waiting one when this one stops.")
+                            Text(tr("combined_transfers_screen.where_available_files_offers_priority_changes_and",
+                                "Where available, Files offers priority changes and Skip for files without reported bytes while " +
+                                "stopped. Start may allocate files and contact peers. A complete seed can upload to peers. BiglyBT " +
+                                "may keep a started job waiting, and can start a waiting one when this one stops."))
                         }
                         val factory = remember(reports, job) {
                             { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
@@ -1463,7 +1482,9 @@ internal fun CombinedTransfersScreen(
                     }
                 } else if (job?.catalogIdentity?.v1 != null && job.reportedDirectory != null && reports.snapshot.instance != null) {
                     // Restart, file checks, trackers and stall watches do not depend on the rest of the queue.
-                    OnDetailsDashboard { Text("BiglyBT · Start, Stop and file changes are not available for this job while BiglyBT forces, checks or does not fully report it.") }
+                    OnDetailsDashboard { Text(tr("combined_transfers_screen.biglybt_start_stop_and_file_changes_are",
+                        "BiglyBT · Start, Stop and file changes are not available for this job while BiglyBT forces, checks or does " +
+                        "not fully report it.")) }
                     val factory = remember(reports, job) {
                         { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
                     }
@@ -1476,7 +1497,8 @@ internal fun CombinedTransfersScreen(
                         isOwnerCurrent = { protocolOwnerCurrent(biglyRead) }, removeHosted = true,
                         onRefreshList = { protocolSources.reload(biglyRead.environment) },
                         listRefreshing = listing.loading, listRefreshFailed = listing.failed)
-                } else OnDetailsDashboard { Text("BiglyBT · Read-only transfer. BiglyBT did not fully report this job.") }
+                } else OnDetailsDashboard { Text(tr("combined_transfers_screen.biglybt_read_only_transfer_biglybt_did_not",
+                    "BiglyBT · Read-only transfer. BiglyBT did not fully report this job.")) }
             }
         }) else ariaDetailsControls(focusedKey,
             protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent,
@@ -1628,11 +1650,11 @@ internal fun CombinedTransfersScreen(
                     },
                     identifiedSuggestions = identifiedMediaNameSuggestions(media.assignment, transfer.originalName))
             }),
-            environmentLabel = if (focusedKey.environment == EnvironmentSnapshots.LOCAL) "Local"
+            environmentLabel = if (focusedKey.environment == EnvironmentSnapshots.LOCAL) tr("common.local", "Local")
                 else savedProfiles.firstOrNull { it.id == focusedKey.environment.value }?.shortLabel
-                    ?: rowLabels[focusedKey.environment]?.removePrefix("Remote · ") ?: "Remote client",
+                    ?: rowLabels[focusedKey.environment]?.withoutRemotePrefix() ?: tr("common.remote_client", "Remote client"),
             environmentHue = hueFor(focusedKey.environment),
-            exactEnvironmentLabel = labels[focusedKey.environment]?.removePrefix("Remote · "),
+            exactEnvironmentLabel = labels[focusedKey.environment]?.withoutRemotePrefix(),
             onBack = { savedDetailTarget = null },
             removal = { transfer, cell -> HostedRemoveControl(removalHost, transfer, cell, compact = true) },
             removing = removalChoosing(focusedKey, removalHost.asking(focusedKey)),
@@ -1732,7 +1754,7 @@ internal fun CombinedTransfersScreen(
                     // A queue command temporarily invalidates inventory. Keep its exact-session
                     // host and registration-scoped result across that refresh, even after settlement.
                     if (focusedKey.identity.v2 != null && localMoveSession) InSection(DetailsSection.COPY) { FullIdentityJobMove(
-                        EnvironmentSnapshots.LOCAL.value, "this device",
+                        EnvironmentSnapshots.LOCAL.value, tr("common.this_device", "this device"),
                         aliasScopes[EnvironmentSnapshots.LOCAL], focusedKey.identity,
                         { localClientOperations().client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
                         outbound, current = current && localMoveReadable, onChanged = {}) {
@@ -1745,7 +1767,7 @@ internal fun CombinedTransfersScreen(
                         (localMoveReadable && current && ((outbound + addOnlyTargets).isNotEmpty() || unfinishedMove))) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
-                            clientLabel = "this device",
+                            clientLabel = tr("common.this_device", "this device"),
                             sourceClientId = EnvironmentSnapshots.LOCAL.value,
                             observedStarted = details.observation?.started,
                             current = current && localMoveReadable && focusedKey.infoHash.matches(V1_TRANSFER_HASH),
@@ -1815,7 +1837,7 @@ internal fun CombinedTransfersScreen(
                             retainDuringRefresh = details.readState == TransferDetailReadState.CURRENT ||
                                 details.readState == TransferDetailReadState.STALE,
                             files = serverId?.let { RemoteFilesOwner(it.value,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent", copyOwner) }
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent", copyOwner) }
                         )
                         // F08.07: the same exact adapter and lease, one read-only peer read on request.
                         val peerClient = remember(boundRemote) {
@@ -1823,20 +1845,20 @@ internal fun CombinedTransfersScreen(
                         }
                         InSection(DetailsSection.PEERS) {
                             RemotePeerChecks(boundRow.hash,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
                                 current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                             RemoteDetailsPeers(boundRow.hash,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
                                 current = !operationsStale, client = peerClient)
                         }
                         InSection(DetailsSection.COPY) {
                             LocalToClientFillControl(boundRow.hash,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
                                 generation = boundRemote, current = !operationsStale,
                                 complete = boundRow.completedBytes == boundRow.sizeBytes, createClient = { peerClient },
                                 isOwnerCurrent = { copyOwner?.current() == true }) { boundRemote.peerSource(boundRow.hash) }
                             ServerToServerFillControl(focusedKey.identity,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent", host = null,
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent", host = null,
                                 generation = boundRemote, current = !operationsStale,
                                 complete = boundRow.completedBytes == boundRow.sizeBytes, others = protocolMoveTargets,
                                 createClient = { peerClient }) { copyOwner?.current() == true }
@@ -1844,22 +1866,22 @@ internal fun CombinedTransfersScreen(
                         InSection(DetailsSection.PEERS) {
                             // F08.12: the same adapter, one read-only tracker read on request.
                             RemoteTrackerStatusCheck(boundRow.hash,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
                                 current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         }
                         RemoteDetailsSources(boundRow.hash,
-                            labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                            labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
                             serverId?.value, current = !operationsStale, client = peerClient,
                             ownerCurrent = { copyOwner?.current() == true })
                         InSection(DetailsSection.PEERS) {
                             RemoteAnnounceControl(boundRow.hash,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
                                 focusedKey.environment.value, current = !operationsStale, client = peerClient,
                                 ownerCurrent = { copyOwner?.current() == true })
                         }
                         InSection(DetailsSection.DIAGNOSTICS) {
                             RemoteStallControl(boundRow.hash,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
                                 focusedKey.environment.value, running = boundRow.started && boundRow.completedBytes < boundRow.sizeBytes,
                                 current = !operationsStale, client = peerClient,
                                 ownerCurrent = { copyOwner?.current() == true },
@@ -1868,7 +1890,7 @@ internal fun CombinedTransfersScreen(
                         InSection(DetailsSection.PEERS) {
                             // F08.11: rTorrent's list read has no swarm counts; one read-only read on request.
                             RemoteSwarmHealthCheck(boundRow.hash,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
                                 current = !operationsStale, client = peerClient, copyOwner = copyOwner)
                         }
                         if (!operationsStale && copyOwner != null) {
@@ -1877,7 +1899,7 @@ internal fun CombinedTransfersScreen(
                         InSection(DetailsSection.STORAGE) {
                             // F03.24: the same adapter; the original torrent only through the read-only ruTorrent source export.
                             RemoteFilesOnThisDevice(boundRow.hash,
-                                labels[focusedKey.environment]?.removePrefix("Remote · ") ?: "rTorrent",
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
                                 clientId = requireNotNull(serverId).value, current = !operationsStale, client = peerClient,
                                 metainfo = { boundRemote.readOriginalMetainfo(it) },
                                 copyOwner = copyOwner, folderPicker = requireNotNull(mappingFolderPicker))
@@ -1888,8 +1910,9 @@ internal fun CombinedTransfersScreen(
                                     infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
                                     enabled = true, reviewTag = ChunksSemantics.DETAILS_RTORRENT_METAINFO_REVIEW,
                                     shareTag = null, explainFailure = null, copyOwner = copyOwner,
-                                    unavailableMessage = "The connected ruTorrent Source plugin did not provide a complete " +
-                                        ".torrent definition for this transfer."
+                                    unavailableMessage = tr("combined_transfers_screen.the_connected_rutorrent_source_plugin_did_not",
+                                        "The connected ruTorrent Source plugin did not provide a complete .torrent definition for " +
+                                        "this transfer.")
                                 )
                             }
                             TransferMagnetShareSection(boundRow.hash, boundRow.name, isPrivate = null,
@@ -1906,7 +1929,7 @@ internal fun CombinedTransfersScreen(
                         (moveReceipt != null && serverMoveSession)) {
                         ProtocolClientOperationsPanel(
                             hash = focusedKey.infoHash,
-                            clientLabel = labels[requireNotNull(serverId)]?.removePrefix("Remote · ") ?: "rTorrent",
+                            clientLabel = labels[requireNotNull(serverId)]?.withoutRemotePrefix() ?: "rTorrent",
                             sourceClientId = serverId.value,
                             observedStarted = details.observation?.started,
                             current = details.readState == TransferDetailReadState.CURRENT &&
@@ -1942,7 +1965,7 @@ internal fun CombinedTransfersScreen(
                     if (seedingEnvironment != null && focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                         InSection(DetailsSection.SPEED) {
                             ProtocolSeedingExplanation(focusedKey.infoHash,
-                                labels[requireNotNull(serverId)]?.removePrefix("Remote · ") ?: "rTorrent", seedingEnvironment) {
+                                labels[requireNotNull(serverId)]?.withoutRemotePrefix() ?: "rTorrent", seedingEnvironment) {
                                 loadSeedingFacts(context, seedingEnvironment, focusedKey.infoHash,
                                     io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote), limitsSupported = false)
                             }
@@ -2070,7 +2093,8 @@ internal fun CombinedTransfersScreen(
         shown = { key -> result.transfers.any { it.key == key } },
         hidden = { key -> key.environment in aliasScopes &&
             combinedAddedTransferHidden(key, sources, result.transfers.map { it.key }) },
-        reason = { key -> hiddenBy(key, sources, query, sessionView.narrowing, environmentToggleName(key.environment, rowLabels[key.environment] ?: "its client")) },
+        reason = { key -> hiddenBy(key, sources, query, sessionView.narrowing, environmentToggleName(key.environment, rowLabels[key.environment] ?: tr("combined_transfers_screen.its_client",
+            "its client"))) },
         view = listOf(query, sessionView.collection, disclosures.showingViewOptions),
         reload = { id -> if (id == serverId) server?.refresh?.invoke()
             else if (id != EnvironmentSnapshots.LOCAL) protocolSources.reload(id) })
@@ -2080,7 +2104,8 @@ internal fun CombinedTransfersScreen(
         activeListState, result.transfers.isNotEmpty() && !firstRunVisible && !checkingFreshLocal, viewportHeightPx
     )
     ListRefreshBox(listRefresh, Modifier.weight(1f).chunkCanvas()) {
-        LazyColumn(Modifier.fillMaxSize().testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = "Transfers" }.padding(horizontal = ScreenInset)
+        LazyColumn(Modifier.fillMaxSize().testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = tr("common.transfers",
+            "Transfers") }.padding(horizontal = ScreenInset)
                 .onSizeChanged { viewportHeightPx.intValue = it.height },
             state = activeListState, contentPadding = PaddingValues(top = 8.dp, bottom = if (!highlight.room) LIST_END
                 else with(androidx.compose.ui.platform.LocalDensity.current) { viewportHeightPx.intValue.toDp() }.coerceAtLeast(LIST_END)),
@@ -2110,7 +2135,7 @@ internal fun CombinedTransfersScreen(
             }
         } else if (checkingFreshLocal) {
             item(key = "canonical-fresh-probe") {
-                Text("Checking transfers on this device…",
+                Text(tr("combined_transfers_screen.checking_transfers_on_this_device", "Checking transfers on this device…"),
                     style = MaterialTheme.typography.bodyMedium)
             }
         } else {
@@ -2145,8 +2170,8 @@ internal fun CombinedTransfersScreen(
                 if (shouldShowAllEnvironmentChip(labels.size)) FilterChip(
                     selected = query.scope == EnvironmentViewScope.All,
                     onClick = { update(query.copy(scope = EnvironmentViewScope.All)) },
-                    label = { Text("All") }, modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Show all clients" })
+                    label = { Text(tr("common.all", "All")) }, modifier = Modifier.heightIn(min = 48.dp)
+                        .semantics { contentDescription = tr("combined_transfers_screen.show_all_clients", "Show all clients") })
                 labels.forEach { (id, label) ->
                     val visible = environmentVisible(query.scope, id)
                     // A locked/unobserved inventory must say ?, never invent 0.
@@ -2160,8 +2185,8 @@ internal fun CombinedTransfersScreen(
                         onClick = { update(query.copy(scope =
                             toggleEnvironmentVisibility(query.scope, id, available))) },
                         label = { Text("$shortName ($count)" + when (availability) {
-                            EnvironmentAvailability.OFFLINE -> " · offline"
-                            EnvironmentAvailability.LOCKED -> " · locked"
+                            EnvironmentAvailability.OFFLINE -> tr("combined_transfers_screen.offline", " · offline")
+                            EnvironmentAvailability.LOCKED -> tr("combined_transfers_screen.locked", " · locked")
                             else -> ""
                         }, maxLines = 1) },
                         leadingIcon = {
@@ -2174,14 +2199,15 @@ internal fun CombinedTransfersScreen(
                         modifier = Modifier.heightIn(min = 48.dp)
                             .testTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES + "." + id.value)
                             .semantics {
-                            contentDescription = (if (visible) "Showing " else "Hidden: ") +
-                                label + ", " + (if (count == "?") "count unknown" else "$count transfers") +
-                                (if (unavailable) ", currently unavailable" else "")
+                            contentDescription = tr("combined_transfers_screen.currently_unavailable",
+                                "{detail}, {detail2}{unavailable, select, yes {, currently unavailable} other {}}",
+                                (if (visible) tr("combined_transfers_screen.showing", "Showing ") else tr("combined_transfers_screen.hidden", "Hidden: ")) +
+                                label, (if (count == "?") tr("combined_transfers_screen.count_unknown", "count unknown") else tr("common.transfers_2", "{count} transfers", count)), unavailable)
                         })
                 }
             }
             if (query.scope == EnvironmentViewScope.Only(emptySet())) Text(
-                "Choose a client above to see its transfers.",
+                tr("combined_transfers_screen.choose_a_client_above_to_see_its", "Choose a client above to see its transfers."),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = 4.dp))
         }
@@ -2269,7 +2295,8 @@ internal fun CombinedTransfersScreen(
         if (batchControls.findingFiles && !batchControls.batchRunning && batchControls.quickRunning == null) {
             item(key = "selected-file-search-selection") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Select transfers to save a task, preview Smart Routing or choose file priorities.", style = MaterialTheme.typography.bodyMedium)
+                    Text(tr("combined_transfers_screen.select_transfers_to_save_a_task_preview",
+                        "Select transfers to save a task, preview Smart Routing or choose file priorities."), style = MaterialTheme.typography.bodyMedium)
                     val chosen = batchControls.fileSelection.toSet()
                     val viewed = query
                     androidx.compose.runtime.key(aliasScopes, policyRevision, privacyVisibilityRevision) {
@@ -2290,10 +2317,11 @@ internal fun CombinedTransfersScreen(
                                 savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity())
                             })
                     }
-                    Text("${batchControls.fileSelection.size} selected", style = MaterialTheme.typography.titleSmall)
+                    Text(tr("combined_transfers_screen.selected", "{fileSelectionCount} selected", batchControls.fileSelection.size), style = MaterialTheme.typography.titleSmall)
                     SelectAllForFileSearch(batchControls.fileSelection, result.transfers) { batchControls.fileSelection = it }
                     if (batchControls.fileSelection.isNotEmpty()) OutlinedButton(onClick = { batchControls.fileSelection = emptySet() },
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear file selection") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("combined_transfers_screen.clear_file_selection",
+                            "Clear file selection")) }
                 }
             }
         }
@@ -2370,7 +2398,7 @@ internal fun CombinedTransfersScreen(
             item(key = "combined-first-local-intake") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     EmptyListArt()
-                    Text("Transfers on this device",
+                    Text(tr("common.transfers_on_this_device", "Transfers on this device"),
                         style = MaterialTheme.typography.titleMedium)
                     Text(localOnlyEmptyInventoryMessage(
                         sourcesByEnvironment[EnvironmentSnapshots.LOCAL]
@@ -2378,7 +2406,8 @@ internal fun CombinedTransfersScreen(
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = onAddToLocal,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        GlyphLabel(R.drawable.chunks_glyph_add, "Review a new torrent on this device")
+                        GlyphLabel(R.drawable.chunks_glyph_add, tr("combined_transfers_screen.review_a_new_torrent_on_this_device",
+                            "Review a new torrent on this device"))
                     }
                 }
             }
@@ -2390,26 +2419,27 @@ internal fun CombinedTransfersScreen(
             (CombinedViewPreferences.narrowingActive(query) || sessionView.narrowing)) {
             item(key = "recover-empty-combined-view") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("No transfers to show in this view. " +
-                        "Locked or offline clients may still need attention.",
+                    Text(tr("combined_transfers_screen.no_transfers_to_show_in_this_view",
+                        "No transfers to show in this view. Locked or offline clients may still need attention."),
                         style = MaterialTheme.typography.bodySmall)
                     if (query.filter != UnifiedTransferFilter.ALL ||
                         query.scope != EnvironmentViewScope.All) {
                         Text(
-                            "New downloads may be hidden by this view. Show all transfers " +
-                                "clears view filters, not your Add destination.",
+                            tr("combined_transfers_screen.new_downloads_may_be_hidden_by_this",
+                                "New downloads may be hidden by this view. Show all transfers clears view filters, not your Add " +
+                                "destination."),
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
                     OutlinedButton(
                         onClick = { showAllTransfers() },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Show all transfers") }
+                    ) { Text(tr("combined_transfers_screen.show_all_transfers", "Show all transfers")) }
                 }
             }
         }
         if (localFactsPending) item(key = "reading-local-row-facts") {
-            Text("Reading transfer details on this device…", style = MaterialTheme.typography.bodySmall)
+            Text(tr("combined_transfers_screen.reading_transfer_details_on_this_device", "Reading transfer details on this device…"), style = MaterialTheme.typography.bodySmall)
         }
         combinedGroupedTransferRows(query, result, labels, hueFor, { row ->
             RevealedCard(row.key, highlight) { showTransferRow(row) }
@@ -2421,7 +2451,7 @@ internal fun CombinedTransfersScreen(
         val localReceiptEngine = LocalEngineHolder.current()
         val localReceiptSource = if (localReceiptEngine != null && localPrivacy.mayShow &&
             sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true) {
-            ProtocolReceiptCheckSource(localReceiptId, "This device",
+            ProtocolReceiptCheckSource(localReceiptId, tr("common.this_device_2", "This device"),
                 listedHashes(sourcesByEnvironment.getValue(EnvironmentSnapshots.LOCAL).transfers),
                 { io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context)) }, {
                 mayRestoreLocal.value() && LocalEngineHolder.current() === localReceiptEngine &&
@@ -2460,15 +2490,18 @@ internal fun CombinedTransfersScreen(
                     OutlinedButton(
                         onClick = { disclosures.showingSourceStatus = !disclosures.showingSourceStatus },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text(if (disclosures.showingSourceStatus) "Hide client status"
-                        else "Client status · ${result.sources.size} sources") }
+                    ) { Text(if (disclosures.showingSourceStatus) tr("combined_transfers_screen.hide_client_status", "Hide client status")
+                        else tr("combined_transfers_screen.client_status_sources",
+                            "Client status · {sourcesCount} sources",
+                            result.sources.size)) }
                 }
                 // The first-fold count is recycled when the user scrolls down
                 // to investigate a failed server. Keep ONE freshness warning
                 // beside the exact-source rows without moving diagnostics up.
                 if (disclosures.showingSourceStatus && result.hasIncompleteOrStaleSource) {
-                    Text("Some clients are offline or out of date. Saved transfer lists may have changed. " +
-                        "Check each client's status below.",
+                    Text(tr("combined_transfers_screen.some_clients_are_offline_or_out_of",
+                        "Some clients are offline or out of date. Saved transfer lists may have changed. Check each client's status " +
+                        "below."),
                         style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
                 }
                 if (disclosures.showingSourceStatus) result.sources.forEach { source ->
@@ -2484,23 +2517,30 @@ internal fun CombinedTransfersScreen(
                     }
                     val status = when {
                         source.environment in invalidSavedProfiles ->
-                            "Saved account identity could not be verified; reconnect this profile"
+                            tr("combined_transfers_screen.saved_account_identity_could_not_be_verified",
+                                "Saved account identity could not be verified; reconnect this profile")
                         privacyEvidence == null ->
-                            "Privacy policy not yet verified; transfers hidden"
-                        protocolListing?.loading == true -> "Loading read-only list…"
+                            tr("combined_transfers_screen.privacy_policy_not_yet_verified_transfers_hidden",
+                                "Privacy policy not yet verified; transfers hidden")
+                        protocolListing?.loading == true -> tr("combined_transfers_screen.loading_read_only_list",
+                            "Loading read-only list…")
                         protocolListing?.failed == true && protocolListing.snapshot == null ->
-                            "Could not load this client (read-only)"
+                            tr("combined_transfers_screen.could_not_load_this_client_read_only", "Could not load this client (read-only)")
                         protocolListing?.failed == true ->
-                            "Refresh failed; showing last read-only list"
-                        listing?.loading == true -> "Loading list…"
+                            tr("combined_transfers_screen.refresh_failed_showing_last_read_only_list",
+                                "Refresh failed; showing last read-only list")
+                        listing?.loading == true -> tr("combined_transfers_screen.loading_list", "Loading list…")
                         listing?.error != null && listing.observedAtEpochMillis == null ->
-                            "Could not load (" + listing.error + ")"
+                            tr("combined_transfers_screen.could_not_load", "Could not load ({error})", listing.error)
                         listing?.error != null ->
-                            "Refresh failed (" + listing.error + "), showing last list"
+                            tr("combined_transfers_screen.refresh_failed_showing_last_list",
+                                "Refresh failed ({error}), showing last list",
+                                listing.error)
                         else -> availabilityText(source)
                     }
-                    Text(labels[source.environment].orEmpty() + ": " + status + " · " +
-                        source.transfers.size + " transfers", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("combined_transfers_screen.transfers",
+                        "{labels}: {status} · {transfersCount} transfers",
+                        labels[source.environment].orEmpty(), status, source.transfers.size), style = MaterialTheme.typography.bodySmall)
                     refreshMode?.let { mode ->
                         val clock = SystemClock.elapsedRealtime()
                         protocolListing?.takeIf { it.failed }?.let {
@@ -2516,8 +2556,8 @@ internal fun CombinedTransfersScreen(
                                 java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
                                     java.text.DateFormat.SHORT).format(java.util.Date(at))
                             }
-                            Text("Last refreshed $time", style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.exactValues { time("Last refreshed", at) })
+                            Text(tr("combined_transfers_screen.last_refreshed", "Last refreshed {time}", time), style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.exactValues { time(tr("combined_transfers_screen.last_refreshed_2", "Last refreshed"), at) })
                         }
                     }
                     if (protocolProfile != null && source.environment in protocolAllowed) {
@@ -2526,23 +2566,31 @@ internal fun CombinedTransfersScreen(
                             onClick = { protocolSources.reload(source.environment) },
                             enabled = protocolListing?.loading != true,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                                contentDescription = "Refresh transfers on $label; read only"
+                                contentDescription = tr("combined_transfers_screen.refresh_transfers_on_read_only",
+                                    "Refresh transfers on {label}; read only",
+                                    label)
                             }
-                        ) { Text(if (protocolListing?.loading == true) "Loading $label transfers…"
-                            else "Refresh $label transfers") }
+                        ) { Text(if (protocolListing?.loading == true) tr("combined_transfers_screen.loading_transfers",
+                            "Loading {label} transfers…",
+                            label)
+                            else tr("combined_transfers_screen.refresh_transfers", "Refresh {label} transfers", label)) }
                     }
                     loadable.firstOrNull { it.id == source.environment.value }?.let { profile ->
                         val label = labels[source.environment].orEmpty()
-                        val verb = if (listing?.observedAtEpochMillis == null) "Load" else "Refresh"
+                        val verb = if (listing?.observedAtEpochMillis == null) tr("combined_transfers_screen.load", "Load") else tr("common.refresh", "Refresh")
                         OutlinedButton(
                             onClick = { loadSavedServers(listOf(profile)) },
                             enabled = listing?.loading != true,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                                contentDescription = "$verb transfers on $label; read only"
-                                stateDescription = if (listing?.loading == true) "Loading" else "Ready"
+                                contentDescription = tr("combined_transfers_screen.transfers_on_read_only",
+                                    "{verb} transfers on {label}; read only",
+                                    verb, label)
+                                stateDescription = if (listing?.loading == true) tr("combined_transfers_screen.loading", "Loading") else tr("common.ready", "Ready")
                             }
-                        ) { Text(if (listing?.loading == true) "Loading $label transfers…"
-                            else "$verb $label transfers") }
+                        ) { Text(if (listing?.loading == true) tr("combined_transfers_screen.loading_transfers",
+                            "Loading {label} transfers…",
+                            label)
+                            else tr("combined_transfers_screen.transfers_2", "{verb} {label} transfers", verb, label)) }
                     }
                 }
                 if (loadable.isNotEmpty()) OutlinedButton(enabled = listings.none { (id, listing) ->
@@ -2553,11 +2601,15 @@ internal fun CombinedTransfersScreen(
                     }, modifier = Modifier.heightIn(min = 48.dp)) {
                     // Reads already happen automatically; this is an immediate
                     // read-only refresh, never a sign-in or command.
-                    Text("Refresh other saved remote clients")
+                    Text(tr("combined_transfers_screen.refresh_other_saved_remote_clients", "Refresh other saved remote clients"))
                 }
                 if (result.missingSelectedEnvironments.isNotEmpty()) Text(
-                    (result.missingSelectedEnvironments.size.let { n -> if (n == 1) "1 selected client is" else "$n selected clients are" }) + " no longer set up. " +
-                        "Choose All or reselect clients.", style = MaterialTheme.typography.bodySmall,
+                    tr("combined_transfers_screen.no_longer_set_up_choose_all_or",
+                        "{missingSelectedEnvironmentsCount} no longer set up. Choose All or reselect clients.",
+                        (result.missingSelectedEnvironments.size.let { n -> if (n == 1) tr("combined_transfers_screen.1_selected_client_is",
+                        "1 selected client is") else tr("combined_transfers_screen.selected_clients_are",
+                        "{n} selected clients are",
+                        n) })), style = MaterialTheme.typography.bodySmall,
                     color = ChunksColors.Yellow)
             }
         }
@@ -2694,7 +2746,7 @@ internal fun CombinedTransfersScreen(
             disclosures.showingViewOptions = true
         },
         onConnections = onConnections,
-        addDescription = "Choose where to add a torrent"
+        addDescription = tr("combined_transfers_screen.choose_where_to_add_a_torrent", "Choose where to add a torrent")
     )
     if (disclosures.showingViewOptions) TransferViewModal(query, sessionView, mediaTypes, collectionMemberships, result.sources, labels,
         ::namedViewAvailable, onDismiss = { disclosures.showingViewOptions = false }) {
@@ -2707,7 +2759,7 @@ internal fun CombinedTransfersScreen(
                 privacyEvidence?.current(requestedPrivacyScopes, TransferPrivacyPolicyStore.revision) != true) emptyMap()
             else TransferShortcuts.resolve(keys.filter { it.environment in aliasScopes }, sources, System.currentTimeMillis())
         },
-        label = { environment -> labels[environment] ?: "Client" },
+        label = { environment -> labels[environment] ?: tr("common.client", "Client") },
         onDismiss = { disclosures.tool = TransferTool.NONE }) { key ->
         disclosures.tool = TransferTool.NONE
         savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity())
@@ -2901,8 +2953,12 @@ private fun addOnlyMoveTargets(
         ProtocolMoveTarget(it.id, it.label, aliasScopes[it.environment],
             connectionWitness = it.identityWitness, ownerCurrent = { protocolOwnerCurrent(it) }, host = it.host,
             addOnly = true, copyNote = if (it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT)
-                "${it.label} takes a copy from a client that shares the .torrent file, and adds it stopped."
-            else "${it.label} adds a copy stopped, in its default folder.",
+                tr("combined_transfers_screen.takes_a_copy_from_a_client_that",
+                    "{label} takes a copy from a client that shares the .torrent file, and adds it stopped.",
+                    it.label)
+            else tr("combined_transfers_screen.adds_a_copy_stopped_in_its_default",
+                "{label} adds a copy stopped, in its default folder.",
+                it.label),
             createOperations = requireNotNull(it.addOnly))
     }
 
@@ -3019,12 +3075,12 @@ private fun CombinedClientBatchMove(
     val connections = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) +
         addOnlyMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent) + listOfNotNull(
         rTorrentConnection(server, serverId, aliasScopes),
-        if (!localUsable) null else ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, "This device",
+        if (!localUsable) null else ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, tr("common.this_device_2", "This device"),
             aliasScopes[EnvironmentSnapshots.LOCAL]) {
             io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context, startForExplicitUse = true))
         })
     // The same names as the rest of the list, which tell two accounts with one label apart.
-        .map { it.copy(label = labels[EnvironmentId(it.id)]?.removePrefix("Remote · ") ?: it.label) }
+        .map { it.copy(label = labels[EnvironmentId(it.id)]?.withoutRemotePrefix() ?: it.label) }
     // Like Start and Stop, the whole selection counts, including rows the current view hides.
     val jobs = if (!controls.selecting) emptyList() else sources.flatMap { it.transfers }.filter { it.key in controls.selected }
         .map { ClientBatchJob(it.key, it.displayName, it.started == true) }
@@ -3151,14 +3207,18 @@ private fun ariaDetailsControls(
                         !listing.loading && ownerCurrent(profile)
                     } }
                 }
-            } else if (!removable) OnDetailsDashboard { Text("Check metadata in aria2. Chunks cannot start payload from this inventory.") }
+            } else if (!removable) OnDetailsDashboard { Text(tr("combined_transfers_screen.check_metadata_in_aria2_chunks_cannot_start",
+                "Check metadata in aria2. Chunks cannot start payload from this inventory.")) }
             if (removable) operate()
         }
     }
     if (registration == null || row == null) return null
     return {
         if (row.magnetGid != null) OnDetailsDashboard { AriaMetadataReceipt(profile, key.infoHash) { !listing.loading && ownerCurrent(profile) } }
-        OnDetailsDashboard { Text("Start can allocate files. Start directly on an idle client or review available or full slots under a fixed limit. Stop pauses an active job and can change queue order. Pausing a queued job needs a full queue. Other waiting jobs must be paused. Finished jobs cannot change state here.") }
+        OnDetailsDashboard { Text(tr("combined_transfers_screen.start_can_allocate_files_start_directly_on",
+            "Start can allocate files. Start directly on an idle client or review available or full slots under a fixed limit. Stop " +
+            "pauses an active job and can change queue order. Pausing a queued job needs a full queue. Other waiting jobs must be " +
+            "paused. Finished jobs cannot change state here.")) }
         operate()
         if (current && !listing.loading && !listing.failed)
             InSection(DetailsSection.DIAGNOSTICS) { AriaRegistrationReports(registration, row) { ownerCurrent(profile) } }

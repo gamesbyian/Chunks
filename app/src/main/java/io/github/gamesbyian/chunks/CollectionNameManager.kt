@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Collection names exist even with no loaded member transfers. Creating or
@@ -35,12 +36,14 @@ internal fun CollectionNameManager(
     var filter by remember(scope) { mutableStateOf("") }
     var pendingForget by remember(scope) { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Create a Collection even before it has any transfers. Saved names stay on this device and are scoped to this engine/account.",
+        Text(tr("collection_name_manager.create_a_collection_even_before_it_has",
+            "Create a Collection even before it has any transfers. Saved names stay on this device and are scoped to this " +
+            "engine/account."),
             style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(
             value = draft,
             onValueChange = { draft = it; note = null },
-            label = { Text("New collection name") },
+            label = { Text(tr("collection_name_manager.new_collection_name", "New collection name")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("new-collection-name")
         )
@@ -49,14 +52,16 @@ internal fun CollectionNameManager(
                 if (registry.create(scope, draft)) {
                     onNamesChanged(registry.names(scope))
                     draft = ""
-                    note = "Collection saved. No transfers were assigned or moved."
-                } else note = "Collection name could not be saved. Nothing changed."
+                    note = tr("collection_name_manager.collection_saved_no_transfers_were_assigned_or",
+                        "Collection saved. No transfers were assigned or moved.")
+                } else note = tr("collection_name_manager.collection_name_could_not_be_saved_nothing",
+                    "Collection name could not be saved. Nothing changed.")
             },
             enabled = scope.isNotBlank() &&
                 CollectionNameRegistryRules.add(registeredNames, draft) != null &&
                 draft.isNotBlank(),
             modifier = createActionModifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) { GlyphLabel(R.drawable.chunks_glyph_collection, "Create empty collection") }
+        ) { GlyphLabel(R.drawable.chunks_glyph_collection, tr("collection_name_manager.create_empty_collection", "Create empty collection")) }
         if (note != null) Text(requireNotNull(note), style = MaterialTheme.typography.bodySmall)
         CollectionListImport(scope, registry, registeredNames, onNamesChanged)
         if (registeredNames.isNotEmpty()) {
@@ -64,36 +69,42 @@ internal fun CollectionNameManager(
                 managing = !managing
                 pendingForget = null
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (managing) "Close name management" else "Manage saved names")
+                Text(if (managing) tr("collection_name_manager.close_name_management", "Close name management") else tr("collection_name_manager.manage_saved_names", "Manage saved names"))
             }
             if (managing) {
-                Text("Forgetting a saved name never removes existing transfer memberships or their files.",
+                Text(tr("collection_name_manager.forgetting_a_saved_name_never_removes_existing",
+                    "Forgetting a saved name never removes existing transfer memberships or their files."),
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(filter, { filter = it; pendingForget = null },
-                    label = { Text("Find saved names") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    label = { Text(tr("collection_name_manager.find_saved_names", "Find saved names")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 val matches = registeredNames.filter { it.contains(filter.trim(), ignoreCase = true) }
-                Text("Showing ${matches.size} of ${registeredNames.size} saved names")
+                Text(tr("collection_name_manager.showing_of_saved_names",
+                    "Showing {matchesCount} of {registeredNamesCount} saved names",
+                    matches.size, registeredNames.size))
                 CollectionListExport(scope, registry, registeredNames, matches)
                 matches.forEach { name ->
                     if (pendingForget == name) {
-                        Text("Forget the reusable name \"$name\"? Transfers already assigned remain unchanged.")
+                        Text(tr("collection_name_manager.forget_the_reusable_name_transfers_already_assigned",
+                            "Forget the reusable name \"{name}\"? Transfers already assigned remain unchanged.",
+                            name))
                         OutlinedButton(onClick = {
                             if (registry.forget(scope, name)) {
                                 onNamesChanged(registry.names(scope))
-                                note = "Saved name forgotten. Existing transfer memberships are unchanged."
+                                note = tr("collection_name_manager.saved_name_forgotten_existing_transfer_memberships_are",
+                                    "Saved name forgotten. Existing transfer memberships are unchanged.")
                                 pendingForget = null
-                            } else note = "Could not forget that name."
+                            } else note = tr("collection_name_manager.could_not_forget_that_name", "Could not forget that name.")
                         }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Confirm forget $name")
+                            Text(tr("collection_name_manager.confirm_forget", "Confirm forget {name}", name))
                         }
                         OutlinedButton(onClick = { pendingForget = null },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Cancel forget")
+                            Text(tr("collection_name_manager.cancel_forget", "Cancel forget"))
                         }
                     } else {
                         OutlinedButton(onClick = { pendingForget = name },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Forget saved name $name")
+                            Text(tr("collection_name_manager.forget_saved_name", "Forget saved name {name}", name))
                         }
                     }
                 }

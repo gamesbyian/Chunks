@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.net.URI
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Smart Seeding Rules domain (docs/SMART-SEEDING-RULES.md), shared by the
@@ -28,7 +29,11 @@ data class RateLimit(val bytesPerSecond: Long, val unit: Unit) {
     fun describe(): String {
         val amount = BigDecimal(bytesPerSecond).divide(unit.bytes, 3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
         val kbit = BigDecimal(bytesPerSecond).divide(BigDecimal(125), 1, RoundingMode.HALF_UP).toPlainString()
-        return if (unit == Unit.KBIT) "$amount kbit/s (${Units.bytes(bytesPerSecond)}/s)" else "$amount ${unit.label} ($kbit kbit/s)"
+        return if (unit == Unit.KBIT) tr("seeding.seeding_rules.kbit_s_s",
+            "{amount} kbit/s ({bytesPerSecond}/s)",
+            amount, Units.bytes(bytesPerSecond)) else tr("seeding.seeding_rules.kbit_s",
+            "{amount} {unitLabel} ({kbit} kbit/s)",
+            amount, unit.label, kbit)
     }
 
     companion object {
@@ -47,15 +52,19 @@ data class RateLimit(val bytesPerSecond: Long, val unit: Unit) {
          */
         fun parse(text: String): Result<RateLimit> {
             val match = pattern.matchEntire(text) ?: return Result.failure(IllegalArgumentException(
-                "Enter a number and a unit, for example 24 KiB/s or 192 kbit/s"))
+                tr("seeding.seeding_rules.enter_a_number_and_a_unit_for", "Enter a number and a unit, for example 24 KiB/s or 192 kbit/s")))
             val key = match.groupValues[2].lowercase(Locale.ROOT)
             if (key !in units || units[key] == null) return Result.failure(IllegalArgumentException(
-                "\"${match.groupValues[2]}\" is ambiguous. Use KiB/s or kB/s for bytes, kbit/s for bits"))
+                tr("seeding.seeding_rules.is_ambiguous_use_kib_s_or_kb",
+                    "\"{groupValues}\" is ambiguous. Use KiB/s or kB/s for bytes, kbit/s for bits",
+                    match.groupValues[2])))
             val unit = units.getValue(key)!!
             val bytes = BigDecimal(match.groupValues[1]).multiply(unit.bytes)
-            if (bytes.signum() <= 0) return Result.failure(IllegalArgumentException("The limit must be above zero"))
+            if (bytes.signum() <= 0) return Result.failure(IllegalArgumentException(tr("seeding.seeding_rules.the_limit_must_be_above_zero",
+                "The limit must be above zero")))
             val whole = try { bytes.longValueExact() } catch (_: ArithmeticException) {
-                return Result.failure(IllegalArgumentException("That limit is not a whole number of bytes per second; choose another value or unit"))
+                return Result.failure(IllegalArgumentException(tr("seeding.seeding_rules.that_limit_is_not_a_whole_number",
+                    "That limit is not a whole number of bytes per second; choose another value or unit")))
             }
             return Result.success(RateLimit(whole, unit))
         }
@@ -86,7 +95,8 @@ data class SeedingPolicy(
     enum class Combine { ANY, ALL }
 
     init {
-        require(ratioGoal == null || ratioGoal.signum() > 0) { "Ratio goal must be above zero" }
+        require(ratioGoal == null || ratioGoal.signum() > 0) { tr("seeding.seeding_rules.ratio_goal_must_be_above_zero",
+            "Ratio goal must be above zero") }
         require(minSeedSeconds == null || minSeedSeconds >= 0)
         require(maxSeedSeconds == null || maxSeedSeconds > 0)
     }
@@ -96,30 +106,43 @@ data class SeedingPolicy(
     /** Contradictions the editor must show instead of quietly fixing. */
     fun warnings(): List<String> = buildList {
         if (minSeedSeconds != null && maxSeedSeconds != null && minSeedSeconds > maxSeedSeconds)
-            add("The minimum seeding time is longer than the maximum; the minimum wins.")
+            add(tr("seeding.seeding_rules.the_minimum_seeding_time_is_longer_than",
+                "The minimum seeding time is longer than the maximum; the minimum wins."))
         if (combine == Combine.ALL && ratioGoal != null && maxSeedSeconds == null && minSeedSeconds == null)
-            add("With a single condition, \"all conditions\" and \"any condition\" behave the same.")
+            add(tr("seeding.seeding_rules.with_a_single_condition_all_conditions_and",
+                "With a single condition, \"all conditions\" and \"any condition\" behave the same."))
     }
 
-    fun describe(): String {
+    fun describe(reassure: Boolean = true): String {
         val stops = buildList {
-            ratioGoal?.let { add("ratio ${it.setScale(2, RoundingMode.HALF_UP).toPlainString()}") }
+            ratioGoal?.let { add(tr("seeding.seeding_rules.ratio",
+                "ratio {toPlainString}",
+                it.setScale(2, RoundingMode.HALF_UP).toPlainString())) }
             maxSeedSeconds?.let { add(duration(it)) }
         }
         val stop = when {
-            stops.isEmpty() -> "Seeds without a ratio or time limit"
-            stops.size == 1 -> "Stops seeding at ${stops[0]}"
-            combine == Combine.ANY -> "Stops seeding at ${stops.joinToString(" or ")}, whichever comes first"
-            else -> "Stops seeding once both ${stops.joinToString(" and ")} are reached"
+            stops.isEmpty() -> tr("seeding.seeding_rules.seeds_without_a_ratio_or_time_limit", "Seeds without a ratio or time limit")
+            stops.size == 1 -> tr("seeding.seeding_rules.stops_seeding_at", "Stops seeding at {stops}", stops[0])
+            combine == Combine.ANY -> tr("seeding.seeding_rules.stops_seeding_at_whichever_comes_first",
+                "Stops seeding at {stops}, whichever comes first",
+                stops.joinToString(" or "))
+            else -> tr("seeding.seeding_rules.stops_seeding_once_both_are_reached",
+                "Stops seeding once both {stops} are reached",
+                stops.joinToString(" and "))
         }
-        val minimum = minSeedSeconds?.let { " after at least ${duration(it)}" }.orEmpty()
-        val cap = uploadLimit?.let { "; uploads at most ${it.describe()} per transfer" } ?: "; no upload limit"
-        return "$stop$minimum$cap. Stopping never removes the transfer or deletes files."
+        val minimum = minSeedSeconds?.let { tr("seeding.seeding_rules.after_at_least", " after at least {value}", duration(it)) }.orEmpty()
+        val cap = uploadLimit?.let { tr("seeding.seeding_rules.uploads_at_most_per_transfer",
+            "; uploads at most {describe} per transfer",
+            it.describe()) } ?: tr("seeding.seeding_rules.no_upload_limit",
+            "; no upload limit")
+        return if (reassure) tr("seeding.seeding_rules.stopping_never_removes_the_transfer_or_deletes",
+            "{stop}{minimum}{cap}. Stopping never removes the transfer or deletes files.",
+            stop, minimum, cap) else "$stop$minimum$cap."
     }
 
     private fun duration(seconds: Long): String = when {
         seconds % 86_400 == 0L -> "${seconds / 86_400} day" + if (seconds / 86_400 == 1L) "" else "s"
-        seconds % 3_600 == 0L -> "${seconds / 3_600} hour" + if (seconds / 3_600 == 1L) "" else "s"
+        seconds % 3_600 == 0L -> tr("common.hour", "{seconds} hour{seconds, plural, one {} other {s}}", seconds / 3_600)
         else -> "${seconds / 60} min"
     }
 }
@@ -181,14 +204,16 @@ data class SeedingRule(
     companion object {
         fun suggestedName(domains: Set<String>, policy: SeedingPolicy): String {
             val who = when {
-                domains.isEmpty() -> "Matching trackers"
+                domains.isEmpty() -> tr("seeding.seeding_rules.matching_trackers", "Matching trackers")
                 domains.size == 1 -> domains.first().substringBeforeLast('.').substringAfterLast('.')
                     .replaceFirstChar { it.titlecase(Locale.ROOT) }
-                else -> "${domains.size} trackers"
+                else -> tr("seeding.seeding_rules.trackers", "{domainsCount} trackers", domains.size)
             }
             val what = buildList {
-                if (policy.seedsForever) add("Seed forever")
-                policy.ratioGoal?.let { add("Ratio ${it.setScale(2, RoundingMode.HALF_UP).toPlainString()}") }
+                if (policy.seedsForever) add(tr("seeding.seeding_rules.seed_forever", "Seed forever"))
+                policy.ratioGoal?.let { add(tr("seeding.seeding_rules.ratio_2",
+                    "Ratio {toPlainString}",
+                    it.setScale(2, RoundingMode.HALF_UP).toPlainString())) }
                 policy.maxSeedSeconds?.let { add("${it / 86_400}d max") }
                 policy.uploadLimit?.let { add(BigDecimal(it.bytesPerSecond).divide(it.unit.bytes, 3, RoundingMode.HALF_UP)
                     .stripTrailingZeros().toPlainString() + " " + it.unit.label) }
@@ -230,7 +255,7 @@ object SeedingRuleEngine {
         facts.overrideRuleId?.let { id ->
             usable.firstOrNull { it.id == id }?.let {
                 return SeedingResolution(it.policy, SeedingResolution.Source.OVERRIDE, it.id,
-                    listOf("Chosen for this transfer: ${it.name}"))
+                    listOf(tr("seeding.seeding_rules.chosen_for_this_transfer", "Chosen for this transfer: {name}", it.name)))
             }
         }
         return resolveTrackerRules(TrackerHosts.observed(facts.trackerUrls), facts.isPrivate, usable, default)
@@ -275,20 +300,24 @@ object SeedingRuleEngine {
             }
         }
         return SeedingResolution(winner.policy, SeedingResolution.Source.RULE, winner.id,
-            listOf("Tracker host ${match.host} matches ${winner.name}"), conflicts)
+            listOf(tr("seeding.seeding_rules.tracker_host_matches", "Tracker host {host} matches {winnerName}", match.host, winner.name)), conflicts)
     }
 
     private fun resolveTrackerRules(
         hosts: Set<String>?, privateTorrent: Boolean?, applicable: List<SeedingRule>, default: SeedingPolicy
     ): SeedingResolution = when (val choice = selectTrackerRule(hosts, privateTorrent, applicable)) {
         TrackerChoice.PendingTrackers -> SeedingResolution(default, SeedingResolution.Source.PENDING, null,
-            listOf("Tracker details are not known yet; the default applies until they are."))
+            listOf(tr("seeding.seeding_rules.tracker_details_are_not_known_yet_the",
+                "Tracker details are not known yet; the default applies until they are.")))
         TrackerChoice.PendingPrivacy -> SeedingResolution(default, SeedingResolution.Source.PENDING, null,
-            listOf("The private/public torrent flag is not verified yet; " +
-                "a matching tracker rule needs it. No seeding rule was selected."))
+            listOf(tr("seeding.seeding_rules.the_private_public_torrent_flag_is_not",
+                "The private/public torrent flag is not verified yet; a matching tracker rule needs it. No seeding rule was selected.")))
         TrackerChoice.Default -> SeedingResolution(default, SeedingResolution.Source.DEFAULT, null,
-            listOf(if (requireNotNull(hosts).isEmpty()) "No tracker, so no rule matched; the default applies."
-                else "No rule matched ${hosts.size} tracker host(s); the default applies."))
+            listOf(if (requireNotNull(hosts).isEmpty()) tr("seeding.seeding_rules.no_tracker_so_no_rule_matched_the",
+                "No tracker, so no rule matched; the default applies.")
+                else tr("seeding.seeding_rules.no_rule_matched_tracker_host_s_the",
+                    "No rule matched {hostsCount} tracker host(s); the default applies.",
+                    hosts.size)))
         is TrackerChoice.Match -> explainTrackerMatch(requireNotNull(hosts), privateTorrent, applicable, choice)
     }
 

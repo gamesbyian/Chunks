@@ -145,7 +145,7 @@ internal object LocalArchiveAutomaticRunner {
                         val outcome = open(attempt, pack, files.first())
                         // These ZIPs are not one archive, or it stayed closed too often: each is an ordinary ZIP again.
                         if (outcome is LocalZipTransferExtraction.Outcome.Refused && authorized() &&
-                            (outcome.reason == LocalZipPack.NOT_ONE || (attempts[attempt]?.refusals ?: 0) > WAITS)) {
+                            (outcome.notOne || (attempts[attempt]?.refusals ?: 0) > WAITS)) {
                             state(attempt).apply {
                                 nextAt = Long.MAX_VALUE
                                 isPack = false

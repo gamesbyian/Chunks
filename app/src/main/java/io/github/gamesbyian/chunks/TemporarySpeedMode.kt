@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One change to an exact saved client that Chunks settles at a chosen time; all of them share [TemporarySpeedMode]'s pass. */
 internal interface TimedClientChange {
@@ -143,10 +144,14 @@ internal object TemporarySpeedMode {
             } catch (_: Exception) { null }
             if (observed == null) store.replace(o, later)
             else store.finish(o, now, when {
-                observed.alternate?.enabled != true -> if (o.sent) "Switched back to normal limits."
-                    else "Already on normal limits; nothing was changed."
-                o.sent -> "Could not confirm the switch back to normal limits. Check the client."
-                else -> "Limits changed since the switch, so they were left as they are."
+                observed.alternate?.enabled != true -> if (o.sent) tr("temporary_speed_mode.switched_back_to_normal_limits",
+                    "Switched back to normal limits.")
+                    else tr("temporary_speed_mode.already_on_normal_limits_nothing_was_changed",
+                        "Already on normal limits; nothing was changed.")
+                o.sent -> tr("temporary_speed_mode.could_not_confirm_the_switch_back_to",
+                    "Could not confirm the switch back to normal limits. Check the client.")
+                else -> tr("temporary_speed_mode.limits_changed_since_the_switch_so_they",
+                    "Limits changed since the switch, so they were left as they are.")
             })
             return false
         }
@@ -154,7 +159,8 @@ internal object TemporarySpeedMode {
         // Record the send at the last moment before the request, so a stop before it leaves nothing marked sent.
         var dispatched = false
         val boundary = ClientOperationWriteBoundary {
-            if (!store.replace(o, sent)) throw CancellationException("The switch back could not be recorded")
+            if (!store.replace(o, sent)) throw CancellationException(tr("temporary_speed_mode.the_switch_back_could_not_be_recorded",
+                "The switch back could not be recorded"))
             dispatched = true
         }
         val outcome = try {
@@ -165,19 +171,24 @@ internal object TemporarySpeedMode {
             if (!dispatched) store.replace(o, later)
             throw cancel
         } catch (_: Exception) {
-            SettingEditOutcome.Uncertain("No confirmed reply")
+            SettingEditOutcome.Uncertain(tr("common.no_confirmed_reply", "No confirmed reply"))
         }
         val saved = if (dispatched) sent else o
         when (outcome) {
-            is SettingEditOutcome.Verified, is SettingEditOutcome.Unchanged -> store.finish(saved, now, "Switched back to normal limits.")
+            is SettingEditOutcome.Verified, is SettingEditOutcome.Unchanged -> store.finish(saved, now, tr("temporary_speed_mode.switched_back_to_normal_limits",
+                "Switched back to normal limits."))
             // The editor's fresh read also settles an already-ended override.
             is SettingEditOutcome.ChangedSinceReview -> when {
                 outcome.observed == null -> store.replace(saved, later)
                 outcome.observed.alternate?.enabled != true ->
-                    store.finish(saved, now, "Already on normal limits; nothing was changed.")
-                else -> store.finish(saved, now, "Limits changed since the switch, so they were left as they are.")
+                    store.finish(saved, now, tr("temporary_speed_mode.already_on_normal_limits_nothing_was_changed",
+                        "Already on normal limits; nothing was changed."))
+                else -> store.finish(saved, now, tr("temporary_speed_mode.limits_changed_since_the_switch_so_they",
+                    "Limits changed since the switch, so they were left as they are."))
             }
-            is SettingEditOutcome.Refused -> store.finish(saved, now, "The client refused the switch back: ${outcome.reason}")
+            is SettingEditOutcome.Refused -> store.finish(saved, now, tr("temporary_speed_mode.the_client_refused_the_switch_back",
+                "The client refused the switch back: {reason}",
+                outcome.reason))
             // Pending or uncertain: the next read settles it.
             is SettingEditOutcome.Pending, is SettingEditOutcome.Uncertain -> if (!dispatched) store.replace(o, later)
         }
@@ -189,7 +200,8 @@ internal object TemporarySpeedMode {
         override val binding get() = saved.binding
         override fun later(now: Long) { store.replace(saved, saved.copy(nextTryMillis = now + RETRY_MS)) }
         override fun gone(now: Long) {
-            store.finish(saved, now, "This client changed or is no longer saved, so its limits were not switched back.")
+            store.finish(saved, now, tr("temporary_speed_mode.this_client_changed_or_is_no_longer",
+                "This client changed or is no longer saved, so its limits were not switched back."))
         }
         override suspend fun settle(now: Long, owner: () -> Boolean, client: TorrentClient) { revert(store, saved, now, owner, client) }
     }

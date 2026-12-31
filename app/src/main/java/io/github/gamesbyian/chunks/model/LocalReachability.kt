@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.model
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F08.07 for Local Device: what this device's own engine can show about reachability for one exact transfer, read
@@ -89,43 +90,73 @@ data class LocalReachability(
 fun localReachabilityLines(facts: LocalReachability): List<String> = buildList {
     val port = facts.listenPort
     add(when {
-        port == null -> "This device is not listening for incoming peer connections right now."
-        !facts.incomingAllowed -> "Port $port is bound. Incoming TCP and uTP peers are disabled."
-        else -> "This device is listening for peers on port $port."
+        port == null -> tr("model.local_reachability.this_device_is_not_listening_for_incoming",
+            "This device is not listening for incoming peer connections right now.")
+        !facts.incomingAllowed -> tr("model.local_reachability.port_is_bound_incoming_tcp_and_utp",
+            "Port {port} is bound. Incoming TCP and uTP peers are disabled.",
+            port)
+        else -> tr("model.local_reachability.this_device_is_listening_for_peers_on",
+            "This device is listening for peers on port {port}.",
+            port)
     })
     val opened = facts.listeners.filter { it.error == null }.map { "${it.transport} ${it.family}" }.sorted()
-    if (opened.isNotEmpty()) add("Listening sockets the engine opened: ${opened.joinToString(", ")}.")
+    if (opened.isNotEmpty()) add(tr("model.local_reachability.listening_sockets_the_engine_opened",
+        "Listening sockets the engine opened: {opened}.",
+        opened.joinToString(", ")))
     facts.listeners.filter { it.error != null }.sortedBy { it.transport + it.family }.forEach {
-        add("The engine could not open a ${it.transport} ${it.family} socket: ${it.error}")
+        add(tr("model.local_reachability.the_engine_could_not_open_a_socket",
+            "The engine could not open a {transport} {family} socket: {error}",
+            it.transport, it.family, it.error))
     }
-    if (!facts.portMappingEnabled) add("Automatic port mapping (UPnP/NAT-PMP) is off.")
-    else if (facts.mappings.isEmpty()) add("Automatic port mapping (UPnP/NAT-PMP) is on. No router answer has been reported.")
+    if (!facts.portMappingEnabled) add(tr("model.local_reachability.automatic_port_mapping_upnp_nat_pmp_is",
+        "Automatic port mapping (UPnP/NAT-PMP) is off."))
+    else if (facts.mappings.isEmpty()) add(tr("model.local_reachability.automatic_port_mapping_upnp_nat_pmp_is_2",
+        "Automatic port mapping (UPnP/NAT-PMP) is on. No router answer has been reported."))
     else {
         facts.mappings.sortedBy { it.method + it.protocol }.forEach {
-            add(if (it.error != null) "${it.method} port mapping failed: ${it.error}"
-                else "The router reported ${it.method} mapping of ${it.protocol ?: "a"} port ${it.externalPort}.")
+            add(if (it.error != null) tr("model.local_reachability.port_mapping_failed",
+                "{method} port mapping failed: {error}",
+                it.method, it.error)
+                else tr("model.local_reachability.the_router_reported_mapping_of_port",
+                    "The router reported {method} mapping of {protocol} port {externalPort}.",
+                    it.method, it.protocol ?: tr("model.local_reachability.a", "a"), it.externalPort))
         }
-        if (facts.mappings.any { it.error == null }) add("A router mapping does not prove that the internet can reach this device.")
+        if (facts.mappings.any { it.error == null }) add(tr("model.local_reachability.a_router_mapping_does_not_prove_that",
+            "A router mapping does not prove that the internet can reach this device."))
     }
-    add("Connected now: ${facts.connectedPeers} peers, of which ${facts.incomingNow} connected in to this device.")
+    add(tr("model.local_reachability.connected_now_peers_of_which_connected_in",
+        "Connected now: {connectedPeers} peers, of which {incomingNow} connected in to this device.",
+        facts.connectedPeers, facts.incomingNow))
     if (facts.traffic.isNotEmpty()) {
-        add("Current peer rates include protocol messages. Web seeds and pending connections are excluded.")
+        add(tr("model.local_reachability.current_peer_rates_include_protocol_messages_web",
+            "Current peer rates include protocol messages. Web seeds and pending connections are excluded."))
         facts.traffic.forEach {
-            add("${it.transport} · ${it.incoming} incoming · ${it.outgoing} outgoing · " +
-                "${it.downBytesPerSecond} B/s down · ${it.upBytesPerSecond} B/s up")
+            add(tr("model.local_reachability.incoming_outgoing_b_s_down_b_s",
+                "{transport} · {incoming} incoming · {outgoing} outgoing · {downBytesPerSecond} B/s down · {upBytesPerSecond} B/s up",
+                it.transport, it.incoming, it.outgoing, it.downBytesPerSecond, it.upBytesPerSecond))
         }
     }
     when {
-        facts.incomingFromPublic > 0 -> add("Tested: ${facts.incomingFromPublic} of them connected from a public address, " +
-            "so this device accepted a connection from the internet for this transfer.")
-        facts.incomingFromPrivate > 0 -> add("Tested: ${facts.incomingFromPrivate} of them connected from a private or local " +
-            "address (this network, a VPN or a carrier network). That shows reachability from there only, not from the internet.")
-        facts.incomingUnclassified > 0 -> add("Incoming connections are present. Their network origin is unknown.")
-        facts.acceptedIncomingBefore -> add("Tested earlier: this transfer accepted an incoming connection while it ran; " +
-            "none is connected now, so where it came from is not known.")
-        else -> add("Unknown: no incoming connection has been seen. This device may be unreachable (behind NAT or a " +
-            "firewall), or no peer has tried yet. Outgoing connections depend on your peer and network settings.")
+        facts.incomingFromPublic > 0 -> add(tr("model.local_reachability.tested_of_them_connected_from_a_public",
+            "Tested: {incomingFromPublic} of them connected from a public address, so this device accepted a connection from the " +
+            "internet for this transfer.",
+            facts.incomingFromPublic))
+        facts.incomingFromPrivate > 0 -> add(tr("model.local_reachability.tested_of_them_connected_from_a_private",
+            "Tested: {incomingFromPrivate} of them connected from a private or local address (this network, a VPN or a carrier " +
+            "network). That shows reachability from there only, not from the internet.",
+            facts.incomingFromPrivate))
+        facts.incomingUnclassified > 0 -> add(tr("model.local_reachability.incoming_connections_are_present_their_network_origin",
+            "Incoming connections are present. Their network origin is unknown."))
+        facts.acceptedIncomingBefore -> add(tr("model.local_reachability.tested_earlier_this_transfer_accepted_an_incoming",
+            "Tested earlier: this transfer accepted an incoming connection while it ran; none is connected now, so where it came from " +
+            "is not known."))
+        else -> add(tr("model.local_reachability.unknown_no_incoming_connection_has_been_seen",
+            "Unknown: no incoming connection has been seen. This device may be unreachable (behind NAT or a firewall), or no peer has " +
+            "tried yet. Outgoing connections depend on your peer and network settings."))
     }
-    if (facts.incomingUnclassified > 0) add("${facts.incomingUnclassified} incoming peers had an address that could not be read.")
-    add("This check sends nothing. Reachability from inside the same network does not prove reachability from the internet.")
+    if (facts.incomingUnclassified > 0) add(tr("common.incoming_peers_had_an_address_that_could",
+        "{incomingUnclassified} incoming peers had an address that could not be read.",
+        facts.incomingUnclassified))
+    add(tr("model.local_reachability.this_check_sends_nothing_reachability_from_inside",
+        "This check sends nothing. Reachability from inside the same network does not prove reachability from the internet."))
 }

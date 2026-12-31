@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The secret of one sign-in form. [typed] is what the person enters now, and the only part a field may show.
@@ -32,7 +33,11 @@ internal class SecretDraft {
     var replacing by mutableStateOf(false)
         private set
 
-    /** A saved secret stands behind this form. */
+    /** The held secret came with an imported file. It was never saved here. */
+    var supplied by mutableStateOf(false)
+        private set
+
+    /** A secret that is not shown stands behind this form. */
     val saved: Boolean get() = stored != null
     val isEmpty: Boolean get() = typed.isEmpty() && stored == null
 
@@ -41,27 +46,31 @@ internal class SecretDraft {
 
     fun type(value: String) { typed = value }
     fun useSaved(secret: String) { clear(); stored = secret.takeIf { it.isNotEmpty() } }
+    fun useSupplied(secret: String) { useSaved(secret); supplied = saved }
     fun replace() { replacing = true }
     fun keep() { typed = ""; replacing = false }
     /** The server or account changed: a saved secret never goes to another one. What was typed stays. */
-    fun moved() { if (stored != null) { stored = null; replacing = false } }
-    fun clear() { typed = ""; stored = null; replacing = false }
+    fun moved() { if (stored != null) { stored = null; replacing = false; supplied = false } }
+    fun clear() { typed = ""; stored = null; replacing = false; supplied = false }
 
     override fun toString() = "SecretDraft(private)"
 }
 
 /** A secret field that says "Password saved" in place of a saved secret, with Replace and Clear. */
 @Composable
-internal fun SecretInput(draft: SecretDraft, modifier: Modifier = Modifier, enabled: Boolean = true, label: String = "Password",
+internal fun SecretInput(draft: SecretDraft, modifier: Modifier = Modifier, enabled: Boolean = true, label: String = tr("common.password",
+    "Password"),
                          max: Int = 4096, onGo: (() -> Unit)? = null, onChange: () -> Unit = {}) {
     if (draft.saved && !draft.replacing) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("$label saved", Modifier.testTag(SECRET_SAVED).semantics { liveRegion = LiveRegionMode.Polite },
+            Text(if (draft.supplied) tr("secret_draft.from_file", "{label} from the file", label) else tr("secret_draft.saved", "{label} saved", label), Modifier.testTag(SECRET_SAVED).semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.titleSmall)
-            Text("Chunks uses it to sign in and never shows it.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("secret_draft.chunks_uses_it_to_sign_in_and", "Chunks uses it to sign in and never shows it."), style = MaterialTheme.typography.bodySmall)
             ResponsiveActionGroup(maxColumns = 2) { place ->
-                OutlinedButton({ draft.replace(); onChange() }, place.testTag(SECRET_REPLACE), enabled = enabled) { Text("Replace") }
-                OutlinedButton({ draft.clear(); onChange() }, place.testTag(SECRET_CLEAR), enabled = enabled) { Text("Clear") }
+                OutlinedButton({ draft.replace(); onChange() }, place.testTag(SECRET_REPLACE), enabled = enabled) { Text(tr("secret_draft.replace",
+                    "Replace")) }
+                OutlinedButton({ draft.clear(); onChange() }, place.testTag(SECRET_CLEAR), enabled = enabled) { Text(tr("common.clear",
+                    "Clear")) }
             }
         }
         return
@@ -69,7 +78,8 @@ internal fun SecretInput(draft: SecretDraft, modifier: Modifier = Modifier, enab
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SecurePasswordInput(draft.typed, { draft.type(it.take(max)); onChange() }, modifier, enabled, label, onGo)
         if (draft.saved) TextButton({ draft.keep(); onChange() }, Modifier.heightIn(min = 48.dp).testTag(SECRET_KEEP), enabled = enabled) {
-            Text("Keep the saved one") }
+            Text(if (draft.supplied) tr("secret_draft.keep_the_one_from_the_file", "Keep the one from the file")
+                else tr("secret_draft.keep_the_saved_one", "Keep the saved one")) }
     }
 }
 

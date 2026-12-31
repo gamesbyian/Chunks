@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O153, "Automatically move job": the person's standing permission to give each later magnet they add stopped on this device
@@ -227,11 +228,13 @@ internal fun standingMagnetStatus(hash: String, target: ProtocolMoveTarget): Boo
         }
     }
     val waiting = route ?: return false
-    Text("Once its details are here, Chunks copies this job once to ${target.label} if a rule for it matches first" +
-        (if (waiting.carryRules) ", with its speed and seeding rules" else "") +
-        (if (waiting.removeHere) ", then removes the job here. Files stay." else ". The job here stays."))
+    Text(tr("late_route_standing.once_its_details_are_here_chunks_copies",
+        "Once its details are here, Chunks copies this job once to {targetLabel} if a rule for it matches first{carryRules, select, " +
+        "yes {, with its speed and seeding rules} other {}}{removeHere, select, yes {, then removes the job here. Files stay.} other " +
+        "{. The job here stays.}}",
+        target.label, waiting.carryRules, waiting.removeHere))
     OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { store.keep(hash) } }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Keep this job only here")
+        Text(tr("late_route_standing.keep_this_job_only_here", "Keep this job only here"))
     }
     return true
 }
@@ -254,35 +257,46 @@ internal fun StandingRouteList(labels: Map<String, String>, policyRevision: Long
     val (saved, applying) = state ?: return
     fun change(block: () -> Unit) { scope.launch(Dispatchers.IO) { block() } }
     if (saved == null) {
-        Text("Saved permissions for later magnets could not be read, so none is used.")
-        OutlinedButton({ change { store.reset() } }, Modifier.heightIn(min = 48.dp)) { Text("Clear permissions for later magnets") }
+        Text(tr("late_route_standing.saved_permissions_for_later_magnets_could_not",
+            "Saved permissions for later magnets could not be read, so none is used."))
+        OutlinedButton({ change { store.reset() } }, Modifier.heightIn(min = 48.dp)) { Text(tr("late_route_standing.clear_permissions_for_later_magnets",
+            "Clear permissions for later magnets")) }
         return
     }
     if (saved.routes.isEmpty()) return
-    Text("Later magnets", style = MaterialTheme.typography.titleMedium)
+    Text(tr("late_route_standing.later_magnets", "Later magnets"), style = MaterialTheme.typography.titleMedium)
     saved.routes.forEach { route ->
         key(route.targetId) {
-            val label = labels[route.targetId] ?: "a removed client"
-            Text("Magnets you add stopped on this device are copied once to $label in ${route.directory} when a rule for it matches first" +
-                (if (route.carryRules) ", with their speed and seeding rules" else "") +
-                (if (route.removeHere) ", and the job here is then removed. Files stay." else ". The job here stays."))
+            val label = labels[route.targetId] ?: tr("common.a_removed_client", "a removed client")
+            Text(tr("late_route_standing.magnets_you_add_stopped_on_this_device",
+                "Magnets you add stopped on this device are copied once to {label} in {directory} when a rule for it matches " +
+                "first{carryRules, select, yes {, with their speed and seeding rules} other {}}{removeHere, select, yes {, and the " +
+                "job here is then removed. Files stay.} other {. The job here stays.}}",
+                label, route.directory, route.carryRules, route.removeHere))
             if (route.targetId !in applying) {
-                Text("Paused: the rules changed since you allowed this, or none for this client can be used.")
+                Text(tr("late_route_standing.paused_the_rules_changed_since_you_allowed",
+                    "Paused: the rules changed since you allowed this, or none for this client can be used."))
                 OutlinedButton({ change {
                     val policy = SmartRoutingPolicyStore(app).read() as? SmartRoutingPolicyStore.Read.Ready
                     // Only for the rules on screen.
                     if (policy?.revision == policyRevision) store.allow(route.copy(policyRevision = policyRevision,
                         allowedAt = System.currentTimeMillis()))
-                } }, Modifier.heightIn(min = 48.dp)) { Text("Allow $label with the current rules") }
+                } }, Modifier.heightIn(min = 48.dp)) { Text(tr("late_route_standing.allow_with_the_current_rules",
+                    "Allow {label} with the current rules",
+                    label)) }
             }
-            OutlinedButton({ change { store.forbid(route.targetId) } }, Modifier.heightIn(min = 48.dp)) { Text("Stop copying later magnets to $label") }
+            OutlinedButton({ change { store.forbid(route.targetId) } }, Modifier.heightIn(min = 48.dp)) { Text(tr("late_route_standing.stop_copying_later_magnets_to",
+                "Stop copying later magnets to {label}",
+                label)) }
         }
     }
     saved.magnets.filter { m -> m.live(System.currentTimeMillis()) && saved.routes.any { it.targetId in applying && it.covers(m) } }.forEach { magnet ->
         key(magnet.hash) {
-            Text("Magnet ${magnet.hash.take(8)}… may still be copied when its details and the client are available.")
+            Text(tr("late_route_standing.magnet_may_still_be_copied_when_its",
+                "Magnet {hash}… may still be copied when its details and the client are available.",
+                magnet.hash.take(8)))
             OutlinedButton({ change { store.keep(magnet.hash) } }, Modifier.heightIn(min = 48.dp)) {
-                Text("Keep ${magnet.hash.take(8)}… only here")
+                Text(tr("late_route_standing.keep_only_here", "Keep {hash}… only here", magnet.hash.take(8)))
             }
         }
     }

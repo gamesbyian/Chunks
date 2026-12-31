@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Runs only inside runCombinedLifecycle's Local lease. Every operation uses the existing engine command. */
 internal class LocalCapacityStartReview(
@@ -57,14 +58,16 @@ internal class LocalCapacityStartReview(
         } else owner.begin(key, row.nativeReviewToken, kind)) ?: return LocalCommandOutcome.REFUSED
         try {
             if (!owner.possibleWrite(ticket)) {
-                evidence += "Could not save the pending action. No request sent for this transfer."
+                evidence += tr("local_capacity_start_review.could_not_save_the_pending_action_no",
+                    "Could not save the pending action. No request sent for this transfer.")
                 return LocalCommandOutcome.REFUSED
             }
             val outcome = send()
             if (outcome == LocalCommandOutcome.VERIFIED)
                 owner.complete(ticket, ClientOperationOutcome.Verified(ticket.key.hash, null))
             else if (outcome == LocalCommandOutcome.REFUSED)
-                owner.complete(ticket, ClientOperationOutcome.Refused(ticket.key.hash, "Refused before dispatch"))
+                owner.complete(ticket, ClientOperationOutcome.Refused(ticket.key.hash, tr("local_capacity_start_review.refused_before_dispatch",
+                    "Refused before dispatch")))
             return outcome
         } finally {
             // Leaves possible writes UNKNOWN on cancellation, lost readback or exception.
@@ -116,23 +119,29 @@ internal class LocalCapacityStartReview(
             evidence += message
             return LocalCommandOutcome.REFUSED
         }
-        val plan = read() ?: return refuse("Refresh the complete Local queue before starting.")
+        val plan = read() ?: return refuse(tr("local_capacity_start_review.refresh_the_complete_local_queue_before_starting",
+            "Refresh the complete Local queue before starting."))
         if (owner.blocksWrite(receiptKey(plan.target)))
-            return refuse("Check the previous operation in Details before starting.")
-        if (!allowed() || !verifyPolicy()) return refuse("Check this device’s Start conditions and speed limits.")
+            return refuse(tr("local_capacity_start_review.check_the_previous_operation_in_details_before",
+                "Check the previous operation in Details before starting."))
+        if (!allowed() || !verifyPolicy()) return refuse(tr("local_capacity_start_review.check_this_devices_start_conditions_and_speed",
+            "Check this device’s Start conditions and speed limits."))
         if (plan.target.selectionHeld) {
             val target = plan.target
             val registration = LocalFolderOwner(selected.identity, target.nativeReviewToken, target.savePath)
             val shown = files()?.takeIf { list -> list.any { it.wanted } && list.all { it.registration == registration } }
-                ?: return refuse("Check the held magnet’s file selection in Details before starting.")
+                ?: return refuse(tr("local_capacity_start_review.check_the_held_magnets_file_selection_in",
+                    "Check the held magnet’s file selection in Details before starting."))
             val decision = review(Request(plan, emptyMap(), heldFiles = shown))
             if (decision == null || !decision.confirmFiles || decision.queueNext || decision.overrideLimit ||
                 decision.choices.isNotEmpty() || decision.deletionConsent.isNotEmpty())
-                return refuse("File review cancelled. No queue changes sent.")
+                return refuse(tr("local_capacity_start_review.file_review_cancelled_no_queue_changes_sent",
+                    "File review cancelled. No queue changes sent."))
             approvedFiles = shown
             if (!allowed() || !verifyPolicy() || owner.blocksWrite(receiptKey(target)) ||
                 read()?.let { plan.matches(it, emptyMap()) } != true)
-                return refuse("The files, queue or policy changed. Review again.")
+                return refuse(tr("local_capacity_start_review.the_files_queue_or_policy_changed_review",
+                    "The files, queue or policy changed. Review again."))
         }
         if (plan.counts().none { it.binding }) {
             // Pending topics do not yet identify a durable transfer. Every resolved
@@ -149,16 +158,20 @@ internal class LocalCapacityStartReview(
             // changes to a different job or a bypass of the later payload review.
             val target = plan.target
             fun pending() = engine.pendingRequest(hash, target.nativeReviewToken, target.savePath)
-            val request = pending() ?: return refuse("Refresh the saved magnet before fetching metadata.")
+            val request = pending() ?: return refuse(tr("local_capacity_start_review.refresh_the_saved_magnet_before_fetching_metadata",
+                "Refresh the saved magnet before fetching metadata."))
             if (plan.limits.sessionHeld || request.startRequested || target.error != null ||
                 target.state != io.github.gamesbyian.chunks.engine.LocalTransferState.DOWNLOADING_METADATA)
-                return refuse("Check the stopped magnet and session before starting.")
+                return refuse(tr("local_capacity_start_review.check_the_stopped_magnet_and_session_before",
+                    "Check the stopped magnet and session before starting."))
             val protected = LocalStartCapacity(target, plan.roster, plan.limits, plan.roster.map { it.infoHash }.toSet())
             val approval = review(Request(protected, emptyMap(), pending = request))
-                ?: return refuse("Metadata lookup cancelled. No queue changes sent.")
+                ?: return refuse(tr("local_capacity_start_review.metadata_lookup_cancelled_no_queue_changes_sent",
+                    "Metadata lookup cancelled. No queue changes sent."))
             if (!approval.overrideLimit || approval.queueNext || approval.choices.isNotEmpty() ||
                 approval.deletionConsent.isNotEmpty() || !verifyPolicy())
-                return refuse("Only this magnet lookup can be started here.")
+                return refuse(tr("local_capacity_start_review.only_this_magnet_lookup_can_be_started",
+                    "Only this magnet lookup can be started here."))
             return resume(target) {
                 allowed() && !owner.blocksWrite(receiptKey(target)) &&
                     read()?.let { plan.matches(it, emptyMap()) } == true && pending()?.let {
@@ -168,7 +181,8 @@ internal class LocalCapacityStartReview(
             }
         }
         if (!verified(plan.target) || plan.limits.sessionHeld)
-            return refuse("The target identity or session state needs a fresh review.")
+            return refuse(tr("local_capacity_start_review.the_target_identity_or_session_state_needs",
+                "The target identity or session state needs a fresh review."))
         val knownCategories = plan.category(plan.target) != null && plan.active.all { plan.category(it) != null }
         val eligible = if (knownCategories) plan.eligible.filter { verified(it) && !owner.blocksWrite(receiptKey(it)) } else emptyList()
         val reviewed = LocalStartCapacity(plan.target, plan.roster, plan.limits,
@@ -178,7 +192,8 @@ internal class LocalCapacityStartReview(
         val fetching = plan.active.any { !it.metadataKnown }
         val scopes = eligible.mapNotNull { row ->
             if (fetching) {
-                unavailable[row.infoHash] = "Wait for active metadata fetches to finish before reviewing file deletion."
+                unavailable[row.infoHash] = tr("local_capacity_start_review.wait_for_active_metadata_fetches_to_finish",
+                    "Wait for active metadata fetches to finish before reviewing file deletion.")
                 return@mapNotNull null
             }
             when (val result = engine.queueDeletionScope(row)) {
@@ -186,13 +201,15 @@ internal class LocalCapacityStartReview(
                 is LocalQueueDeletion.Scope -> row.infoHash to result
             }
         }.toMap()
-        if (!allowed()) return refuse("The reviewed client changed.")
-        val approval = review(Request(reviewed, scopes, unavailable)) ?: return refuse("Queue review cancelled. No queue changes sent.")
+        if (!allowed()) return refuse(tr("local_capacity_start_review.the_reviewed_client_changed", "The reviewed client changed."))
+        val approval = review(Request(reviewed, scopes, unavailable)) ?: return refuse(tr("local_capacity_start_review.queue_review_cancelled_no_queue_changes_sent",
+            "Queue review cancelled. No queue changes sent."))
         val choices = approval.choices.toMap()
         val deletes = choices.filterValues { it == Action.DELETE }.keys
         if (approval.queueNext) {
             if (approval.overrideLimit || choices.isNotEmpty() || approval.deletionConsent.isNotEmpty() ||
-                !reviewed.canQueueNext()) return refuse("Review Queue next again.")
+                !reviewed.canQueueNext()) return refuse(tr("local_capacity_start_review.review_queue_next_again",
+                    "Review Queue next again."))
             fun sameQueue(queued: Boolean): Boolean {
                 if (!allowed()) return false
                 val latest = read(queued) ?: return false
@@ -206,22 +223,28 @@ internal class LocalCapacityStartReview(
                     (queued || latest.canQueueNext()) && verified(plan.target) &&
                     (eligible + reviewed.waiters).all { verified(it) && !owner.blocksWrite(receiptKey(it)) }
             }
-            if (!verifyPolicy() || !sameQueue(false)) return refuse("The queue changed. Review again.")
+            if (!verifyPolicy() || !sameQueue(false)) return refuse(tr("local_capacity_start_review.the_queue_changed_review_again",
+                "The queue changed. Review again."))
             return recorded(plan.target, ProtocolOperationKind.RETURN_TO_QUEUE) {
                 val result = engine.enqueuePausedDownload(plan.target) { sameQueue(false) }
                 if (result == LocalCommandOutcome.REFUSED) return@recorded result
                 if (result != LocalCommandOutcome.VERIFIED || !sameQueue(true)) return@recorded LocalCommandOutcome.UNCERTAIN
                 delay(500)
                 if (!sameQueue(true)) return@recorded LocalCommandOutcome.UNCERTAIN
-                val position = if (reviewed.waiters.isEmpty()) "Queued next" else
-                    "Joined the queue · downloads ahead waiting for a slot · ${reviewed.waiters.size}"
-                evidence += "${plan.target.name} · $position on this device. Waiting for a download slot."
+                val position = if (reviewed.waiters.isEmpty()) tr("local_capacity_start_review.queued_next", "Queued next") else
+                    tr("local_capacity_start_review.joined_the_queue_downloads_ahead_waiting_for",
+                        "Joined the queue · downloads ahead waiting for a slot · {waitersCount}",
+                        reviewed.waiters.size)
+                evidence += tr("local_capacity_start_review.on_this_device_waiting_for_a_download",
+                    "{targetName} · {position} on this device. Waiting for a download slot.",
+                    plan.target.name, position)
                 LocalCommandOutcome.VERIFIED
             }
         }
         if (deletes != approval.deletionConsent || !scopes.keys.containsAll(deletes) ||
             (if (approval.overrideLimit) choices.isNotEmpty() else !reviewed.approved(choices)))
-            return refuse("Review all selected actions and deletion scopes again.")
+            return refuse(tr("local_capacity_start_review.review_all_selected_actions_and_deletion_scopes",
+                "Review all selected actions and deletion scopes again."))
         val done = linkedMapOf<String, Action>()
         fun fresh(): Boolean {
             if (!allowed()) return false
@@ -232,18 +255,23 @@ internal class LocalCapacityStartReview(
                         (row.infoHash !in deletes || engine.queueDeletionScope(row) == scopes[row.infoHash])
                 }
         }
-        if (!verifyPolicy() || !fresh()) return refuse("Queue or policy changed. No changes sent. Review again.")
+        if (!verifyPolicy() || !fresh()) return refuse(tr("local_capacity_start_review.queue_or_policy_changed_no_changes_sent",
+            "Queue or policy changed. No changes sent. Review again."))
         val selected = eligible.filter { it.infoHash in choices }
         if (selected.any { owner.blocksWrite(receiptKey(it)) })
-            return refuse("Check previous operations in Details before changing the queue.")
-        val receipts = selected.map { row -> "${row.name} · ${choices.getValue(row.infoHash).label} · not attempted" }.toMutableList()
+            return refuse(tr("local_capacity_start_review.check_previous_operations_in_details_before_changing",
+                "Check previous operations in Details before changing the queue."))
+        val receipts = selected.map { row -> tr("local_capacity_start_review.not_attempted",
+            "{rowName} · {getValueLabel} · not attempted",
+            row.name, choices.getValue(row.infoHash).label) }.toMutableList()
         try {
             for ((index, row) in selected.withIndex()) {
                 context.ensureActive()
                 val key = row.infoHash
                 val action = choices.getValue(key)
                 val label = "${row.name} · ${action.label}"
-                if (!verifyPolicy() || !fresh()) return refuse("Queue changed. Remaining actions and Start withheld.")
+                if (!verifyPolicy() || !fresh()) return refuse(tr("local_capacity_start_review.queue_changed_remaining_actions_and_start_withheld",
+                    "Queue changed. Remaining actions and Start withheld."))
                 val kind = when (action) {
                     Action.HOLD -> ProtocolOperationKind.STOP
                     Action.RETURN -> ProtocolOperationKind.RETURN_TO_QUEUE
@@ -279,7 +307,9 @@ internal class LocalCapacityStartReview(
                             }
                             val absence = receipt.awaitReadback()
                             val retired = drained(key)
-                            receipts[index] = "$label · job absence ${if (retired) "confirmed" else "unconfirmed"} · files $absence"
+                            receipts[index] = tr("local_capacity_start_review.job_absence_confirmed_files",
+                                "{label} · job absence {retired, select, yes {confirmed} other {unconfirmed}} · files {absence}",
+                                label, retired, absence)
                             receipt.dispatch == LocalDeleteDataDispatch.REQUESTED && retired &&
                                 absence == LocalDeleteDataReadback.ABSENT &&
                                 (row.verifiedV2Identity == null || !readLocalQueueMembership(engine, receiptKey(row).hash))
@@ -288,13 +318,18 @@ internal class LocalCapacityStartReview(
                     if (confirmed) LocalCommandOutcome.VERIFIED else LocalCommandOutcome.UNCERTAIN
                 }
                 if (outcome != LocalCommandOutcome.VERIFIED)
-                    return refuse("Action not confirmed. Start withheld. Check Transfers before another change.")
+                    return refuse(tr("local_capacity_start_review.action_not_confirmed_start_withheld_check_transfers",
+                        "Action not confirmed. Start withheld. Check Transfers before another change."))
                 done[key] = action
-                receipts[index] = if (action == Action.DELETE) "$label · job and file absence confirmed"
+                receipts[index] = if (action == Action.DELETE) tr("local_capacity_start_review.job_and_file_absence_confirmed",
+                    "{label} · job and file absence confirmed",
+                    label)
                     else "$label · confirmed"
-                if (!fresh()) return refuse("The observed queue changed. Remaining actions and Start withheld.")
+                if (!fresh()) return refuse(tr("local_capacity_start_review.the_observed_queue_changed_remaining_actions_and",
+                    "The observed queue changed. Remaining actions and Start withheld."))
             }
-            if (!verifyPolicy() || !fresh()) return refuse("Start withheld. Review current policy and capacity.")
+            if (!verifyPolicy() || !fresh()) return refuse(tr("local_capacity_start_review.start_withheld_review_current_policy_and_capacity",
+                "Start withheld. Review current policy and capacity."))
             return recorded(plan.target, ProtocolOperationKind.START) {
                 if (!verifyPolicy()) return@recorded LocalCommandOutcome.REFUSED
                 resume(plan.target) {

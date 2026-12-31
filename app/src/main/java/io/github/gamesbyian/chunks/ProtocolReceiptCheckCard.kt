@@ -29,6 +29,7 @@ import io.github.gamesbyian.chunks.rpc.ClientOperations
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One typed profile whose complete live inventory was just read. */
 internal class ProtocolReceiptCheckSource(
@@ -87,8 +88,9 @@ internal fun ReceiptRestoreWarning(owner: ProtocolOperationReceiptOwner) {
     var reading by remember(owner) { mutableStateOf(false) }
     var failed by remember(owner) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Saved requests could not be read. Transfer commands and automatic changes that depend on them are paused. " +
-            "Checking storage will not repeat any request.")
+        Text(tr("protocol_receipt_check_card.saved_requests_could_not_be_read_transfer",
+            "Saved requests could not be read. Transfer commands and automatic changes that depend on them are paused. Checking " +
+            "storage will not repeat any request."))
         OutlinedButton(onClick = {
             if (reading) return@OutlinedButton
             reading = true
@@ -101,9 +103,11 @@ internal fun ReceiptRestoreWarning(owner: ProtocolOperationReceiptOwner) {
                 }
             }
         }, enabled = !reading, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (reading) "Checking storage…" else "Check saved requests again")
+            Text(if (reading) tr("common.checking_storage", "Checking storage…") else tr("protocol_receipt_check_card.check_saved_requests_again",
+                "Check saved requests again"))
         }
-        if (failed) Text("Still unable to read saved requests. No changes made.",
+        if (failed) Text(tr("protocol_receipt_check_card.still_unable_to_read_saved_requests_no",
+            "Still unable to read saved requests. No changes made."),
             Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
@@ -134,18 +138,20 @@ internal fun ProtocolAbsentReceiptsCard(
     val accounts = sources.associateBy { it.profileId }
     val visibleIds = accounts.keys + shownResults.keys.map { it.profileId }
     fun account(id: String): String {
-        if (id == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value) return "This device"
-        val label = accounts[id]?.label ?: "Remote client"
+        if (id == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value) return tr("common.this_device_2", "This device")
+        val label = accounts[id]?.label ?: tr("common.remote_client", "Remote client")
         val reference = protocolAccountReference(id) ?: return label
         val ambiguous = visibleIds.any { it != id && protocolAccountReference(it) == reference }
-        return "$label · Account ${if (ambiguous) id else reference}"
+        return tr("protocol_receipt_check_card.account", "{label} · Account {detail}", label, if (ambiguous) id else reference)
     }
     Card(Modifier.fillMaxWidth().testTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPTS)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (pending.isEmpty()) "Earlier request results" else "Earlier requests need checking", style = MaterialTheme.typography.titleMedium,
+            Text(if (pending.isEmpty()) tr("protocol_receipt_check_card.earlier_request_results", "Earlier request results") else tr("protocol_receipt_check_card.earlier_requests_need_checking",
+                "Earlier requests need checking"), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
-            if (pending.isNotEmpty()) Text("These transfers are no longer listed on their client. A read-only check confirms " +
-                "what remains without retrying the request.", style = MaterialTheme.typography.bodySmall)
+            if (pending.isNotEmpty()) Text(tr("protocol_receipt_check_card.these_transfers_are_no_longer_listed_on",
+                "These transfers are no longer listed on their client. A read-only check confirms what remains without retrying the " +
+                "request."), style = MaterialTheme.typography.bodySmall)
             for ((source, receipt) in pending) {
                 val key = receipt.ticket.key
                 val client = account(key.profileId)
@@ -171,12 +177,14 @@ internal fun ProtocolAbsentReceiptsCard(
                                     }
                                 results[key] = when (outcome) {
                                     ProtocolReceiptCheck.RELEASED ->
-                                        owner.receipt(key)?.description() ?: "Checked."
+                                        owner.receipt(key)?.description() ?: tr("protocol_receipt_check_card.checked", "Checked.")
                                     ProtocolReceiptCheck.SAVE_FAILED -> RECEIPT_SAVE_FAILURE
                                     ProtocolReceiptCheck.READ_FAILED ->
-                                        "Could not read this transfer. The previous request remains unresolved."
+                                        tr("common.could_not_read_this_transfer_the_previous",
+                                            "Could not read this transfer. The previous request remains unresolved.")
                                     ProtocolReceiptCheck.OWNER_CHANGED, ProtocolReceiptCheck.NOT_CHECKABLE ->
-                                        "The connection changed. Nothing was checked; try again."
+                                        tr("protocol_receipt_check_card.the_connection_changed_nothing_was_checked_try",
+                                            "The connection changed. Nothing was checked; try again.")
                                 }
                                 if (outcome == ProtocolReceiptCheck.RELEASED) {
                                     forgetMovesFromAbsentJob(context, owner, key)
@@ -191,9 +199,11 @@ internal fun ProtocolAbsentReceiptsCard(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.PROTOCOL_ABSENT_RECEIPT_CHECK + "." + key.hash)
                         .semantics {
-                            contentDescription = "Check transfer ${key.hash} on $client without changing it"
+                            contentDescription = tr("protocol_receipt_check_card.check_transfer_on_without_changing_it",
+                                "Check transfer {hash} on {client} without changing it",
+                                key.hash, client)
                         }
-                ) { Text("Check without changing it") }
+                ) { Text(tr("protocol_receipt_check_card.check_without_changing_it", "Check without changing it")) }
             }
             for ((key, text) in shownResults) {
                 val clipboard = rememberInformationClipboard(key to text, sensitive = true) {

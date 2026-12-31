@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Foreground clipboard prefill for an empty Add source ([ADD-SOURCE-INTAKE]).
@@ -65,11 +66,12 @@ internal object ClipboardMagnetPrefill {
 internal fun ClipboardPrefillNote(onClear: () -> Unit, enabled: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Filled from your clipboard. Nothing is added until you confirm.",
+        Text(tr("clipboard_magnet_prefill.filled_from_your_clipboard_nothing_is_added",
+            "Filled from your clipboard. Nothing is added until you confirm."),
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
         TextButton(onClick = onClear, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Clear")
+            Text(tr("common.clear", "Clear"))
         }
     }
 }
@@ -81,6 +83,6 @@ internal fun ClipboardPrefillToggle(checked: Boolean, enabled: Boolean, onChange
         .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox("ClipboardMagnetPrefill.1", checked = checked, enabled = enabled, onCheckedChange = null)
-        Text("Fill in a copied magnet or torrent link when Add opens", modifier = Modifier.padding(start = 8.dp))
+        Text(tr("clipboard_magnet_prefill.fill_in_a_copied_magnet_or_torrent", "Fill in a copied magnet or torrent link when Add opens"), modifier = Modifier.padding(start = 8.dp))
     }
 }

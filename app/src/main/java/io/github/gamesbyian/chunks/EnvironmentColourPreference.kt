@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Per-environment appearance preference, keyed by immutable identity.
@@ -45,14 +46,18 @@ internal fun EnvironmentColourPreference(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedButton(onClick = { expanded = !expanded },
             modifier = Modifier.heightIn(min = 48.dp).semantics {
-                stateDescription = if (expanded) "Expanded" else "Collapsed"
-                contentDescription = "Choose colour for " + accessibilityLabel
+                stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
+                contentDescription = tr("environment_colour_preference.choose_colour_for",
+                    "Choose colour for {accessibilityLabel}",
+                    accessibilityLabel)
             }) {
-            Text(label + " colour: " + (selected?.label ?: "Automatic") +
-                if (expanded) " · Hide choices" else " · Change")
+            Text(tr("environment_colour_preference.colour_hide_choices",
+                "{label} colour: {selectedLabel}{expanded, select, yes { · Hide choices} other { · Change}}",
+                label, (selected?.label ?: tr("common.automatic", "Automatic")), expanded))
         }
         if (expanded) {
-            Text("Display only. This never changes the connection or its transfers.",
+            Text(tr("environment_colour_preference.display_only_this_never_changes_the_connection",
+                "Display only. This never changes the connection or its transfers."),
                 style = MaterialTheme.typography.bodySmall)
             HueChoices(selected, { it!!.displayColor }, accessibilityLabel, !saving) { hue ->
                 saving = true
@@ -60,7 +65,7 @@ internal fun EnvironmentColourPreference(
                     val saved = withContext(Dispatchers.IO) {
                         EnvironmentColourStore(context).choose(id, hue!!)
                     }
-                    notice = if (saved) null else "Could not save this colour."
+                    notice = if (saved) null else tr("common.could_not_save_this_colour", "Could not save this colour.")
                     saving = false
                 }
             }
@@ -71,15 +76,16 @@ internal fun EnvironmentColourPreference(
                         val ok = withContext(Dispatchers.IO) {
                             EnvironmentColourStore(context).restoreAutomatic(id)
                         }
-                        notice = if (ok) null else "Could not restore automatic colour."
+                        notice = if (ok) null else tr("environment_colour_preference.could_not_restore_automatic_colour",
+                            "Could not restore automatic colour.")
                         saving = false
                     }
                 }, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Restore automatic colour")
+                    Text(tr("environment_colour_preference.restore_automatic_colour", "Restore automatic colour"))
                 }
             }
         }
-        (notice ?: "Colour preferences could not be read.".takeIf { appearance.readFailed })?.let {
+        (notice ?: tr("environment_colour_preference.colour_preferences_could_not_be_read", "Colour preferences could not be read.").takeIf { appearance.readFailed })?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }

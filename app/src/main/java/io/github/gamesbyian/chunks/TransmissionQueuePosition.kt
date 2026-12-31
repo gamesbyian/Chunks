@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun TransmissionQueuePosition(
@@ -42,18 +43,21 @@ internal fun TransmissionQueuePosition(
                 try {
                     val position = client.queuePosition(hash)
                     if (currentOwner.value()) status = position?.let {
-                        "Last observed queue position: $it. This is the client's full queue order."
-                    } ?: "The client did not report a queue position."
+                        tr("transmission_queue_position.last_observed_queue_position_this_is_the",
+                            "Last observed queue position: {value}. This is the client's full queue order.",
+                            it)
+                    } ?: tr("transmission_queue_position.the_client_did_not_report_a_queue", "The client did not report a queue position.")
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    if (currentOwner.value()) status = "Could not verify this transfer's queue position."
+                    if (currentOwner.value()) status = tr("transmission_queue_position.could_not_verify_this_transfers_queue_position",
+                        "Could not verify this transfer's queue position.")
                 } finally {
                     busy = false
                 }
             }
         }
-    ) { Text(if (busy) "Checking queue position…" else "Check queue position") }
+    ) { Text(if (busy) tr("transmission_queue_position.checking_queue_position", "Checking queue position…") else tr("transmission_queue_position.check_queue_position", "Check queue position")) }
     status?.let {
         Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

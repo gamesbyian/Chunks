@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One job holding exactly this complete identity, as one client reports it now. */
 internal data class FullJob(
@@ -42,7 +43,8 @@ internal interface FullIdentityJobPort {
      * other job there uses them. A sent request never ends better than Pending: the files themselves are not seen.
      */
     suspend fun removeFullJobAndFiles(job: FullJob, beforeWrite: () -> Unit): ClientOperationOutcome =
-        ClientOperationOutcome.Refused(job.identity.storedIdentity(), "This client cannot delete these files from here")
+        ClientOperationOutcome.Refused(job.identity.storedIdentity(), tr("rpc.full_identity_jobs.this_client_cannot_delete_these_files_from",
+            "This client cannot delete these files from here"))
 }
 
 /** What seeding an uploaded v2 or hybrid torrent needs of its client. Each write is one request, never repeated. */
@@ -73,7 +75,7 @@ internal class FullIdentityJobTransfer(private val source: FullIdentityJobPort, 
         data class Refused(val reason: String) : CopyResult
     }
 
-    init { require(source !== target) { "Choose two different clients" } }
+    init { require(source !== target) { tr("common.choose_two_different_clients", "Choose two different clients") } }
 
     /** [approve] sees the exact job and definition, once both sides were read, and returns what to register or null to stop. */
     suspend fun copy(
@@ -82,22 +84,28 @@ internal class FullIdentityJobTransfer(private val source: FullIdentityJobPort, 
         approve: suspend (FullJob, ByteArray) -> ByteArray? = { _, exported -> exported }
     ): CopyResult {
         requireNotNull(identity.v2)
-        val changed = "The selected connection changed"
+        val changed = tr("common.the_selected_connection_changed", "The selected connection changed")
         if (!stillAuthorized()) return CopyResult.Refused(changed)
-        val job = read(source, identity).getOrElse { return CopyResult.Refused("Could not read the source first") }
-            ?: return CopyResult.Refused("Transfer is not in the source client")
+        val job = read(source, identity).getOrElse { return CopyResult.Refused(tr("common.could_not_read_the_source_first",
+            "Could not read the source first")) }
+            ?: return CopyResult.Refused(tr("common.transfer_is_not_in_the_source_client", "Transfer is not in the source client"))
         val exported = try { source.fullDefinition(job) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
-            ?: return CopyResult.Refused("This job's definition cannot be copied faithfully")
+            ?: return CopyResult.Refused(tr("rpc.full_identity_jobs.this_jobs_definition_cannot_be_copied_faithfully",
+                "This job's definition cannot be copied faithfully"))
         if (!stillAuthorized()) return CopyResult.Refused(changed)
         if (read(source, identity).getOrNull()?.registration != job.registration)
-            return CopyResult.Refused("The source job changed; nothing was added")
+            return CopyResult.Refused(tr("rpc.full_identity_jobs.the_source_job_changed_nothing_was_added",
+                "The source job changed; nothing was added"))
         val existing = read(target, identity)
-            .getOrElse { return CopyResult.Refused("The destination could not be checked; nothing was added") }
-        if (existing != null) return CopyResult.Refused("The destination already has this job")
+            .getOrElse { return CopyResult.Refused(tr("rpc.full_identity_jobs.the_destination_could_not_be_checked_nothing",
+                "The destination could not be checked; nothing was added")) }
+        if (existing != null) return CopyResult.Refused(tr("rpc.full_identity_jobs.the_destination_already_has_this_job",
+            "The destination already has this job"))
         if (!stillAuthorized()) return CopyResult.Refused(changed)
-        val definition = approve(job, exported) ?: return CopyResult.Refused("This job does not match what you allowed")
+        val definition = approve(job, exported) ?: return CopyResult.Refused(tr("rpc.full_identity_jobs.this_job_does_not_match_what_you",
+            "This job does not match what you allowed"))
         if (!stillAuthorized()) return CopyResult.Refused(changed)
         val outcome = target.addFullStopped(identity, definition, approvedFolder) {
             if (!stillAuthorized()) throw ClientRefusedException(changed)
@@ -105,7 +113,8 @@ internal class FullIdentityJobTransfer(private val source: FullIdentityJobPort, 
         }
         if (outcome !is ClientOperationOutcome.Verified) return CopyResult.NotCopied(outcome)
         if (!stillAuthorized()) return CopyResult.NotCopied(ClientOperationOutcome.Pending(identity.storedIdentity(), null,
-            "Connection changed after registration. Check the original destination. The source job was kept"))
+            tr("common.connection_changed_after_registration_check_the_original",
+                "Connection changed after registration. Check the original destination. The source job was kept")))
         return CopyResult.Copied(job)
     }
 
@@ -118,18 +127,20 @@ internal class FullIdentityJobTransfer(private val source: FullIdentityJobPort, 
     ): ClientOperationOutcome {
         val key = reviewed.identity.storedIdentity()
         fun refused(reason: String) = ClientOperationOutcome.Refused(key, reason)
-        val changed = "The selected connection changed; source job kept"
+        val changed = tr("common.the_selected_connection_changed_source_job_kept", "The selected connection changed; source job kept")
         if (!stillAuthorized()) return refused(changed)
         if (read(target, reviewed.identity).getOrNull() == null)
-            return refused("The target no longer shows this job; source kept")
+            return refused(tr("common.the_target_no_longer_shows_this_job", "The target no longer shows this job; source kept"))
         val current = read(source, reviewed.identity).getOrNull()
         if (current == null || current.registration != reviewed.registration)
-            return refused("The source job changed since you reviewed it; source kept")
+            return refused(tr("common.the_source_job_changed_since_you_reviewed",
+                "The source job changed since you reviewed it; source kept"))
         var journaled = false
         return source.removeFullJob(current) {
             if (!stillAuthorized()) throw ClientRefusedException(changed)
             if (!journaled && !journal().also { journaled = it })
-                throw ClientRefusedException("The move could not be saved on this device; source job kept")
+                throw ClientRefusedException(tr("common.the_move_could_not_be_saved_on",
+                    "The move could not be saved on this device; source job kept"))
         }
     }
 

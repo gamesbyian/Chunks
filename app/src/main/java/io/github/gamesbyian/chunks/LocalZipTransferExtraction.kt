@@ -22,6 +22,7 @@ import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A complete ZIP inside a Local transfer, saved member by member to Downloads/Chunks Exports.
@@ -89,7 +90,7 @@ internal object LocalZipTransferExtraction {
                             val hashes: List<String> = listOf(zipSha256)) : Inspection
         /** Nothing was decoded: the ZIP has protected files and no password, or the wrong one, was given. */
         data class NeedsPassword(val refused: Boolean) : Inspection
-        data class Refused(val reason: String) : Inspection
+        data class Refused(val reason: String, /** [Refusal.notOne] */ val notOne: Boolean = false) : Inspection
     }
 
     sealed interface Outcome {
@@ -97,7 +98,7 @@ internal object LocalZipTransferExtraction {
                          val wholeArchive: Boolean = false) : Outcome
         data class NeedsAttention(val saved: Int, val previously: Int, val unverified: Int, val requested: Int,
                                   val operationId: String) : Outcome
-        data class Refused(val reason: String) : Outcome
+        data class Refused(val reason: String, /** [Refusal.notOne] */ val notOne: Boolean = false) : Outcome
         /** An unexpected failure with no counts: never described as nothing saved. */
         data object Uncertain : Outcome
     }
@@ -176,10 +177,12 @@ internal object LocalZipTransferExtraction {
                 strict: Boolean = false, authorized: () -> Boolean): Inspection {
         fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
         val staged = stage(context, engine, reviewed, file, ::cancelled)
-            ?: return Inspection.Refused("The archive's bytes could not be matched to the torrent's verified pieces.")
+            ?: return Inspection.Refused(tr("local_zip_transfer_extraction.the_archives_bytes_could_not_be_matched",
+                "The archive's bytes could not be matched to the torrent's verified pieces."))
         return staged.use { input ->
             val root = reviewed.root
-            if (input.sha256.size != (root?.files?.size ?: 1)) return@use Inspection.Refused("The archive could not be read.")
+            if (input.sha256.size != (root?.files?.size ?: 1)) return@use Inspection.Refused(tr("local_zip_transfer_extraction.the_archive_could_not_be_read",
+                "The archive could not be read."))
             // A refusal is returned from inside the lending lambda so its reason survives either stage.
             fun inner(bytes: Long) = if (nested || sets || root != null) Nested(bytes, innerStage(context, ::cancelled),
                 LocalZipInnerSets.AndroidDecoder(context), zips = nested, strict = strict,
@@ -191,21 +194,24 @@ internal object LocalZipTransferExtraction {
                 try { decodeAll(path, password, inner(file.sizeBytes), ::cancelled) to encrypted(path) } catch (refusal: Refusal) { refusal }
             }
             val members = when (decoded) {
-                is Refusal -> return@use decoded.password?.let(Inspection::NeedsPassword) ?: Inspection.Refused(decoded.reason)
+                is Refusal -> return@use decoded.password?.let(Inspection::NeedsPassword) ?: Inspection.Refused(decoded.reason, decoded.notOne)
                 is Pair<*, *> -> (decoded.first as List<*>).filterIsInstance<Member>()
-                else -> return@use Inspection.Refused("The archive could not be read.")
+                else -> return@use Inspection.Refused(tr("local_zip_transfer_extraction.the_archive_could_not_be_read",
+                    "The archive could not be read."))
             }
             when {
-                cancelled() -> Inspection.Refused("Review was cancelled.")
+                cancelled() -> Inspection.Refused(tr("common.review_was_cancelled", "Review was cancelled."))
                 !input.intact() || !matches(engine, reviewed, file) ->
-                    Inspection.Refused("The archive or its transfer changed during review.")
+                    Inspection.Refused(tr("local_zip_transfer_extraction.the_archive_or_its_transfer_changed_during",
+                        "The archive or its transfer changed during review."))
                 else -> Inspection.Verified(file, whole(input.sha256), members, encrypted = (decoded as Pair<*, *>).second == true, hashes = input.sha256)
             }
         }
     }
 
     /** [password] is set when only a password, or a different one (true), is missing. [temporary] when trying later may work. */
-    internal class Refusal(val reason: String, val password: Boolean? = null, val temporary: Boolean = false) : Exception()
+    internal class Refusal(val reason: String, val password: Boolean? = null, val temporary: Boolean = false,
+                           /** The files are not one archive together, however often they are opened. */ val notOne: Boolean = false) : Exception()
 
     private fun encrypted(path: File) = ZipCentralDirectoryTypes.scan(path, MAX_FILES).encrypted
 
@@ -220,7 +226,7 @@ internal object LocalZipTransferExtraction {
     internal fun innerStage(context: Context, cancelled: () -> Boolean) = InnerStage { bytes, source ->
         val cache = context.cacheDir
         if (!fits(bytes, cache.usableSpace, cache.totalSpace))
-            throw Refusal("There is too little free space to open the archives inside it.", temporary = true)
+            throw Refusal(tr("common.there_is_too_little_free_space_to", "There is too little free space to open the archives inside it."), temporary = true)
         AnonymousZipReviewStage.stage(cache, bytes, cancelled, captureDigest = true, source = source).let {
             Held(it.file, requireNotNull(it.sha256), it)
         }
@@ -238,7 +244,8 @@ internal object LocalZipTransferExtraction {
                 val copy = entry.copy ?: stage.hold(entry.size) {
                     LocalSingleZipMediaStoreExport.checkedStream(entry.open(), entry.size, entry.crc, cancelled)
                 }.let { held += it; LocalZipInnerSets.Copy(it.file, entry.size, it.sha256) }
-                if (copy.sha256 != sha256) throw Refusal("It changed while it was being read.")
+                if (copy.sha256 != sha256) throw Refusal(tr("local_zip_transfer_extraction.it_changed_while_it_was_being_read",
+                    "It changed while it was being read."))
                 copy
             })
         } finally { held.asReversed().forEach { runCatching { it.close() } } }
@@ -298,7 +305,8 @@ internal object LocalZipTransferExtraction {
         private fun late() = started?.let { clock() - it > INNER_NANOS } == true
 
         fun limits(): ZipPreflightLimits {
-            if (files <= 0 || output <= 0) throw Refusal("The archives inside it hold too many files or bytes to review together.")
+            if (files <= 0 || output <= 0) throw Refusal(tr("common.the_archives_inside_it_hold_too_many",
+                "The archives inside it hold too many files or bytes to review together."))
             return LIMITS.copy(maxEntries = files, maxDeclaredBytes = output)
         }
 
@@ -312,11 +320,13 @@ internal object LocalZipTransferExtraction {
                  decode: (File, () -> Boolean) -> List<Member>): Pair<Inner, List<Member>> {
             fun closed(reason: String, password: Boolean = false) = Inner(0, reason, password) to emptyList<Member>()
             if (started == null) started = clock()
-            if (archives.size >= depth) return closed("Not opened: archives are nested too deeply.")
+            if (archives.size >= depth) return closed(tr("local_zip_transfer_extraction.not_opened_archives_are_nested_too_deeply",
+                "Not opened: archives are nested too deeply."))
             // A copy made for this was already charged when it was made.
             val bytes = if (entry.copy == null) entry.size else 0L
             if (entry.size !in 22L..MAX_INNER_ZIP_BYTES || bytes > staged || this.archives <= 0 || late())
-                return closed("Not opened: too large, or this review reached its limit for archives inside archives.")
+                return closed(tr("local_zip_transfer_extraction.not_opened_too_large_or_this_review",
+                    "Not opened: too large, or this review reached its limit for archives inside archives."))
             this.archives--
             staged -= bytes
             val stop = { cancelled() || late() }
@@ -324,12 +334,13 @@ internal object LocalZipTransferExtraction {
                 val inside = withCopies(stage, listOf(entry to sha256), stop) { decode(it.single().file, stop) }
                 Inner(inside.count { it.archives.size == archives.size + 1 }, null) to inside
             } catch (refusal: Refusal) {
-                if (cancelled()) throw Refusal("Review was cancelled.")
+                if (cancelled()) throw Refusal(tr("common.review_was_cancelled", "Review was cancelled."))
                 if (strict && refusal.temporary) throw refusal
-                closed(if (late()) "Not opened: the review reached its time limit." else "Not opened: ${refusal.reason}", refusal.password != null)
+                closed(if (late()) tr("local_zip_transfer_extraction.not_opened_the_review_reached_its_time",
+                    "Not opened: the review reached its time limit.") else notOpened(refusal.reason), refusal.password != null)
             } catch (_: Exception) {
-                if (cancelled()) throw Refusal("Review was cancelled.")
-                closed("Not opened: it could not be read safely.")
+                if (cancelled()) throw Refusal(tr("common.review_was_cancelled", "Review was cancelled."))
+                closed(tr("local_zip_transfer_extraction.not_opened_it_could_not_be_read", "Not opened: it could not be read safely."))
             }
         }
 
@@ -342,19 +353,22 @@ internal object LocalZipTransferExtraction {
                     deeper: (Map<String, LocalZipMemberSource.Entry>, List<Member>, () -> Boolean) -> List<Member>): Pair<Inner, List<Member>> {
             fun closed(reason: String, password: Boolean = false) = Inner(0, reason, password, set) to emptyList<Member>()
             val decoder = requireNotNull(sets)
-            decoder.unavailable(set.kind)?.let { return closed("Not opened: $it") }
+            decoder.unavailable(set.kind)?.let { return closed(notOpened(it)) }
             val outermost = rooted && archives.isEmpty()
             if (!outermost && started == null) started = clock()
-            if (archives.size >= depth) return closed("Not opened: archives are nested too deeply.")
+            if (archives.size >= depth) return closed(tr("local_zip_transfer_extraction.not_opened_archives_are_nested_too_deeply",
+                "Not opened: archives are nested too deeply."))
             val bytes = volumes.sumOf { if (it.first.copy == null) it.first.size else 0L }
             if (volumes.any { it.first.size <= 0 } || bytes > staged || this.archives <= 0 || files <= 0 || output <= 0 || late())
-                return closed("Not opened: too large, or this review reached its limit for archives inside archives.")
+                return closed(tr("local_zip_transfer_extraction.not_opened_too_large_or_this_review",
+                    "Not opened: too large, or this review reached its limit for archives inside archives."))
             this.archives--
             staged -= bytes
             val stop = { cancelled() || late() }
             val typed = password?.takeIf { it.isNotEmpty() }
             val held = mutableMapOf<String, Held>()
-            var missing = Refusal("Not enough of this review's limits was left for it.")
+            var missing = Refusal(tr("local_zip_transfer_extraction.not_enough_of_this_reviews_limits_was",
+                "Not enough of this review's limits was left for it."))
             try {
                 val found = try {
                     withCopies(stage, volumes, stop) { copies ->
@@ -376,20 +390,26 @@ internal object LocalZipTransferExtraction {
                         }
                     }
                 } catch (refusal: Refusal) {
-                    if (cancelled()) throw Refusal("Review was cancelled.")
+                    if (cancelled()) throw Refusal(tr("common.review_was_cancelled", "Review was cancelled."))
                     if (strict && refusal.temporary) throw refusal
-                    return closed(if (late()) "Not opened: the review reached its time limit." else "Not opened: ${refusal.reason}", refusal.password != null)
+                    return closed(if (late()) tr("local_zip_transfer_extraction.not_opened_the_review_reached_its_time",
+                        "Not opened: the review reached its time limit.") else notOpened(refusal.reason), refusal.password != null)
                 } catch (_: Exception) {
-                    if (cancelled()) throw Refusal("Review was cancelled.")
-                    return closed("Not opened: it could not be read safely.")
+                    if (cancelled()) throw Refusal(tr("common.review_was_cancelled", "Review was cancelled."))
+                    return closed(tr("local_zip_transfer_extraction.not_opened_it_could_not_be_read",
+                        "Not opened: it could not be read safely."))
                 }
-                if (cancelled()) throw Refusal("Review was cancelled.")
+                if (cancelled()) throw Refusal(tr("common.review_was_cancelled", "Review was cancelled."))
                 if (strict && missing.temporary) throw missing
-                if (late()) return closed("Not opened: the review reached its time limit.")
+                if (late()) return closed(tr("local_zip_transfer_extraction.not_opened_the_review_reached_its_time",
+                    "Not opened: the review reached its time limit."))
                 // The worker reports only success: a password, damage and an unsupported file look the same.
-                if (found == null) return closed(if (typed == null) "Not opened: it may need a password, be damaged, or hold files that are not supported."
-                    else "Not opened: the password may be wrong, or it is damaged or holds files that are not supported.", password = true)
-                if (found.size > files) return closed("Not opened: the archives around it hold too many files to review together.")
+                if (found == null) return closed(if (typed == null) tr("local_zip_transfer_extraction.not_opened_it_may_need_a_password",
+                    "Not opened: it may need a password, be damaged, or hold files that are not supported.")
+                    else tr("local_zip_transfer_extraction.not_opened_the_password_may_be_wrong",
+                        "Not opened: the password may be wrong, or it is damaged or holds files that are not supported."), password = true)
+                if (found.size > files) return closed(tr("local_zip_transfer_extraction.not_opened_the_archives_around_it_hold",
+                    "Not opened: the archives around it hold too many files to review together."))
                 charge(found.size, found.sumOf { it.size })
                 val direct = found.map { Member(it.path, it.size, it.sha256, archives + set.lead, locked || typed != null) }
                 return Inner(found.size, null, set = set) to
@@ -433,7 +453,8 @@ internal object LocalZipTransferExtraction {
             if (whole == true) return found to null
             held.values.forEach { runCatching { it.close() } }
             held.clear()
-            return found to (refused ?: Refusal("The archive around it could not be decoded again."))
+            return found to (refused ?: Refusal(tr("local_zip_transfer_extraction.the_archive_around_it_could_not_be",
+                "The archive around it could not be decoded again.")))
         }
     }
 
@@ -444,7 +465,7 @@ internal object LocalZipTransferExtraction {
             volumes.getValue(path).let { Member(path, it.size, checkNotNull(it.copy).sha256, source = true) }
         }.toMutableList()
         openSets(volumes, members, emptyList(), false, password, nested, cancelled, listOf(set))
-        members.first().inner?.problem?.let { throw Refusal(it.removePrefix("Not opened: ").replaceFirstChar(Char::uppercase)) }
+        members.first().inner?.problem?.let { throw Refusal(it.removePrefix(notOpened("")).replaceFirstChar(Char::uppercase)) }
         return members
     }
 
@@ -461,12 +482,16 @@ internal object LocalZipTransferExtraction {
         val limits = if (nested == null || archives.isEmpty()) LIMITS else nested.limits()
         val preflight = ZipArchiveInventory.inspect(path, limits, MAX_ZIP_BYTES, LocalZipMemberSource::describe)
         if (preflight.status == ZipPreflightStatus.BLOCKED)
-            throw Refusal(preflight.reasons.firstOrNull() ?: "The archive's directory is unsafe.")
-        if (preflight.fileCount == 0) throw Refusal("The archive contains no files.")
+            throw Refusal(preflight.reasons.firstOrNull() ?: tr("local_zip_transfer_extraction.the_archives_directory_is_unsafe",
+                "The archive's directory is unsafe."))
+        if (preflight.fileCount == 0) throw Refusal(tr("local_zip_transfer_extraction.the_archive_contains_no_files",
+            "The archive contains no files."))
         val encrypted = encrypted(path)
-        if (encrypted && (password == null || password.isEmpty())) throw Refusal("This archive needs a password.", password = false)
+        if (encrypted && (password == null || password.isEmpty())) throw Refusal(tr("local_zip_transfer_extraction.this_archive_needs_a_password",
+            "This archive needs a password."), password = false)
         if (nested != null && archives.isNotEmpty())
-            nested.charge(preflight.names.size, preflight.declaredOutputBytes ?: throw Refusal("A ZIP member has an unknown size or CRC."))
+            nested.charge(preflight.names.size, preflight.declaredOutputBytes ?: throw Refusal(tr("common.a_zip_member_has_an_unknown_size",
+                "A ZIP member has an unknown size or CRC.")))
         val needsPassword = locked || encrypted && archives.isNotEmpty()
         val members = mutableListOf<Member>()
         var files = 0
@@ -475,12 +500,12 @@ internal object LocalZipTransferExtraction {
             LocalZipMemberSource.open(path, encrypted, password).use { zip ->
                 if (nested != null) split = nested.splitVolumes(zip.entries.map { it.name })
                 for (entry in zip.entries) {
-                    if (cancelled()) throw Refusal("Review was cancelled.")
+                    if (cancelled()) throw Refusal(tr("common.review_was_cancelled", "Review was cancelled."))
                     if (entry.directory) continue
                     if (ZipEntryPreflight.canonicalPath(entry.name, false, LIMITS.maxDepth) != entry.name)
-                        throw Refusal("A ZIP member has an unsafe name.")
+                        throw Refusal(tr("common.a_zip_member_has_an_unsafe_name", "A ZIP member has an unsafe name."))
                     if (entry.size !in 0L..MAX_ZIP_BYTES || entry.crc?.let { it < 0 } == true || entry.compressedSize < 0)
-                        throw Refusal("A ZIP member has an unknown size or CRC.")
+                        throw Refusal(tr("common.a_zip_member_has_an_unknown_size", "A ZIP member has an unknown size or CRC."))
                     files++
                     val sha256 = LocalSingleZipMediaStoreExport.sha256Checked(
                         LocalSingleZipMediaStoreExport.checkedStream(entry.open(), entry.size, entry.crc, cancelled))
@@ -492,12 +517,15 @@ internal object LocalZipTransferExtraction {
         } catch (refusal: Refusal) {
             throw refusal
         } catch (_: Exception) {
-            if (cancelled()) throw Refusal("Review was cancelled.")
+            if (cancelled()) throw Refusal(tr("common.review_was_cancelled", "Review was cancelled."))
             // ZipCrypto recognises only most wrong passwords; the rest surface as a failed check. Either may be retyped.
-            if (encrypted) throw Refusal("The password is wrong, or a file failed its integrity check.", password = true)
-            throw Refusal("A file uses an unsupported method or failed its size or CRC check.")
+            if (encrypted) throw Refusal(tr("common.the_password_is_wrong_or_a_file",
+                "The password is wrong, or a file failed its integrity check."), password = true)
+            throw Refusal(tr("local_zip_transfer_extraction.a_file_uses_an_unsupported_method_or",
+                "A file uses an unsupported method or failed its size or CRC check."))
         }
-        if (files != preflight.fileCount) throw Refusal("The archive's directory changed during review.")
+        if (files != preflight.fileCount) throw Refusal(tr("local_zip_transfer_extraction.the_archives_directory_changed_during_review",
+            "The archive's directory changed during review."))
         return members
     }
 
@@ -601,16 +629,26 @@ internal object LocalZipTransferExtraction {
         val staging = inner + if (zipBytes <= io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan.CaptureBudget.DISK.selectedBytes)
             zipBytes else 0L
         val peak = Math.addExact(output, staging)
-        val estimate = "Extract all supported files · up to $output output bytes and $staging temporary bytes. " +
-            "Estimated peak growth if both use one volume · $peak bytes before filesystem overhead."
-        val (free, total) = room ?: return "$estimate Downloads free space unknown. Saving requires a fresh check."
+        val estimate = tr("local_zip_transfer_extraction.extract_all_supported_files_up_to_output",
+            "Extract all supported files · up to {output} output bytes and {staging} temporary bytes. Estimated peak growth if both " +
+            "use one volume · {peak} bytes before filesystem overhead.",
+            output, staging, peak)
+        val (free, total) = room ?: return tr("local_zip_transfer_extraction.downloads_free_space_unknown_saving_requires_a",
+            "{estimate} Downloads free space unknown. Saving requires a fresh check.",
+            estimate)
         val headroom = (free - reserve(total)).coerceAtLeast(0L)
         val warning = when {
-            !fits(output, free, total) -> "All new outputs may not fit. Choose fewer files or free space."
-            peak > headroom -> "Temporary storage could exceed headroom. Choose fewer files or free space."
-            else -> "Estimated remaining headroom on one volume · ${headroom - peak} bytes."
+            !fits(output, free, total) -> tr("local_zip_transfer_extraction.all_new_outputs_may_not_fit_choose",
+                "All new outputs may not fit. Choose fewer files or free space.")
+            peak > headroom -> tr("local_zip_transfer_extraction.temporary_storage_could_exceed_headroom_choose_fewer",
+                "Temporary storage could exceed headroom. Choose fewer files or free space.")
+            else -> tr("local_zip_transfer_extraction.estimated_remaining_headroom_on_one_volume_bytes",
+                "Estimated remaining headroom on one volume · {headroom} bytes.",
+                headroom - peak)
         }
-        return "$estimate At review, Downloads had $free bytes available, with ${reserve(total)} bytes reserved. $warning"
+        return tr("local_zip_transfer_extraction.at_review_downloads_had_bytes_available_with",
+            "{estimate} At review, Downloads had {free} bytes available, with {reserve} bytes reserved. {warning}",
+            estimate, free, reserve(total), warning)
     }
 
     fun save(context: Context, engine: LocalTorrentEngine, reviewed: Review, verified: Inspection.Verified,
@@ -629,28 +667,37 @@ internal object LocalZipTransferExtraction {
                            chosen: Set<String>, password: CharArray?, authorized: () -> Boolean): Outcome {
         fun cancelled() = Thread.currentThread().isInterrupted || !authorized()
         val wanted = verified.members.filter { it.key in chosen && it.supported }
-        if (wanted.isEmpty() || wanted.size != chosen.size) return Outcome.Refused("Choose supported files to save.")
+        if (wanted.isEmpty() || wanted.size != chosen.size) return Outcome.Refused(tr("local_zip_transfer_extraction.choose_supported_files_to_save",
+            "Choose supported files to save."))
         if ((verified.encrypted || wanted.any { it.locked }) && (password == null || password.isEmpty()))
-            return Outcome.Refused("Enter the archive's password to save its files.")
-        val room = downloadsSpace() ?: return Outcome.Refused("Free space in Downloads could not be read.")
+            return Outcome.Refused(tr("local_zip_transfer_extraction.enter_the_archives_password_to_save_its",
+                "Enter the archive's password to save its files."))
+        val room = downloadsSpace() ?: return Outcome.Refused(tr("local_zip_transfer_extraction.free_space_in_downloads_could_not_be",
+            "Free space in Downloads could not be read."))
         val ids = PublicationIds(context, reviewed, verified)
         val needed = wanted.filter { !Files.exists(journal(context, ids.member(it)), LinkOption.NOFOLLOW_LINKS) }
             .sumOf { it.size } + innerStaging(verified.members, wanted) + (reviewed.root?.copiedBytes ?: 0L)
-        if (!fits(needed, room.first, room.second)) return Outcome.Refused("Downloads does not have enough free space.")
+        if (!fits(needed, room.first, room.second)) return Outcome.Refused(tr("local_zip_transfer_extraction.downloads_does_not_have_enough_free_space",
+            "Downloads does not have enough free space."))
         val staged = stage(context, engine, reviewed, verified.file, ::cancelled)
-            ?: return Outcome.Refused("The archive's bytes could not be matched to the torrent's verified pieces.")
+            ?: return Outcome.Refused(tr("local_zip_transfer_extraction.the_archives_bytes_could_not_be_matched",
+                "The archive's bytes could not be matched to the torrent's verified pieces."))
         return staged.use { input ->
             if (input.sha256 != verified.hashes)
-                return@use Outcome.Refused("The archive changed since it was reviewed. Review it again.")
+                return@use Outcome.Refused(tr("local_zip_transfer_extraction.the_archive_changed_since_it_was_reviewed",
+                    "The archive changed since it was reviewed. Review it again."))
             // Staging may consume the same volume as Downloads. Check with the stage still held.
-            val afterStage = downloadsSpace() ?: return@use Outcome.Refused("Downloads space could not be confirmed after staging.")
+            val afterStage = downloadsSpace() ?: return@use Outcome.Refused(tr("local_zip_transfer_extraction.downloads_space_could_not_be_confirmed_after",
+                "Downloads space could not be confirmed after staging."))
             if (!fits(needed, afterStage.first, afterStage.second))
-                return@use Outcome.Refused("Too little space after preparing the archive. Choose fewer files or free space.")
+                return@use Outcome.Refused(tr("local_zip_transfer_extraction.too_little_space_after_preparing_the_archive",
+                    "Too little space after preparing the archive. Choose fewer files or free space."))
             fun save(source: Source) = saveMembers(context, engine, reviewed, verified, wanted, input, source, password, ids, ::cancelled)
             val root = reviewed.root
             val outcome = (if (root == null) withZip(input) { save(Source.Zip(it)) } else withVolumes(input, root, password, innerStage(context, ::cancelled), ::cancelled,
-                { Outcome.Refused(it.reason) }) { set, volumes -> save(Source.Set(set, volumes)) })
-                ?: return@use Outcome.Refused("The archive could not be read.")
+                { Outcome.Refused(it.reason, it.notOne) }) { set, volumes -> save(Source.Set(set, volumes)) })
+                ?: return@use Outcome.Refused(tr("local_zip_transfer_extraction.the_archive_could_not_be_read",
+                    "The archive could not be read."))
             if (outcome !is Outcome.Saved) return@use outcome
             // Every file of this exact ZIP is verified in Downloads: record it for source cleanup.
             // An archive inside it counts when it was saved itself or everything inside it was.
@@ -681,8 +728,9 @@ internal object LocalZipTransferExtraction {
                              nested: Boolean = false, sets: Boolean = false, strict: Boolean = true, authorized: () -> Boolean): Outcome? {
         val verified = when (val inspected = inspect(context, engine, reviewed, file, null, nested, sets, strict, authorized = authorized)) {
             is Inspection.Verified -> inspected
-            is Inspection.Refused -> return Outcome.Refused(inspected.reason)
-            is Inspection.NeedsPassword -> return Outcome.Refused("This archive needs a password. Review it in Details to save its files.")
+            is Inspection.Refused -> return Outcome.Refused(inspected.reason, inspected.notOne)
+            is Inspection.NeedsPassword -> return Outcome.Refused(tr("local_zip_transfer_extraction.this_archive_needs_a_password_review_it",
+                "This archive needs a password. Review it in Details to save its files."))
         }
         val chosen = outputs(verified.members) { it.supported && it.requestedName == it.path }.map { it.key }.toSet()
         if (chosen.isEmpty() || !authorized()) return null
@@ -724,10 +772,12 @@ internal object LocalZipTransferExtraction {
         fun one(member: Member, open: (() -> InputStream)?): Outcome? {
             val key = ids.member(member)
             if (cancelled() || !input.intact() || !matches(engine, reviewed, verified.file))
-                return tally.stop("Saving was cancelled or the archive or its transfer changed.")
-            if (open == null) return tally.stop("The archive's directory changed since it was reviewed.")
+                return tally.stop(tr("local_zip_transfer_extraction.saving_was_cancelled_or_the_archive_or",
+                    "Saving was cancelled or the archive or its transfer changed."))
+            if (open == null) return tally.stop(tr("local_zip_transfer_extraction.the_archives_directory_changed_since_it_was",
+                "The archive's directory changed since it was reviewed."))
             val mime = OwnedMediaStoreDocumentPublication.zipMemberMime(member.requestedName)
-                ?: return tally.stop("Unsupported file type.")
+                ?: return tally.stop(tr("local_zip_transfer_extraction.unsupported_file_type", "Unsupported file type."))
             attempting = key
             try {
                 open().use { stream ->
@@ -745,7 +795,9 @@ internal object LocalZipTransferExtraction {
                     Files.exists(journal(context, key), LinkOption.NOFOLLOW_LINKS) -> return tally.uncertain(key)
                     // Refused before any record: nothing of this member was written.
                     else -> return tally.stop(if ((verified.encrypted || member.locked) && !cancelled())
-                        "The password is wrong or the archive changed." else "Saving was cancelled or the archive changed.")
+                        tr("local_zip_transfer_extraction.the_password_is_wrong_or_the_archive",
+                            "The password is wrong or the archive changed.") else tr("local_zip_transfer_extraction.saving_was_cancelled_or_the_archive_changed",
+                            "Saving was cancelled or the archive changed."))
                 }
             }
             attempting = null
@@ -767,7 +819,8 @@ internal object LocalZipTransferExtraction {
             fun set(set: LocalZipInnerSets.Set, archives: List<String>, byName: Map<String, LocalZipMemberSource.Entry>, left: List<Member>): Outcome? {
                 val volumes = set.volumes.map { path ->
                     val member = reviewed(archives, path)
-                    (entry(byName, member) ?: return tally.stop("The archive's directory changed since it was reviewed.")) to member!!.sha256
+                    (entry(byName, member) ?: return tally.stop(tr("local_zip_transfer_extraction.the_archives_directory_changed_since_it_was",
+                        "The archive's directory changed since it was reviewed."))) to member!!.sha256
                 }
                 val at = archives + set.lead
                 val contents = verified.members.filter { it.archives == at }
@@ -793,12 +846,16 @@ internal object LocalZipTransferExtraction {
                     stopped?.let { return it }
                     refused?.let { return tally.stop(it.reason) }
                     if (settled != true) return tally.stop(when {
-                        cancelled() || !input.intact() -> "Saving was cancelled or the archive or its transfer changed."
-                        left.any { it.locked } -> "The password is wrong, or an archive inside the archive could not be decoded again."
-                        else -> "An archive inside the archive could not be decoded again."
+                        cancelled() || !input.intact() -> tr("local_zip_transfer_extraction.saving_was_cancelled_or_the_archive_or",
+                            "Saving was cancelled or the archive or its transfer changed.")
+                        left.any { it.locked } -> tr("local_zip_transfer_extraction.the_password_is_wrong_or_an_archive",
+                            "The password is wrong, or an archive inside the archive could not be decoded again.")
+                        else -> tr("local_zip_transfer_extraction.an_archive_inside_the_archive_could_not",
+                            "An archive inside the archive could not be decoded again.")
                     })
                     val copied = contents.filter { it.path in held }.associate {
-                        it.path to entry(it.path, it.size, held[it.path], Refusal("An archive inside the archive could not be decoded again."))
+                        it.path to entry(it.path, it.size, held[it.path], Refusal(tr("local_zip_transfer_extraction.an_archive_inside_the_archive_could_not",
+                            "An archive inside the archive could not be decoded again.")))
                     }
                     for (member in direct.filter { it.path in wanted }) one(member) { copied.getValue(member.path).open() }?.let { return it }
                     return inside(copied, at, deeper)
@@ -810,7 +867,8 @@ internal object LocalZipTransferExtraction {
                 for ((name, inside) in left.groupBy { it.archives[archives.size] }) {
                     val inner = reviewed(archives, name)
                     val entry = entry(byName, inner)
-                    if (inner == null || entry == null) return tally.stop("The archive's directory changed since it was reviewed.")
+                    if (inner == null || entry == null) return tally.stop(tr("local_zip_transfer_extraction.the_archives_directory_changed_since_it_was",
+                        "The archive's directory changed since it was reviewed."))
                     val volumes = inner.inner?.set
                     (if (volumes != null) set(volumes, archives, byName, inside)
                         else withCopies(stage, listOf(entry to inner.sha256), cancelled) { level(it.single().file, archives + name, inside) })
@@ -847,7 +905,7 @@ internal object LocalZipTransferExtraction {
             val key = attempting
             if (key != null && Files.exists(journal(context, key), LinkOption.NOFOLLOW_LINKS) && !verifiedPublished(context, key))
                 tally.uncertain(key)
-            else tally.stop("The archive could not be read.")
+            else tally.stop(tr("local_zip_transfer_extraction.the_archive_could_not_be_read", "The archive could not be read."))
         }
     }
 
@@ -898,3 +956,5 @@ internal object LocalZipTransferExtraction {
         archiveReceiptId("local-zip-group-v1", context.packageName, reviewed.full?.encode() ?: reviewed.hash, reviewed.place,
             file.index.toString(), file.path, zipSha256)
 }
+
+private fun notOpened(reason: String) = tr("local_zip_transfer_extraction.not_opened", "Not opened: {reason}", reason)

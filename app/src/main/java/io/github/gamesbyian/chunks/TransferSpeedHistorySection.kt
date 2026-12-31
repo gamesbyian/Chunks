@@ -53,8 +53,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
-private fun rate(value: Long?) = value?.let { Units.bytes(it) + "/s" } ?: "not reported"
+private fun rate(value: Long?) = value?.let { Units.bytes(it) + "/s" } ?: tr("common.not_reported", "not reported")
 
 private fun duration(millis: Long): String {
     val seconds = millis / 1_000
@@ -67,17 +68,32 @@ private fun duration(millis: Long): String {
 
 /** Plain-language lines; the same text is the chart's accessible description. */
 internal fun speedHistoryLines(summary: SpeedSummary): List<String> {
-    if (summary.samples < 2) return listOf("Collecting samples: ${summary.samples} so far.")
-    val timing = summary.typicalIntervalMillis?.let { ", about every " + duration(it) + "." }
-        ?: ". Usual sampling interval unavailable."
+    if (summary.samples < 2) return listOf(tr("transfer_speed_history_section.collecting_samples_so_far",
+        "Collecting samples: {samples} so far.",
+        summary.samples))
+    val timing = summary.typicalIntervalMillis?.let { tr("transfer_speed_history_section.about_every",
+        ", about every {value}.",
+        duration(it)) }
+        ?: tr("transfer_speed_history_section.usual_sampling_interval_unavailable", ". Usual sampling interval unavailable.")
     val lines = mutableListOf(
-        "${summary.samples} samples over ${duration(summary.spanMillis)}$timing",
-        "Download: average ${rate(summary.downloadAverage)}, peak ${rate(summary.downloadPeak)}.",
-        "Upload: average ${rate(summary.uploadAverage)}, peak ${rate(summary.uploadPeak)}.")
-    if (summary.gaps > 0) lines += (if (summary.gaps == 1) "1 gap" else "${summary.gaps} gaps") +
-        " without a current read. Nothing is drawn there, and it is not counted as zero."
+        tr("transfer_speed_history_section.samples_over",
+            "{samples} samples over {spanMillis}{timing}",
+            summary.samples, duration(summary.spanMillis), timing),
+        tr("transfer_speed_history_section.download_average_peak",
+            "Download: average {downloadAverage}, peak {downloadPeak}.",
+            rate(summary.downloadAverage), rate(summary.downloadPeak)),
+        tr("transfer_speed_history_section.upload_average_peak",
+            "Upload: average {uploadAverage}, peak {uploadPeak}.",
+            rate(summary.uploadAverage), rate(summary.uploadPeak)))
+    if (summary.gaps > 0) lines += tr("transfer_speed_history_section.without_a_current_read_nothing_is_drawn",
+        "{detail} without a current read. Nothing is drawn there, and it is not counted as zero.",
+        (if (summary.gaps == 1) tr("transfer_speed_history_section.1_gap", "1 gap") else tr("transfer_speed_history_section.gaps",
+        "{gaps} gaps",
+        summary.gaps)))
     val unreported = maxOf(summary.unreportedDownload, summary.unreportedUpload)
-    if (unreported > 0) lines += "$unreported samples had a rate the client did not report; they are left out."
+    if (unreported > 0) lines += tr("transfer_speed_history_section.samples_had_a_rate_the_client_did",
+        "{unreported} samples had a rate the client did not report; they are left out.",
+        unreported)
     return lines
 }
 
@@ -148,7 +164,7 @@ internal fun TransferSpeedHistorySection(
         } catch (_: Exception) {
             durable = null
             loaded = false
-            notice = "Saved speed samples could not be read."
+            notice = tr("transfer_speed_history_section.saved_speed_samples_could_not_be_read", "Saved speed samples could not be read.")
         }
     }
 
@@ -166,15 +182,19 @@ internal fun TransferSpeedHistorySection(
                 if (authorized()) {
                     durable = updated
                     notice = when (action) {
-                        TransferSpeedHistoryStore.Edit.ENABLE -> "Future speed samples will be saved on this device."
-                        TransferSpeedHistoryStore.Edit.CLEAR -> "Saved speed samples cleared."
-                        TransferSpeedHistoryStore.Edit.DISABLE -> "Saving stopped and saved speed samples cleared."
+                        TransferSpeedHistoryStore.Edit.ENABLE -> tr("transfer_speed_history_section.future_speed_samples_will_be_saved_on",
+                            "Future speed samples will be saved on this device.")
+                        TransferSpeedHistoryStore.Edit.CLEAR -> tr("transfer_speed_history_section.saved_speed_samples_cleared",
+                            "Saved speed samples cleared.")
+                        TransferSpeedHistoryStore.Edit.DISABLE -> tr("transfer_speed_history_section.saving_stopped_and_saved_speed_samples_cleared",
+                            "Saving stopped and saved speed samples cleared.")
                     }
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = "The saved speed history change could not be confirmed."
+                notice = tr("transfer_speed_history_section.the_saved_speed_history_change_could_not",
+                    "The saved speed history change could not be confirmed.")
             } finally {
                 writing = false
             }
@@ -190,11 +210,12 @@ internal fun TransferSpeedHistorySection(
     val lines = remember(summary) { speedHistoryLines(summary) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Speed history", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Text("Rates reported by the client, sampled from current reads while Chunks is open. Not a full history.",
+            Text(tr("transfer_speed_history_section.speed_history", "Speed history"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+            Text(tr("transfer_speed_history_section.rates_reported_by_the_client_sampled_from",
+                "Rates reported by the client, sampled from current reads while Chunks is open. Not a full history."),
                 style = MaterialTheme.typography.bodySmall)
             if (detail.readState != TransferDetailReadState.CURRENT)
-                Text("No sample now: ${detail.readState.explanation}", style = MaterialTheme.typography.bodySmall)
+                Text(tr("transfer_speed_history_section.no_sample_now", "No sample now: {explanation}", detail.readState.explanation), style = MaterialTheme.typography.bodySmall)
             if (summary.samples >= 2) {
                 val down = ColourRole.RATE_DOWN.or(ChunksColors.PurpleLight)
                 val up = ColourRole.RATE_UP.or(ChunksColors.Green)
@@ -202,16 +223,19 @@ internal fun TransferSpeedHistorySection(
                 val dashed = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) }
                 val peak = maxOf(summary.downloadPeak ?: 0, summary.uploadPeak ?: 0, 1)
                 Canvas(Modifier.fillMaxWidth().height(96.dp).testTag("transfer-speed-history-chart")
-                    .semantics { contentDescription = "Speed history chart. " + lines.joinToString(" ") }) {
+                    .semantics { contentDescription = tr("transfer_speed_history_section.speed_history_chart",
+                        "Speed history chart. {lines}",
+                        lines.joinToString(" ")) }) {
                     drawSpeedHistory(samples, presentation.gapStarts, peak, down, up, gap, dashed)
                 }
-                Text("Solid line: download. Dashed line: upload. Shaded: gap.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("transfer_speed_history_section.solid_line_download_dashed_line_upload_shaded",
+                    "Solid line: download. Dashed line: upload. Shaded: gap."), style = MaterialTheme.typography.bodySmall)
             }
             Column(Modifier.exactValues {
-                rate("Download average", summary.downloadAverage)
-                rate("Download peak", summary.downloadPeak)
-                rate("Upload average", summary.uploadAverage)
-                rate("Upload peak", summary.uploadPeak)
+                rate(tr("transfer_speed_history_section.download_average", "Download average"), summary.downloadAverage)
+                rate(tr("transfer_speed_history_section.download_peak", "Download peak"), summary.downloadPeak)
+                rate(tr("transfer_speed_history_section.upload_average", "Upload average"), summary.uploadAverage)
+                rate(tr("transfer_speed_history_section.upload_peak", "Upload peak"), summary.uploadPeak)
             }, verticalArrangement = Arrangement.spacedBy(6.dp)) { lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) } }
             if (active && !writing && authorized() && detail.readState == TransferDetailReadState.CURRENT &&
                 samples.isNotEmpty()) {
@@ -223,22 +247,31 @@ internal fun TransferSpeedHistorySection(
                 val touchTarget = Modifier.heightIn(min = 48.dp)
                 if (saved == null) {
                     OutlinedButton(onClick = { edit(TransferSpeedHistoryStore.Edit.ENABLE, null) },
-                        enabled = !writing, modifier = touchTarget) { Text("Save future speed samples") }
+                        enabled = !writing, modifier = touchTarget) { Text(tr("transfer_speed_history_section.save_future_speed_samples",
+                            "Save future speed samples")) }
                 } else {
-                    Text("Keeps up to 120 speed samples for 24 hours. Saves at most one every 15 seconds from current reads in Details.",
+                    Text(tr("transfer_speed_history_section.keeps_up_to_120_speed_samples_for",
+                        "Keeps up to 120 speed samples for 24 hours. Saves at most one every 15 seconds from current reads in " +
+                        "Details."),
                         style = MaterialTheme.typography.bodySmall)
                     if (saved.samples.isNotEmpty())
                         OutlinedButton(onClick = { review = TransferSpeedHistoryStore.Edit.CLEAR to saved.generation },
-                            enabled = !writing, modifier = touchTarget) { Text("Clear saved speed samples…") }
+                            enabled = !writing, modifier = touchTarget) { Text(tr("transfer_speed_history_section.clear_saved_speed_samples",
+                                "Clear saved speed samples…")) }
                     OutlinedButton(onClick = { review = TransferSpeedHistoryStore.Edit.DISABLE to saved.generation },
-                        enabled = !writing, modifier = touchTarget) { Text("Stop saving speed samples…") }
+                        enabled = !writing, modifier = touchTarget) { Text(tr("transfer_speed_history_section.stop_saving_speed_samples",
+                            "Stop saving speed samples…")) }
                     review?.let { (action, expected) ->
                         val stopping = action == TransferSpeedHistoryStore.Edit.DISABLE
-                        Text(if (stopping) "Stop saving and clear this transfer's saved speed samples?"
-                            else "Clear this transfer's saved speed samples and continue saving future samples?")
+                        Text(if (stopping) tr("transfer_speed_history_section.stop_saving_and_clear_this_transfers_saved",
+                            "Stop saving and clear this transfer's saved speed samples?")
+                            else tr("transfer_speed_history_section.clear_this_transfers_saved_speed_samples_and",
+                                "Clear this transfer's saved speed samples and continue saving future samples?"))
                         LocalTransferConfirmationActions(
-                            confirmLabel = if (stopping) "Stop and clear speed samples" else "Clear saved speed samples",
-                            cancelLabel = "Cancel", enabled = !writing,
+                            confirmLabel = if (stopping) tr("transfer_speed_history_section.stop_and_clear_speed_samples",
+                                "Stop and clear speed samples") else tr("transfer_speed_history_section.clear_saved_speed_samples_2",
+                                "Clear saved speed samples"),
+                            cancelLabel = tr("common.cancel", "Cancel"), enabled = !writing,
                             onConfirm = { edit(action, expected) }, onCancel = { review = null }
                         )
                     }
@@ -250,10 +283,12 @@ internal fun TransferSpeedHistorySection(
 }
 
 internal fun exactSpeedSampleText(samples: List<SpeedSample>): String = samples.joinToString("\n") { sample ->
-    fun rate(value: Long?) = value?.takeIf { it >= 0 }?.let { "$it B/s" } ?: "Unreported"
+    fun rate(value: Long?) = value?.takeIf { it >= 0 }?.let { "$it B/s" } ?: tr("transfer_speed_history_section.unreported", "Unreported")
     listOfNotNull(Instant.ofEpochMilli(sample.atEpochMillis).toString(),
-        "Download: " + rate(sample.downloadBytesPerSecond), "Upload: " + rate(sample.uploadBytesPerSecond),
-        "Gap before this sample".takeIf { sample.startsAfterGap }).joinToString(" · ")
+        tr("transfer_speed_history_section.download", "Download: {downloadBytesPerSecond}", rate(sample.downloadBytesPerSecond)), tr("transfer_speed_history_section.upload",
+            "Upload: {uploadBytesPerSecond}",
+            rate(sample.uploadBytesPerSecond)),
+        tr("transfer_speed_history_section.gap_before_this_sample", "Gap before this sample").takeIf { sample.startsAfterGap }).joinToString(" · ")
 }
 
 @Composable
@@ -270,7 +305,8 @@ private fun ReviewedSpeedSamples(samples: List<SpeedSample>, authorized: () -> B
         selected = if (current == null) available.toList() else null
         page = 0
     }, modifier = target) {
-        Text(if (current == null) "Review exact speed samples" else "Hide exact speed samples")
+        Text(if (current == null) tr("transfer_speed_history_section.review_exact_speed_samples", "Review exact speed samples") else tr("transfer_speed_history_section.hide_exact_speed_samples",
+            "Hide exact speed samples"))
     }
     if (current == null) return
     val pageSize = 8
@@ -280,14 +316,17 @@ private fun ReviewedSpeedSamples(samples: List<SpeedSample>, authorized: () -> B
     val owner = DetailCopyOwner(current to page) {
         permitted() && selected === current && page * pageSize == first && available.containsAll(current)
     }
-    Text("Samples ${first + 1}–${first + shown.size} of ${current.size}", style = MaterialTheme.typography.bodySmall)
+    Text(tr("transfer_speed_history_section.samples_of",
+        "Samples {first}–{first2} of {currentCount}",
+        first + 1, first + shown.size, current.size), style = MaterialTheme.typography.bodySmall)
     SelectableDetailText(owner, report) { Text(report, style = MaterialTheme.typography.bodySmall) }
-    CopyDetailValue(owner, "Copy displayed speed samples", report)
+    CopyDetailValue(owner, tr("transfer_speed_history_section.copy_displayed_speed_samples", "Copy displayed speed samples"), report)
     if (current.size > pageSize) {
         ResponsiveActionGroup(maxColumns = 2) { modifier ->
-            OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = modifier) { Text("Previous samples") }
+            OutlinedButton(onClick = { page-- }, enabled = page > 0, modifier = modifier) { Text(tr("transfer_speed_history_section.previous_samples",
+                "Previous samples")) }
             OutlinedButton(onClick = { page++ }, enabled = first + pageSize < current.size,
-                modifier = modifier) { Text("Next samples") }
+                modifier = modifier) { Text(tr("transfer_speed_history_section.next_samples", "Next samples")) }
         }
     }
 }

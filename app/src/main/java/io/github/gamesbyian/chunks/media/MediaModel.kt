@@ -1,16 +1,21 @@
 package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Presentation-only media identity types. Nothing here can rename, move or mutate a
  * transfer: the raw transfer name and torrent metainfo always remain authoritative.
  */
-enum class MediaKind(val label: String) {
-    MOVIE("Movie"), TV_SERIES("TV series"), TV_SEASON("TV season"), TV_EPISODE("TV episode"),
-    VIDEO("Video"), MUSIC_ALBUM("Album"), AUDIO("Audio"), AUDIOBOOK("Audiobook"), BOOK("Book"),
-    COMIC("Comic"), MAGAZINE("Magazine"), GAME("Game"), SOFTWARE("Software"), DISC_IMAGE("Disc image"),
-    ARCHIVE("Archive"), DOCUMENT("Document"), IMAGE("Images"), ADULT("Adult"), UNKNOWN("Transfer");
+enum class MediaKind(private val labelMessage: Message) {
+    MOVIE(message("common.movie", "Movie")), TV_SERIES(message("common.tv_series", "TV series")), TV_SEASON(message("media.media_model.tv_season", "TV season")), TV_EPISODE(message("common.tv_episode", "TV episode")),
+    VIDEO(message("common.video", "Video")), MUSIC_ALBUM(message("media.media_model.album", "Album")), AUDIO(message("common.audio", "Audio")), AUDIOBOOK(message("common.audiobook", "Audiobook")), BOOK(message("common.book", "Book")),
+    COMIC(message("common.comic", "Comic")), MAGAZINE(message("media.media_model.magazine", "Magazine")), GAME(message("common.game", "Game")), SOFTWARE(message("common.software", "Software")), DISC_IMAGE(message("media.media_model.disc_image",
+        "Disc image")),
+    ARCHIVE(message("common.archive", "Archive")), DOCUMENT(message("common.document", "Document")), IMAGE(message("common.images", "Images")), ADULT(message("media.media_model.adult", "Adult")), UNKNOWN(message("media.media_model.transfer", "Transfer"));
+    val label: String get() = labelMessage.text
 
     val isTv: Boolean get() = this == TV_SERIES || this == TV_SEASON || this == TV_EPISODE
 
@@ -53,7 +58,8 @@ data class ArtworkCandidate(
 ) {
     init {
         // Remote art is HTTPS only; "local:<digest>" names a user-imported derivative in app storage.
-        require(url.startsWith("https://") || (provider == LOCAL_PROVIDER && url.matches(Regex("local:[0-9a-f]{40}")))) { "Artwork must be HTTPS" }
+        require(url.startsWith("https://") || (provider == LOCAL_PROVIDER && url.matches(Regex("local:[0-9a-f]{40}")))) { tr("media.media_model.artwork_must_be_https",
+            "Artwork must be HTTPS") }
         require(width == null || width > 0); require(height == null || height > 0)
     }
 }
@@ -106,13 +112,14 @@ data class MediaCandidate(
 }
 
 /** What the user sees; matches TRANSFER-ARTWORK "Automatic / Suggested / Chosen by you / Couldn't identify". */
-enum class MediaAssignmentState(val label: String) {
-    NOT_LOOKED_UP("Not identified"),
-    AUTOMATIC("Automatic"),
-    SUGGESTED("Suggested"),
-    CHOSEN_BY_USER("Chosen by you"),
-    COULDNT_IDENTIFY("Couldn't identify"),
-    CATEGORY_ART_BY_USER("Category art chosen by you")
+enum class MediaAssignmentState(private val labelMessage: Message) {
+    NOT_LOOKED_UP(message("common.not_identified", "Not identified")),
+    AUTOMATIC(message("common.automatic", "Automatic")),
+    SUGGESTED(message("common.suggested", "Suggested")),
+    CHOSEN_BY_USER(message("common.chosen_by_you", "Chosen by you")),
+    COULDNT_IDENTIFY(message("media.media_model.couldnt_identify", "Couldn't identify")),
+    CATEGORY_ART_BY_USER(message("media.media_model.category_art_chosen_by_you", "Category art chosen by you"));
+    val label: String get() = labelMessage.text
 }
 
 /** Uniform fit, preserving every source edge even for unusual manual banners or narrow covers. */

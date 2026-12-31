@@ -31,6 +31,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What can be renamed in one remote transfer, and which subtitles go along with a video. */
 internal object RemoteFileRename {
@@ -120,17 +121,19 @@ internal fun RemoteFileRenameEditor(client: TorrentClient, files: List<ClientFil
         if (!open || problem != null) return@LaunchedEffect
         problem = try { withContext(Dispatchers.IO) { client.renameProblem() }.orEmpty() }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { "$clientLabel could not be asked whether it can rename files" }
+            catch (_: Exception) { tr("remote_file_rename_editor.could_not_be_asked_whether_it_can",
+                "{clientLabel} could not be asked whether it can rename files",
+                clientLabel) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { open = !open; chosen = null; plex = false }, enabled = enabled || open,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_RENAME)) {
-            Text(if (open) "Close renaming" else "Rename a file or folder")
+            Text(if (open) tr("remote_file_rename_editor.close_renaming", "Close renaming") else tr("remote_file_rename_editor.rename_a_file_or_folder", "Rename a file or folder"))
         }
         if (open) {
             val target = chosen
             when {
-                problem == null -> Text("Checking $clientLabel…")
+                problem == null -> Text(tr("common.checking_3", "Checking {clientLabel}…", clientLabel))
                 !problem.isNullOrEmpty() -> Text("$problem.")
                 plex -> RemotePlexNames(files, clientLabel, enabled, onBack = { plex = false }, onRename = onRename)
                 target == null -> {
@@ -148,16 +151,19 @@ private fun RemoteRenameBack(undo: List<ClientRename>, clientLabel: String, enab
     var review by remember(undo) { mutableStateOf(false) }
     if (!review) {
         OutlinedButton(onClick = { review = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Undo last rename (${undo.size})…")
+            Text(tr("common.undo_last_rename", "Undo last rename ({undoCount})…", undo.size))
         }
         return
     }
     undo.forEach { Text("${LocalFileRenamePlan.leaf(it.from)} → ${it.name}", style = MaterialTheme.typography.bodySmall) }
-    Text("$clientLabel gives these names back on its own disk, after the same checks.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("remote_file_rename_editor.gives_these_names_back_on_its_own",
+        "{clientLabel} gives these names back on its own disk, after the same checks.",
+        clientLabel), style = MaterialTheme.typography.bodySmall)
     ResponsiveActionGroup(maxColumns = 2) { place ->
         Button(onClick = onUndo, enabled = enabled, modifier = place
-            .testTag(ChunksSemantics.PROTOCOL_RENAME_CONFIRM)) { Text("Use the earlier names") }
-        TextButton(onClick = { review = false }, modifier = place) { Text("Cancel") }
+            .testTag(ChunksSemantics.PROTOCOL_RENAME_CONFIRM)) { Text(tr("remote_file_rename_editor.use_the_earlier_names",
+                "Use the earlier names")) }
+        TextButton(onClick = { review = false }, modifier = place) { Text(tr("common.cancel", "Cancel")) }
     }
 }
 
@@ -166,24 +172,26 @@ private fun RemoteRenameChoices(files: List<ClientFile>, innerFolders: Boolean, 
     var query by remember(files) { mutableStateOf("") }
     val found = remember(files, query) { RemoteFileRename.choices(files, query, innerFolders) }
     if (found.isEmpty() && query.isEmpty()) {
-        Text("Files can be renamed when the transfer is complete.")
+        Text(tr("remote_file_rename_editor.files_can_be_renamed_when_the_transfer", "Files can be renamed when the transfer is complete."))
     } else {
         val suggested by produceState(0, files) {
             value = withContext(Dispatchers.Default) { RemoteFileRename.plexNames(files).size }
         }
         if (suggested > 0) OutlinedButton(onClick = onPlex, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Review names for Plex ($suggested)")
+            Text(tr("remote_file_rename_editor.review_names_for_plex", "Review names for Plex ({suggested})", suggested))
         }
         OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-            label = { Text("Find a file or folder") }, modifier = Modifier.fillMaxWidth())
+            label = { Text(tr("remote_file_rename_editor.find_a_file_or_folder", "Find a file or folder")) }, modifier = Modifier.fillMaxWidth())
         found.take(RemoteFileRename.SHOWN).forEach { choice ->
             TextButton(onClick = { onChoose(choice) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (choice.index == null) "Folder: ${choice.path}" else choice.path, modifier = Modifier.fillMaxWidth())
+                Text(if (choice.index == null) tr("remote_file_rename_editor.folder", "Folder: {path}", choice.path) else choice.path, modifier = Modifier.fillMaxWidth())
             }
         }
-        if (found.isEmpty()) Text("No complete file or folder matches.")
+        if (found.isEmpty()) Text(tr("remote_file_rename_editor.no_complete_file_or_folder_matches", "No complete file or folder matches."))
         else if (found.size > RemoteFileRename.SHOWN)
-            Text("${found.size - RemoteFileRename.SHOWN} more. Type part of a name to find them.",
+            Text(tr("remote_file_rename_editor.more_type_part_of_a_name_to",
+                "{foundCount} more. Type part of a name to find them.",
+                found.size - RemoteFileRename.SHOWN),
                 style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -202,21 +210,26 @@ private fun RemotePlexNames(files: List<ClientFile>, clientLabel: String, enable
             Checkbox("RemoteFileRenameEditor.1", checked = name !in left, onCheckedChange = null)
             Column(Modifier.padding(start = 8.dp)) {
                 name.changes.forEach { Text("${LocalFileRenamePlan.leaf(it.from)} → ${it.name}", style = MaterialTheme.typography.bodySmall) }
-                if (!name.certain) Text("Check this one first.", style = MaterialTheme.typography.bodySmall)
+                if (!name.certain) Text(tr("remote_file_rename_editor.check_this_one_first", "Check this one first."), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
-    Text("$clientLabel renames these files one after another on its own disk and stops at the first one that is not confirmed.",
+    Text(tr("remote_file_rename_editor.renames_these_files_one_after_another_on",
+        "{clientLabel} renames these files one after another on its own disk and stops at the first one that is not confirmed.",
+        clientLabel),
         style = MaterialTheme.typography.bodySmall)
     ResponsiveActionGroup(maxColumns = 2) { place ->
         Button(onClick = { onRename(changes) }, enabled = enabled && changes.isNotEmpty(),
             modifier = place) { Text(renameLabel(changes.size, clientLabel)) }
-        TextButton(onClick = onBack, modifier = place) { Text("Choose one file instead") }
+        TextButton(onClick = onBack, modifier = place) { Text(tr("remote_file_rename_editor.choose_one_file_instead",
+            "Choose one file instead")) }
     }
 }
 
 private fun renameLabel(count: Int, clientLabel: String) =
-    if (count == 1) "Rename on $clientLabel" else "Rename $count files on $clientLabel"
+    if (count == 1) tr("remote_file_rename_editor.rename_on", "Rename on {clientLabel}", clientLabel) else tr("remote_file_rename_editor.rename_files_on",
+        "Rename {count} files on {clientLabel}",
+        count, clientLabel)
 
 @Composable
 private fun RemoteRenameReview(files: List<ClientFile>, choice: RemoteFileRename.Choice, clientLabel: String,
@@ -226,25 +239,29 @@ private fun RemoteRenameReview(files: List<ClientFile>, choice: RemoteFileRename
     val suggestion = remember(choice) { if (choice.index == null) null else LocalFileRenamePlan.plexLeaf(choice.path)?.first }
     val changes = remember(files, choice, name) { RemoteFileRename.changes(files, choice, name) }
     val problem = remember(files, changes) { ClientRename.problem(files, changes) }
-    Text(if (choice.index == null) "Folder: ${choice.path}" else choice.path, style = MaterialTheme.typography.bodyMedium)
-    OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("New name") },
+    Text(if (choice.index == null) tr("remote_file_rename_editor.folder", "Folder: {path}", choice.path) else choice.path, style = MaterialTheme.typography.bodyMedium)
+    OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text(tr("remote_file_rename_editor.new_name",
+        "New name")) },
         isError = name != current && problem != null,
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.PROTOCOL_RENAME_NAME))
     if (suggestion != null && suggestion != name)
         OutlinedButton(onClick = { name = suggestion }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Use Plex name: $suggestion")
+            Text(tr("remote_file_rename_editor.use_plex_name", "Use Plex name: {suggestion}", suggestion))
         }
     if (name != current && problem != null) Text("$problem.", color = MaterialTheme.colorScheme.error)
-    if (problem == null) changes.drop(1).forEach { Text("Also: ${LocalFileRenamePlan.leaf(it.from)} → ${it.name}") }
-    Text("$clientLabel renames ${if (choice.index == null) "this folder" else "the file"} on its own disk and keeps " +
-        "seeding. Chunks first checks that nothing there has the new name and that no other transfer uses it. " +
-        (if (choice.index == null) "Other files in this folder may move with it or stay behind. " else "") +
-        "Links and libraries that use the old name stop finding it.", style = MaterialTheme.typography.bodySmall)
+    if (problem == null) changes.drop(1).forEach { Text(tr("remote_file_rename_editor.also",
+        "Also: {from} → {name}",
+        LocalFileRenamePlan.leaf(it.from), it.name)) }
+    Text(tr("remote_file_rename_editor.renames_this_folder_on_its_own_disk",
+        "{clientLabel} renames {index, select, yes {this folder} other {the file}} on its own disk and keeps seeding. Chunks first " +
+        "checks that nothing there has the new name and that no other transfer uses it. {index, select, yes {Other files in this " +
+        "folder may move with it or stay behind. } other {}}Links and libraries that use the old name stop finding it.",
+        clientLabel, choice.index == null), style = MaterialTheme.typography.bodySmall)
     ResponsiveActionGroup(maxColumns = 2) { place ->
         Button(onClick = { onRename(changes) }, enabled = enabled && problem == null,
             modifier = place.testTag(ChunksSemantics.PROTOCOL_RENAME_CONFIRM)) {
             Text(renameLabel(changes.size, clientLabel))
         }
-        TextButton(onClick = onBack, modifier = place) { Text("Choose another") }
+        TextButton(onClick = onBack, modifier = place) { Text(tr("remote_file_rename_editor.choose_another", "Choose another")) }
     }
 }

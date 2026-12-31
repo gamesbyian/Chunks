@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Remove for one exact transfer, the same in its list row and in Details. Pressing Remove replaces the
@@ -51,13 +52,13 @@ internal fun TransferRemoveControl(
     val run = TransferRemovals.run(row.key)
     val running = run?.phase == RemovalPhase.RUNNING
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (!removalChoosing(row.key, open)) ActionTile(if (running) "Removing…" else "Remove", RemovalColours.Keep,
+        if (!removalChoosing(row.key, open)) ActionTile(if (running) tr("common.removing", "Removing…") else tr("common.remove", "Remove"), RemovalColours.Keep,
             onClick = { TransferRemovals.dismiss(row.key); setOpen(true) }, enabled = !running,
             modifier = Modifier.fillMaxWidth().then(if (compact) Modifier.weight(1f) else Modifier).testTag(ChunksSemantics.TRANSFER_REMOVE).semantics {
-                contentDescription = "Remove ${row.displayName}"
-                if (running) stateDescription = "In progress"
+                contentDescription = tr("transfer_removal_controls.remove", "Remove {displayName}", row.displayName)
+                if (running) stateDescription = tr("common.in_progress", "In progress")
             }, icon = R.drawable.chunks_glyph_remove, stacked = compact, compact = compact, unavailable = target == null,
-            identity = "Remove", ink = RemovalColours.Ink)
+            identity = tr("common.remove", "Remove"), ink = RemovalColours.Ink)
         else RemovalChoices(row, target, privacyScope, problemWithFiles, close = { setOpen(false) }) { deleteFiles ->
             setOpen(false)
             onRemove(requireNotNull(target), deleteFiles)
@@ -97,7 +98,8 @@ private fun RemovalChoices(
     PartBackHandler(onBack = close)
     if (target == null) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Connect to this transfer's client to remove it.", Modifier.weight(1f),
+            Text(tr("transfer_removal_controls.connect_to_this_transfers_client_to_remove",
+                "Connect to this transfer's client to remove it."), Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall)
             CancelRemoval(row.displayName, close)
         }
@@ -106,24 +108,28 @@ private fun RemovalChoices(
     val files = rememberFileChoice(row, target, problemWithFiles)
     val confirmSensitive = rememberSensitiveActionGate(privacyScope)
     val keep: @Composable (Modifier) -> Unit = { cell ->
-        ActionTile("Remove transfer", RemovalColours.Keep, onClick = { choose(false) },
+        ActionTile(tr("transfer_removal_controls.remove_transfer", "Remove transfer"), RemovalColours.Keep, onClick = { choose(false) },
             modifier = cell.testTag(ChunksSemantics.TRANSFER_REMOVE_KEEP).semantics {
-                contentDescription = "Remove transfer ${row.displayName}. Its files are kept" }, stacked = false, ink = RemovalColours.Ink)
+                contentDescription = tr("transfer_removal_controls.remove_transfer_its_files_are_kept",
+                    "Remove transfer {displayName}. Its files are kept",
+                    row.displayName) }, stacked = false, ink = RemovalColours.Ink)
     }
     val delete: @Composable (Modifier) -> Unit = { cell ->
-        ActionTile("Remove transfer + data", RemovalColours.WithData,
-            onClick = { confirmSensitive("Delete this transfer's files") { choose(true) } },
+        ActionTile(tr("transfer_removal_controls.remove_transfer_data", "Remove transfer + data"), RemovalColours.WithData,
+            onClick = { confirmSensitive(tr("common.delete_this_transfers_files", "Delete this transfer's files")) { choose(true) } },
             enabled = files == FileChoice.Ready,
             modifier = cell.testTag(ChunksSemantics.TRANSFER_REMOVE_DATA).semantics {
-                contentDescription = "Remove transfer ${row.displayName} and permanently delete its files"
-                if (files == FileChoice.Checking) stateDescription = "Checking"
+                contentDescription = tr("transfer_removal_controls.remove_transfer_and_permanently_delete_its_files",
+                    "Remove transfer {displayName} and permanently delete its files",
+                    row.displayName)
+                if (files == FileChoice.Checking) stateDescription = tr("common.checking_2", "Checking")
             }, stacked = false, ink = RemovalColours.Ink)
     }
     // One line at ordinary text sizes. Large text gets full-width choices, so nothing is clipped.
     if (LocalDensity.current.fontScale >= 1.5f) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         keep(Modifier.fillMaxWidth())
         delete(Modifier.fillMaxWidth())
-        TextButton(onClick = close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel") }
+        TextButton(onClick = close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
     } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         keep(Modifier.weight(1f))
@@ -138,7 +144,9 @@ private fun RemovalChoices(
 
 @Composable
 private fun CancelRemoval(name: String, close: () -> Unit) = IconButton(onClick = close,
-    modifier = Modifier.size(48.dp).semantics { contentDescription = "Cancel removing $name" }) {
+    modifier = Modifier.size(48.dp).semantics { contentDescription = tr("transfer_removal_controls.cancel_removing",
+        "Cancel removing {name}",
+        name) }) {
     Text("×", style = MaterialTheme.typography.headlineSmall)
 }
 
@@ -205,29 +213,36 @@ internal fun SwipeRemovalChoices(removal: SwipeRemoval, target: RemovalTarget?, 
         done()
         removal.host.start(removal.row, requireNotNull(target), deleteFiles)
     }
-    val connect = "Connect to this transfer's client to remove it."
+    val connect = tr("transfer_removal_controls.connect_to_this_transfers_client_to_remove",
+        "Connect to this transfer's client to remove it.")
     val refusal = if (target == null) connect else (files as? FileChoice.Unavailable)?.reason
     val keep: @Composable (Modifier) -> Unit = { cell ->
-        ActionTile("Remove", RemovalColours.Keep, { if (target == null) removal.host.explain(connect) else start(false) },
+        ActionTile(tr("common.remove", "Remove"), RemovalColours.Keep, { if (target == null) removal.host.explain(connect) else start(false) },
             cell.testTag(ChunksSemantics.TRANSFER_REMOVE_KEEP).semantics {
-                contentDescription = "Remove transfer $name. Its files are kept" + if (target == null) ". $connect" else ""
-            }, unavailable = target == null, compact = true, identity = "Remove transfer", ink = RemovalColours.Ink)
+                contentDescription = tr("transfer_removal_controls.remove_transfer_its_files_are_kept_2",
+                    "Remove transfer {name}. Its files are kept{detail}",
+                    name, if (target == null) ". $connect" else "")
+            }, unavailable = target == null, compact = true, identity = tr("transfer_removal_controls.remove_transfer", "Remove transfer"), ink = RemovalColours.Ink)
     }
     val delete: @Composable (Modifier) -> Unit = { cell ->
-        ActionTile("Remove + data", RemovalColours.WithData, {
+        ActionTile(tr("transfer_removal_controls.remove_data", "Remove + data"), RemovalColours.WithData, {
             if (refusal != null) removal.host.explain(refusal)
-            else confirmSensitive("Delete this transfer's files") { start(true) }
+            else confirmSensitive(tr("common.delete_this_transfers_files", "Delete this transfer's files")) { start(true) }
         }, cell.testTag(ChunksSemantics.TRANSFER_REMOVE_DATA).semantics {
-            contentDescription = "Remove transfer $name and permanently delete its files" + refusal?.let { ". $it" }.orEmpty()
-            if (refusal == null && files != FileChoice.Ready) stateDescription = "Checking"
+            contentDescription = tr("transfer_removal_controls.remove_transfer_and_permanently_delete_its_files_2",
+                "Remove transfer {name} and permanently delete its files{refusal}",
+                name, refusal?.let { ". $it" }.orEmpty())
+            if (refusal == null && files != FileChoice.Ready) stateDescription = tr("common.checking_2", "Checking")
         }, enabled = refusal != null || files == FileChoice.Ready, unavailable = refusal != null, compact = true,
-            identity = "Remove transfer + data", ink = RemovalColours.Ink)
+            identity = tr("transfer_removal_controls.remove_transfer_data", "Remove transfer + data"), ink = RemovalColours.Ink)
     }
     val cancel: @Composable (Modifier) -> Unit = { cell ->
-        TextButton(onClick = close, modifier = cell.heightIn(min = 48.dp).semantics { contentDescription = "Cancel removing $name" },
+        TextButton(onClick = close, modifier = cell.heightIn(min = 48.dp).semantics { contentDescription = tr("transfer_removal_controls.cancel_removing",
+            "Cancel removing {name}",
+            name) },
             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
             // On the canvas beside the card, so it takes the canvas's own ink.
-            Text(if (stacked) "Cancel" else "×", color = ChunksColors.Text,
+            Text(if (stacked) tr("common.cancel", "Cancel") else "×", color = ChunksColors.Text,
                 style = if (stacked) MaterialTheme.typography.labelMedium else MaterialTheme.typography.headlineSmall)
         }
     }

@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.LocalCompletionNotices
 import io.github.gamesbyian.chunks.WatchedFolderNotice
 import androidx.compose.runtime.mutableIntStateOf
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Device-local privacy POLICY only. Never persists authorisation, successful
@@ -40,7 +41,7 @@ internal class TransferPrivacyPolicyStore(context: Context) {
     private fun key(scope: String): String = POLICY + digest(scope)
 
     private fun digest(scope: String): String {
-        require(scope.isNotBlank() && scope.length <= 512) { "Invalid privacy scope" }
+        require(scope.isNotBlank() && scope.length <= 512) { tr("common.invalid_privacy_scope", "Invalid privacy scope") }
         return MessageDigest.getInstance("SHA-256").digest(scope.toByteArray(Charsets.UTF_8))
             .toHexString()
     }
@@ -180,7 +181,8 @@ internal class TransferPrivacyPolicyStore(context: Context) {
                     @Suppress("UNCHECKED_CAST")
                     editor.putStringSet(key, value as Set<String>)
                 }
-                else -> error("Unsupported privacy preference value")
+                else -> error(tr("privacy.transfer_privacy_policy_store.unsupported_privacy_preference_value",
+                    "Unsupported privacy preference value"))
             }
         }
         editor.commit() && prefs.all.let { observed -> values.all { (key, value) -> observed[key] == value } }

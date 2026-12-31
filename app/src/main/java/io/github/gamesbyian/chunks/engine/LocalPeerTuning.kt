@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.engine
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.swig.settings_pack.bool_types
 import org.libtorrent4j.swig.settings_pack.int_types
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** settings_pack::seed_choking_algorithm_t, with explicit persistent values. */
 enum class LocalSeedRotation(val code: Int) {
@@ -138,7 +139,7 @@ data class LocalPeerTuning(
         fun rateBased(pack: SettingsPack) = when (pack.getInteger(int_types.choking_algorithm.swigValue())) {
             FIXED -> false
             RATE -> true
-            else -> error("Unknown upload slot policy")
+            else -> error(tr("engine.local_peer_tuning.unknown_upload_slot_policy", "Unknown upload slot policy"))
         }
 
         // settings_pack::bandwidth_mixed_algo_t
@@ -154,7 +155,7 @@ data class LocalPeerTuning(
                 balance = when (pack.getInteger(int_types.mixed_mode_algorithm.swigValue())) {
                     PREFER_TCP -> false
                     PROPORTIONAL -> true
-                    else -> error("Unknown TCP balancing policy")
+                    else -> error(tr("engine.local_peer_tuning.unknown_tcp_balancing_policy", "Unknown TCP balancing policy"))
                 },
                 partialFirst = pack.getBoolean(bool_types.prioritize_partial_pieces.swigValue()),
                 rateBased = rateBased(pack),

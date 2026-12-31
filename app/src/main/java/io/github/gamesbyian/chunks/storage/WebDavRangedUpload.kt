@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.storage
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Sends a large file under a private name its caller alone uses, in ranges where the server accepts them, so an
@@ -32,7 +33,7 @@ internal class WebDavRangedUpload(
              onProven: () -> Unit, progress: (Long) -> Unit): Boolean {
         var works = proven
         if (held == null && !server.put(place, path, input, FIRST, progress, current))
-            throw IOException("The server did not accept the upload.")
+            throw IOException(tr("common.the_server_did_not_accept_the_upload_2", "The server did not accept the upload."))
         var at = held ?: FIRST
         while (at < size) {
             active()
@@ -47,7 +48,8 @@ internal class WebDavRangedUpload(
                 false
             }
             // After one has worked, an error is not a reason to give up the bytes already there.
-            if (!accepted && works) throw IOException("The server did not accept the upload.")
+            if (!accepted && works) throw IOException(tr("common.the_server_did_not_accept_the_upload_2",
+                "The server did not accept the upload."))
             if (!accepted || server.size(place, path, current) != at + length) {
                 supported = false
                 return false
@@ -62,12 +64,12 @@ internal class WebDavRangedUpload(
         val digest = MessageDigest.getInstance("SHA-256")
         if (!digest.updatePrefix(input, length, current)) {
             active()
-            throw IOException("The file on this device changed")
+            throw IOException(tr("common.the_file_on_this_device_changed", "The file on this device changed"))
         }
         return digest.digest().toHexString()
     }
 
-    private fun active() { if (!current()) throw IOException("Upload paused") }
+    private fun active() { if (!current()) throw IOException(tr("common.upload_paused", "Upload paused")) }
 
     companion object {
         /** Sent whole, because a server can drop everything of an interrupted new file. */

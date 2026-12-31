@@ -53,7 +53,7 @@ class LocalDocumentReplacementTest {
     private val preparedReview = AtomicReference<PendingLocalAdd?>()
     private var acceptHandoff = true
     private var fetchLink: (TorrentLinkCheck.Fetchable) -> TorrentLinkResult =
-        { TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE) }
+        { TorrentLinkResult.later(TorrentLinkResult.OFFLINE) }
     private fun uri(name: String) = Uri.parse("content://$authority/$name")
     private fun metainfo(name: String) = ("d4:infod6:lengthi5e4:name${name.length}:$name" +
         "12:piece lengthi16384e6:pieces20:01234567890123456789ee").toByteArray()
@@ -85,7 +85,7 @@ class LocalDocumentReplacementTest {
     }
 
     @Before fun prepare() {
-        fetchLink = { TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE) }
+        fetchLink = { TorrentLinkResult.later(TorrentLinkResult.OFFLINE) }
         root.mkdirs()
         File(root, "first").writeBytes(metainfo("kept.txt"))
         File(root, "second").writeBytes(metainfo("next.txt"))

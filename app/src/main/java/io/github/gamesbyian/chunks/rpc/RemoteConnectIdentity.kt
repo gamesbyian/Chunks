@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A public XML-RPC version/main view cannot verify a supplied username.
@@ -11,8 +12,9 @@ import java.io.IOException
  * It is not proof of human ownership or permission to mutate. A deliberately
  * anonymous connection remains possible without supplying credentials.
  */
-internal class RemoteIdentityUnverified : IOException(
-    "The RPC gateway returned public reads without verifying the supplied authentication identity"
+internal class RemoteIdentityUnverified : SignInProblem(
+    tr("rpc.remote_connect_identity.the_rpc_gateway_returned_public_reads_without",
+        "The RPC gateway returned public reads without verifying the supplied authentication identity")
 )
 
 internal fun requireRemoteConnectIdentityEvidence(

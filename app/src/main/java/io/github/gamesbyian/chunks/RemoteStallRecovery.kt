@@ -61,22 +61,34 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What the person allowed Chunks to do to one stalled remote download, and how often. */
-internal enum class RemoteStallAction(val label: String, val runs: Int, val explanation: String, val done: String) {
-    ANNOUNCE("Ask trackers for peers", 3, "Asks the remote client to contact its trackers again, up to 3 times, " +
-        "waiting longer after each time. Also used for a magnet that is still looking for metadata.", "Trackers asked for peers"),
-    STOP("Stop once", 1, "Stops it on the remote client, so another download can use its place. Start it again yourself.",
-        "Stop confirmed"),
-    RESTART("Start again after an error", 3, "If the remote client stops this download because of an error, such as a full or " +
-        "disconnected disk, starts it again after 10 minutes, up to 3 times, waiting longer after each time. It never starts a " +
-        "download that you stopped, or one whose files qBittorrent reports missing.", "Started again");
+internal enum class RemoteStallAction(private val labelMessage: Message, val runs: Int, private val explanationMessage: Message, private val doneMessage: Message) {
+    ANNOUNCE(message("common.ask_trackers_for_peers", "Ask trackers for peers"), 3, message("remote_stall_recovery.asks_the_remote_client_to_contact_its",
+        "Asks the remote client to contact its trackers again, up to 3 times, waiting longer after each time. Also used for a magnet " +
+        "that is still looking for metadata."), message("common.trackers_asked_for_peers",
+            "Trackers asked for peers")),
+    STOP(message("remote_stall_recovery.stop_once", "Stop once"), 1, message("remote_stall_recovery.stops_it_on_the_remote_client_so",
+        "Stops it on the remote client, so another download can use its place. Start it again yourself."),
+        message("remote_stall_recovery.stop_confirmed", "Stop confirmed")),
+    RESTART(message("remote_stall_recovery.start_again_after_an_error", "Start again after an error"), 3, message("remote_stall_recovery.if_the_remote_client_stops_this_download",
+        "If the remote client stops this download because of an error, such as a full or disconnected disk, starts it again after 10 " +
+        "minutes, up to 3 times, waiting longer after each time. It never starts a download that you stopped, or one whose files " +
+        "qBittorrent reports missing."), message("remote_stall_recovery.started_again",
+            "Started again"));
+    val label: String get() = labelMessage.text
+    val explanation: String get() = explanationMessage.text
+    val done: String get() = doneMessage.text
 
     /** What this client needs besides, before the person agrees. */
     fun conditionOn(client: TorrentClient) = when {
         client.kind != TorrentClientKind.BIGLYBT -> ""
-        this == STOP -> " BiglyBT can then start a waiting one."
-        this == RESTART -> " Chunks starts it again only while no other transfer runs in BiglyBT, so it takes no other transfer's place."
+        this == STOP -> tr("remote_stall_recovery.biglybt_can_then_start_a_waiting_one", " BiglyBT can then start a waiting one.")
+        this == RESTART -> tr("remote_stall_recovery.chunks_starts_it_again_only_while_no",
+            " Chunks starts it again only while no other transfer runs in BiglyBT, so it takes no other transfer's place.")
         else -> ""
     }
 
@@ -358,19 +370,37 @@ internal object RemoteStallRecovery {
 }
 
 internal fun remoteStallStatus(watch: RemoteStallWatch?, evidence: RemoteStallRecovery.Evidence?, now: Long): String {
-    if (watch == null) return "Off"
-    val used = if (watch.action.runs > 1 && watch.runs > 0) " Used ${watch.runs} of ${watch.action.runs} times." else ""
+    if (watch == null) return tr("common.off", "Off")
+    val used = if (watch.action.runs > 1 && watch.runs > 0) tr("common.used_of_times",
+        " Used {runs} of {runs2} times.",
+        watch.runs, watch.action.runs) else ""
     return when (watch.state) {
         RemoteStallWatch.State.SENDING, RemoteStallWatch.State.UNCONFIRMED ->
-            "${watch.action.label} was sent but not confirmed. Check the transfer. Nothing is sent again.$used"
-        RemoteStallWatch.State.REFUSED -> "${watch.action.label} was refused.$used"
-        RemoteStallWatch.State.DONE -> "${watch.action.done}. No longer watching.$used"
+            tr("remote_stall_recovery.was_sent_but_not_confirmed_check_the",
+                "{actionLabel} was sent but not confirmed. Check the transfer. Nothing is sent again.{used}",
+                watch.action.label, used)
+        RemoteStallWatch.State.REFUSED -> tr("remote_stall_recovery.was_refused",
+            "{actionLabel} was refused.{used}",
+            watch.action.label, used)
+        RemoteStallWatch.State.DONE -> tr("remote_stall_recovery.no_longer_watching",
+            "{done}. No longer watching.{used}",
+            watch.action.done, used)
         RemoteStallWatch.State.WATCHING -> when {
-            now < watch.readyAt -> "${watch.action.done}. Watching again in ${(watch.readyAt - now + 59_999) / 60_000} minutes.$used"
-            watch.action == RemoteStallAction.RESTART -> if (evidence == null) "Watching for an error.$used"
-                else "Watching. Stopped by an error for ${(evidence.last - evidence.since) / 60_000} minutes.$used"
-            evidence == null -> "Watching. Waiting for a download without progress.$used"
-            else -> "Watching. No progress for ${(evidence.last - evidence.since) / 60_000} minutes.$used"
+            now < watch.readyAt -> tr("common.watching_again_in_minutes",
+                "{done}. Watching again in {readyAt} minutes.{used}",
+                watch.action.done, (watch.readyAt - now + 59_999) / 60_000, used)
+            watch.action == RemoteStallAction.RESTART -> if (evidence == null) tr("remote_stall_recovery.watching_for_an_error",
+                "Watching for an error.{used}",
+                used)
+                else tr("remote_stall_recovery.watching_stopped_by_an_error_for_minutes",
+                    "Watching. Stopped by an error for {evidenceLast} minutes.{used}",
+                    (evidence.last - evidence.since) / 60_000, used)
+            evidence == null -> tr("common.watching_waiting_for_a_download_without_progress",
+                "Watching. Waiting for a download without progress.{used}",
+                used)
+            else -> tr("remote_stall_recovery.watching_no_progress_for_minutes",
+                "Watching. No progress for {evidenceLast} minutes.{used}",
+                (evidence.last - evidence.since) / 60_000, used)
         }
     }
 }
@@ -416,13 +446,15 @@ internal class QBittorrentReportedClient(private val client: QBittorrentClient,
         if (hash == registration.locator) client.reportedTransfer(registration) else null
 
     override suspend fun reannounce(hash: String) {
-        if (torrent(hash) == null) throw ClientRefusedException("The qBittorrent registration changed")
+        if (torrent(hash) == null) throw ClientRefusedException(tr("common.the_qbittorrent_registration_changed",
+            "The qBittorrent registration changed"))
         client.reannounce(registration.locator)
     }
 
     /** The same verified Stop as in its details. The shared workflow then reads the result back again. */
     override suspend fun setStarted(hash: String, started: Boolean) {
-        if (started || hash != registration.locator) throw ClientRefusedException("Only Stop is available here")
+        if (started || hash != registration.locator) throw ClientRefusedException(tr("remote_stall_recovery.only_stop_is_available_here",
+            "Only Stop is available here"))
         when (val done = withContext(ClientOperationWriteBoundary {}) { client.setReportedStarted(registration, start = false) }) {
             is ClientOperationOutcome.Verified -> Unit
             is ClientOperationOutcome.Refused -> throw ClientRefusedException(done.reason)
@@ -440,7 +472,8 @@ internal class AriaStallClient(private val inspect: suspend () -> Aria2Rpc.Regis
     io.github.gamesbyian.chunks.media.InventoryReadClient(TorrentClientKind.ARIA2, read = { emptyList() }) {
     private var bound: Pair<String, TorrentClient>? = null
     private suspend fun registration() =
-        inspect() ?: throw java.io.IOException("The aria2 jobs could not be read")
+        inspect() ?: throw java.io.IOException(tr("remote_stall_recovery.the_aria2_jobs_could_not_be_read",
+            "The aria2 jobs could not be read"))
 
     override suspend fun torrents() = registration().snapshot.torrents.filter { !it.metadataPending }.map { it.asClientTorrent() }
 
@@ -453,10 +486,11 @@ internal class AriaStallClient(private val inspect: suspend () -> Aria2Rpc.Regis
     }
 
     private fun owned(hash: String) = bound?.takeIf { it.first == hash }?.second
-        ?: throw ClientRefusedException("Read this aria2 registration first")
-    override suspend fun session() = requireNotNull(bound) { "No aria2 registration was read" }.second.session()
+        ?: throw ClientRefusedException(tr("remote_stall_recovery.read_this_aria2_registration_first", "Read this aria2 registration first"))
+    override suspend fun session() = requireNotNull(bound) { tr("remote_stall_recovery.no_aria2_registration_was_read",
+        "No aria2 registration was read") }.second.session()
     override suspend fun setStarted(hash: String, started: Boolean) =
-        if (started) throw ClientRefusedException("Only Stop is available here") else owned(hash).setStarted(hash, false)
+        if (started) throw ClientRefusedException(tr("remote_stall_recovery.only_stop_is_available_here", "Only Stop is available here")) else owned(hash).setStarted(hash, false)
 
     companion object {
         /** Also for BiglyBT: both are saved clients without typed background commands. */
@@ -476,7 +510,8 @@ internal class BiglyStallClient(private val rpc: BiglyBtRpc) : TorrentClient by
 
     override suspend fun torrents() = rpc.transfers().jobs.map { job ->
         // A job without a proven identity could be the watched one. Missing it would end the person's consent.
-        val hash = job.catalogIdentity?.v1 ?: throw java.io.IOException("BiglyBT did not identify every job")
+        val hash = job.catalogIdentity?.v1 ?: throw java.io.IOException(tr("remote_stall_recovery.biglybt_did_not_identify_every_job",
+            "BiglyBT did not identify every job"))
         ClientTorrent(hash, job.name, job.lifecycleState, job.totalBytes,
             job.selectedCompletedBytes.takeIf { job.selectedBytes == job.totalBytes },
             job.downloadBytesPerSecond, job.uploadBytesPerSecond, job.reportedDirectory, stoppedByError = job.stoppedByError)
@@ -492,8 +527,10 @@ internal class BiglyStallClient(private val rpc: BiglyBtRpc) : TorrentClient by
     }
 
     private fun owned(hash: String) = bound?.takeIf { it.first == hash }?.second
-        ?: throw ClientRefusedException("Read this BiglyBT registration first")
-    override suspend fun session() = requireNotNull(bound) { "No BiglyBT registration was read" }.second.session()
+        ?: throw ClientRefusedException(tr("remote_stall_recovery.read_this_biglybt_registration_first",
+            "Read this BiglyBT registration first"))
+    override suspend fun session() = requireNotNull(bound) { tr("remote_stall_recovery.no_biglybt_registration_was_read",
+        "No BiglyBT registration was read") }.second.session()
     override suspend fun setStarted(hash: String, started: Boolean) = owned(hash).setStarted(hash, started)
     override val supportsAnnounce get() = true
     override suspend fun reannounce(hash: String) = owned(hash).reannounce(hash)
@@ -546,12 +583,15 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
     val active = watch != null && !watch.finished
     val now = System.currentTimeMillis()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("If this download stalls or fails", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-        Text("Optional. A stall is 10 minutes in which $clientLabel shows this download running without receiving anything. " +
-            "Chunks then does only what you choose here, while it is open and connected" +
-            (if (active && watch?.background == true) " or during background checks." else "."), style = MaterialTheme.typography.bodySmall)
+        Text(tr("remote_stall_recovery.if_this_download_stalls_or_fails", "If this download stalls or fails"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text(tr("remote_stall_recovery.optional_a_stall_is_10_minutes_in",
+            "Optional. A stall is 10 minutes in which {clientLabel} shows this download running without receiving anything. Chunks " +
+            "then does only what you choose here, while it is open and connected{active, select, yes { or during background checks.} " +
+            "other {.}}",
+            clientLabel, active && watch?.background == true), style = MaterialTheme.typography.bodySmall)
         if (!readable) {
-            Text("Saved stall watches could not be read, so none will act.")
+            Text(tr("remote_stall_recovery.saved_stall_watches_could_not_be_read",
+                "Saved stall watches could not be read, so none will act."))
             return@Column
         }
         if (!active) actions.forEach { action ->
@@ -562,10 +602,13 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
         Text(remoteStallStatus(watch, watch?.let { RemoteStallRecovery.evidence(it) ?: savedEvidence }, now),
             Modifier.testTag("$REMOTE_STALL_TAG.state").semantics { liveRegion = LiveRegionMode.Polite })
         if (!active) FilterChip(selected = alsoBackground, onClick = { alsoBackground = !alsoBackground },
-            label = { Text("Also during background checks") }, modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_STALL_TAG.background"))
+            label = { Text(tr("common.also_during_background_checks", "Also during background checks")) }, modifier = Modifier.heightIn(min = 48.dp).testTag("$REMOTE_STALL_TAG.background"))
         if (if (active) watch?.background == true else alsoBackground) Text(
-            "Acts when two checks at least 10 minutes apart show it unchanged, so it can take an hour or longer." +
-                if (backgroundReady) "" else " Background automation for $clientLabel is off, so turn it on in Connections first.",
+            tr("remote_stall_recovery.acts_when_two_checks_at_least_10",
+                "Acts when two checks at least 10 minutes apart show it unchanged, so it can take an hour or longer.{detail}",
+                if (backgroundReady) "" else tr("remote_stall_recovery.background_automation_for_is_off_so_turn",
+                    " Background automation for {clientLabel} is off, so turn it on in Connections first.",
+                    clientLabel)),
             Modifier.testTag("$REMOTE_STALL_TAG.background.note"), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = active || actions.isNotEmpty() && current && (watch == null || now >= watch.readyAt),
             modifier = Modifier.heightIn(min = 48.dp).testTag(REMOTE_STALL_TAG), onClick = {
@@ -575,7 +618,7 @@ internal fun RemoteStallControl(hash: String, clientLabel: String, sourceClientI
                     else store.arm(RemoteStallWatch(target.profileId, target.binding, hash.lowercase(), action,
                         background = alsoBackground, full = (client as? QBittorrentReportedClient)?.storedIdentity), System.currentTimeMillis())
                 }
-            }) { Text(if (active) "Stop watching" else "Watch this download") }
+            }) { Text(if (active) tr("common.stop_watching", "Stop watching") else tr("remote_stall_recovery.watch_this_download", "Watch this download")) }
     }
 }
 

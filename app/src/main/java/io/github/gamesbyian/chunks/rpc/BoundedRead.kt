@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Reads at most [limit] bytes, stopping early at end of stream: the same contract as
@@ -12,7 +13,7 @@ import java.io.IOException
  * Callers pass `max + 1` and reject an over-long result, exactly as before.
  */
 internal fun InputStream.readAtMost(limit: Int, checkActive: () -> Unit = {}): ByteArray {
-    require(limit >= 0) { "Negative read limit" }
+    require(limit >= 0) { tr("rpc.bounded_read.negative_read_limit", "Negative read limit") }
     val out = ByteArrayOutputStream(minOf(limit, 8192))
     val buffer = ByteArray(minOf(limit, 8192).coerceAtLeast(1))
     var remaining = limit
@@ -20,7 +21,7 @@ internal fun InputStream.readAtMost(limit: Int, checkActive: () -> Unit = {}): B
         checkActive()
         val read = read(buffer, 0, minOf(buffer.size, remaining))
         if (read < 0) break
-        if (read == 0) throw IOException("Input stream made no progress")
+        if (read == 0) throw IOException(tr("rpc.bounded_read.input_stream_made_no_progress", "Input stream made no progress"))
         out.write(buffer, 0, read)
         remaining -= read
     }
@@ -29,7 +30,8 @@ internal fun InputStream.readAtMost(limit: Int, checkActive: () -> Unit = {}): B
 }
 
 
-internal class TorrentDefinitionTooLarge : IOException("Torrent metadata exceeds the byte limit")
+internal class TorrentDefinitionTooLarge : IOException(tr("rpc.bounded_read.torrent_metadata_exceeds_the_byte_limit",
+    "Torrent metadata exceeds the byte limit"))
 
 /** Retain the exact bytes for metainfo review. Reject overflow without accepting a prefix as a complete file. */
 internal fun InputStream.readTorrentDefinition(
@@ -47,7 +49,8 @@ internal fun InputStream.readTorrentDefinition(
             return output.toByteArray()
         }
         if (count == 0) {
-            if (++emptyReads > 16) throw IOException("The source returned no torrent bytes")
+            if (++emptyReads > 16) throw IOException(tr("rpc.bounded_read.the_source_returned_no_torrent_bytes",
+                "The source returned no torrent bytes"))
             continue
         }
         if (count > remaining) throw TorrentDefinitionTooLarge()

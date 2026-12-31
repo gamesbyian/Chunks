@@ -35,6 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Independent saved entries remain available after leaving or recreating the Create screen. */
 @Composable
@@ -69,7 +70,8 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
         scope.launch {
             try {
                 observed = withContext(Dispatchers.IO) { store.observe() }
-                if (observed == null) notice = "Saved entries could not be verified. Restart Chunks to inspect persisted state."
+                if (observed == null) notice = tr("create.saved_public_shares_panel.saved_entries_could_not_be_verified_restart",
+                    "Saved entries could not be verified. Restart Chunks to inspect persisted state.")
             } finally { busy = false }
         }
     }
@@ -77,7 +79,7 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                operation: () -> PublicShareCollectionStore.Result) {
         if (!latestCurrent() || observed !== snapshot || !store.current(snapshot)) {
             resetReview()
-            notice = "The saved collection changed. Reload and review again."
+            notice = tr("common.the_saved_collection_changed_reload_and_review", "The saved collection changed. Reload and review again.")
             return
         }
         busy = true
@@ -94,7 +96,8 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
             } catch (_: Exception) {
                 resetReview()
                 observed = null
-                notice = "The saved change could not be confirmed. Reload before further actions."
+                notice = tr("create.saved_public_shares_panel.the_saved_change_could_not_be_confirmed",
+                    "The saved change could not be confirmed. Reload before further actions.")
             } finally { busy = false }
         }
     }
@@ -107,18 +110,21 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
             notice = null
         }
     }, enabled = !busy, modifier = button) {
-        Text(if (expanded) "Hide saved public shares" else "Manage saved public shares")
+        Text(if (expanded) tr("create.saved_public_shares_panel.hide_saved_public_shares", "Hide saved public shares") else tr("create.saved_public_shares_panel.manage_saved_public_shares",
+            "Manage saved public shares"))
     }
     if (!expanded) return
 
-    Text("Only entries you explicitly saved on this device are shown. They are not published and may not be seeding.")
+    Text(tr("create.saved_public_shares_panel.only_entries_you_explicitly_saved_on_this",
+        "Only entries you explicitly saved on this device are shown. They are not published and may not be seeding."))
     OutlinedButton(onClick = { reload() }, enabled = !busy, modifier = button) {
-        Text("Reload saved entries")
+        Text(tr("create.saved_public_shares_panel.reload_saved_entries", "Reload saved entries"))
     }
     val snapshot = observed
     if (snapshot != null) {
-        Text("Saved public entries: " + snapshot.entries.size)
-        if (snapshot.entries.isEmpty()) Text("Create and review a public torrent to save your first entry.")
+        Text(tr("create.saved_public_shares_panel.saved_public_entries", "Saved public entries: {entriesCount}", snapshot.entries.size))
+        if (snapshot.entries.isEmpty()) Text(tr("create.saved_public_shares_panel.create_and_review_a_public_torrent_to",
+            "Create and review a public torrent to save your first entry."))
         val chosen = snapshot.entries.filter { it.shareId in selected }
         val only = chosen.singleOrNull()
 
@@ -141,7 +147,9 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                 if (chosen.isNotEmpty()) {
                     OutlinedButton(onClick = { mode = ShareCollectionMode.EXPORT; notice = null },
                         enabled = !busy, modifier = button) {
-                        Text("Review selected public entries (" + chosen.size + ")")
+                        Text(tr("create.saved_public_shares_panel.review_selected_public_entries",
+                            "Review selected public entries ({chosenCount})",
+                            chosen.size))
                     }
                 }
                 if (only != null) {
@@ -149,14 +157,18 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                         OutlinedButton(onClick = {
                             title = only.title; description = only.description; revised = null
                             mode = ShareCollectionMode.REVISE; notice = null
-                        }, enabled = !busy, modifier = place) { Text("Revise selected public entry") }
+                        }, enabled = !busy, modifier = place) { Text(tr("create.saved_public_shares_panel.revise_selected_public_entry",
+                            "Revise selected public entry")) }
                         OutlinedButton(onClick = { mode = ShareCollectionMode.REMOVE; notice = null },
-                            enabled = !busy, modifier = place) { Text("Review removal of selected entry") }
+                            enabled = !busy, modifier = place) { Text(tr("create.saved_public_shares_panel.review_removal_of_selected_entry",
+                                "Review removal of selected entry")) }
                     }
                 }
             }
             ShareCollectionMode.EXPORT -> {
-                Text("Review exactly these " + chosen.size + " public entries for export")
+                Text(tr("create.saved_public_shares_panel.review_exactly_these_public_entries_for_export",
+                    "Review exactly these {chosenCount} public entries for export",
+                    chosen.size))
                 val clipboard = rememberInformationClipboard(snapshot, sensitive = true) {
                     latestCurrent() && expanded && observed === snapshot &&
                         mode == ShareCollectionMode.EXPORT && store.current(snapshot)
@@ -179,13 +191,15 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                     AtomDeliveryPanel(atom, !busy, atomCurrent)
                     HostedAtomPanel(!busy, atom, current = atomCurrent)
                 }
-                Text("This creates a new read-only manifest for Android sharing. Availability and hosting are unverified.")
+                Text(tr("create.saved_public_shares_panel.this_creates_a_new_read_only_manifest",
+                    "This creates a new read-only manifest for Android sharing. Availability and hosting are unverified."))
                 for (format in PublicShareExportFormat.entries) {
                     OutlinedButton(onClick = {
                         val ids = selected.toSet()
                         if (!latestCurrent() || !store.current(snapshot) || observed !== snapshot) {
                             resetReview()
-                            notice = "The saved collection changed. Nothing was shared. Reload and review again."
+                            notice = tr("create.saved_public_shares_panel.the_saved_collection_changed_nothing_was_shared",
+                                "The saved collection changed. Nothing was shared. Reload and review again.")
                         } else {
                             busy = true
                             notice = null
@@ -201,50 +215,57 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                                             mode == ShareCollectionMode.EXPORT && selected == ids && store.current(snapshot))
                                         OwnedDiagnosticShare.openChooser(context, uri, format.mime, format.label)
                                     }
-                                    if (handedOff) notice = "Selected feed file handed to Android. No feed was published."
+                                    if (handedOff) notice = tr("create.saved_public_shares_panel.selected_feed_file_handed_to_android_no",
+                                        "Selected feed file handed to Android. No feed was published.")
                                     else {
                                         resetReview()
-                                        notice = "The saved review changed. Nothing was shared."
+                                        notice = tr("create.saved_public_shares_panel.the_saved_review_changed_nothing_was_shared",
+                                            "The saved review changed. Nothing was shared.")
                                     }
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
                                     resetReview()
-                                    notice = "Android handoff could not be confirmed. No automatic retry."
+                                    notice = tr("create.saved_public_shares_panel.android_handoff_could_not_be_confirmed_no",
+                                        "Android handoff could not be confirmed. No automatic retry.")
                                 } finally { busy = false }
                             }
                         }
                     }, enabled = !busy && chosen.isNotEmpty(), modifier = button) {
-                        Text(if (format == PublicShareExportFormat.JSON) "Export selected public entries" else "Export selected Atom feed")
+                        Text(if (format == PublicShareExportFormat.JSON) tr("create.saved_public_shares_panel.export_selected_public_entries",
+                            "Export selected public entries") else tr("create.saved_public_shares_panel.export_selected_atom_feed",
+                            "Export selected Atom feed"))
                     }
                 }
             }
             ShareCollectionMode.REVISE -> if (only != null) {
-                Text("Same torrent identity: " + only.shareId)
+                Text(tr("create.saved_public_shares_panel.same_torrent_identity", "Same torrent identity: {shareId}", only.shareId))
                 OutlinedTextField(value = title, onValueChange = {
                     revised = null
                     if (it.length <= PublicShareManifest.MAX_TITLE) { title = it; notice = null }
-                    else notice = "Public title is limited to 256 characters."
-                }, label = { Text("Revised public title") }, singleLine = true, enabled = !busy,
+                    else notice = tr("common.public_title_is_limited_to_256_characters", "Public title is limited to 256 characters.")
+                }, label = { Text(tr("create.saved_public_shares_panel.revised_public_title", "Revised public title")) }, singleLine = true, enabled = !busy,
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = description, onValueChange = {
                     revised = null
                     if (it.length <= PublicShareManifest.MAX_DESCRIPTION) { description = it; notice = null }
-                    else notice = "Public description is limited to 1,024 characters."
-                }, label = { Text("Revised public description") }, enabled = !busy,
+                    else notice = tr("common.public_description_is_limited_to_1_024", "Public description is limited to 1,024 characters.")
+                }, label = { Text(tr("create.saved_public_shares_panel.revised_public_description", "Revised public description")) }, enabled = !busy,
                     modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = {
                     revised = null
                     try { revised = only.revise(title, description, Instant.now()); notice = null }
                     catch (failure: IllegalArgumentException) { notice = failure.message }
-                }, enabled = !busy && title.isNotBlank(), modifier = button) { Text("Review revised entry") }
+                }, enabled = !busy && title.isNotBlank(), modifier = button) { Text(tr("create.saved_public_shares_panel.review_revised_entry",
+                    "Review revised entry")) }
                 revised?.let { review ->
                     val clipboard = rememberInformationClipboard(review, sensitive = true) {
                         latestCurrent() && observed === snapshot && store.current(snapshot) &&
                             mode == ShareCollectionMode.REVISE && revised === review
                     }
                     SelectableInformation(clipboard) { Column { SavedPublicEntrySummary(review) } }
-                    Text("This changes only the saved entry. Previously exported files are unchanged.")
+                    Text(tr("create.saved_public_shares_panel.this_changes_only_the_saved_entry_previously",
+                        "This changes only the saved entry. Previously exported files are unchanged."))
                     OutlinedButton(onClick = {
                         mutate(snapshot) {
                             store.revise(snapshot, only.shareId, review) {
@@ -252,7 +273,8 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                                     mode == ShareCollectionMode.REVISE && revised === review
                             }
                         }
-                    }, enabled = !busy, modifier = button) { Text("Save reviewed revision") }
+                    }, enabled = !busy, modifier = button) { Text(tr("create.saved_public_shares_panel.save_reviewed_revision",
+                        "Save reviewed revision")) }
                 }
             }
             ShareCollectionMode.REMOVE -> if (only != null) {
@@ -261,8 +283,9 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                         mode == ShareCollectionMode.REMOVE && selected == setOf(only.shareId)
                 }
                 SelectableInformation(clipboard) { Column { SavedPublicEntrySummary(only) } }
-                Text("Remove only this entry from the saved collection. This does not stop or remove a torrent, " +
-                    "delete shared files or revoke copies already delivered.")
+                Text(tr("create.saved_public_shares_panel.remove_only_this_entry_from_the_saved",
+                    "Remove only this entry from the saved collection. This does not stop or remove a torrent, delete shared files or " +
+                    "revoke copies already delivered."))
                 OutlinedButton(onClick = {
                     mutate(snapshot) {
                         store.remove(snapshot, only.shareId) {
@@ -270,12 +293,13 @@ internal fun SavedPublicSharesPanel(isCurrent: () -> Boolean, suppliedStore: Pub
                                 mode == ShareCollectionMode.REMOVE && selected == setOf(only.shareId)
                         }
                     }
-                }, enabled = !busy, modifier = button) { Text("Remove reviewed saved entry") }
+                }, enabled = !busy, modifier = button) { Text(tr("create.saved_public_shares_panel.remove_reviewed_saved_entry",
+                    "Remove reviewed saved entry")) }
             }
         }
         if (mode != ShareCollectionMode.SELECT) {
             OutlinedButton(onClick = { resetReview(); notice = null }, enabled = !busy, modifier = button) {
-                Text("Cancel saved entry review")
+                Text(tr("create.saved_public_shares_panel.cancel_saved_entry_review", "Cancel saved entry review"))
             }
         }
     }
@@ -286,10 +310,10 @@ private enum class ShareCollectionMode { SELECT, EXPORT, REVISE, REMOVE }
 
 @Composable
 private fun SavedPublicEntrySummary(entry: PublicShareManifest) {
-    Text("Title: " + entry.title)
-    Text("Description: " + entry.description.ifEmpty { "(none)" })
-    Text("Share ID: " + entry.shareId)
-    Text("Magnet: " + entry.magnet)
-    Text("Reviewed: " + entry.reviewedAt)
-    Text("Public · Created in Chunks · Availability unverified")
+    Text(tr("create.saved_public_shares_panel.title", "Title: {entryTitle}", entry.title))
+    Text(tr("create.saved_public_shares_panel.description", "Description: {entryDescription}", entry.description.ifEmpty { "(none)" }))
+    Text(tr("common.share_id", "Share ID: {shareId}", entry.shareId))
+    Text(tr("common.magnet_2", "Magnet: {magnet}", entry.magnet))
+    Text(tr("common.reviewed", "Reviewed: {reviewedAt}", entry.reviewedAt))
+    Text(tr("common.public_created_in_chunks_availability_unverified", "Public · Created in Chunks · Availability unverified"))
 }

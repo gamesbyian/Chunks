@@ -28,6 +28,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Display-only selection; never infers source job absence from a filtered list.
  *
@@ -81,10 +82,11 @@ internal fun OrphanMoveRecoveryPanel(
     }
     if (entries.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Unresolved Move records", style = MaterialTheme.typography.titleMedium)
+        Text(tr("orphan_move_recovery_panel.unresolved_move_records", "Unresolved Move records"), style = MaterialTheme.typography.titleMedium)
         Text(
-            "An original torrent job may have disappeared while Chunks was checking its removal. " +
-                "Recheck the original account without sending a torrent command. Downloaded files stay where they are.",
+            tr("orphan_move_recovery_panel.an_original_torrent_job_may_have_disappeared",
+                "An original torrent job may have disappeared while Chunks was checking its removal. Recheck the original account " +
+                "without sending a torrent command. Downloaded files stay where they are."),
             style = MaterialTheme.typography.bodySmall
         )
         entries.forEach { record ->
@@ -114,8 +116,9 @@ private fun OrphanMoveRecoveryEntry(
 
     Text(record.name.take(80), style = MaterialTheme.typography.bodyMedium)
     Text(
-        "Original job: ${record.infoHash.take(12)}… on ${record.serverLabel}. " +
-            "Earlier removal outcome is uncertain.",
+        tr("orphan_move_recovery_panel.original_job_on_earlier_removal_outcome_is",
+            "Original job: {infoHash}… on {serverLabel}. Earlier removal outcome is uncertain.",
+            record.infoHash.take(12), record.serverLabel),
         style = MaterialTheme.typography.bodySmall
     )
     OutlinedButton(
@@ -133,21 +136,24 @@ private fun OrphanMoveRecoveryEntry(
                     message = when (observed) {
                         Observation.Absent -> {
                             absentConfirmed = true
-                            "The original job was independently observed absent. " +
-                                "A separate confirmation can now clear only this local Move reminder."
+                            tr("orphan_move_recovery_panel.the_original_job_was_independently_observed_absent",
+                                "The original job was independently observed absent. A separate confirmation can now clear only this " +
+                                "local Move reminder.")
                         }
                         Observation.Present ->
-                            "The original job still exists. No command was sent. " +
-                                "Open its transfer card to review the Move."
+                            tr("orphan_move_recovery_panel.the_original_job_still_exists_no_command",
+                                "The original job still exists. No command was sent. Open its transfer card to review the Move.")
                         Observation.Unknown ->
-                            "The original account could not confirm this job's status. " +
-                                "The Move reminder was kept; reconnect and check again."
+                            tr("orphan_move_recovery_panel.the_original_account_could_not_confirm_this",
+                                "The original account could not confirm this job's status. The Move reminder was kept; reconnect and " +
+                                "check again.")
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
                     if (authorized())
-                        message = "The original job could not be checked. The reminder was kept."
+                        message = tr("orphan_move_recovery_panel.the_original_job_could_not_be_checked",
+                            "The original job could not be checked. The reminder was kept.")
                 } finally {
                     checking = false
                 }
@@ -155,11 +161,12 @@ private fun OrphanMoveRecoveryEntry(
         },
         enabled = enabled && !checking,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    ) { Text("Check original job (read-only)") }
+    ) { Text(tr("orphan_move_recovery_panel.check_original_job_read_only", "Check original job (read-only)")) }
     if (absentConfirmed) {
         Text(
-            "Clear the local reminder for this exact account and torrent? " +
-                "This will not remove any job, change downloaded files, or prove the destination is still present.",
+            tr("orphan_move_recovery_panel.clear_the_local_reminder_for_this_exact",
+                "Clear the local reminder for this exact account and torrent? This will not remove any job, change downloaded files, " +
+                "or prove the destination is still present."),
             style = MaterialTheme.typography.bodySmall
         )
         Button(
@@ -186,14 +193,16 @@ private fun OrphanMoveRecoveryEntry(
                             removed
                         }
                         if (!cleared) {
-                            message = "The source job is present or unverified, or the journal changed. " +
-                                "The Move reminder was kept. No torrent command was sent."
+                            message = tr("orphan_move_recovery_panel.the_source_job_is_present_or_unverified",
+                                "The source job is present or unverified, or the journal changed. The Move reminder was kept. No " +
+                                "torrent command was sent.")
                         }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
                         if (authorized())
-                            message = "The journal could not be cleared. Nothing will be retried."
+                            message = tr("orphan_move_recovery_panel.the_journal_could_not_be_cleared_nothing",
+                                "The journal could not be cleared. Nothing will be retried.")
                     } finally {
                         checking = false
                     }
@@ -201,7 +210,7 @@ private fun OrphanMoveRecoveryEntry(
             },
             enabled = enabled && !checking,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) { Text("Clear only this Move reminder") }
+        ) { Text(tr("orphan_move_recovery_panel.clear_only_this_move_reminder", "Clear only this Move reminder")) }
     }
     message?.let {
         Text(it, style = MaterialTheme.typography.bodySmall)

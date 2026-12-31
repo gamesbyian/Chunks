@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media.inspection
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /** Layer III only. Require three consecutive complete frame extents. Never estimate VBR duration. */
 internal object Mp3Headers {
     private val mpeg1 = intArrayOf(0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
@@ -38,7 +40,7 @@ internal object Mp3Headers {
             offset += scaled / rate + ((format ushr 1) and 1)
             if (offset > source.size) return null
         }
-        return MediaTechnicalInfo("MPEG audio", null, listOf(MediaTrack(TrackKind.AUDIO, "MP3", null,
+        return MediaTechnicalInfo(tr("inspection.mp3_headers.mpeg_audio", "MPEG audio"), null, listOf(MediaTrack(TrackKind.AUDIO, "MP3", null,
             FactSource.MISSING, channels = channels, sampleRate = rate)), partial = true)
     }
 }

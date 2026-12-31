@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.LocalChecksumComparison.Algorithm
 import io.github.gamesbyian.chunks.LocalChecksumManifest.ReviewResult
 import io.github.gamesbyian.chunks.LocalChecksumComparison.Row
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One whole verified inventory. Never join by basename or open a path supplied in pasted text. */
 internal object MappedChecksums {
@@ -48,13 +49,17 @@ internal object PayloadChecksums {
     private fun parse(input: String) = LocalChecksumManifest.parse(input, Algorithm.SHA256, emptyList())
 
     fun compare(files: List<Row>, input: String): List<String> {
-        if (input.length > LIMIT) return listOf("Paste up to $LIMIT characters. Nothing was compared.")
+        if (input.length > LIMIT) return listOf(tr("common.paste_up_to_characters_nothing_was_compared",
+            "Paste up to {limit} characters. Nothing was compared.",
+            LIMIT))
         if (input.isBlank()) return emptyList()
         return review(files)?.compare(input).orEmpty()
     }
 
     private fun compareReviewed(files: List<Row>, input: String): List<String> {
-        if (input.length > LIMIT) return listOf("Paste up to $LIMIT characters. Nothing was compared.")
+        if (input.length > LIMIT) return listOf(tr("common.paste_up_to_characters_nothing_was_compared",
+            "Paste up to {limit} characters. Nothing was compared.",
+            LIMIT))
         if (input.isBlank()) return emptyList()
         val supplied = when (val result = parse(input)) {
             is ReviewResult.Refused -> return listOf(result.reason)
@@ -65,9 +70,11 @@ internal object PayloadChecksums {
         val matched = files.size - missing.size - different.size
         val extra = supplied.size - matched - different.size
         return buildList {
-            add("Match · $matched of ${files.size}   Different · ${different.size}   Missing · ${missing.size}   Other paths · $extra")
-            different.forEach { add("Different SHA-256 · ${it.path}") }
-            missing.forEach { add("No supplied checksum · ${it.path}") }
+            add(tr("mapped_checksums.match_of_different_missing_other_paths",
+                "Match · {matched} of {filesCount}   Different · {differentCount}   Missing · {missingCount}   Other paths · {extra}",
+                matched, files.size, different.size, missing.size, extra))
+            different.forEach { add(tr("mapped_checksums.different_sha_256", "Different SHA-256 · {path}", it.path)) }
+            missing.forEach { add(tr("mapped_checksums.no_supplied_checksum", "No supplied checksum · {path}", it.path)) }
         }
     }
 }

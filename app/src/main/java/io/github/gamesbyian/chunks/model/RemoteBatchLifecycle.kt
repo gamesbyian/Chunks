@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.model
 import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Reviewed bulk Start/Stop over exact rTorrent hashes, one at a time.
@@ -36,9 +37,13 @@ internal object RemoteBatchLifecycle {
         setStarted: suspend (String, Boolean) -> LifecycleOutcome
     ): Report {
         val hashes = targets.map { it.hash.lowercase(Locale.ROOT) }
-        require(targets.isNotEmpty() && targets.size <= MAX_ITEMS) { "Select 1 to $MAX_ITEMS transfers" }
-        require(hashes.all { Regex("[0-9a-f]{40}").matches(it) }) { "Batch contains an unsupported identity" }
-        require(hashes.size == hashes.toSet().size) { "Batch contains duplicate identities" }
+        require(targets.isNotEmpty() && targets.size <= MAX_ITEMS) { tr("common.select_1_to_transfers",
+            "Select 1 to {maxITEMS} transfers",
+            MAX_ITEMS) }
+        require(hashes.all { Regex("[0-9a-f]{40}").matches(it) }) { tr("model.remote_batch_lifecycle.batch_contains_an_unsupported_identity",
+            "Batch contains an unsupported identity") }
+        require(hashes.size == hashes.toSet().size) { tr("common.batch_contains_duplicate_identities",
+            "Batch contains duplicate identities") }
         val verified = ArrayList<String>()
         val pending = ArrayList<String>()
         val skipped = ArrayList<String>()

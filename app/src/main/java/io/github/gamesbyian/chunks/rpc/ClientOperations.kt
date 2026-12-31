@@ -6,6 +6,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Result of one user-authorized operation on one exact client + hash.
@@ -24,7 +25,10 @@ internal sealed interface ClientOperationOutcome {
     /** Delivery unknown. Refresh read-only; never automatically repeat. */
     data class Uncertain(override val hash: String, val reason: String) : ClientOperationOutcome
     /** Nothing was written (precondition, capability or definite refusal). */
-    data class Refused(override val hash: String, val reason: String) : ClientOperationOutcome
+    data class Refused(override val hash: String, val reason: String, val why: Why = Why.OTHER) : ClientOperationOutcome
+
+    /** What a caller may act on. [Refused.reason] is only shown, because it may be in any language. */
+    enum class Why { OTHER, ALREADY_PRESENT, /** Nothing was wrong with the request; a later try may work. */ UNAVAILABLE }
 
     /** The same outcome, answered under the key its receipt uses. */
     fun under(key: String): ClientOperationOutcome = when (this) {
@@ -82,9 +86,11 @@ internal class ClientOperations(
         val expectedDirectory = request.directory ?: reviewedDefaultDirectory
         return when {
             request.seeding != null && client !is Aria2Rpc.AddClient -> ClientOperationOutcome.Refused(request.source.infoHash,
-                "This client does not take seeding limits with an Add; nothing was added")
+                tr("rpc.client_operations.this_client_does_not_take_seeding_limits",
+                    "This client does not take seeding limits with an Add; nothing was added"))
             beforeStart != null && request.hasFileChoices -> ClientOperationOutcome.Refused(request.source.infoHash,
-                "File choices and a pre-Start setup cannot be combined; nothing was added")
+                tr("rpc.client_operations.file_choices_and_a_pre_start_setup",
+                    "File choices and a pre-Start setup cannot be combined; nothing was added"))
             request.startNow && client.startsAfterStoppedAdd(request.source) ->
                 addThenStart(request, reviewedDefaultDirectory, expectedDirectory, beforeStart, beforeAdd)
             beforeStart != null -> addThenPrepare(request, expectedDirectory, beforeAdd, beforeStart)
@@ -100,7 +106,8 @@ internal class ClientOperations(
         if (added !is ClientOperationOutcome.Verified) return added
         return when (val started = setStarted(added.hash, true, expectedDirectory)) {
             is ClientOperationOutcome.Refused ->
-                ClientOperationOutcome.Pending(added.hash, added.observed, "Added stopped; Start was refused")
+                ClientOperationOutcome.Pending(added.hash, added.observed, tr("common.added_stopped_start_was_refused",
+                    "Added stopped; Start was refused"))
             else -> started
         }
     }
@@ -119,7 +126,8 @@ internal class ClientOperations(
         if (!request.startNow) return added
         return when (val started = setStarted(hash, true, expectedDirectory)) {
             is ClientOperationOutcome.Refused ->
-                ClientOperationOutcome.Pending(hash, added.observed, "Added stopped; Start was refused")
+                ClientOperationOutcome.Pending(hash, added.observed, tr("common.added_stopped_start_was_refused",
+                    "Added stopped; Start was refused"))
             else -> started
         }
     }
@@ -140,22 +148,29 @@ internal class ClientOperations(
     ): ClientOperationOutcome {
         val hash = request.source.infoHash
         val source = request.source as? ClientAddSource.TorrentFile
-            ?: return ClientOperationOutcome.Refused(hash, "File choices need reviewed metainfo")
+            ?: return ClientOperationOutcome.Refused(hash, tr("common.file_choices_need_reviewed_metainfo",
+                "File choices need reviewed metainfo"))
         val reviewed = request.reviewedChoices
         val paths = reviewed.mapValues { (_, choice) -> choice.path }
         if (!ClientFileLayout.reviewMatches(source.preview, paths))
-            return ClientOperationOutcome.Refused(hash, "File choices no longer match the reviewed metainfo; nothing was added")
+            return ClientOperationOutcome.Refused(hash, tr("common.file_choices_no_longer_match_the_reviewed",
+                "File choices no longer match the reviewed metainfo; nothing was added"))
         val session = try { session() } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { return ClientOperationOutcome.Refused(hash, "Client session unavailable") }
+            catch (_: Exception) { return ClientOperationOutcome.Refused(hash, tr("common.client_session_unavailable",
+                "Client session unavailable"), ClientOperationOutcome.Why.UNAVAILABLE) }
         val caps = session.capabilities
         if (!session.canSelectFilesAtAdd) {
             val missing = if (ClientCapability.ADD_STOPPED !in caps) ClientCapability.ADD_STOPPED
                 else ClientCapability.FILE_PRIORITIES
-            return ClientOperationOutcome.Refused(hash, "Client does not support ${missing.name} (needed for file choices)")
+            return ClientOperationOutcome.Refused(hash, tr("rpc.client_operations.client_does_not_support_needed_for_file",
+                "Client does not support {missingName} (needed for file choices)",
+                missing.name))
         }
         request.filePriorities.values.map { it.priority }.firstOrNull { it !in session.filePriorities }?.let {
             return ClientOperationOutcome.Refused(hash,
-                "This client cannot store ${it.name.lowercase()} file priority; nothing was added")
+                tr("rpc.client_operations.this_client_cannot_store_file_priority_nothing",
+                    "This client cannot store {name} file priority; nothing was added",
+                    it.name.lowercase()))
         }
         if (ClientCapability.ADD_WITH_FILE_CHOICES in caps) {
             // The client applies the choices inside its own Add; verify them here.
@@ -163,7 +178,7 @@ internal class ClientOperations(
             if (added is ClientOperationOutcome.Refused || added is ClientOperationOutcome.Uncertain) return added
             return if (choicesObserved(hash, source.preview, reviewed)) added
             else ClientOperationOutcome.Pending(hash, (added as? ClientOperationOutcome.Verified)?.observed,
-                "Added; the file choices were not confirmed")
+                tr("rpc.client_operations.added_the_file_choices_were_not_confirmed", "Added; the file choices were not confirmed"))
         }
         val added = addOnce(request.copy(startNow = false, skippedFiles = emptyMap(), filePriorities = emptyMap()),
             expectedDirectory, beforeAdd)
@@ -172,18 +187,21 @@ internal class ClientOperations(
             catch (_: Exception) { null }
         files?.let { ClientFileLayout.match(it, source.preview, paths) }
             ?: return ClientOperationOutcome.Pending(hash, added.observed,
-                "Added stopped; its file list did not match the review, so no file choices were applied and it was not started")
+                tr("rpc.client_operations.added_stopped_its_file_list_did_not",
+                    "Added stopped; its file list did not match the review, so no file choices were applied and it was not started"))
         val applied = setFilePrioritiesChecked(hash, reviewed.mapValues { (_, choice) -> choice.priority },
             layoutValid = { ClientFileLayout.match(it, source.preview, paths) != null })
         if (applied !is ClientOperationOutcome.Verified) return when (applied) {
             is ClientOperationOutcome.Uncertain -> applied
             else -> ClientOperationOutcome.Pending(hash, added.observed,
-                "Added stopped; the file choices were not confirmed, so it was not started")
+                tr("rpc.client_operations.added_stopped_the_file_choices_were_not",
+                    "Added stopped; the file choices were not confirmed, so it was not started"))
         }
         if (!request.startNow) return ClientOperationOutcome.Verified(hash, added.observed)
         return when (val started = setStarted(hash, true, expectedDirectory)) {
             is ClientOperationOutcome.Refused ->
-                ClientOperationOutcome.Pending(hash, added.observed, "Added stopped with file choices; Start was refused")
+                ClientOperationOutcome.Pending(hash, added.observed, tr("rpc.client_operations.added_stopped_with_file_choices_start_was",
+                    "Added stopped with file choices; Start was refused"))
             else -> started
         }
     }
@@ -208,7 +226,8 @@ internal class ClientOperations(
     ): ClientOperationOutcome {
         val hash = request.source.infoHash
         val caps = try { session().capabilities } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { return ClientOperationOutcome.Refused(hash, "Client session unavailable") }
+            catch (_: Exception) { return ClientOperationOutcome.Refused(hash, tr("common.client_session_unavailable",
+                "Client session unavailable"), ClientOperationOutcome.Why.UNAVAILABLE) }
         val needed = buildList {
             add(if (request.source is ClientAddSource.Magnet) ClientCapability.ADD_MAGNET
                 else ClientCapability.ADD_TORRENT_FILE)
@@ -216,29 +235,35 @@ internal class ClientOperations(
             if (request.directory != null) add(ClientCapability.ADD_TO_DIRECTORY)
         }
         needed.firstOrNull { it !in caps }?.let {
-            return ClientOperationOutcome.Refused(hash, "Client does not support ${it.name}")
+            return ClientOperationOutcome.Refused(hash, tr("rpc.client_operations.client_does_not_support",
+                "Client does not support {name}",
+                it.name))
         }
         when (val pre = exactRead(hash)) {
-            is Read.Failed -> return ClientOperationOutcome.Refused(hash, "Could not verify the client first")
-            is Read.Present -> return ClientOperationOutcome.Refused(hash, "Already in this client")
+            is Read.Failed -> return ClientOperationOutcome.Refused(hash, tr("common.could_not_verify_the_client_first",
+                "Could not verify the client first"), ClientOperationOutcome.Why.UNAVAILABLE)
+            is Read.Present -> return ClientOperationOutcome.Refused(hash, tr("common.already_in_this_client", "Already in this client"),
+                ClientOperationOutcome.Why.ALREADY_PRESENT)
             Read.Absent -> Unit
         }
-        beforeAdd()?.let { return ClientOperationOutcome.Refused(hash, it) }
+        beforeAdd()?.let { return ClientOperationOutcome.Refused(hash, it, ClientOperationOutcome.Why.UNAVAILABLE) }
         write(hash) { client.add(request) }?.let { return it }
         val outcome = readback(hash) { observed ->
             when {
-                observed == null -> "Not yet registered"
+                observed == null -> tr("rpc.client_operations.not_yet_registered", "Not yet registered")
                 expectedDirectory != null && !ClientHashes.sameDirectory(observed.downloadDirectory, expectedDirectory) ->
-                    "Registered in a different directory"
-                !request.startNow && observed.runState.started == true -> "Registered but running"
+                    tr("rpc.client_operations.registered_in_a_different_directory", "Registered in a different directory")
+                !request.startNow && observed.runState.started == true -> tr("rpc.client_operations.registered_but_running",
+                    "Registered but running")
                 // Clients may hash-check existing payload first; only the
                 // settled stopped state satisfies a stopped Add.
-                !request.startNow && observed.runState != ClientRunState.STOPPED -> "Checking existing data"
+                !request.startNow && observed.runState != ClientRunState.STOPPED -> tr("common.checking_existing_data",
+                    "Checking existing data")
                 // Add acknowledgement proves registration, not that an
                 // explicitly requested Start has taken effect. QUEUED and
                 // CHECKING may never advance without another authorization.
                 request.startNow && observed.runState.started != true ->
-                    "Registered but Start not yet observed"
+                    tr("rpc.client_operations.registered_but_start_not_yet_observed", "Registered but Start not yet observed")
                 else -> null
             }
         }
@@ -249,14 +274,19 @@ internal class ClientOperations(
                 is Read.Present -> {
                     val observed = read.torrent
                     if (expectedDirectory != null && !ClientHashes.sameDirectory(observed.downloadDirectory, expectedDirectory))
-                        return ClientOperationOutcome.Pending(hash, observed, "Registered in a different directory")
+                        return ClientOperationOutcome.Pending(hash, observed, tr("rpc.client_operations.registered_in_a_different_directory",
+                            "Registered in a different directory"))
                     if (observed.runState != ClientRunState.STOPPED)
                         return ClientOperationOutcome.Pending(hash, observed,
-                            "Registered stopped, then the client changed it to ${observed.runState.name.lowercase()}")
+                            tr("rpc.client_operations.registered_stopped_then_the_client_changed_it",
+                                "Registered stopped, then the client changed it to {runStateName}",
+                                observed.runState.name.lowercase()))
                 }
-                Read.Absent -> return ClientOperationOutcome.Pending(hash, null, "Registered, then no longer listed")
+                Read.Absent -> return ClientOperationOutcome.Pending(hash, null, tr("rpc.client_operations.registered_then_no_longer_listed",
+                    "Registered, then no longer listed"))
                 is Read.Failed -> return ClientOperationOutcome.Pending(hash, null,
-                    "Registered, but the client could not confirm it stayed stopped")
+                    tr("rpc.client_operations.registered_but_the_client_could_not_confirm",
+                        "Registered, but the client could not confirm it stayed stopped"))
             }
         }
         return outcome
@@ -264,13 +294,14 @@ internal class ClientOperations(
 
     suspend fun queueAria2(hash: String, approval: Aria2Admission): ClientOperationOutcome {
         val registration = client as? Aria2LifecycleClient
-            ?: return ClientOperationOutcome.Refused(hash, "Select an aria2 transfer")
+            ?: return ClientOperationOutcome.Refused(hash, tr("rpc.client_operations.select_an_aria2_transfer", "Select an aria2 transfer"))
         return mutateExisting(hash, ClientCapability.START_STOP, { registration.queue(hash, approval) },
             dispatchInAdapter = true, expectedState = ClientRunState.STOPPED) {
             when {
                 approval.startsNow && it?.runState !in setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING) ->
-                    "Active state not confirmed"
-                !approval.startsNow && it?.runState != ClientRunState.QUEUED -> "Waiting state not confirmed"
+                    tr("rpc.client_operations.active_state_not_confirmed", "Active state not confirmed")
+                !approval.startsNow && it?.runState != ClientRunState.QUEUED -> tr("rpc.client_operations.waiting_state_not_confirmed",
+                    "Waiting state not confirmed")
                 else -> null
             }
         }
@@ -284,18 +315,20 @@ internal class ClientOperations(
     suspend fun stopWaiting(hash: String): ClientOperationOutcome =
         mutateExisting(hash, ClientCapability.START_STOP, { setReviewedState(hash, false, it) },
             expectedState = ClientRunState.QUEUED) { row ->
-            if (row?.runState == ClientRunState.STOPPED) null else "Stopped state not confirmed"
+            if (row?.runState == ClientRunState.STOPPED) null else tr("rpc.client_operations.stopped_state_not_confirmed",
+                "Stopped state not confirmed")
         }
 
     suspend fun setStarted(hash: String, started: Boolean, expectedDirectory: String? = null): ClientOperationOutcome =
         mutateExisting(hash, ClientCapability.START_STOP, { setReviewedState(hash, started, it) }, expectedDirectory) { observed ->
             when {
-                observed == null -> "Transfer disappeared"
+                observed == null -> tr("rpc.client_operations.transfer_disappeared", "Transfer disappeared")
                 expectedDirectory != null && !ClientHashes.sameDirectory(observed.downloadDirectory, expectedDirectory) ->
-                    "Registered in a different directory"
-                started && observed.runState == ClientRunState.QUEUED -> "Waiting in the client's queue"
-                started && observed.runState.started != true -> "Start not yet observed"
-                !started && observed.runState != ClientRunState.STOPPED -> "Still running"
+                    tr("rpc.client_operations.registered_in_a_different_directory", "Registered in a different directory")
+                started && observed.runState == ClientRunState.QUEUED -> tr("common.waiting_in_the_clients_queue",
+                    "Waiting in the client's queue")
+                started && observed.runState.started != true -> tr("rpc.client_operations.start_not_yet_observed", "Start not yet observed")
+                !started && observed.runState != ClientRunState.STOPPED -> tr("rpc.client_operations.still_running", "Still running")
                 else -> null
             }
         }
@@ -317,7 +350,7 @@ internal class ClientOperations(
         hash: String, name: String, localToken: String?, reviewedDirectory: String?
     ): ClientOperationOutcome = removeRegistration(hash, reviewedDirectory != null, reviewedDirectory) { observed ->
         if (observed.name != name || localToken != null && observed.localRegistration?.token != localToken)
-            "It changed since it was listed" else null
+            tr("rpc.client_operations.it_changed_since_it_was_listed", "It changed since it was listed") else null
     }
 
     private suspend fun removeRegistration(
@@ -334,7 +367,8 @@ internal class ClientOperations(
         val context = currentCoroutineContext()
         var dispatched = false
         val outcome = removeChecked(hash, deleteData = false, dispatchInAdapter = true) { row ->
-            if (!reviewed(row)) throw ClientRefusedException("The source job changed since you reviewed it; source kept")
+            if (!reviewed(row)) throw ClientRefusedException(tr("common.the_source_job_changed_since_you_reviewed",
+                "The source job changed since you reviewed it; source kept"))
             client.removeCopiedJob(hash, original) {
                 context.ensureActive()
                 context[RemoteWriteOwnerFence]?.ensureCurrent()
@@ -348,7 +382,8 @@ internal class ClientOperations(
             }
         }
         return if (!dispatched && outcome is ClientOperationOutcome.Uncertain)
-            ClientOperationOutcome.Refused(outcome.hash, "Could not verify the source before removing its job")
+            ClientOperationOutcome.Refused(outcome.hash, tr("common.could_not_verify_the_source_before_removing",
+                "Could not verify the source before removing its job"))
         else outcome
     }
 
@@ -361,7 +396,7 @@ internal class ClientOperations(
             send, expectedDirectory = expectedDirectory, dispatchInAdapter = dispatchInAdapter,
             sharedPayloadGuard = sharedPayloadGuard, reviewRefusal = reviewRefusal
         ) { observed ->
-            if (observed == null) null else "Still registered"
+            if (observed == null) null else tr("common.still_registered", "Still registered")
         }
         // Registration absence proves job removal, not filesystem cleanup.
         // Local's adapter independently verifies the exact payload before a
@@ -369,7 +404,8 @@ internal class ClientOperations(
         return if (deleteData && result is ClientOperationOutcome.Verified &&
             !client.verifiesPayloadDeletionOnReturn)
             ClientOperationOutcome.Pending(result.hash, null,
-                "Downloaded-file deletion is not independently verified", registrationAbsent = true)
+                tr("common.downloaded_file_deletion_is_not_independently_verified",
+                    "Downloaded-file deletion is not independently verified"), registrationAbsent = true)
         else result
     }
 
@@ -378,8 +414,9 @@ internal class ClientOperations(
         val result = mutateExisting(hash, ClientCapability.SET_LOCATION,
             { client.setLocation(hash, directory, moveData) }) { observed ->
             when {
-                observed == null -> "Transfer disappeared"
-                !ClientHashes.sameDirectory(observed.downloadDirectory, directory) -> "Directory not yet changed"
+                observed == null -> tr("rpc.client_operations.transfer_disappeared", "Transfer disappeared")
+                !ClientHashes.sameDirectory(observed.downloadDirectory, directory) -> tr("rpc.client_operations.directory_not_yet_changed",
+                    "Directory not yet changed")
                 else -> null
             }
         }
@@ -387,7 +424,8 @@ internal class ClientOperations(
         // where the payload bytes are or whether the daemon still owns them.
         return if (moveData && result is ClientOperationOutcome.Verified)
             ClientOperationOutcome.Pending(result.hash, result.observed,
-                "Client reports the new folder, but file relocation could not be independently verified")
+                tr("rpc.client_operations.client_reports_the_new_folder_but_file",
+                    "Client reports the new folder, but file relocation could not be independently verified"))
         else result
     }
 
@@ -396,12 +434,13 @@ internal class ClientOperations(
             if (client is ReviewedLocalLifecycle) client.recheckReviewed(hash, it.localRegistration)
             else client.recheck(hash)
         }) { observed ->
-            if (observed == null) "Transfer disappeared" else null
+            if (observed == null) tr("rpc.client_operations.transfer_disappeared", "Transfer disappeared") else null
         }
         // The exact read confirms registration. Only a client that observes
         // the check's completion can report a verified recheck.
         return if (result is ClientOperationOutcome.Verified && !client.observesRecheckCompletionOnReturn)
-            ClientOperationOutcome.Pending(result.hash, result.observed, "Piece verification was not reported")
+            ClientOperationOutcome.Pending(result.hash, result.observed, tr("rpc.client_operations.piece_verification_was_not_reported",
+                "Piece verification was not reported"))
         else result
     }
 
@@ -411,8 +450,10 @@ internal class ClientOperations(
      * LOW, for example), so readback compares like with like.
      */
     suspend fun setFilePriorities(hash: String, priorities: Map<Int, ClientFilePriority>): ClientOperationOutcome =
-        if (client.kind == TorrentClientKind.ARIA2) ClientOperationOutcome.Refused(hash, "Review the complete aria2 selection")
-        else if (client.kind == TorrentClientKind.BIGLYBT) ClientOperationOutcome.Refused(hash, "Review the BiglyBT files")
+        if (client.kind == TorrentClientKind.ARIA2) ClientOperationOutcome.Refused(hash, tr("rpc.client_operations.review_the_complete_aria2_selection",
+            "Review the complete aria2 selection"))
+        else if (client.kind == TorrentClientKind.BIGLYBT) ClientOperationOutcome.Refused(hash, tr("rpc.client_operations.review_the_biglybt_files",
+            "Review the BiglyBT files"))
         else setFilePrioritiesChecked(hash, priorities, layoutValid = { true })
 
     /** A Details edit remains bound to the roster and touched priorities shown in its review. */
@@ -424,10 +465,12 @@ internal class ClientOperations(
         val changes = if (client.kind == TorrentClientKind.ARIA2) {
             if (priorities.isEmpty() || !expected.keys.containsAll(priorities.keys) ||
                 priorities.values.any { it != ClientFilePriority.NORMAL && it != ClientFilePriority.SKIP })
-                return ClientOperationOutcome.Refused(hash, "Review wanted and skipped files")
+                return ClientOperationOutcome.Refused(hash, tr("rpc.client_operations.review_wanted_and_skipped_files",
+                    "Review wanted and skipped files"))
             expected.mapValues { (index, file) -> priorities[index] ?: file.priority }.also { selection ->
                 if (selection.size < 2 || ClientFilePriority.NORMAL !in selection.values)
-                    return ClientOperationOutcome.Refused(hash, "Keep at least one file selected")
+                    return ClientOperationOutcome.Refused(hash, tr("common.keep_at_least_one_file_selected",
+                        "Keep at least one file selected"))
             }
         } else priorities
         return setFilePrioritiesChecked(hash, changes,
@@ -447,18 +490,22 @@ internal class ClientOperations(
         precondition: (List<ClientFile>) -> Boolean = { true }
     ): ClientOperationOutcome {
         val exact = ClientHashes.requireHash(hash)
-        if (priorities.isEmpty()) return ClientOperationOutcome.Refused(exact, "No file priorities requested")
+        if (priorities.isEmpty()) return ClientOperationOutcome.Refused(exact, tr("rpc.client_operations.no_file_priorities_requested",
+            "No file priorities requested"))
         val info = try { session() } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { return ClientOperationOutcome.Refused(exact, "Client session unavailable") }
+            catch (_: Exception) { return ClientOperationOutcome.Refused(exact, tr("common.client_session_unavailable",
+                "Client session unavailable"), ClientOperationOutcome.Why.UNAVAILABLE) }
         if (ClientCapability.FILE_PRIORITIES !in info.capabilities)
-            return ClientOperationOutcome.Refused(exact, "Client does not support file priorities")
+            return ClientOperationOutcome.Refused(exact, tr("rpc.client_operations.client_does_not_support_file_priorities",
+                "Client does not support file priorities"))
         val requested = priorities.mapValues { info.storable(it.value) }
         val before = try { client.files(exact) } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { return ClientOperationOutcome.Refused(exact, "Could not read the file list first") }
+            catch (_: Exception) { return ClientOperationOutcome.Refused(exact, tr("rpc.client_operations.could_not_read_the_file_list_first",
+                "Could not read the file list first")) }
         val known = before.map { it.index }.toSet()
         if (!ClientFileLayout.validRoster(before) || !known.containsAll(requested.keys) ||
             !layoutValid(before) || !precondition(before))
-            return ClientOperationOutcome.Refused(exact, "File list changed; refresh first")
+            return ClientOperationOutcome.Refused(exact, tr("common.file_list_changed_refresh_first", "File list changed; refresh first"))
         write(exact) {
             client.setFilePriorities(exact, requested) { rows ->
                 ClientFileLayout.sameRoster(before, rows) && layoutValid(rows) && precondition(rows)
@@ -474,7 +521,8 @@ internal class ClientOperations(
                 if (ok) return ClientOperationOutcome.Verified(exact, null)
             }
         }
-        return ClientOperationOutcome.Pending(exact, null, "File priorities not yet observed")
+        return ClientOperationOutcome.Pending(exact, null, tr("rpc.client_operations.file_priorities_not_yet_observed",
+            "File priorities not yet observed"))
     }
 
     /**
@@ -487,35 +535,44 @@ internal class ClientOperations(
         val exact = ClientHashes.requireHash(hash)
         fun refused(reason: String) = ClientOperationOutcome.Refused(exact, reason)
         ClientRename.problem(reviewed, changes)?.let { return refused(it) }
-        if (!client.renamesFiles) return refused("This client does not rename files")
+        if (!client.renamesFiles) return refused(tr("common.this_client_does_not_rename_files", "This client does not rename files"))
         val checked = try { client.renameProblem() } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { "Client session unavailable" }
+            catch (_: Exception) { tr("common.client_session_unavailable", "Client session unavailable") }
         if (checked != null) return refused(checked)
         val torrent = when (val read = exactRead(exact)) {
             is Read.Present -> read.torrent
-            Read.Absent -> return refused("Transfer is not in this client")
-            is Read.Failed -> return refused("Could not verify the transfer first")
+            Read.Absent -> return refused(tr("common.transfer_is_not_in_this_client", "Transfer is not in this client"))
+            is Read.Failed -> return refused(tr("rpc.client_operations.could_not_verify_the_transfer_first",
+                "Could not verify the transfer first"))
         }
         val folder = torrent.downloadDirectory?.trimEnd('/')
         if (folder == null || !ClientHashes.usableDirectory("$folder/x"))
-            return refused("The client did not report this transfer's folder")
+            return refused(tr("rpc.client_operations.the_client_did_not_report_this_transfers",
+                "The client did not report this transfer's folder"))
         ClientPayloadOverlap.renameRefusal(client, torrent, ClientRename.touched(folder, changes))?.let { return refused(it) }
         var expected = reviewed
         changes.forEachIndexed { step, change ->
             fun stopped(reason: String) = if (step == 0) refused(reason) else ClientOperationOutcome.Pending(exact, null,
-                "$step of ${changes.size} new names are confirmed. The rest were not sent: $reason")
+                tr("rpc.client_operations.of_new_names_are_confirmed_the_rest",
+                    "{step} of {changesCount} new names are confirmed. The rest were not sent: {reason}",
+                    step, changes.size, reason))
             val now = exactRead(exact)
             if (now !is Read.Present || !ClientHashes.sameDirectory(now.torrent.downloadDirectory, folder))
-                return stopped("The transfer changed")
+                return stopped(tr("common.the_transfer_changed", "The transfer changed"))
             val before = try { client.files(exact) } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { return stopped("Could not read the file list first") }
-            if (!ClientFileLayout.sameRoster(expected, before)) return stopped("File list changed; refresh first")
+                catch (_: Exception) { return stopped(tr("rpc.client_operations.could_not_read_the_file_list_first",
+                    "Could not read the file list first")) }
+            if (!ClientFileLayout.sameRoster(expected, before)) return stopped(tr("common.file_list_changed_refresh_first",
+                "File list changed; refresh first"))
             ClientRename.unfinished(before, change)?.let { return stopped(it) }
             val free = try { client.showsOnlyFirst(folder + "/" + change.from, folder + "/" + change.to) }
                 catch (e: CancellationException) { throw e }
-                catch (e: ClientRefusedException) { return stopped(e.message ?: "The new name could not be checked") }
-                catch (_: Exception) { return stopped("The new name could not be checked") }
-            if (!free) return stopped("The client does not show the old name, or already has something with the new name")
+                catch (e: ClientRefusedException) { return stopped(e.message ?: tr("rpc.client_operations.the_new_name_could_not_be_checked",
+                    "The new name could not be checked")) }
+                catch (_: Exception) { return stopped(tr("rpc.client_operations.the_new_name_could_not_be_checked",
+                    "The new name could not be checked")) }
+            if (!free) return stopped(tr("rpc.client_operations.the_client_does_not_show_the_old",
+                "The client does not show the old name, or already has something with the new name"))
             // One receipt covers the sequence, so only its first request crosses the write boundary.
             when (val failed = write(exact, dispatchInAdapter = step > 0) { client.rename(exact, change) }) {
                 null -> Unit
@@ -524,8 +581,10 @@ internal class ClientOperations(
             }
             expected = change.applied(before)
             if (!renamed(exact, folder, before, expected)) return ClientOperationOutcome.Pending(exact, null,
-                if (step == 0) "The new name was not observed on the client"
-                else "$step of ${changes.size} new names are confirmed, and the next one was not observed on the client")
+                if (step == 0) tr("rpc.client_operations.the_new_name_was_not_observed_on", "The new name was not observed on the client")
+                else tr("rpc.client_operations.of_new_names_are_confirmed_and_the",
+                    "{step} of {changesCount} new names are confirmed, and the next one was not observed on the client",
+                    step, changes.size))
         }
         return ClientOperationOutcome.Verified(exact, null)
     }
@@ -559,19 +618,27 @@ internal class ClientOperations(
     ): ClientOperationOutcome {
         val exact = ClientHashes.requireHash(hash)
         val caps = try { session().capabilities } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { return ClientOperationOutcome.Refused(exact, "Client session unavailable") }
+            catch (_: Exception) { return ClientOperationOutcome.Refused(exact, tr("common.client_session_unavailable",
+                "Client session unavailable"), ClientOperationOutcome.Why.UNAVAILABLE) }
         if (capability !in caps)
-            return ClientOperationOutcome.Refused(exact, "Client does not support ${capability.name}")
+            return ClientOperationOutcome.Refused(exact, tr("rpc.client_operations.client_does_not_support_2",
+                "Client does not support {capabilityName}",
+                capability.name))
         val reviewed = when (val pre = exactRead(exact)) {
-            is Read.Failed -> return ClientOperationOutcome.Refused(exact, "Could not verify the transfer first")
-            Read.Absent -> return ClientOperationOutcome.Refused(exact, "Transfer is not in this client")
+            is Read.Failed -> return ClientOperationOutcome.Refused(exact, tr("rpc.client_operations.could_not_verify_the_transfer_first",
+                "Could not verify the transfer first"))
+            Read.Absent -> return ClientOperationOutcome.Refused(exact, tr("common.transfer_is_not_in_this_client",
+                "Transfer is not in this client"))
             is Read.Present -> {
                 reviewRefusal(pre.torrent)?.let { return ClientOperationOutcome.Refused(exact, it) }
                 if (expectedDirectory != null &&
                     !ClientHashes.sameDirectory(pre.torrent.downloadDirectory, expectedDirectory))
-                    return ClientOperationOutcome.Refused(exact, "Transfer is no longer in the reviewed folder")
+                    return ClientOperationOutcome.Refused(exact, tr("rpc.client_operations.transfer_is_no_longer_in_the_reviewed",
+                        "Transfer is no longer in the reviewed folder"))
                 if (expectedState != null && pre.torrent.runState != expectedState)
-                    return ClientOperationOutcome.Refused(exact, if (expectedState == ClientRunState.QUEUED) "The transfer is no longer waiting" else "The transfer is no longer paused")
+                    return ClientOperationOutcome.Refused(exact, if (expectedState == ClientRunState.QUEUED) tr("rpc.client_operations.the_transfer_is_no_longer_waiting",
+                        "The transfer is no longer waiting") else tr("rpc.client_operations.the_transfer_is_no_longer_paused",
+                        "The transfer is no longer paused"))
                 if (sharedPayloadGuard)
                     ClientPayloadOverlap.refusal(client.payloadInventory, pre.torrent)?.let { return ClientOperationOutcome.Refused(exact, it) }
                 pre.torrent
@@ -580,7 +647,8 @@ internal class ClientOperations(
         write(exact, dispatchInAdapter) { send(reviewed) }?.let { return it }
         return readback(exact) { observed ->
             if (reviewed.localRegistration != null && observed != null &&
-                observed.localRegistration != reviewed.localRegistration) "The Local registration changed"
+                observed.localRegistration != reviewed.localRegistration) tr("rpc.client_operations.the_local_registration_changed",
+                    "The Local registration changed")
             else unmet(observed)
         }
     }
@@ -600,15 +668,17 @@ internal class ClientOperations(
     } catch (e: ClientPostWritePendingException) {
         // The client acknowledged a consequential write. A successful session
         // read cannot prove asynchronous filesystem cleanup; never replay it.
-        ClientOperationOutcome.Pending(hash, null, e.message ?: "Effect still pending")
+        ClientOperationOutcome.Pending(hash, null, e.message ?: tr("rpc.client_operations.effect_still_pending", "Effect still pending"))
     } catch (e: ClientRefusedException) {
-        ClientOperationOutcome.Refused(hash, e.message ?: "Refused by the client")
+        ClientOperationOutcome.Refused(hash, e.message ?: tr("common.refused_by_the_client", "Refused by the client"),
+            if (e is ClientAlreadyHasException) ClientOperationOutcome.Why.ALREADY_PRESENT else ClientOperationOutcome.Why.OTHER)
     } catch (e: Exception) {
-        ClientOperationOutcome.Uncertain(hash, "The client's reply was lost; refresh before trying again")
+        ClientOperationOutcome.Uncertain(hash, tr("common.the_clients_reply_was_lost_refresh_before",
+            "The client's reply was lost; refresh before trying again"))
     }
 
     private suspend fun readback(hash: String, unmet: (ClientTorrent?) -> String?): ClientOperationOutcome {
-        var lastReason = "Not yet observed"
+        var lastReason = tr("rpc.client_operations.not_yet_observed", "Not yet observed")
         var lastObserved: ClientTorrent? = null
         var anyRead = false
         repeat(readbackAttempts) { attempt ->
@@ -630,7 +700,8 @@ internal class ClientOperations(
             }
         }
         return if (anyRead) ClientOperationOutcome.Pending(hash, lastObserved, lastReason)
-        else ClientOperationOutcome.Uncertain(hash, "Could not read the client after the request")
+        else ClientOperationOutcome.Uncertain(hash, tr("rpc.client_operations.could_not_read_the_client_after_the",
+            "Could not read the client after the request"))
     }
 
     private sealed interface Read {
@@ -642,7 +713,8 @@ internal class ClientOperations(
     private suspend fun exactRead(hash: String): Read = try {
         val observed = client.torrent(hash)
         if (observed == null) Read.Absent
-        else if (!observed.hash.equals(hash, ignoreCase = true)) Read.Failed(IllegalStateException("Wrong identity"))
+        else if (!observed.hash.equals(hash, ignoreCase = true)) Read.Failed(IllegalStateException(tr("rpc.client_operations.wrong_identity",
+            "Wrong identity")))
         else Read.Present(observed)
     } catch (e: CancellationException) {
         throw e

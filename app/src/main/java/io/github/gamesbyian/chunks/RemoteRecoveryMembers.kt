@@ -4,6 +4,7 @@ import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal data class RecoveryMember(val relative: List<String>, val source: MappedTree.Node)
 
@@ -37,10 +38,11 @@ internal class RecoveryMemberTree(
     }
 
     override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing =
-        throw IOException("Recovery proof uses exact filenames")
+        throw IOException(tr("remote_recovery_members.recovery_proof_uses_exact_filenames", "Recovery proof uses exact filenames"))
 
     override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream =
-        source.open(files[file.id] ?: throw IOException("Unreviewed recovery member"), offset, length)
+        source.open(files[file.id] ?: throw IOException(tr("remote_recovery_members.unreviewed_recovery_member",
+            "Unreviewed recovery member")), offset, length)
 }
 
 /** Only full assemblies can be certified for v1, which may share pieces across adjacent files. */

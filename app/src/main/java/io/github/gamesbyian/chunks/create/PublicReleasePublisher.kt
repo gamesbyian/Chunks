@@ -14,6 +14,9 @@ import java.net.InetAddress
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One reviewed release write to root-hosted Gitea or GitHub.com. The access token is used for this call only and
@@ -29,17 +32,26 @@ internal class PublicReleasePublisher(
 
     enum class Action { PUBLISH, REVISE, WITHDRAW }
 
-    enum class Outcome(val description: String) {
-        INVALID("Check the repository URL, login, tag, access token and text length. Nothing was sent."),
-        NOT_READY("The release state changed, a draft already uses this tag or the site could not be reached. " +
-            "Check the listing again. Nothing was sent."),
-        WRONG_ACCOUNT("The token did not sign in as the release author. Nothing was sent."),
-        REFUSED("The site refused the change. Check the token permissions and repository, then check the listing."),
-        UNCERTAIN("The reply was lost or unexpected. The change may have happened. Check the listing before trying again."),
-        PUBLISHED("Published. The public listing and release matched at last check. Seeding is unverified."),
-        REVISED("Updated. The public title and text now match this share. Earlier text may remain in caches and feeds."),
-        WITHDRAWN("Converted to a draft. The page omits it and the anonymous tag lookup returned 404. " +
-            "This does not prove deletion or remove copies.")
+    enum class Outcome(private val descriptionMessage: Message) {
+        INVALID(message("create.public_release_publisher.check_the_repository_url_login_tag_access",
+            "Check the repository URL, login, tag, access token and text length. Nothing was sent.")),
+        NOT_READY(message("create.public_release_publisher.the_release_state_changed_a_draft_already",
+            "The release state changed, a draft already uses this tag or the site could not be reached. Check the listing again. " +
+            "Nothing was sent.")),
+        WRONG_ACCOUNT(message("create.public_release_publisher.the_token_did_not_sign_in_as",
+            "The token did not sign in as the release author. Nothing was sent.")),
+        REFUSED(message("create.public_release_publisher.the_site_refused_the_change_check_the",
+            "The site refused the change. Check the token permissions and repository, then check the listing.")),
+        UNCERTAIN(message("create.public_release_publisher.the_reply_was_lost_or_unexpected_the",
+            "The reply was lost or unexpected. The change may have happened. Check the listing before trying again.")),
+        PUBLISHED(message("create.public_release_publisher.published_the_public_listing_and_release_matched",
+            "Published. The public listing and release matched at last check. Seeding is unverified.")),
+        REVISED(message("create.public_release_publisher.updated_the_public_title_and_text_now",
+            "Updated. The public title and text now match this share. Earlier text may remain in caches and feeds.")),
+        WITHDRAWN(message("create.public_release_publisher.converted_to_a_draft_the_page_omits",
+            "Converted to a draft. The page omits it and the anonymous tag lookup returned 404. This does not prove deletion or " +
+            "remove copies."));
+        val description: String get() = descriptionMessage.text
     }
 
     class Report(val outcome: Outcome, val listing: Result?)

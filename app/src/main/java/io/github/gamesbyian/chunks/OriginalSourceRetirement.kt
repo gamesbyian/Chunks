@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The one engine-neutral application of the global original-`.torrent`
@@ -44,14 +45,17 @@ internal object OriginalSourceRetirement {
     ): Result {
         if (frozen.handling == OriginalTorrentHandling.KEEP) return Result(null, null)
         val verifiedNew = verifiedNewHash
-            ?: return Result("The original .torrent file was kept because this Add did not verify a new transfer.", null, true)
+            ?: return Result(tr("original_source_retirement.the_original_torrent_file_was_kept_because",
+                "The original .torrent file was kept because this Add did not verify a new transfer."), null, true)
         val reported = verifiedIdentity?.let {
             if (exactEnvironmentId == EnvironmentSnapshots.LOCAL.value) it.legacyLocator() else it.v2 ?: it.v1
         }
         if (reported != null && verifiedNew != reported)
-            return Result("The original .torrent file was kept because the reported identity changed.", null, true)
+            return Result(tr("original_source_retirement.the_original_torrent_file_was_kept_because_2",
+                "The original .torrent file was kept because the reported identity changed."), null, true)
         if (frozen.bytes.size !in 1..TorrentMetainfoReader.MAX_BYTES)
-            return Result("The original .torrent file was kept because its size could not be verified.", null, true)
+            return Result(tr("original_source_retirement.the_original_torrent_file_was_kept_because_3",
+                "The original .torrent file was kept because its size could not be verified."), null, true)
         return try {
             withContext(Dispatchers.IO) {
                 val result = SourceTorrentArchive(context.filesDir).apply(frozen.handling,
@@ -91,8 +95,9 @@ internal class OriginalAddDocumentState {
         if (deleting || deletion !== request) return
         deletion = null
         note = if (request.archived)
-            "The original .torrent file was kept; Chunks also keeps its archived copy."
-        else "The original .torrent file was kept."
+            tr("original_source_retirement.the_original_torrent_file_was_kept_chunks",
+                "The original .torrent file was kept; Chunks also keeps its archived copy.")
+        else tr("original_source_retirement.the_original_torrent_file_was_kept", "The original .torrent file was kept.")
     }
 
     fun delete(resolver: ContentResolver, scope: CoroutineScope, request: OriginalDeletionRequest) {

@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Keep credentials, endpoint URLs and protocol objects out of selectable content. */
 @Composable
@@ -24,11 +25,12 @@ internal fun DeliverySelection(
         TransferPrivacyRuntime.visibilityRevision == visibility && LocalMutationFence.revision.isCurrent(fence)
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton({ if (allowed()) selecting = true }, enabled = enabled, modifier = button) {
-        Text("Select file text")
+        Text(tr("delivery_selection.select_file_text", "Select file text"))
     }
     if (!selecting) return
     // A separate modal leaves the page, checks and scroll position in place.
-    ReviewableAlertDialog(onDismissRequest = { selecting = false }, title = { Text("Reviewed file details") },
+    ReviewableAlertDialog(onDismissRequest = { selecting = false }, title = { Text(tr("delivery_selection.reviewed_file_details",
+        "Reviewed file details")) },
         text = {
             val clipboard = rememberInformationClipboard(sources, sensitive = true) { selecting && allowed() }
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -37,11 +39,15 @@ internal fun DeliverySelection(
                     val bytes = source.size.toString()
                     SelectableInformation(clipboard) {
                         Text("${index + 1}. $path")
-                        Text("$bytes bytes")
+                        Text(tr("delivery_selection.bytes", "{bytes} bytes", bytes))
                     }
                     ResponsiveActionGroup(maxColumns = 2) { place ->
-                        OutlinedButton({ clipboard.copy(path) }, modifier = place) { Text("Copy path ${index + 1}") }
-                        OutlinedButton({ clipboard.copy(bytes) }, modifier = place) { Text("Copy byte count ${index + 1}") }
+                        OutlinedButton({ clipboard.copy(path) }, modifier = place) { Text(tr("delivery_selection.copy_path",
+                            "Copy path {index}",
+                            index + 1)) }
+                        OutlinedButton({ clipboard.copy(bytes) }, modifier = place) { Text(tr("delivery_selection.copy_byte_count",
+                            "Copy byte count {index}",
+                            index + 1)) }
                     }
                 }
                 val transfer = sources.first().transfer
@@ -52,10 +58,12 @@ internal fun DeliverySelection(
                         identity?.v2?.let { "v2" to it })
                     values.forEach { (kind, hash) ->
                         SelectableInformation(clipboard) { Text("$kind · $hash") }
-                        OutlinedButton({ clipboard.copy(hash) }, modifier = button) { Text("Copy $kind hash") }
+                        OutlinedButton({ clipboard.copy(hash) }, modifier = button) { Text(tr("delivery_selection.copy_hash",
+                            "Copy {kind} hash",
+                            kind)) }
                     }
                 }
             }
         },
-        confirmButton = { OutlinedButton({ selecting = false }, modifier = button) { Text("Done selecting") } })
+        confirmButton = { OutlinedButton({ selecting = false }, modifier = button) { Text(tr("common.done_selecting", "Done selecting")) } })
 }

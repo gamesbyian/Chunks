@@ -10,6 +10,7 @@ import java.nio.file.LinkOption
 import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * App-private write-ahead log for a single publication operation.
@@ -46,7 +47,8 @@ internal class ExclusiveFsyncJournal private constructor(
                 channel.close()
                 // Creating a name might already have succeeded. Never delete
                 // it by name: an attacker or provider may have substituted it.
-                throw IOException("Could not durably establish new intent journal", failure)
+                throw IOException(tr("storage.exclusive_fsync_journal.could_not_durably_establish_new_intent_journal",
+                    "Could not durably establish new intent journal"), failure)
             }
         }
 
@@ -88,7 +90,8 @@ internal class ExclusiveFsyncJournal private constructor(
     private fun writeLine(record: String) {
         val line = ByteBuffer.wrap((record + "\n").toByteArray(Charsets.UTF_8))
         while (line.hasRemaining()) {
-            if (channel.write(line) <= 0) throw IOException("Journal write made no progress")
+            if (channel.write(line) <= 0) throw IOException(tr("storage.exclusive_fsync_journal.journal_write_made_no_progress",
+                "Journal write made no progress"))
         }
     }
 

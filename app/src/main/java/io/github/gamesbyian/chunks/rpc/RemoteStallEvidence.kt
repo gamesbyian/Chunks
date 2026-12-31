@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only exact-hash diagnostics for the owner-observed Chunks Add stall.
@@ -24,21 +25,32 @@ internal data class RemoteStallEvidence(
 
     fun explanation(): String = when {
         messageClass == MessageClass.STORAGE ->
-            "The remote client reports a storage-related problem. Inspect the exact destination, available space and account permissions in ruTorrent."
+            tr("rpc.remote_stall_evidence.the_remote_client_reports_a_storage_related",
+                "The remote client reports a storage-related problem. Inspect the exact destination, available space and account " +
+                "permissions in ruTorrent.")
         hashCheckFailed == true && !open ->
             "rTorrent could not open or hash-check this transfer. Check the destination's permissions, available space and file access in ruTorrent. Start, Stop and Recheck cannot repair unavailable storage."
         hashCheckFailed == true || messageClass == MessageClass.HASH_CHECK ->
-            "The remote client reports a hash-check problem. Inspect this transfer's recheck state in ruTorrent."
+            tr("rpc.remote_stall_evidence.the_remote_client_reports_a_hash_check",
+                "The remote client reports a hash-check problem. Inspect this transfer's recheck state in ruTorrent.")
         hashingPhase != null && hashingPhase > 0 || hashChecking == true ->
             "rTorrent is checking pieces. This read alone does not establish when activation will complete."
         awaitingMetadata == true ->
-            if (active) "Magnet metadata is still pending. The engine is active; wait for peers and metadata before verifying the payload folder."
-            else "This transfer is still a metadata placeholder. Its inactive engine cannot retrieve magnet metadata."
+            if (active) tr("rpc.remote_stall_evidence.magnet_metadata_is_still_pending_the_engine",
+                "Magnet metadata is still pending. The engine is active; wait for peers and metadata before verifying the payload " +
+                "folder.")
+            else tr("rpc.remote_stall_evidence.this_transfer_is_still_a_metadata_placeholder",
+                "This transfer is still a metadata placeholder. Its inactive engine cannot retrieve magnet metadata.")
         started && !active ->
-            "Start is requested but this exact torrent engine remains inactive. Inspect the remote client's storage, queue and per-transfer error state."
-        !open -> "This torrent is not open. Check the remote destination and storage conditions."
-        active -> "This torrent engine is active. Confirm actual received and hash-verified byte growth separately."
-        else -> "This torrent is stopped. No Start or download activity is implied."
+            tr("rpc.remote_stall_evidence.start_is_requested_but_this_exact_torrent",
+                "Start is requested but this exact torrent engine remains inactive. Inspect the remote client's storage, queue and " +
+                "per-transfer error state.")
+        !open -> tr("rpc.remote_stall_evidence.this_torrent_is_not_open_check_the",
+            "This torrent is not open. Check the remote destination and storage conditions.")
+        active -> tr("rpc.remote_stall_evidence.this_torrent_engine_is_active_confirm_actual",
+            "This torrent engine is active. Confirm actual received and hash-verified byte growth separately.")
+        else -> tr("rpc.remote_stall_evidence.this_torrent_is_stopped_no_start_or",
+            "This torrent is stopped. No Start or download activity is implied.")
     }
 }
 
@@ -47,16 +59,17 @@ internal object RemoteStallInspector {
     private val identity = Regex("[0-9a-fA-F]{40}")
 
     suspend fun inspect(remote: RTorrentRemote, hash: String): RemoteStallEvidence {
-        require(identity.matches(hash)) { "Invalid v1 transfer identity" }
+        require(identity.matches(hash)) { tr("rpc.remote_stall_evidence.invalid_v1_transfer_identity", "Invalid v1 transfer identity") }
         suspend fun guard() {
             check((remote.call("d.hash", listOf(hash)) as? String)
                 ?.equals(hash, ignoreCase = true) == true) {
-                "Selected transfer identity changed during inspection"
+                tr("rpc.remote_stall_evidence.selected_transfer_identity_changed_during_inspection",
+                    "Selected transfer identity changed during inspection")
             }
         }
         fun flag(value: Any?, field: String): Boolean {
             val n = value as? Long
-            require(n != null && n in 0L..1L) { "Invalid remote $field flag" }
+            require(n != null && n in 0L..1L) { tr("rpc.remote_stall_evidence.invalid_remote_flag", "Invalid remote {field} flag", field) }
             return n == 1L
         }
         suspend fun optional(method: String): Any? = try {
@@ -81,7 +94,7 @@ internal object RemoteStallInspector {
         val open = flag(remote.call("d.is_open", listOf(hash)), "open")
         val phase = optional("d.hashing")?.let {
             val n = it as? Long
-            require(n != null && n in 0L..3L) { "Invalid remote hashing phase" }
+            require(n != null && n in 0L..3L) { tr("rpc.remote_stall_evidence.invalid_remote_hashing_phase", "Invalid remote hashing phase") }
             n.toInt()
         }
         val hashFailure = optionalFlag("d.hashing_failed")
@@ -91,7 +104,7 @@ internal object RemoteStallInspector {
         val category = when (message) {
             null -> RemoteStallEvidence.MessageClass.UNKNOWN
             is String -> classify(message)
-            else -> error("Invalid remote message reply")
+            else -> error(tr("rpc.remote_stall_evidence.invalid_remote_message_reply", "Invalid remote message reply"))
         }
         guard()
         return RemoteStallEvidence(hash, started, active, open, phase, hashFailure,

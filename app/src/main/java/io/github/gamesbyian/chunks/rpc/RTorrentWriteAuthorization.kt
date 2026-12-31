@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import okhttp3.MediaType.Companion.toMediaType
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal val RTORRENT_XML_CONTENT_TYPE = "text/xml; charset=utf-8".toMediaType()
 
@@ -27,7 +28,9 @@ internal object RTorrentWriteAuthorization {
                         HttpRpcAuthorization.fromChallenge(it, auth, "POST", requestTarget)
                     }
             }
-            else -> throw IOException("rTorrent authentication preflight returned HTTP ${probe.status}")
+            else -> throw SignInProblem(tr("rpc.r_torrent_write_authorization.rtorrent_authentication_preflight_returned_http",
+                "rTorrent authentication preflight returned HTTP {status}",
+                probe.status))
         }
     }
 
@@ -53,8 +56,12 @@ internal object RTorrentWriteAuthorization {
             // Proxy refusal and rate limiting remain terminal.
             in 200..299, 501 -> null
             in 400..499 -> if (status == 407 || status == 429)
-                throw IOException("rTorrent write authentication preflight returned HTTP $status") else null
-            else -> throw IOException("rTorrent write authentication preflight returned HTTP $status")
+                throw SignInProblem(tr("rpc.r_torrent_write_authorization.rtorrent_write_authentication_preflight_returned_http",
+                    "rTorrent write authentication preflight returned HTTP {status}",
+                    status)) else null
+            else -> throw SignInProblem(tr("rpc.r_torrent_write_authorization.rtorrent_write_authentication_preflight_returned_http",
+                "rTorrent write authentication preflight returned HTTP {status}",
+                status))
         }
     }
 }

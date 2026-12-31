@@ -18,6 +18,7 @@ import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Last explicitly saved observation. Never an invitation, seed grant or recipient record. */
 internal data class TrackerReceipt(val hash: String, val address: String, val port: Int, val observed: Instant,
@@ -29,10 +30,12 @@ internal data class TrackerReceipt(val hash: String, val address: String, val po
     }
     override fun toString() = "Private LAN tracker receipt"
 
-    fun summary() = "Local tracker · $observed\n$hash\n$address:$port · " +
-        (if (once) "one reply attempt" else "multiple replies allowed") + "\n" +
-        (if (sent) "Seed reply written" else if (attempted) "Reply attempted, delivery uncertain" else "No completed seed reply observed") +
-        ". Download, current listener and seed status unknown."
+    fun summary() = tr("create.tracker_receipt.local_tracker_one_reply_attempt_download_current",
+        "Local tracker · {observed}\n{hash}\n{address}:{port} · {once, select, yes {one reply attempt} other {multiple replies " +
+        "allowed}}\n{detail}. Download, current listener and seed status unknown.",
+        observed, hash, address, port, once, (if (sent) tr("create.tracker_receipt.seed_reply_written", "Seed reply written") else if (attempted) tr("create.tracker_receipt.reply_attempted_delivery_uncertain",
+            "Reply attempted, delivery uncertain") else tr("create.tracker_receipt.no_completed_seed_reply_observed",
+            "No completed seed reply observed")))
 
     companion object {
         // The longest Instant is at most 40 bytes. The remaining fields are bounded ASCII.
@@ -87,7 +90,8 @@ internal fun TrackerHistory(sample: TrackerReceipt?, current: () -> Boolean) {
         if (!opened) {
             OutlinedButton({
                 if (allowed()) { opened = true; action = ReceiptAction.SHOW } else error = true
-            }) { Text(if (sample == null) "Last saved LAN tracker receipt" else "Review LAN tracker receipt") }
+            }) { Text(if (sample == null) tr("create.tracker_receipt.last_saved_lan_tracker_receipt", "Last saved LAN tracker receipt") else tr("create.tracker_receipt.review_lan_tracker_receipt",
+                "Review LAN tracker receipt")) }
         } else {
             SecureWindowFlag.Protect(activity)
             LaunchedEffect(action) {
@@ -110,26 +114,32 @@ internal fun TrackerHistory(sample: TrackerReceipt?, current: () -> Boolean) {
             if (action == ReceiptAction.IDLE && allowed()) {
                 val receipt = saved
                 if (receipt != null) {
-                    Text("Saved on this device")
+                    Text(tr("create.tracker_receipt.saved_on_this_device", "Saved on this device"))
                     Text(receipt.summary())
                     val clipboard = rememberInformationClipboard(receipt, sensitive = true) {
                         opened && saved == receipt && action == ReceiptAction.IDLE && allowed()
                     }
                     ResponsiveActionGroup(maxColumns = 2) { place ->
-                        OutlinedButton({ clipboard.copy(receipt.summary()) }, modifier = place) { Text("Copy tracker receipt") }
-                        OutlinedButton({ action = ReceiptAction.DELETE }, modifier = place) { Text("Forget tracker receipt") }
+                        OutlinedButton({ clipboard.copy(receipt.summary()) }, modifier = place) { Text(tr("create.tracker_receipt.copy_tracker_receipt",
+                            "Copy tracker receipt")) }
+                        OutlinedButton({ action = ReceiptAction.DELETE }, modifier = place) { Text(tr("create.tracker_receipt.forget_tracker_receipt",
+                            "Forget tracker receipt")) }
                     }
-                } else if (!error) Text("No readable saved receipt.")
+                } else if (!error) Text(tr("create.tracker_receipt.no_readable_saved_receipt", "No readable saved receipt."))
                 if (sample != null && sample != receipt) {
-                    Text("Latest observation")
+                    Text(tr("create.tracker_receipt.latest_observation", "Latest observation"))
                     Text(sample.summary())
                     OutlinedButton({ action = ReceiptAction.SAVE }) {
-                        Text(if (receipt == null) "Save observation on this device" else "Replace saved observation")
+                        Text(if (receipt == null) tr("create.tracker_receipt.save_observation_on_this_device",
+                            "Save observation on this device") else tr("create.tracker_receipt.replace_saved_observation",
+                            "Replace saved observation"))
                     }
                 }
             }
-            OutlinedButton({ opened = false; saved = null; error = false; action = ReceiptAction.IDLE }) { Text("Close receipt") }
+            OutlinedButton({ opened = false; saved = null; error = false; action = ReceiptAction.IDLE }) { Text(tr("create.tracker_receipt.close_receipt",
+                "Close receipt")) }
         }
-        if (error) Text("Check Local access and reopen the tracker receipt.")
+        if (error) Text(tr("create.tracker_receipt.check_local_access_and_reopen_the_tracker",
+            "Check Local access and reopen the tracker receipt."))
     }
 }

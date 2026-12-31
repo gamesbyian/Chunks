@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * BEP 52 Merkle hashing of one file, streamed: SHA-256 leaves of 16 KiB blocks (the last
@@ -36,7 +37,8 @@ internal class Bep52FileHasher(private val pieceLength: Int) {
 
     /** The pieces root and (for a file longer than a piece) its piece layer; null for an empty file. */
     fun finish(expectedLength: Long): Pair<ByteArray, ByteArray?>? {
-        check(expectedLength == length) { "v2 hashing saw a different file length" }
+        check(expectedLength == length) { tr("model.bep52_file_hasher.v2_hashing_saw_a_different_file_length",
+            "v2 hashing saw a different file length") }
         if (inBlock > 0) endBlock()
         if (length == 0L) return null
         if (length <= pieceLength) {

@@ -36,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal const val DEVICE_PREFERENCES_TAG = "chunks.options.device_preferences"
 
@@ -60,9 +61,15 @@ internal data class PreferenceComparison(val current: Map<String, String>, val o
 internal fun preferenceComparison(parsed: PortableDevicePreferences.Parsed.Ok, current: Map<String, String>): PreferenceComparison {
     val missing = parsed.values.keys.count { it !in current }
     return PreferenceComparison(current, parsed.values, "file", listOfNotNull(
-        parsed.unknown.takeIf { it > 0 }?.let { "$it not used: this version of Chunks does not have them." },
-        parsed.unusable.takeIf { it.isNotEmpty() }?.let { "Not usable values: " + it.joinToString() + "." },
-        missing.takeIf { it > 0 }?.let { "$it could not be compared: this device's value could not be read." }))
+        parsed.unknown.takeIf { it > 0 }?.let { tr("device_preferences_panel.not_used_this_version_of_chunks_does",
+            "{value} not used: this version of Chunks does not have them.",
+            it) },
+        parsed.unusable.takeIf { it.isNotEmpty() }?.let { tr("device_preferences_panel.not_usable_values",
+            "Not usable values: {value}.",
+            it.joinToString()) },
+        missing.takeIf { it > 0 }?.let { tr("device_preferences_panel.could_not_be_compared_this_devices_value",
+            "{value} could not be compared: this device's value could not be read.",
+            it) }))
 }
 
 /** Hidden Options editors stay composed. After a change made here they start again from what is saved. */
@@ -94,7 +101,8 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
     suspend fun compare(parsed: PortableDevicePreferences.Parsed?) {
         comparison = null
         when (parsed) {
-            null -> notice = "This file could not be read as device preferences."
+            null -> notice = tr("device_preferences_panel.this_file_could_not_be_read_as",
+                "This file could not be read as device preferences.")
             is PortableDevicePreferences.Parsed.Refused -> notice = parsed.reason
             is PortableDevicePreferences.Parsed.Ok -> {
                 pasted = ""
@@ -111,16 +119,20 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
 
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Column(modifier.fillMaxWidth().testTag(DEVICE_PREFERENCES_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Device preferences", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        Text("Move ${DevicePreferences.all.size} settings of this device to another one, or see which differ from their defaults. " +
-            "Not included: sign-ins, client addresses, proxies, folders, bootstrap addresses, transfers and rules.",
+        Text(tr("common.device_preferences", "Device preferences"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text(tr("device_preferences_panel.move_settings_of_this_device_to_another",
+            "Move {allCount} settings of this device to another one, or see which differ from their defaults. Not included: sign-ins, " +
+            "client addresses, proxies, folders, bootstrap addresses, transfers and rules.",
+            DevicePreferences.all.size),
             style = MaterialTheme.typography.bodySmall)
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton({ work { comparison = null; exported = DevicePreferences.read(context).takeIf { it.isNotEmpty() }
-                ?.let(PortableDevicePreferences::export).also { if (it == null) notice = "The saved preferences could not be read." } } },
-                place, enabled = !busy) { Text("Export device preferences") }
+                ?.let(PortableDevicePreferences::export).also { if (it == null) notice = tr("device_preferences_panel.the_saved_preferences_could_not_be_read",
+                    "The saved preferences could not be read.") } } },
+                place, enabled = !busy) { Text(tr("device_preferences_panel.export_device_preferences", "Export device preferences")) }
             OutlinedButton({ importing = !importing; pasted = ""; exported = null; comparison = null; notice = "" }, place, enabled = !busy) {
-                Text(if (importing) "Cancel import" else "Import device preferences")
+                Text(if (importing) tr("device_preferences_panel.cancel_import", "Cancel import") else tr("device_preferences_panel.import_device_preferences",
+                    "Import device preferences"))
             }
             OutlinedButton({ work {
                 exported = null
@@ -128,22 +140,26 @@ internal fun DevicePreferencesPanel(modifier: Modifier = Modifier) {
                 val current = DevicePreferences.read(context)
                 val unread = DevicePreferences.all.count { it.id !in current }
                 comparison = PreferenceComparison(current, DevicePreferences.all.associate { it.id to it.default }, "default",
-                    if (unread == 0) emptyList() else listOf("$unread could not be compared: this device's value could not be read."))
-            } }, place, enabled = !busy) { Text("Compare with defaults") }
+                    if (unread == 0) emptyList() else listOf(tr("device_preferences_panel.could_not_be_compared_this_devices_value_2",
+                        "{unread} could not be compared: this device's value could not be read.",
+                        unread)))
+            } }, place, enabled = !busy) { Text(tr("common.compare_with_defaults", "Compare with defaults")) }
         }
 
         exported?.let { text -> PreferenceExport(text, busy) { block -> work { notice = block() } } }
         if (importing) {
             OutlinedButton({
                 try { picker.launch(arrayOf("text/plain", "application/octet-stream")) }
-                catch (_: android.content.ActivityNotFoundException) { notice = "No document picker available." }
-            }, target, enabled = !busy) { Text("Open preferences file") }
+                catch (_: android.content.ActivityNotFoundException) { notice = tr("common.no_document_picker_available",
+                    "No document picker available.") }
+            }, target, enabled = !busy) { Text(tr("device_preferences_panel.open_preferences_file", "Open preferences file")) }
             OutlinedTextField(pasted, { pasted = it.take(PortableDevicePreferences.MAX_CHARS + 1) }, Modifier.fillMaxWidth(),
-                enabled = !busy, label = { Text("Or paste device preferences") }, maxLines = 6)
+                enabled = !busy, label = { Text(tr("device_preferences_panel.or_paste_device_preferences", "Or paste device preferences")) }, maxLines = 6)
             Button({
                 val text = pasted
                 work { compare(withContext(Dispatchers.Default) { PortableDevicePreferences.parse(text) }) }
-            }, target, enabled = !busy && pasted.isNotBlank()) { Text("Compare preferences") }
+            }, target, enabled = !busy && pasted.isNotBlank()) { Text(tr("device_preferences_panel.compare_preferences",
+                "Compare preferences")) }
         }
         comparison?.let { shown ->
             PreferenceDifferences(shown, busy) { chosen ->
@@ -171,20 +187,21 @@ private fun PreferenceExport(text: String, busy: Boolean, run: (suspend () -> St
         Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$DEVICE_PREFERENCES_TAG.text"))
     }
     ResponsiveActionGroup(maxColumns = 2) { place ->
-        OutlinedButton({ clipboard.copy(text) }, place) { Text("Copy preferences") }
+        OutlinedButton({ clipboard.copy(text) }, place) { Text(tr("device_preferences_panel.copy_preferences", "Copy preferences")) }
         OutlinedButton({ SaveFile.start(context, "chunks-device-preferences.txt", "text/plain", text.toByteArray(Charsets.US_ASCII)) },
-            place, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_save, "Save file") }
+            place, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_save, tr("common.save_file", "Save file")) }
     }
     SaveFileNotice("chunks-device-preferences.txt")
     OutlinedButton({
         run {
             try {
                 OwnedDiagnosticShare.shareReviewed(context, "chunks-device-preferences.txt", text.toByteArray(Charsets.US_ASCII),
-                    "text/plain", "device preferences") { true }
-                "Opened sharing. Saving depends on the receiving app."
-            } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { "Could not share the preferences." }
+                    "text/plain", tr("device_preferences_panel.device_preferences", "device preferences")) { true }
+                tr("common.opened_sharing_saving_depends_on_the_receiving", "Opened sharing. Saving depends on the receiving app.")
+            } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { tr("device_preferences_panel.could_not_share_the_preferences",
+                "Could not share the preferences.") }
         }
-    }, target, enabled = !busy) { Text("Share preferences file") }
+    }, target, enabled = !busy) { Text(tr("device_preferences_panel.share_preferences_file", "Share preferences file")) }
 }
 
 /** Nothing is chosen for the person, and a changed selection or reading needs a new confirmation. */
@@ -193,11 +210,15 @@ internal fun PreferenceDifferences(shown: PreferenceComparison, busy: Boolean, o
     var chosen by remember(shown) { mutableStateOf(emptySet<String>()) }
     var confirming by remember(shown) { mutableStateOf(false) }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    val other = if (shown.source == "file") "In the file" else "Default"
+    val other = if (shown.source == "file") tr("device_preferences_panel.in_the_file", "In the file") else tr("device_preferences_panel.default", "Default")
     Text(when (val count = shown.differences.size) {
-        0 -> "No differences. ${shown.same} settings are the same."
-        1 -> "1 setting differs, ${shown.same} are the same."
-        else -> "$count settings differ, ${shown.same} are the same."
+        0 -> tr("device_preferences_panel.no_differences_settings_are_the_same",
+            "No differences. {same} settings are the same.",
+            shown.same)
+        1 -> tr("device_preferences_panel.1_setting_differs_are_the_same", "1 setting differs, {same} are the same.", shown.same)
+        else -> tr("device_preferences_panel.settings_differ_are_the_same",
+            "{count} settings differ, {same} are the same.",
+            count, shown.same)
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     shown.notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
     shown.differences.forEach { field ->
@@ -209,20 +230,25 @@ internal fun PreferenceDifferences(shown: PreferenceComparison, busy: Boolean, o
             Checkbox("DevicePreferencesPanel.1", picked, null)
             Column(Modifier.weight(1f)) {
                 Text(field.label)
-                Text("Now: ${field.describe(shown.current.getValue(field.id))}", style = MaterialTheme.typography.bodySmall)
+                Text(tr("device_preferences_panel.now", "Now: {fieldDescribe}", field.describe(shown.current.getValue(field.id))), style = MaterialTheme.typography.bodySmall)
                 Text("$other: ${field.describe(shown.other.getValue(field.id))}", style = MaterialTheme.typography.bodySmall)
                 Text("${field.setting.canonicalHome.title} · ${field.owner.effect}", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
     if (chosen.isEmpty()) return
-    if (!confirming) OutlinedButton({ confirming = true }, target, enabled = !busy) { Text("Review ${chosen.size} selected") }
+    if (!confirming) OutlinedButton({ confirming = true }, target, enabled = !busy) { Text(tr("device_preferences_panel.review_selected",
+        "Review {chosenCount} selected",
+        chosen.size)) }
     else {
-        Text("Change ${chosen.size} of this device's settings to the values shown? Some can let more peers or trackers see your " +
-            "address, or allow online artwork lookups. No transfer is started or stopped.", Modifier.semantics { heading() })
+        Text(tr("device_preferences_panel.change_of_this_devices_settings_to_the",
+            "Change {chosenCount} of this device's settings to the values shown? Some can let more peers or trackers see your " +
+            "address, or allow online artwork lookups. No transfer is started or stopped.",
+            chosen.size), Modifier.semantics { heading() })
         ResponsiveActionGroup(maxColumns = 2) { place ->
-            Button({ onApply(chosen) }, place, enabled = !busy) { Text("Change selected settings") }
-            TextButton({ confirming = false }, place, enabled = !busy) { Text("Cancel") }
+            Button({ onApply(chosen) }, place, enabled = !busy) { Text(tr("device_preferences_panel.change_selected_settings",
+                "Change selected settings")) }
+            TextButton({ confirming = false }, place, enabled = !busy) { Text(tr("common.cancel", "Cancel")) }
         }
     }
 }

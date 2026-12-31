@@ -28,6 +28,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Seeds a newly created torrent from a connected client: its files go into a new folder on that client's server, the
@@ -49,7 +50,8 @@ internal object RemoteCreateSeed {
     /** Why no client can take this torrent, or null. */
     fun unsupported(request: TorrentMetainfoBuilder.Request): String? =
         if (request.entries.any { entry -> entry.path.isEmpty() || !entry.path.all(RemotePaths::safeSegment) } ||
-            !RemotePaths.safeSegment(request.name)) "A file or folder name here cannot be used safely on a server." else null
+            !RemotePaths.safeSegment(request.name)) tr("create.remote_create_seed.a_file_or_folder_name_here_cannot",
+                "A file or folder name here cannot be used safely on a server.") else null
 
     /** Whether a client can hold it: a v2 or hybrid torrent needs one that addresses it by its complete identity. */
     fun accepts(created: TorrentMetainfoBuilder.Created, client: () -> TorrentClient) =
@@ -70,8 +72,10 @@ internal object RemoteCreateSeed {
         private val hash = source.infoHash
         override suspend fun refusal(folder: String) = when {
             !operations.session(refresh = true).capabilities.containsAll(NEEDED) ->
-                "This client cannot add a stopped torrent in a chosen folder and check it."
-            operations.client.torrent(hash) != null -> "This torrent is already in that client."
+                tr("create.remote_create_seed.this_client_cannot_add_a_stopped_torrent",
+                    "This client cannot add a stopped torrent in a chosen folder and check it.")
+            operations.client.torrent(hash) != null -> tr("common.this_torrent_is_already_in_that_client",
+                "This torrent is already in that client.")
             else -> null
         }
         private suspend fun send(kind: TransferActionKind, command: suspend () -> ClientOperationOutcome) =
@@ -105,7 +109,8 @@ internal object RemoteCreateSeed {
             val now = row()
             if (now?.runState == ClientRunState.STOPPED && whole(now, created)) return ClientOperationOutcome.Verified(expected.receiptHash, now)
             // Its own check of large files outlasts the Add; the caller waits for it instead of asking for another.
-            if (now?.runState == ClientRunState.CHECKING) return ClientOperationOutcome.Pending(expected.receiptHash, now, "Checking")
+            if (now?.runState == ClientRunState.CHECKING) return ClientOperationOutcome.Pending(expected.receiptHash, now, tr("common.checking_2",
+                "Checking"))
             return send(TransferActionKind.RECHECK) { client.checkExistingData(expected) }
         }
         override suspend fun row() = registered?.let { client.reportedTransfer(it) }
@@ -140,16 +145,20 @@ internal object RemoteCreateSeed {
         } catch (cancel: CancellationException) {
             currentCoroutineContext().ensureActive()
             // The owner fence ended this run, not the caller.
-            interrupted(step, "$clientRoot/$name", "The connection changed or you stopped it.")
+            interrupted(step, "$clientRoot/$name", tr("create.remote_create_seed.the_connection_changed_or_you_stopped_it",
+                "The connection changed or you stopped it."))
         } catch (_: Exception) {
-            interrupted(step, "$clientRoot/$name", "The client could not be read.")
+            interrupted(step, "$clientRoot/$name", tr("create.remote_create_seed.the_client_could_not_be_read",
+                "The client could not be read."))
         }
     }
 
     private fun interrupted(step: Step?, folder: String, reason: String) = when (step) {
         null -> Outcome.Refused(reason)
         Step.UPLOADING -> Outcome.Refused(reason, folder)
-        else -> Outcome.Review(folder, "$reason The torrent may already be there.")
+        else -> Outcome.Review(folder, tr("create.remote_create_seed.the_torrent_may_already_be_there",
+            "{reason} The torrent may already be there.",
+            reason))
     }
 
     private suspend fun attempt(
@@ -157,73 +166,87 @@ internal object RemoteCreateSeed {
         clientRoot: String, name: String, connect: () -> SeedUpload, operations: ClientOperations,
         current: () -> Boolean, pollMillis: Long, checkLimitMillis: Long, progress: (Step, Long) -> Unit
     ): Outcome = withContext(Dispatchers.IO + RemoteWriteOwnerFence(current) + ClientOperationWriteBoundary {
-        if (!current()) throw ClientRefusedException("The connection changed or you stopped it.")
+        if (!current()) throw ClientRefusedException(tr("create.remote_create_seed.the_connection_changed_or_you_stopped_it",
+            "The connection changed or you stopped it."))
     }) {
         unsupported(request)?.let { return@withContext Outcome.Refused(it) }
         val client = operations.client
         val job = try { when {
             created.infoHashV2 == null -> V1Job(operations, ClientAddSource.TorrentFile(created.torrent))
             client is FullIdentitySeedPort -> FullJob(client, operations.client.actionEnvironment, created)
-            else -> return@withContext Outcome.Refused("This client cannot seed a v2 or hybrid torrent from here.")
-        } } catch (_: IllegalArgumentException) { return@withContext Outcome.Refused("This torrent could not be read back.") }
+            else -> return@withContext Outcome.Refused(tr("create.remote_create_seed.this_client_cannot_seed_a_v2_or",
+                "This client cannot seed a v2 or hybrid torrent from here."))
+        } } catch (_: IllegalArgumentException) { return@withContext Outcome.Refused(tr("create.remote_create_seed.this_torrent_could_not_be_read_back",
+            "This torrent could not be read back.")) }
         val folder = "$clientRoot/$name"
         val before = try { job.refusal(folder) } catch (cancel: CancellationException) { throw cancel }
-          catch (_: Exception) { "The client could not be read." }
+          catch (_: Exception) { tr("create.remote_create_seed.the_client_could_not_be_read", "The client could not be read.") }
         if (before != null) return@withContext Outcome.Refused(before)
 
         val upload = try { connect() } catch (_: IOException) {
-            return@withContext Outcome.Refused("Could not sign in to the server. Check the saved folder's sign-in.")
+            return@withContext Outcome.Refused(tr("create.remote_create_seed.could_not_sign_in_to_the_server",
+                "Could not sign in to the server. Check the saved folder's sign-in."))
         }
         val added = upload.use {
             fun undo(reason: String) = Outcome.Refused(reason, if (upload.discard()) null else folder)
             progress(Step.UPLOADING, 0)
             try { upload.send(parts(request)) { progress(Step.UPLOADING, it) } }
-            catch (failure: IOException) { return@withContext undo(failure.message ?: "The upload failed") }
-            catch (failure: SecurityException) { return@withContext undo("A source file can no longer be read") }
-            if (!current()) return@withContext undo("Upload stopped")
+            catch (failure: IOException) { return@withContext undo(failure.message ?: tr("create.remote_create_seed.the_upload_failed",
+                "The upload failed")) }
+            catch (failure: SecurityException) { return@withContext undo(tr("create.remote_create_seed.a_source_file_can_no_longer_be",
+                "A source file can no longer be read")) }
+            if (!current()) return@withContext undo(tr("common.upload_stopped", "Upload stopped"))
             progress(Step.ADDING, 0)
             val result = job.add(folder)
             if (result is ClientOperationOutcome.Refused) return@withContext undo(result.reason)
             result
         }
         if (added is ClientOperationOutcome.Uncertain)
-            return@withContext Outcome.Review(folder, "The client's reply was lost, so the torrent may be there.")
+            return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_clients_reply_was_lost_so_the",
+                "The client's reply was lost, so the torrent may be there."))
         fun here(row: ClientTorrent?) = row != null &&
             ClientHashes.sameDirectory(row.downloadDirectory, folder)
         val registered = (added as? ClientOperationOutcome.Verified)?.observed ?: (added as? ClientOperationOutcome.Pending)?.observed
-        if (!here(registered)) return@withContext Outcome.Review(folder, "The client did not confirm the torrent in this folder." +
-            // rTorrent acknowledges the Add, then drops the torrent without a word.
-            if (registered == null && request.trackerTiers.isEmpty()) " Some clients take no torrent without trackers while DHT is off." else "")
+        if (!here(registered)) return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_client_did_not_confirm_the_torrent",
+            "The client did not confirm the torrent in this folder.{registered, select, yes { Some clients take no torrent without " +
+            "trackers while DHT is off.} other {}}",
+            registered == null && request.trackerTiers.isEmpty()))
 
         progress(Step.CHECKING, 0)
         val requested = job.check()
         if (requested is ClientOperationOutcome.Refused || requested is ClientOperationOutcome.Uncertain)
-            return@withContext Outcome.Review(folder, "The torrent was added, but the client did not accept a full check.")
+            return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_torrent_was_added_but_the_client",
+                "The torrent was added, but the client did not accept a full check."))
         val began = System.nanoTime()
         var checked = false
         var settled = 0
         while (true) {
             val row = read(job)
-            if (!here(row)) return@withContext Outcome.Review(folder, "The torrent changed on the client during its check.")
+            if (!here(row)) return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_torrent_changed_on_the_client_during",
+                "The torrent changed on the client during its check."))
             requireNotNull(row)
             if (row.runState == ClientRunState.CHECKING) { checked = true; settled = 0 } else {
                 if (row.runState.started == true)
-                    return@withContext Outcome.Review(folder, "The torrent was started by something else before its check finished.")
+                    return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_torrent_was_started_by_something_else",
+                        "The torrent was started by something else before its check finished."))
                 if (whole(row, created)) break
                 // A client may answer before its queued check begins, so a short wait proves nothing.
                 if (++settled >= if (checked) SETTLED else UNSTARTED) return@withContext Outcome.Review(folder,
-                    "The client did not confirm every piece. The torrent is stopped there and nothing was downloaded.")
+                    tr("create.remote_create_seed.the_client_did_not_confirm_every_piece",
+                        "The client did not confirm every piece. The torrent is stopped there and nothing was downloaded."))
             }
             progress(Step.CHECKING, row.completedBytes ?: 0)
             if (System.nanoTime() - began > checkLimitMillis * 1_000_000)
-                return@withContext Outcome.Review(folder, "The client is still checking. Start the torrent there once it is complete.")
+                return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_client_is_still_checking_start_the",
+                    "The client is still checking. Start the torrent there once it is complete."))
             delay(pollMillis)
         }
 
         progress(Step.STARTING, created.totalBytes)
         val row = job.start(folder)
         if (!here(row) || row == null || !whole(row, created))
-            return@withContext Outcome.Review(folder, "Every piece matched, but the client did not confirm Start.")
+            return@withContext Outcome.Review(folder, tr("create.remote_create_seed.every_piece_matched_but_the_client_did",
+                "Every piece matched, but the client did not confirm Start."))
         Outcome.Started(folder, row.runState == ClientRunState.SEEDING)
     }
 

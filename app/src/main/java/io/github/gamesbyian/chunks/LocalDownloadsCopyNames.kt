@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.gamesbyian.chunks.model.LibraryCopyFile
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What each completed file would be called in the one Downloads folder that all copies share. */
 internal object LocalDownloadsCopyNames {
@@ -40,5 +41,7 @@ internal object LocalDownloadsCopyNames {
     }
 
     fun shortage(free: Long?, bytes: Long): String? = if (free == null || bytes <= free - SPACE_MARGIN) null
-        else "The copies need ${Units.bytes(bytes)} and this device has ${Units.bytes(free)} free. Nothing was copied."
+        else tr("local_downloads_copy_names.the_copies_need_and_this_device_has",
+            "The copies need {bytes} and this device has {free} free. Nothing was copied.",
+            Units.bytes(bytes), Units.bytes(free))
 }

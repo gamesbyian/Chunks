@@ -22,12 +22,13 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import io.github.gamesbyian.chunks.model.UnifiedTransferQueryResult
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun combinedGroupingLabel(query: UnifiedTransferQuery, byType: Boolean = false) = when {
-    byType -> "By type"
-    query.groupByStatus -> "By status"
-    query.groupByEnvironment -> "By client"
-    else -> "Together"
+    byType -> tr("common.by_type", "By type")
+    query.groupByStatus -> tr("common.by_status", "By status")
+    query.groupByEnvironment -> tr("common.by_client", "By client")
+    else -> tr("common.together", "Together")
 }
 
 /**
@@ -48,8 +49,8 @@ internal fun combinedStatusGroups(result: UnifiedTransferQueryResult): Map<Strin
     val locked = result.sources.filter { it.availability == EnvironmentAvailability.LOCKED }.map { it.environment }.toSet()
     return result.transfers.filterNot { it.key.environment in locked }.groupBy { row ->
         when {
-            row.key.environment !in currentSources -> "Status needs refresh"
-            row.hasError -> "Needs attention"
+            row.key.environment !in currentSources -> tr("combined_transfer_grouping.status_needs_refresh", "Status needs refresh")
+            row.hasError -> tr("common.needs_attention", "Needs attention")
             else -> combinedReportedRowState(row, fresh = true)
         }
     }.toSortedMap()
@@ -105,7 +106,7 @@ private fun TransferGroupHeading(name: String, count: Int, leading: @Composable 
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         leading()
-        Text("$name · $count shown", style = MaterialTheme.typography.titleMedium,
+        Text(tr("combined_transfer_grouping.shown", "{name} · {count} shown", name, count), style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
     }
 }

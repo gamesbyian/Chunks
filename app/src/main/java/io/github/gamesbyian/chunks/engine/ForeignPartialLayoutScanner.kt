@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only, bounded detection of other BitTorrent clients' incomplete-file
@@ -79,17 +80,19 @@ internal object ForeignPartialLayoutScanner {
      * files. Unsafe layouts yield [Result.Unknown].
      */
     fun scan(root: File, relativePaths: List<String>, suffix: String? = null): Result {
-        if (suffix != null && !validSuffix(suffix)) return Result.Unknown("Unsupported partial file suffix")
+        if (suffix != null && !validSuffix(suffix)) return Result.Unknown(tr("engine.foreign_partial_layout_scanner.unsupported_partial_file_suffix",
+            "Unsupported partial file suffix"))
         if (relativePaths.isEmpty() || relativePaths.size > MAX_DECLARED_PATHS)
-            return Result.Unknown("Payload path count is unsupported")
+            return Result.Unknown(tr("common.payload_path_count_is_unsupported", "Payload path count is unsupported"))
         val base: Path = try {
             val lexical = root.toPath().toAbsolutePath()
-            if (lexical.any { it.toString() == ".." }) return Result.Unknown("Download root contains parent traversal")
+            if (lexical.any { it.toString() == ".." }) return Result.Unknown(tr("common.download_root_contains_parent_traversal",
+                "Download root contains parent traversal"))
             val normal = lexical.normalize()
             if (!Files.isDirectory(normal, LinkOption.NOFOLLOW_LINKS))
-                return Result.Unknown("Download root is unavailable or indirect")
+                return Result.Unknown(tr("common.download_root_is_unavailable_or_indirect", "Download root is unavailable or indirect"))
             normal.toRealPath()
-        } catch (_: Exception) { return Result.Unknown("Download root cannot be inspected") }
+        } catch (_: Exception) { return Result.Unknown(tr("common.download_root_cannot_be_inspected", "Download root cannot be inspected")) }
 
         val found = ArrayList<Candidate>()
         val importableByDeclared = HashMap<String, Int>()
@@ -101,15 +104,16 @@ internal object ForeignPartialLayoutScanner {
             aria2Seen += top
             try {
                 aria2Control(base, top)?.let { found += Candidate(top, top + Kind.ARIA2_CONTROL.suffix, Kind.ARIA2_CONTROL, it) }
-            } catch (_: Exception) { return Result.Unknown("Torrent payload path cannot be inspected") }
+            } catch (_: Exception) { return Result.Unknown(tr("common.torrent_payload_path_cannot_be_inspected",
+                "Torrent payload path cannot be inspected")) }
         }
         for (relative in relativePaths) {
             if (relative.isBlank() || relative.length > 4096 || relative.startsWith('/') ||
                 relative.contains('\\') || relative.any { it.code < 32 || it.code == 127 })
-                return Result.Unknown("Torrent contains an ambiguous payload path")
+                return Result.Unknown(tr("common.torrent_contains_an_ambiguous_payload_path", "Torrent contains an ambiguous payload path"))
             val segments = relative.split('/')
             if (segments.any { it.isEmpty() || it == "." || it == ".." })
-                return Result.Unknown("Torrent payload path is not a relative child")
+                return Result.Unknown(tr("common.torrent_payload_path_is_not_a_relative", "Torrent payload path is not a relative child"))
             try {
                 // Walk parents without crossing links; a missing parent means no sibling can exist.
                 var dir: Path = base
@@ -118,9 +122,11 @@ internal object ForeignPartialLayoutScanner {
                     dir = dir.resolve(segment)
                     val parent = dir.readPayloadAttributes()
                     if (parent == null) { parentsOk = false; break }
-                    if (parent.isSymbolicLink) return Result.Unknown("Torrent payload path crosses a symbolic link")
+                    if (parent.isSymbolicLink) return Result.Unknown(tr("common.torrent_payload_path_crosses_a_symbolic_link",
+                        "Torrent payload path crosses a symbolic link"))
                     if (!parent.isDirectory)
-                        return Result.Unknown("Torrent payload parent is not a directory")
+                        return Result.Unknown(tr("common.torrent_payload_parent_is_not_a_directory",
+                            "Torrent payload parent is not a directory"))
                 }
                 if (!parentsOk) continue
                 val exact = dir.resolve(segments.last())
@@ -150,7 +156,7 @@ internal object ForeignPartialLayoutScanner {
                         sharedOrUnknownLinks = kind.importable && stamp == null, reviewed = stamp)
                 }
             } catch (_: Exception) {
-                return Result.Unknown("Torrent payload path cannot be inspected")
+                return Result.Unknown(tr("common.torrent_payload_path_cannot_be_inspected", "Torrent payload path cannot be inspected"))
             }
         }
         val ambiguous = importableByDeclared.filterValues { it > 1 }.keys

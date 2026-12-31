@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.model
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipFile
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only central-directory inspection for a *local staged file*.
@@ -21,10 +22,11 @@ object ZipArchiveInventory {
         /** Lists the members of an archive with encrypted ones, which [ZipFile] cannot open. Null refuses them. */
         encryptedMembers: ((File) -> List<ZipMemberDescriptor>)? = null
     ): ZipPreflightResult {
-        require(maxInputBytes > 0) { "Invalid input byte limit" }
+        require(maxInputBytes > 0) { tr("model.zip_archive_inventory.invalid_input_byte_limit", "Invalid input byte limit") }
         val length = stagedZip.length()
         if (!stagedZip.isFile || length <= 0 || length > maxInputBytes)
-            return blocked("ZIP file is missing, empty or beyond the local preview size limit")
+            return blocked(tr("model.zip_archive_inventory.zip_file_is_missing_empty_or_beyond",
+                "ZIP file is missing, empty or beyond the local preview size limit"))
 
         return try {
             // ZipEntry omits Unix file-type metadata. Refuse links/special files
@@ -32,7 +34,8 @@ object ZipArchiveInventory {
             val scan = ZipCentralDirectoryTypes.scan(stagedZip, limits.maxEntries)
             if (scan.reason != null) return blocked(scan.reason)
             if (scan.encrypted) return if (encryptedMembers == null)
-                blocked("Encrypted ZIP entries are not supported by local preflight")
+                blocked(tr("model.zip_archive_inventory.encrypted_zip_entries_are_not_supported_by",
+                    "Encrypted ZIP entries are not supported by local preflight"))
                 else ZipEntryPreflight.inspect(encryptedMembers(stagedZip), limits)
             ZipFile(stagedZip).use { archive ->
                 val entries = ArrayList<ZipMemberDescriptor>()
@@ -49,9 +52,11 @@ object ZipArchiveInventory {
                 ZipEntryPreflight.inspect(entries, limits)
             }
         } catch (_: IOException) {
-            blocked("ZIP central directory is invalid or could not be read")
+            blocked(tr("model.zip_archive_inventory.zip_central_directory_is_invalid_or_could",
+                "ZIP central directory is invalid or could not be read"))
         } catch (_: SecurityException) {
-            blocked("ZIP file cannot be read with the current permissions")
+            blocked(tr("model.zip_archive_inventory.zip_file_cannot_be_read_with_the",
+                "ZIP file cannot be read with the current permissions"))
         }
     }
 

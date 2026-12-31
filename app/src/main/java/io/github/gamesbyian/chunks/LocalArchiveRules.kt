@@ -27,14 +27,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun archiveRuleTitle(rule: LocalArchiveRule): String = when (rule) {
     is LocalArchiveRule.Place -> when (rule.kind) {
-        LocalPlaceKind.PUBLIC_DOWNLOADS -> "Downloads/${LocalDownloadPlaces.PUBLIC_FOLDER_NAME}"
-        LocalPlaceKind.APP_STORAGE -> "the Chunks app folder"
-        LocalPlaceKind.REMOVABLE_APP_STORAGE -> "the SD card folder"
+        LocalPlaceKind.PUBLIC_DOWNLOADS -> tr("local_archive_rules.downloads",
+            "Downloads/{publicFOLDERNAME}",
+            LocalDownloadPlaces.PUBLIC_FOLDER_NAME)
+        LocalPlaceKind.APP_STORAGE -> tr("local_archive_rules.the_chunks_app_folder", "the Chunks app folder")
+        LocalPlaceKind.REMOVABLE_APP_STORAGE -> tr("local_archive_rules.the_sd_card_folder", "the SD card folder")
     }
-    is LocalArchiveRule.Collection -> "the collection ${rule.name}"
+    is LocalArchiveRule.Collection -> tr("local_archive_rules.the_collection", "the collection {ruleName}", rule.name)
 }
 
 /** Rules that could be added: this device's folders and collections known on this device. Reads only. */
@@ -81,7 +84,7 @@ internal fun LocalArchiveRules(settings: LocalArchiveAutomaticSettings, visible:
         choices = try { withContext(Dispatchers.IO) { LocalArchiveRuleChoices.read(app, settings) } }
         catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) {
-            message = "Could not read the archive rules."
+            message = tr("local_archive_rules.could_not_read_the_archive_rules", "Could not read the archive rules.")
             null
         }
     }
@@ -92,9 +95,12 @@ internal fun LocalArchiveRules(settings: LocalArchiveAutomaticSettings, visible:
             try {
                 val saved = withContext(Dispatchers.IO) { settings.setRule(rule, present, epoch) }
                 message = when {
-                    !saved -> "Could not confirm the archive rule. No rule applies until one is saved."
-                    present -> "Rule added for ${archiveRuleTitle(rule)}."
-                    else -> "Rule removed for ${archiveRuleTitle(rule)}. Files already saved stay."
+                    !saved -> tr("local_archive_rules.could_not_confirm_the_archive_rule_no",
+                        "Could not confirm the archive rule. No rule applies until one is saved.")
+                    present -> tr("local_archive_rules.rule_added_for", "Rule added for {archiveRuleTitle}.", archiveRuleTitle(rule))
+                    else -> tr("local_archive_rules.rule_removed_for_files_already_saved_stay",
+                        "Rule removed for {archiveRuleTitle}. Files already saved stay.",
+                        archiveRuleTitle(rule))
                 }
                 reads++
             } finally { busy = false }
@@ -102,7 +108,7 @@ internal fun LocalArchiveRules(settings: LocalArchiveAutomaticSettings, visible:
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedButton(onClick = { open = !open; message = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (open) "Hide archive rules" else "Review archive rules")
+            Text(if (open) tr("local_archive_rules.hide_archive_rules", "Hide archive rules") else tr("local_archive_rules.review_archive_rules", "Review archive rules"))
         }
         val shown = choices
         if (open && shown != null) LocalArchiveRuleList(shown, !busy, ::change)
@@ -114,19 +120,19 @@ internal fun LocalArchiveRules(settings: LocalArchiveAutomaticSettings, visible:
 private fun LocalArchiveRuleList(
     choices: LocalArchiveRuleChoices, enabled: Boolean, change: (LocalArchiveRule, Boolean) -> Unit
 ) {
-    Text("A rule allows automatic extraction for every Local transfer in a folder or collection, now and later, " +
-        "including after a restart. The switches above still decide whether and when it runs. You can turn off a " +
-        "single transfer in its archive review.", style = MaterialTheme.typography.bodySmall)
-    if (choices.saved.isEmpty()) Text("No archive rules.", style = MaterialTheme.typography.bodyMedium)
+    Text(tr("local_archive_rules.a_rule_allows_automatic_extraction_for_every",
+        "A rule allows automatic extraction for every Local transfer in a folder or collection, now and later, including after a " +
+        "restart. The switches above still decide whether and when it runs. You can turn off a single transfer in its archive review."), style = MaterialTheme.typography.bodySmall)
+    if (choices.saved.isEmpty()) Text(tr("local_archive_rules.no_archive_rules", "No archive rules."), style = MaterialTheme.typography.bodyMedium)
     choices.saved.forEach { rule ->
         if (rule is LocalArchiveRule.Place) Text(rule.root, style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { change(rule, false) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Remove rule for ${archiveRuleTitle(rule)}")
+            Text(tr("local_archive_rules.remove_rule_for", "Remove rule for {archiveRuleTitle}", archiveRuleTitle(rule)))
         }
     }
     choices.available.forEach { rule ->
         OutlinedButton(onClick = { change(rule, true) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Always extract in ${archiveRuleTitle(rule)}")
+            Text(tr("local_archive_rules.always_extract_in", "Always extract in {archiveRuleTitle}", archiveRuleTitle(rule)))
         }
     }
 }

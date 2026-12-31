@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O104: private partial copies left by SFTP and WebDAV reads that stopped, kept so the read can continue. One whose
@@ -86,22 +87,26 @@ internal fun LocalUnfinishedCopiesPanel() {
             val seen = withContext(Dispatchers.IO) { LocalUnfinishedCopies.find(context.cacheDir) }
             found = seen?.takeIf { it.idle.isNotEmpty() }
             message = when {
-                seen == null -> "Couldn't check for unfinished copies."
+                seen == null -> tr("local_unfinished_copies.couldnt_check_for_unfinished_copies", "Couldn't check for unfinished copies.")
                 seen.idle.isNotEmpty() -> null
-                seen.recent > 0 -> "Only copies used in the last 15 minutes. They are left alone."
-                else -> "No unfinished copies."
+                seen.recent > 0 -> tr("local_unfinished_copies.only_copies_used_in_the_last_15",
+                    "Only copies used in the last 15 minutes. They are left alone.")
+                else -> tr("local_unfinished_copies.no_unfinished_copies", "No unfinished copies.")
             }
         }
     }, enabled = !working, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("unfinished-copies.check")) {
-        GlyphLabel(R.drawable.chunks_glyph_copy, "Check unfinished server copies")
+        GlyphLabel(R.drawable.chunks_glyph_copy, tr("local_unfinished_copies.check_unfinished_server_copies",
+            "Check unfinished server copies"))
     }
     found?.let { shown ->
         UnfinishedCopies(shown, !working, { found = null }) {
             work {
                 val text = withContext(Dispatchers.IO) {
                     val gone = LocalUnfinishedCopies.remove(context.cacheDir, shown.idle) { isActive }
-                    "Removed ${gone.size} of ${shown.idle.size} unfinished copies · ${Units.bytes(gone.sumOf { it.allocated })}." +
-                        (if (gone.size < shown.idle.size) " The rest changed or could not be removed." else "")
+                    tr("local_unfinished_copies.removed_of_unfinished_copies_the_rest_changed",
+                        "Removed {goneCount} of {idleCount} unfinished copies · {sumOf}.{goneCount2, select, yes { The rest changed " +
+                        "or could not be removed.} other {}}",
+                        gone.size, shown.idle.size, Units.bytes(gone.sumOf { it.allocated }), gone.size < shown.idle.size)
                 }
                 found = null
                 message = text
@@ -117,16 +122,21 @@ internal fun LocalUnfinishedCopiesPanel() {
 @Composable
 private fun UnfinishedCopies(found: LocalUnfinishedCopies.Found, enabled: Boolean, keep: () -> Unit, remove: () -> Unit) {
     val count = found.idle.size
-    Text("$count unfinished ${if (count == 1) "copy" else "copies"} · ${Units.bytes(found.allocated)}. " +
-        "Chunks keeps the part it already read from an SFTP or WebDAV server so the copy can continue. " +
-        "Without it, that copy starts again from the beginning. Your transfers, saved files, server files and delivery " +
-        "history are not affected." +
-        (if (found.recent > 0) " ${found.recent} used in the last 15 minutes will be kept." else ""),
+    Text(tr("local_unfinished_copies.unfinished_copy_chunks_keeps_the_part_it",
+        "{count} unfinished {count, plural, one {copy} other {copies}} · {allocated}. Chunks keeps the part it already read from an " +
+        "SFTP or WebDAV server so the copy can continue. Without it, that copy starts again from the beginning. Your transfers, saved " +
+        "files, server files and delivery history are not affected.{detail}",
+        count, Units.bytes(found.allocated), (if (found.recent > 0) tr("local_unfinished_copies.used_in_the_last_15_minutes_will",
+            " {recent} used in the last 15 minutes will be kept.",
+            found.recent) else "")),
         style = MaterialTheme.typography.bodySmall)
     Button(onClick = remove, enabled = enabled, colors = ButtonDefaults.buttonColors(
         containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("unfinished-copies.remove")) {
-        Text(if (count == 1) "Remove 1 unfinished copy" else "Remove $count unfinished copies")
+        Text(if (count == 1) tr("local_unfinished_copies.remove_1_unfinished_copy", "Remove 1 unfinished copy") else tr("local_unfinished_copies.remove_unfinished_copies",
+            "Remove {count} unfinished copies",
+            count))
     }
-    OutlinedButton(onClick = keep, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Keep them") }
+    OutlinedButton(onClick = keep, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("common.keep_them",
+        "Keep them")) }
 }

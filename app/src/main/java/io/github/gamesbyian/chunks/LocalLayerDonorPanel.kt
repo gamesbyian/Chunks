@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalLayerDonorPanel(
@@ -28,7 +29,9 @@ internal fun LocalLayerDonorPanel(
     val resolver = androidx.compose.ui.platform.LocalContext.current.applicationContext.contentResolver
     val allowed by rememberUpdatedState(authorized)
     LocalLayerSourcePicker(engine, row, enabled, busy) { chosen, total, problem ->
-        val extra = if (documents.isEmpty()) "" else " and ${documents.size} selected documents"
+        val extra = if (documents.isEmpty()) "" else tr("local_layer_donor_panel.and_selected_documents",
+            " and {documentsCount} selected documents",
+            documents.size)
         OutlinedButton(enabled = enabled && chosen.size + documents.size <= LocalPeerLayers.MAX_COPIES,
             modifier = touch, onClick = {
             if (!allowed()) return@OutlinedButton
@@ -45,12 +48,16 @@ internal fun LocalLayerDonorPanel(
                         }
                     }
                     if (result != null && allowed() && LocalEngineHolder.current() === engine) confirmed(result)
-                    else problem("Could not verify every required layer against the selected transfers. Nothing was saved.")
+                    else problem(tr("local_layer_donor_panel.could_not_verify_every_required_layer_against",
+                        "Could not verify every required layer against the selected transfers. Nothing was saved."))
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { problem("Could not read the selected files. Nothing was saved.") }
+                catch (_: Exception) { problem(tr("local_layer_donor_panel.could_not_read_the_selected_files_nothing",
+                    "Could not read the selected files. Nothing was saved.")) }
                 finally { busy(false) }
             }
-        }) { Text("Read $total bytes$extra and rebuild definition") }
+        }) { Text(tr("local_layer_donor_panel.read_bytes_and_rebuild_definition",
+            "Read {total} bytes{extra} and rebuild definition",
+            total, extra)) }
     }
 }
 
@@ -73,16 +80,23 @@ internal fun LocalLayerSourcePicker(
         selected = emptyList()
         input = ""
         problem = ""
-    }) { Text(if (expanded) "Close Local source selection" else "Use files from stopped Local transfers") }
+    }) { Text(if (expanded) tr("local_layer_donor_panel.close_local_source_selection", "Close Local source selection") else tr("local_layer_donor_panel.use_files_from_stopped_local_transfers",
+        "Use files from stopped Local transfers")) }
     if (!expanded) return
-    Text("Enter one public source hash at a time. Finding files checks names, sizes and native piece records only. " +
-        "Selected files stay on the list when you search another source. Rebuilding reads up to 32 selected files (64 GiB total). All transfers stay stopped.")
-    Text("For a missing file, select partial copies from different stopped transfers. Chunks groups equal-size partial files by their v2 file roots or matching v1 piece hashes and combines their pieces in memory. Their verified pieces must cover the whole file and agree with every source. Nothing is written to them.")
+    Text(tr("local_layer_donor_panel.enter_one_public_source_hash_at_a",
+        "Enter one public source hash at a time. Finding files checks names, sizes and native piece records only. Selected files stay " +
+        "on the list when you search another source. Rebuilding reads up to 32 selected files (64 GiB total). All transfers stay " +
+        "stopped."))
+    Text(tr("local_layer_donor_panel.for_a_missing_file_select_partial_copies",
+        "For a missing file, select partial copies from different stopped transfers. Chunks groups equal-size partial files by their " +
+        "v2 file roots or matching v1 piece hashes and combines their pieces in memory. Their verified pieces must cover the whole " +
+        "file and agree with every source. Nothing is written to them."))
     OutlinedTextField(input, { value ->
         input = value.takeIf { it.length <= 110 && !it.contains('?') }.orEmpty()
         files = emptyList()
         problem = ""
-    }, enabled = enabled, singleLine = true, label = { Text("Full v1 or v2 source hash") })
+    }, enabled = enabled, singleLine = true, label = { Text(tr("local_layer_donor_panel.full_v1_or_v2_source_hash",
+        "Full v1 or v2 source hash")) })
     val digest = LocalStoppedSwarmReview.sourceInput(input)?.takeIf { LocalStoppedSwarmReview.sourceTopics(it) != null }
     OutlinedButton(enabled = enabled && digest != null, modifier = touch, onClick = {
         if (digest != null && enabled) {
@@ -96,13 +110,14 @@ internal fun LocalLayerSourcePicker(
                             isActive && LocalEngineHolder.current() === engine
                         }
                     }
-                    if (files.isEmpty()) problem = "No independent file with verified pieces of a matching size was found."
+                    if (files.isEmpty()) problem = tr("local_layer_donor_panel.no_independent_file_with_verified_pieces_of",
+                        "No independent file with verified pieces of a matching size was found.")
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { problem = "Could not verify this source." }
+                catch (_: Exception) { problem = tr("local_layer_donor_panel.could_not_verify_this_source", "Could not verify this source.") }
                 finally { busy(false) }
             }
         }
-    }) { Text("Find Local files with verified pieces") }
+    }) { Text(tr("local_layer_donor_panel.find_local_files_with_verified_pieces", "Find Local files with verified pieces")) }
     if (problem.isNotEmpty()) Text(problem)
     val total = selected.sumOf { it.job.readSize }
     files.firstOrNull()?.job?.let { job -> Text("${job.key.storedIdentity()}\n${job.place}") }
@@ -115,23 +130,29 @@ internal fun LocalLayerSourcePicker(
                 selected = selected + file
                 problem = ""
             }) {
-            Text((if (included) "Already selected · " else "Include ") + file.file.path + " · ${file.file.doneBytes} of ${file.job.readSize} bytes verified")
+            Text(tr("local_layer_donor_panel.of_bytes_verified",
+                "{detail} · {doneBytes} of {readSize} bytes verified",
+                (if (included) tr("local_layer_donor_panel.already_selected", "Already selected · ") else tr("local_layer_donor_panel.include", "Include ")) + file.file.path, file.file.doneBytes, file.job.readSize))
         }
     }
     if (selected.isNotEmpty()) {
-        Text("Selected files · ${selected.size} of ${LocalPeerLayers.MAX_COPIES}")
+        Text(tr("local_layer_donor_panel.selected_files_of",
+            "Selected files · {selectedCount} of {maxCOPIES}",
+            selected.size, LocalPeerLayers.MAX_COPIES))
         for (file in selected) {
             Text("${file.job.key.storedIdentity()}\n${file.job.place}")
             OutlinedButton(enabled = enabled, modifier = touch, onClick = {
                 selected = selected - file
                 problem = ""
-            }) { Text("Exclude ${file.file.path} · ${file.job.readSize} bytes") }
+            }) { Text(tr("local_layer_donor_panel.exclude_bytes", "Exclude {path} · {readSize} bytes", file.file.path, file.job.readSize)) }
         }
     }
     if (selected.isEmpty()) return
     val partial = selected.filter { sample -> sample.have.any { !it } }
     if (LocalStoppedSwarmReview.partialGroups(partial) == null) {
-        Text("Choose each partial file from at least two different transfers. For several files of the same size, choose sources with matching v2 file roots or the same v1 piece size and hashes.")
+        Text(tr("local_layer_donor_panel.choose_each_partial_file_from_at_least",
+            "Choose each partial file from at least two different transfers. For several files of the same size, choose sources with " +
+            "matching v2 file roots or the same v1 piece size and hashes."))
         return
     }
     action(selected, total) { problem = it }

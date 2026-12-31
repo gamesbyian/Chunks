@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.RemoteSmartConnect
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What the Connect screen knows about the current or last discovery run. */
 internal data class ConnectionDiagnostics(
@@ -30,7 +31,9 @@ internal data class ConnectionDiagnostics(
         fun progress(index: Int, total: Int, candidate: RemoteSmartConnect.Candidate): String {
             val path = try { java.net.URI(candidate.endpoint).rawPath.orEmpty().ifEmpty { "/" } }
                 catch (_: Exception) { "/" }
-            return "Checking $index of $total: ${candidate.description} ($path)"
+            return tr("connection_diagnostics.checking_of",
+                "Checking {index} of {total}: {candidateDescription} ({path})",
+                index, total, candidate.description, path)
         }
     }
 }
@@ -54,7 +57,7 @@ internal fun ConnectionDiagnosticsPanel(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Cancel connection check")
+                Text(tr("common.cancel_connection_check", "Cancel connection check"))
             }
         }
         if (!loading && diagnostics.attempts.isNotEmpty()) {
@@ -62,14 +65,14 @@ internal fun ConnectionDiagnosticsPanel(
                 onClick = { showAttempts = !showAttempts },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .semantics {
-                        stateDescription = if (showAttempts) "Expanded" else "Collapsed"
+                        stateDescription = if (showAttempts) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
                     }
             ) {
-                Text(if (showAttempts) "Hide connection attempts" else
-                    "What Chunks tried (${diagnostics.attempts.size})")
+                Text(if (showAttempts) tr("connection_diagnostics.hide_connection_attempts", "Hide connection attempts") else
+                    tr("connection_diagnostics.what_chunks_tried", "What Chunks tried ({attemptsCount})", diagnostics.attempts.size))
             }
             if (showAttempts) {
-                Text("What Chunks tried", style = MaterialTheme.typography.titleSmall)
+                Text(tr("connection_diagnostics.what_chunks_tried_2", "What Chunks tried"), style = MaterialTheme.typography.titleSmall)
                 diagnostics.attempts.forEach { attempt ->
                     Text("• ${attempt.description} (${attempt.path}): ${attempt.outcome}",
                         style = MaterialTheme.typography.bodySmall)
@@ -77,7 +80,7 @@ internal fun ConnectionDiagnosticsPanel(
             }
         }
         if (!loading && diagnostics.advice.isNotEmpty()) {
-            Text("Try next", style = MaterialTheme.typography.titleSmall)
+            Text(tr("connection_diagnostics.try_next", "Try next"), style = MaterialTheme.typography.titleSmall)
             diagnostics.advice.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
         }
     }

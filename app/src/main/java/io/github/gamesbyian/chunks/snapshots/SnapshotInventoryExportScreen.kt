@@ -40,6 +40,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * First user-facing, non-destructive snapshot slice. Covers precisely the
@@ -110,41 +111,43 @@ internal fun SnapshotInventoryExportScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Back to transfers")
+            Text(tr("common.back_to_transfers", "Back to transfers"))
         }
-        Text("Save transfer snapshot", style = MaterialTheme.typography.headlineMedium)
+        Text(tr("snapshots.snapshot_inventory_export_screen.save_transfer_snapshot", "Save transfer snapshot"), style = MaterialTheme.typography.headlineMedium)
         Text(
-            "This snapshot records transfer names and exact infohashes from the " +
-                "currently loaded '$view' client view. You can explicitly request " +
-                "verified original .torrent definitions if the remote client supports them. " +
-                "Downloaded files and payload bytes are never included.",
+            tr("snapshots.snapshot_inventory_export_screen.this_snapshot_records_transfer_names_and_exact",
+                "This snapshot records transfer names and exact infohashes from the currently loaded '{view}' client view. You can " +
+                "explicitly request verified original .torrent definitions if the remote client supports them. Downloaded files and " +
+                "payload bytes are never included.",
+                view),
             style = MaterialTheme.typography.bodyLarge
         )
         if (stale || loading || snapshotRevision <= 0) {
             Text(
-                "The remote inventory is not currently fresh. Return to transfers " +
-                    "and Refresh before saving.",
+                tr("snapshots.snapshot_inventory_export_screen.the_remote_inventory_is_not_currently_fresh",
+                    "The remote inventory is not currently fresh. Return to transfers and Refresh before saving."),
                 color = MaterialTheme.colorScheme.error
             )
         }
         SnapshotPart(part, parts.size, !busy) { part = it; result = null }
         if (captured != null) {
             Text(
-                "Observed: ${captured.sourceCount} transfers in '$view'. " +
-                    "Recorded: ${captured.inventoriedCount}. " +
-                    "Omitted: ${captured.omitted.size}. " +
+                tr("snapshots.snapshot_inventory_export_screen.observed_transfers_in_recorded_omitted_recoverable_befor",
+                    "Observed: {sourceCount} transfers in '{view}'. Recorded: {inventoriedCount}. Omitted: {omittedCount}. " +
                     "Recoverable before optional Source reads: 0.",
+                    captured.sourceCount, view, captured.inventoriedCount, captured.omitted.size),
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                "Source queue revision: $snapshotRevision. " +
-                    "This snapshot reflects one loaded view, not necessarily " +
-                    "every transfer on the remote client."
+                tr("snapshots.snapshot_inventory_export_screen.source_queue_revision_this_snapshot_reflects_one",
+                    "Source queue revision: {snapshotRevision}. This snapshot reflects one loaded view, not necessarily every " +
+                    "transfer on the remote client.",
+                    snapshotRevision)
             )
             if (captured.omitted.isNotEmpty()) {
                 Text(
-                    "Unsupported or unsafe entries were omitted. " +
-                        "Review your source queue before relying on this inventory.",
+                    tr("snapshots.snapshot_inventory_export_screen.unsupported_or_unsafe_entries_were_omitted_review",
+                        "Unsupported or unsafe entries were omitted. Review your source queue before relying on this inventory."),
                     color = MaterialTheme.colorScheme.error
                 )
             }
@@ -159,13 +162,14 @@ internal fun SnapshotInventoryExportScreen(
             ) {
                 Checkbox("SnapshotInventoryExportScreen.1", checked = includeHistoricalDirectories, onCheckedChange = null)
                 Text(
-                    "Include old remote directories (may reveal private paths)",
+                    tr("snapshots.snapshot_inventory_export_screen.include_old_remote_directories_may_reveal_private",
+                        "Include old remote directories (may reveal private paths)"),
                     modifier = Modifier.padding(start = 8.dp)
                 )
             }
             Text(
-                "Old paths are reference hints only. They will never be " +
-                    "automatically sent to another remote client.",
+                tr("snapshots.snapshot_inventory_export_screen.old_paths_are_reference_hints_only_they",
+                    "Old paths are reference hints only. They will never be automatically sent to another remote client."),
                 style = MaterialTheme.typography.bodySmall
             )
             Row(
@@ -182,15 +186,15 @@ internal fun SnapshotInventoryExportScreen(
                     enabled = readOriginalMetainfo != null,
                     onCheckedChange = null
                 )
-                Text("Include verified original .torrent definitions when available",
+                Text(tr("snapshots.snapshot_inventory_export_screen.include_verified_original_torrent_definitions_when_avail",
+                    "Include verified original .torrent definitions when available"),
                     modifier = Modifier.padding(start = 8.dp))
             }
             Text(
-                "Original torrent definitions can contain private tracker passkeys " +
-                    "and sensitive announce URLs. Enabling this explicitly requests " +
-                    "them from this remote client without altering its transfers. " +
-                    "Unsupported or missing originals remain inventory-only. " +
-                    "Keep the shared snapshot private.",
+                tr("snapshots.snapshot_inventory_export_screen.original_torrent_definitions_can_contain_private_tracker",
+                    "Original torrent definitions can contain private tracker passkeys and sensitive announce URLs. Enabling this " +
+                    "explicitly requests them from this remote client without altering its transfers. Unsupported or missing " +
+                    "originals remain inventory-only. Keep the shared snapshot private."),
                 style = MaterialTheme.typography.bodySmall
             )
             if (includeOriginalDefinitions && settingsCapture != null) {
@@ -201,28 +205,34 @@ internal fun SnapshotInventoryExportScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox("SnapshotInventoryExportScreen.3", checked = includeSettings, onCheckedChange = null)
-                    Text("Include display aliases and verified file priorities",
+                    Text(tr("common.include_display_aliases_and_verified_file_priorities",
+                        "Include display aliases and verified file priorities"),
                         modifier = Modifier.padding(start = 8.dp))
                 }
                 if (includeSettings) Text(
-                    "Aliases may contain private text. Priorities require an exact match " +
-                        "between the remote client's current files and the original .torrent layout.",
+                    tr("snapshots.snapshot_inventory_export_screen.aliases_may_contain_private_text_priorities_require",
+                        "Aliases may contain private text. Priorities require an exact match between the remote client's current " +
+                        "files and the original .torrent layout."),
                     style = MaterialTheme.typography.bodySmall)
             }
             if (readOriginalMetainfo == null) {
-                Text("Original-source retrieval is unavailable for this remote client.",
+                Text(tr("snapshots.snapshot_inventory_export_screen.original_source_retrieval_is_unavailable_for_this",
+                    "Original-source retrieval is unavailable for this remote client."),
                     style = MaterialTheme.typography.bodySmall)
             }
         } else {
             Text(
-                "Cannot capture this inventory: " +
-                    (captureResult.exceptionOrNull()?.message ?: "Unknown error"),
+                tr("snapshots.snapshot_inventory_export_screen.cannot_capture_this_inventory",
+                    "Cannot capture this inventory: {exceptionOrNullMessage}",
+                    (captureResult.exceptionOrNull()?.message ?: tr("snapshots.snapshot_inventory_export_screen.unknown_error",
+                        "Unknown error"))),
                 color = MaterialTheme.colorScheme.error
             )
         }
         Text(
-            "Save file writes to a place you choose and checks the result. Share opens Android's Share menu, " +
-                "and the receiving app handles the file. Chunks never writes over a file that already has something in it.",
+            tr("snapshots.snapshot_inventory_export_screen.save_file_writes_to_a_place_you",
+                "Save file writes to a place you choose and checks the result. Share opens Android's Share menu, and the receiving " +
+                "app handles the file. Chunks never writes over a file that already has something in it."),
             style = MaterialTheme.typography.bodySmall
         )
         for (toFile in listOf(true, false)) Button(
@@ -255,7 +265,8 @@ internal fun SnapshotInventoryExportScreen(
                     .withZone(ZoneOffset.UTC).format(now)
                 scope.launch {
                     try {
-                        check(stillCurrent()) { "The connected remote inventory changed." }
+                        check(stillCurrent()) { tr("snapshots.snapshot_inventory_export_screen.the_connected_remote_inventory_changed",
+                            "The connected remote inventory changed.") }
                         val enriched = if (originals && reader != null)
                             SnapshotRemoteMetainfoCaptureV1.collect(
                                 capture, reader, stillCurrent, settingsCapture = captureSettings,
@@ -267,43 +278,47 @@ internal fun SnapshotInventoryExportScreen(
                         val bytes = enriched?.archive ?: withContext(Dispatchers.Default) {
                             capture.toArchive()
                         }
-                        check(stillCurrent()) { "The connected remote inventory changed." }
+                        check(stillCurrent()) { tr("snapshots.snapshot_inventory_export_screen.the_connected_remote_inventory_changed",
+                            "The connected remote inventory changed.") }
                         val name = "chunks-snapshot-${stamp}.chunksnap"
                         if (toFile) {
                             savedName = name
                             SaveFile.start(context, name, "application/octet-stream", bytes)
                         } else {
                             OwnedDiagnosticShare.shareReviewed(context, name, bytes,
-                                "application/octet-stream", "transfer snapshot") {
-                                check(stillCurrent()) { "The connected remote inventory changed." }
+                                "application/octet-stream", tr("common.transfer_snapshot", "transfer snapshot")) {
+                                check(stillCurrent()) { tr("snapshots.snapshot_inventory_export_screen.the_connected_remote_inventory_changed",
+                                    "The connected remote inventory changed.") }
                                 true
                             }
                         }
-                        val handedOver = if (toFile) "" else "The receiving app has not saved it yet. "
+                        val handedOver = if (toFile) "" else tr("snapshots.snapshot_inventory_export_screen.the_receiving_app_has_not_saved_it",
+                            "The receiving app has not saved it yet. ")
                         result = if (enriched != null)
-                            "A verified snapshot is ready for queue revision " +
-                                revision + ". Verified original definitions: " + enriched.recovered +
-                                "; inventory-only after Source lookup: " +
-                                (enriched.unavailable + enriched.sizeLimited) +
-                                " (unavailable: " + enriched.unavailable +
-                                "; size-limited: " + enriched.sizeLimited +
-                                "). " + (if (captureSettings == null) "" else
-                                    "Aliases recorded: ${enriched.aliasesCaptured}. " +
-                                        "File priorities recorded: ${enriched.prioritiesCaptured}; " +
-                                        "unavailable for ${enriched.inspected - enriched.prioritiesCaptured} records. ") +
-                                handedOver +
-                                "Original tracker data may be sensitive. No payload bytes are included."
+                            tr("snapshots.snapshot_inventory_export_screen.a_verified_snapshot_is_ready_for_queue",
+                                "A verified snapshot is ready for queue revision {revision}. Verified original definitions: " +
+                                "{recovered}; inventory-only after Source lookup: {unavailable} (unavailable: {unavailable2}; " +
+                                "size-limited: {sizeLimited}). {detail}{handedOver}Original tracker data may be sensitive. No payload " +
+                                "bytes are included.",
+                                revision, enriched.recovered, (enriched.unavailable + enriched.sizeLimited), enriched.unavailable, enriched.sizeLimited, (if (captureSettings == null) "" else
+                                    tr("snapshots.snapshot_inventory_export_screen.aliases_recorded_file_priorities_recorded_unavailable_fo",
+                                        "Aliases recorded: {aliasesCaptured}. File priorities recorded: {prioritiesCaptured}; " +
+                                        "unavailable for {inspected} records. ",
+                                        enriched.aliasesCaptured, enriched.prioritiesCaptured, enriched.inspected - enriched.prioritiesCaptured)), handedOver)
                             else
-                            "A verified inventory snapshot is ready for " +
-                                "queue revision " + revision + ". " + handedOver +
-                                "This inventory contains no restorable definitions or payload bytes."
+                            tr("snapshots.snapshot_inventory_export_screen.a_verified_inventory_snapshot_is_ready_for",
+                                "A verified inventory snapshot is ready for queue revision {revision}. {handedOver}This inventory " +
+                                "contains no restorable definitions or payload bytes.",
+                                revision, handedOver)
                         resultIsVerified = true
                     } catch (cancel: CancellationException) {
-                        result = "Snapshot handoff was interrupted; no external document was modified by Chunks."
+                        result = tr("snapshots.snapshot_inventory_export_screen.snapshot_handoff_was_interrupted_no_external_document",
+                            "Snapshot handoff was interrupted; no external document was modified by Chunks.")
                         throw cancel
                     } catch (_: Exception) {
-                        result = "Could not verify and export this snapshot. Refresh the exact " +
-                            "remote inventory and review the request again. No remote transfer was changed."
+                        result = tr("snapshots.snapshot_inventory_export_screen.could_not_verify_and_export_this_snapshot",
+                            "Could not verify and export this snapshot. Refresh the exact remote inventory and review the request " +
+                            "again. No remote transfer was changed.")
                     } finally {
                         busy = false
                     }
@@ -311,12 +326,15 @@ internal fun SnapshotInventoryExportScreen(
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
         ) {
-            Text(if (busy) "Preparing snapshot…" else if (toFile) "Save file" else
-                if (includeOriginalDefinitions) "Share snapshot with verified originals"
-                else "Share inventory snapshot")
+            Text(if (busy) tr("common.preparing_snapshot", "Preparing snapshot…") else if (toFile) tr("common.save_file", "Save file") else
+                if (includeOriginalDefinitions) tr("snapshots.snapshot_inventory_export_screen.share_snapshot_with_verified_originals",
+                    "Share snapshot with verified originals")
+                else tr("snapshots.snapshot_inventory_export_screen.share_inventory_snapshot", "Share inventory snapshot"))
         }
         if (busy && recoveredTotal > 0) {
-            Text("Checking original definitions: ${recoveredProgress} of ${recoveredTotal}.")
+            Text(tr("snapshots.snapshot_inventory_export_screen.checking_original_definitions_of",
+                "Checking original definitions: {recoveredProgress} of {recoveredTotal}.",
+                recoveredProgress, recoveredTotal))
         }
 
         savedName?.let { SaveFileNotice(it) }
@@ -329,8 +347,9 @@ internal fun SnapshotInventoryExportScreen(
             )
         }
         Text(
-            "This action reads the already-loaded Chunks transfer list. " +
-                "It does not add, start, stop, delete, or copy any torrent on your remote client.",
+            tr("snapshots.snapshot_inventory_export_screen.this_action_reads_the_already_loaded_chunks",
+                "This action reads the already-loaded Chunks transfer list. It does not add, start, stop, delete, or copy any torrent " +
+                "on your remote client."),
             style = MaterialTheme.typography.bodySmall
         )
         restorePanel?.invoke()

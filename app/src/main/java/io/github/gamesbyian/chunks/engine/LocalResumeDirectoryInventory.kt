@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import java.io.File
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Establish whether the private resume store is enumerable *before* starting
@@ -20,7 +21,8 @@ internal object LocalResumeDirectoryInventory {
             false
         }
         check(available && directory.isDirectory) {
-            "Engine state directory is unavailable; saved transfers were not inspected"
+            tr("engine.local_resume_directory_inventory.engine_state_directory_is_unavailable_saved_transfers",
+                "Engine state directory is unavailable; saved transfers were not inspected")
         }
         val entries = try {
             listFiles(directory)
@@ -28,7 +30,8 @@ internal object LocalResumeDirectoryInventory {
             null
         }
         check(entries != null) {
-            "Engine state directory cannot be listed; saved transfers may exist"
+            tr("engine.local_resume_directory_inventory.engine_state_directory_cannot_be_listed_saved",
+                "Engine state directory cannot be listed; saved transfers may exist")
         }
         return entries.sortedBy { it.name }
     }

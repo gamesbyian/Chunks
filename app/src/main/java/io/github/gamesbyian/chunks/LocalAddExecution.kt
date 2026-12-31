@@ -11,6 +11,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The ONE native Local `.torrent` Add sequence, shared by the device screen's
@@ -67,7 +68,8 @@ internal object LocalAddExecution {
             else null
         } catch (_: Exception) {
             val refused = LocalAddResult.Refused(
-                "This torrent definition could not be verified against the review. Nothing added.")
+                tr("local_add_execution.this_torrent_definition_could_not_be_verified",
+                    "This torrent definition could not be verified against the review. Nothing added."))
             onAdded(refused)
             return TorrentResult(refused, null, !skipsRequested, null, false)
         }
@@ -121,7 +123,8 @@ internal object LocalAddExecution {
 
     /** Called under the engine command lock after the destination survey. Add never chooses victims. */
     internal fun addCapacityHold(engine: LocalTorrentEngine, added: LocalTransferStatus): String? {
-        val unknown = "Queue capacity could not be confirmed. Refresh Transfers and review Start there."
+        val unknown = tr("local_add_execution.queue_capacity_could_not_be_confirmed_refresh",
+            "Queue capacity could not be confirmed. Refresh Transfers and review Start there.")
         return try {
             val limits = engine.queueActivity() ?: return unknown
             val roster = engine.baseInventory()
@@ -144,13 +147,14 @@ internal object LocalAddExecution {
                     roster, limits, setOf(target.infoHash)).counts().single { it.slot == LocalStartCapacity.Slot.DOWNLOAD }
                 if (download.binding) binding += download
             }
-            if (binding.isEmpty()) null else "Local queue full. " +
-                binding.joinToString(" · ") { "${it.slot.label} ${it.observed}/${it.limit}" } +
-                ". Review Start in Transfers to choose how to make room."
+            if (binding.isEmpty()) null else tr("local_add_execution.local_queue_full_review_start_in_transfers",
+                "Local queue full. {binding}. Review Start in Transfers to choose how to make room.",
+                binding.joinToString(" · ") { "${it.slot.label} ${it.observed}/${it.limit}" })
         } catch (_: Exception) { unknown }
     }
 }
 
 internal fun localAddStartRefusal(result: LocalCommandResult): String =
-    if (result.refusalReason != null) "Added stopped. ${result.refusalReason}"
-    else "Added, but Start was refused. Check the registration and destination storage in Transfers."
+    if (result.refusalReason != null) tr("local_add_execution.added_stopped", "Added stopped. {refusalReason}", result.refusalReason)
+    else tr("local_add_execution.added_but_start_was_refused_check_the",
+        "Added, but Start was refused. Check the registration and destination storage in Transfers.")

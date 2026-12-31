@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.CarryJobRules
 import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.ClientSeedingLimits
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The one owner of a person's "Seeding rule" choice at Add, for this device and every client
@@ -28,15 +29,18 @@ internal object SeedingAddChoice {
     fun nativeOptions(context: Context, environment: String): List<Option> {
         val rules = rulesFor(context, environment)
         if (rules.isEmpty()) return emptyList()
-        return listOf(Option(null, "aria2’s own settings", "aria2’s defaults for new transfers apply.")) + rules.map {
+        return listOf(Option(null, tr("seeding.seeding_add_choice.aria2s_own_settings", "aria2’s own settings"), tr("seeding.seeding_add_choice.aria2s_defaults_for_new_transfers_apply",
+            "aria2’s defaults for new transfers apply."))) + rules.map {
             Option(it.id, it.name, it.policy.describe(), nativeRefusal(it.policy))
         }
     }
 
     fun nativeRefusal(policy: SeedingPolicy): String? = when {
-        policy.minSeedSeconds?.let { it > 0 } == true -> "aria2 has no minimum seeding time"
+        policy.minSeedSeconds?.let { it > 0 } == true -> tr("seeding.seeding_add_choice.aria2_has_no_minimum_seeding_time",
+            "aria2 has no minimum seeding time")
         policy.combine == SeedingPolicy.Combine.ALL && policy.ratioGoal != null && policy.maxSeedSeconds != null ->
-            "aria2 stops at whichever limit comes first, not when both are reached"
+            tr("seeding.seeding_add_choice.aria2_stops_at_whichever_limit_comes_first",
+                "aria2 stops at whichever limit comes first, not when both are reached")
         else -> Aria2Rpc.seedingRefusal(limits(policy))
     }
 
@@ -54,9 +58,12 @@ internal object SeedingAddChoice {
     /** Keep Smart Seeding off a job whose limits were chosen at Add and are already confirmed by aria2. */
     fun keepNative(context: Context, profileId: String, hash: String, gid: String): String =
         if (nativeStore(context, profileId).put("$hash:$gid", SeedingController.Assignment(null,
-                SeedingResolution.Source.OVERRIDE, null, listOf("Chosen for this transfer at Add"))))
-            "aria2 confirmed the seeding rule and enforces it itself."
-        else "aria2 confirmed the seeding rule. Smart Seeding upload limits, if on, may still replace its upload limit."
+                SeedingResolution.Source.OVERRIDE, null, listOf(tr("seeding.seeding_add_choice.chosen_for_this_transfer_at_add",
+                    "Chosen for this transfer at Add")))))
+            tr("seeding.seeding_add_choice.aria2_confirmed_the_seeding_rule_and_enforces",
+                "aria2 confirmed the seeding rule and enforces it itself.")
+        else tr("seeding.seeding_add_choice.aria2_confirmed_the_seeding_rule_smart_seeding",
+            "aria2 confirmed the seeding rule. Smart Seeding upload limits, if on, may still replace its upload limit.")
 
     /**
      * Automatic first, then every rule that applies to [environment]; empty when none does.
@@ -69,9 +76,13 @@ internal object SeedingAddChoice {
         if (rules.isEmpty()) return emptyList()
         val fallback = snapshot.defaults[environment] ?: SeedingPolicy()
         val resolved = torrent?.let { automatic(it, environment, rules, fallback) }
-        val automatic = if (resolved == null) Option(null, "Automatic (saved rules and default)",
-            "A rule matching the trackers wins; otherwise ${fallback.describe()}")
-        else Option(null, "Automatic · " + (rules.firstOrNull { it.id == resolved.ruleId }?.name ?: "this client’s default"),
+        val automatic = if (resolved == null) Option(null, tr("seeding.seeding_add_choice.automatic_saved_rules_and_default",
+            "Automatic (saved rules and default)"),
+            tr("seeding.seeding_add_choice.a_rule_matching_the_trackers_wins_otherwise",
+                "A rule matching the trackers wins; otherwise {fallbackDescribe}",
+                fallback.describe()))
+        else Option(null, "Automatic · " + (rules.firstOrNull { it.id == resolved.ruleId }?.name ?: tr("seeding.seeding_add_choice.this_clients_default",
+            "this client’s default")),
             resolved.policy.describe())
         return listOf(automatic) +
             rules.map { Option(it.id, it.name, it.policy.describe()) }
@@ -97,11 +108,16 @@ internal object SeedingAddChoice {
         if (current?.policy == policy && !held(current)) return null
         // A choice made for this transfer on the destination, or anything already done there, is kept.
         if (current != null && (held(current) || current.source == SeedingResolution.Source.OVERRIDE))
-            return CarryJobRules.Note("Its seeding rule was not carried: the copy already has its own")
-        val next = SeedingController.Assignment(policy, SeedingResolution.Source.OVERRIDE, null, listOf("Carried with the job from $from"))
-        if (!store.replace(transferKey, current, next)) return CarryJobRules.Note("Its seeding rule was not saved for the copy")
+            return CarryJobRules.Note(tr("seeding.seeding_add_choice.its_seeding_rule_was_not_carried_the",
+                "Its seeding rule was not carried: the copy already has its own"))
+        val next = SeedingController.Assignment(policy, SeedingResolution.Source.OVERRIDE, null, listOf(tr("seeding.seeding_add_choice.carried_with_the_job_from",
+            "Carried with the job from {from}",
+            from)))
+        if (!store.replace(transferKey, current, next)) return CarryJobRules.Note(tr("seeding.seeding_add_choice.its_seeding_rule_was_not_saved_for",
+            "Its seeding rule was not saved for the copy"))
         return if (local || RemoteSeeding.EnforcementSwitch(context).enabled(environment)) null
-        else CarryJobRules.Note("Its seeding rule is saved and applies once Smart Seeding is on for that client", carried = true)
+        else CarryJobRules.Note(tr("seeding.seeding_add_choice.its_seeding_rule_is_saved_and_applies",
+            "Its seeding rule is saved and applies once Smart Seeding is on for that client"), carried = true)
     }
 
     /** A record that may carry an unconfirmed write, a finished stop or unreadable bytes. */
@@ -114,18 +130,23 @@ internal object SeedingAddChoice {
      */
     fun assign(context: Context, environment: String, transferKey: String?, ruleId: String): String {
         val rule = rulesFor(context, environment).firstOrNull { it.id == ruleId }
-            ?: return "The chosen seeding rule is no longer available, so your saved rules and default apply."
-        val notSaved = "The seeding rule ${rule.name} was not saved for this transfer. Your saved rules and default apply."
+            ?: return tr("seeding.seeding_add_choice.the_chosen_seeding_rule_is_no_longer",
+                "The chosen seeding rule is no longer available, so your saved rules and default apply.")
+        val notSaved = tr("seeding.seeding_add_choice.the_seeding_rule_was_not_saved_for",
+            "The seeding rule {ruleName} was not saved for this transfer. Your saved rules and default apply.",
+            rule.name)
         if (transferKey.isNullOrBlank()) return notSaved
         val local = environment == LocalSeeding.ENVIRONMENT
         val store = PreferencesAssignmentStore(context, environment.takeUnless { local })
         val current = store.get(transferKey)
         if (current != null && held(current)) return notSaved
         val next = SeedingController.Assignment(rule.policy, SeedingResolution.Source.OVERRIDE, rule.id,
-            listOf("Chosen for this transfer: ${rule.name}"))
+            listOf(tr("seeding.seeding_add_choice.chosen_for_this_transfer", "Chosen for this transfer: {ruleName}", rule.name)))
         if (!store.replace(transferKey, current, next)) return notSaved
         return if (local || RemoteSeeding.EnforcementSwitch(context).enabled(environment))
-            "Seeding rule for this transfer: ${rule.name}."
-        else "Seeding rule ${rule.name} saved for this transfer. It applies once Smart Seeding is on for this client."
+            tr("seeding.seeding_add_choice.seeding_rule_for_this_transfer", "Seeding rule for this transfer: {ruleName}.", rule.name)
+        else tr("seeding.seeding_add_choice.seeding_rule_saved_for_this_transfer_it",
+            "Seeding rule {ruleName} saved for this transfer. It applies once Smart Seeding is on for this client.",
+            rule.name)
     }
 }

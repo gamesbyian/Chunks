@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal.Settlement
 import java.io.InputStream
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Explicit, bounded Keep both publication of selected wanted files of a finished
@@ -114,9 +115,10 @@ internal object LocalMultiLibraryMediaStoreCopy {
         expectedNativeReviewToken: String? = null,
         cancelled: () -> Boolean = { false }
     ): Result {
-        if (cancelled()) return blocked("Cancelled before destination creation.")
+        if (cancelled()) return blocked(tr("common.cancelled_before_destination_creation", "Cancelled before destination creation."))
         val token = expectedNativeReviewToken ?: runCatching { engine.status(infoHash)?.nativeReviewToken }.getOrNull()
-        val reviewed = token?.let { review(engine, infoHash, it) } ?: return blocked("The completed batch is unavailable.")
+        val reviewed = token?.let { review(engine, infoHash, it) } ?: return blocked(tr("local_multi_library_media_store_copy.the_completed_batch_is_unavailable",
+            "The completed batch is unavailable."))
         return copyReviewed(context, engine, reviewed, emptySet(), cancelled = cancelled)
     }
 
@@ -134,13 +136,18 @@ internal object LocalMultiLibraryMediaStoreCopy {
         progress: (String) -> Unit, cancelled: () -> Boolean
     ): Result {
         val exclusions = skipped + reviewed.source.files.map { it.outputPath }.filterNot { it in reviewed.names }
-        val source = reviewed.source.excluding(exclusions) ?: return blocked("Choose at least one reviewed file.")
-        if (source.files.size > MAX_FILES) return blocked("Choose up to $MAX_FILES files at a time.")
+        val source = reviewed.source.excluding(exclusions) ?: return blocked(tr("local_multi_library_media_store_copy.choose_at_least_one_reviewed_file",
+            "Choose at least one reviewed file."))
+        if (source.files.size > MAX_FILES) return blocked(tr("common.choose_up_to_files_at_a_time",
+            "Choose up to {maxFILES} files at a time.",
+            MAX_FILES))
         LocalDownloadsCopyNames.shortage(context, source.bytes)?.let { return blocked(it) }
-        if (reviewed.plex && !source.allWanted) return blocked("Review Plex names with all torrent files wanted.")
+        if (reviewed.plex && !source.allWanted) return blocked(tr("local_multi_library_media_store_copy.review_plex_names_with_all_torrent_files",
+            "Review Plex names with all torrent files wanted."))
         val targets = if (reviewed.plex) {
             plexTargets(source.sourceRoot.name, source.files.map { it.outputPath }, reviewed.source.files.map { it.outputPath })
-                ?: return blocked("Choose matching videos and sidecars with unique suggested names.")
+                ?: return blocked(tr("local_multi_library_media_store_copy.choose_matching_videos_and_sidecars_with_unique",
+                    "Choose matching videos and sidecars with unique suggested names."))
         } else null
         val infoHash = reviewed.infoHash
         fun sameInventory(): Boolean {
@@ -149,17 +156,20 @@ internal object LocalMultiLibraryMediaStoreCopy {
             return (!reviewed.plex || now.allWanted) && now.proof?.identity == reviewed.source.proof?.identity &&
                 now.sourceRoot == reviewed.source.sourceRoot && now.files == reviewed.source.files
         }
-        if (cancelled() || !sameInventory()) return blocked("The reviewed files changed or the copy was cancelled.")
+        if (cancelled() || !sameInventory()) return blocked(tr("local_multi_library_media_store_copy.the_reviewed_files_changed_or_the_copy",
+            "The reviewed files changed or the copy was cancelled."))
         if (cancelled() || !runCatching { engine.flushCompletedForLibraryRead(infoHash, 30_000L) }
                 .getOrDefault(false) || !sameInventory())
-            return blocked("The exact completed transfer or its native cache could not be confirmed. No destination was created.")
+            return blocked(tr("local_multi_library_media_store_copy.the_exact_completed_transfer_or_its_native",
+                "The exact completed transfer or its native cache could not be confirmed. No destination was created."))
 
         var result: Result? = null
         var publicationStarted = false
         val response = try {
             withVerifiedMembers(source, cancelled, progress) { members ->
                 val outcome = if (cancelled() || !sameInventory()) {
-                    blocked("The source selection changed or was cancelled before creation.")
+                    blocked(tr("local_multi_library_media_store_copy.the_source_selection_changed_or_was_cancelled",
+                        "The source selection changed or was cancelled before creation."))
                 } else {
                     publicationStarted = true
                     publishBatch(context, members.map { member ->
@@ -173,10 +183,12 @@ internal object LocalMultiLibraryMediaStoreCopy {
             }
         } catch (_: Exception) {
             result ?: if (publicationStarted) {
-                Result(State.NEEDS_ATTENTION, "Check Downloads and the saved batch record to confirm which copies were created.",
+                Result(State.NEEDS_ATTENTION, tr("common.check_downloads_and_the_saved_batch_record",
+                    "Check Downloads and the saved batch record to confirm which copies were created."),
                     remaining = source.files.size)
             } else {
-                blocked("A source file changed, was cancelled or could not be safely read. No destination was created.")
+                blocked(tr("local_multi_library_media_store_copy.a_source_file_changed_was_cancelled_or",
+                    "A source file changed, was cancelled or could not be safely read. No destination was created."))
             }
         }
         return response.copy(skipped = exclusions.toList())
@@ -192,7 +204,9 @@ internal object LocalMultiLibraryMediaStoreCopy {
         consume: (List<Member>) -> Result
     ): Result {
         val file = source.files.getOrNull(members.size) ?: return consume(members)
-        progress("Checking ${members.size + 1} of ${source.files.size}")
+        progress(tr("local_multi_library_media_store_copy.checking_of",
+            "Checking {membersCount} of {filesCount}",
+            members.size + 1, source.files.size))
         return LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled, source.proof) { input, sha256 ->
             members.add(Member(file.outputPath, file.sizeBytes, input, sha256))
             withVerifiedMembers(source, cancelled, progress, members, consume)
@@ -216,18 +230,22 @@ internal object LocalMultiLibraryMediaStoreCopy {
         if (members.size == 1) {
             progress("Saving 1 of 1")
             val receipt = publish(members.single())
-            return Result(State.COPIED, "Created one verified Downloads copy.",
+            return Result(State.COPIED, tr("local_multi_library_media_store_copy.created_one_verified_downloads_copy",
+                "Created one verified Downloads copy."),
                 listOf(Published(members.single().original, receipt.publishedName, receipt.uri)))
         }
         val batch = try {
             OwnedMediaStoreZipBatchJournal.begin(context, members.map { it.name },
                 OwnedMediaStoreZipBatchJournal.Kind.LIBRARY)
         } catch (_: Exception) {
-            return blocked("The complete copy intent could not be saved durably. Nothing was published.")
+            return blocked(tr("local_multi_library_media_store_copy.the_complete_copy_intent_could_not_be",
+                "The complete copy intent could not be saved durably. Nothing was published."))
         }
         val publication = batch.publishReviewed(
             stop = { cancelled() || !sameInventory() },
-            beforeRow = { index -> progress("Saving ${index + 1} of ${members.size}") }
+            beforeRow = { index -> progress(tr("local_multi_library_media_store_copy.saving_of",
+                "Saving {index} of {membersCount}",
+                index + 1, members.size)) }
         ) { index -> publish(members[index]) }
         val receipts = publication.receipts.mapIndexed { index, row ->
             Published(members[index].original, row.publishedName, row.uri)
@@ -236,14 +254,21 @@ internal object LocalMultiLibraryMediaStoreCopy {
         return when (publication.settlement) {
             Settlement.STOPPED, Settlement.STOP_UNCONFIRMED -> Result(
                 if (publication.settlement == Settlement.STOPPED) State.PARTIAL else State.NEEDS_ATTENTION,
-                "Stopped after ${receipts.size} verified copies. Earlier files and originals were preserved.", receipts, remaining)
+                tr("local_multi_library_media_store_copy.stopped_after_verified_copies_earlier_files_and",
+                    "Stopped after {receiptsCount} verified copies. Earlier files and originals were preserved.",
+                    receipts.size), receipts, remaining)
             Settlement.ROW_UNCERTAIN -> Result(State.NEEDS_ATTENTION,
-                "Earlier copies and originals were preserved. Review the uncertain row or batch record. No automatic cleanup or retry occurred.",
+                tr("local_multi_library_media_store_copy.earlier_copies_and_originals_were_preserved_review",
+                    "Earlier copies and originals were preserved. Review the uncertain row or batch record. No automatic cleanup or " +
+                    "retry occurred."),
                 receipts, remaining)
             Settlement.FINISHED -> Result(State.COPIED,
-                "Created ${receipts.size} distinct verified Downloads copies. Original files remain available for seeding.", receipts)
+                tr("local_multi_library_media_store_copy.created_distinct_verified_downloads_copies_original_file",
+                    "Created {receiptsCount} distinct verified Downloads copies. Original files remain available for seeding.",
+                    receipts.size), receipts)
             Settlement.FINISH_UNCONFIRMED -> Result(State.NEEDS_ATTENTION,
-                "All files have verified receipts, but batch completion could not be saved. Review the operation record.", receipts)
+                tr("local_multi_library_media_store_copy.all_files_have_verified_receipts_but_batch",
+                    "All files have verified receipts, but batch completion could not be saved. Review the operation record."), receipts)
         }
     }
 }

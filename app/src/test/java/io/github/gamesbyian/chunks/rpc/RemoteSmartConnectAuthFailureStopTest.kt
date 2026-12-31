@@ -26,7 +26,7 @@ class RemoteSmartConnectAuthFailureStopTest {
                     input = input, username = "alice", password = "secret",
                     probe = {
                         requests++
-                        throw IOException(reason)
+                        throw SignInProblem(reason)
                     }
                 )
                 fail("Authentication problem must halt discovery")

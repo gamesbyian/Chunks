@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.model.MediaNameInterpretation
 import io.github.gamesbyian.chunks.model.MediaNameInterpreter
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One file from the authorized, already-known torrent file list. Never read from payload bytes here. */
 data class MediaFileHint(val path: String, val sizeBytes: Long? = null) {
@@ -162,7 +163,8 @@ object MediaRecognizer {
         val m = isbnRx.findAll(leaf).firstNotNullOfOrNull { m -> Isbn.normalize(m.value)?.let { m to it } } ?: return r
         val title = r.title?.replace(m.first.value, "")?.replace(Regex("(?i)\\bisbn\\b[:\\s-]*"), "")
             ?.replace(Regex("\\s+"), " ")?.trim(' ', '-', '_', '.', '(', ')', '[', ']')?.ifEmpty { null } ?: r.title
-        return r.copy(isbn = m.second, title = title, evidence = r.evidence + "ISBN in the name")
+        return r.copy(isbn = m.second, title = title, evidence = r.evidence + tr("media.media_recognizer.isbn_in_the_name",
+            "ISBN in the name"))
     }
     private val isbnRx = Regex("(?<![\\dX])(?:97[89][- ]?)?\\d(?:[- ]?\\d){8}[- ]?[\\dXx](?![\\dX])")
 
@@ -198,7 +200,7 @@ object MediaRecognizer {
             lastEpisode = m.groupValues.getOrNull(3)?.takeIf { it.isNotEmpty() }?.toIntOrNull()
             if (lastEpisode != null && episode != null && lastEpisode <= episode) lastEpisode = null
             markers.add(Marker(m.range.first, m.range.last + 1, "episode"))
-            evidence.add("Episode marker ${m.value.trim()}")
+            evidence.add(tr("media.media_recognizer.episode_marker", "Episode marker {mValue}", m.value.trim()))
         } else if (episodeMatches.size > 1) {
             ambiguities.add("multiple-episode-markers")
             markers.add(Marker(episodeMatches.minOf { it.range.first }, stem.length, "episode"))
@@ -212,18 +214,19 @@ object MediaRecognizer {
                     season = s; seasonPack = true
                     seasonRangeEnd = (m.groupValues[2].ifEmpty { m.groupValues[4] }).toIntOrNull()?.takeIf { it > s }
                     markers.add(Marker(m.range.first, m.range.last + 1, "season"))
-                    evidence.add("Season marker ${m.value.trim()}")
+                    evidence.add(tr("media.media_recognizer.season_marker", "Season marker {mValue}", m.value.trim()))
                 }
             }
         }
         completeRx.find(stem)?.let { markers.add(Marker(it.range.first, it.range.last + 1, "complete")) }
         var absolute: Int? = null
+        var absoluteEvidence: String? = null
         // " - 1989" is an album or title year, not episode 1989.
         if (season == null) absoluteEpisodeRx.findAll(stem).firstOrNull { it.groupValues[1].toInt() !in 1900..2099 }?.let { m ->
             absolute = m.groupValues[1].toIntOrNull()
             markers.add(Marker(m.range.first, m.range.last + 1, "absolute"))
             ambiguities.add("absolute-episode-number")
-            evidence.add("Absolute episode number ${m.groupValues[1]}")
+            tr("media.media_recognizer.absolute_episode_number", "Absolute episode number {groupValues}", m.groupValues[1]).let { evidence.add(it); absoluteEvidence = it }
         }
 
         // Year range suppresses its endpoints as release years.
@@ -240,7 +243,7 @@ object MediaRecognizer {
         val year = yearMatch?.groupValues?.get(1)?.toInt()
         if (yearMatch != null) {
             markers.add(Marker(yearMatch.range.first, yearMatch.range.last + 1, "year"))
-            evidence.add("Release year $year")
+            evidence.add(tr("media.media_recognizer.release_year", "Release year {year}", year))
             if (years.count { it.range.first > 0 } > 1) ambiguities.add("multiple-release-years")
         }
 
@@ -306,7 +309,7 @@ object MediaRecognizer {
             issueDate = datedIssue(stem)?.value?.trim()
             datedIssue(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "issue-date")) }
             magazineRx.find(stem)?.takeIf { it.range.first > 0 }?.let { markers.add(Marker(it.range.first, it.range.last + 1, "magazine")) }
-            evidence.add("Dated or labelled magazine issue")
+            evidence.add(tr("media.media_recognizer.dated_or_labelled_magazine_issue", "Dated or labelled magazine issue"))
         }
         if (kind == MediaKind.TV_SEASON && episodeMatches.size > 1) ambiguities.add("episode-list-not-verified")
         if (seasonRangeEnd != null) ambiguities.add("multi-season-pack")
@@ -335,7 +338,7 @@ object MediaRecognizer {
             val parts = musicTitle.split(Regex("\\s[-–—]\\s"), limit = 2)
             if (parts.size == 2 && parts.all { it.isNotBlank() }) {
                 artist = clean(parts[0]).takeUnless { variousArtistsRx.matches(it) }; title = clean(parts[1])
-                evidence.add("Creator – title separator")
+                evidence.add(tr("media.media_recognizer.creator_title_separator", "Creator – title separator"))
             } else title = musicTitle
         }
         val episodeTitle = episodeMatches.singleOrNull()?.let { m ->
@@ -345,10 +348,11 @@ object MediaRecognizer {
         }
 
         val pack = !kind.isTv && kind != MediaKind.ADULT && multiWorkPackRx.containsMatchIn(stem)
-        if (pack) { ambiguities.add("multi-work-pack"); evidence.add("Several works in one transfer") }
+        if (pack) { ambiguities.add("multi-work-pack"); evidence.add(tr("media.media_recognizer.several_works_in_one_transfer",
+            "Several works in one transfer")) }
         // " - 13" before "January 2024" or a track number is only an episode in video.
         if (!video && absolute != null) {
-            evidence.removeAll { it.startsWith("Absolute episode number ") }
+            evidence.remove(absoluteEvidence)
             absolute = null; ambiguities.remove("absolute-episode-number")
         }
         // --- confidence ---
@@ -386,14 +390,15 @@ object MediaRecognizer {
         if (tags.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.COMIC_INFO) {
             if (r.kind != MediaKind.COMIC && r.kind != MediaKind.UNKNOWN && r.kind != MediaKind.ARCHIVE) return r
             return r.copy(kind = MediaKind.COMIC, title = tags.album, issue = tags.track ?: r.issue, year = tags.year ?: r.year,
-                artist = tags.artist ?: r.artist, confidence = MediaConfidence.HIGH, evidence = r.evidence + "Embedded ComicInfo")
+                artist = tags.artist ?: r.artist, confidence = MediaConfidence.HIGH, evidence = r.evidence + tr("media.media_recognizer.embedded_comicinfo",
+                    "Embedded ComicInfo"))
         }
         if (tags.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.EPUB) {
             if (r.kind != MediaKind.BOOK && r.kind != MediaKind.UNKNOWN && r.kind != MediaKind.DOCUMENT) return r
             return r.copy(kind = MediaKind.BOOK, title = tags.album, year = tags.year ?: r.year, artist = tags.artist ?: r.artist,
                 isbn = tags.isbn ?: r.isbn,
                 confidence = if (tags.artist != null) MediaConfidence.HIGH else MediaConfidence.MEDIUM,
-                evidence = r.evidence + "Embedded EPUB metadata")
+                evidence = r.evidence + tr("media.media_recognizer.embedded_epub_metadata", "Embedded EPUB metadata"))
         }
         val audiobook = r.kind == MediaKind.AUDIOBOOK || tags.format == io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat.MP4 &&
             Regex("(?i)audiobook|unabridged|abridged").containsMatchIn(tags.album ?: "")
@@ -404,7 +409,9 @@ object MediaRecognizer {
         }
         val album = if (kind == MediaKind.AUDIOBOOK) tags.album!!.replace(Regex("(?i)\\s*[\\[(](?:un)?abridged[\\])]"), "").trim() else tags.album!!
         return r.copy(kind = kind, title = album, artist = tags.albumArtist ?: tags.artist, year = tags.year ?: r.year,
-            confidence = MediaConfidence.HIGH, evidence = r.evidence + "Embedded ${tags.format.name} tags")
+            confidence = MediaConfidence.HIGH, evidence = r.evidence + tr("media.media_recognizer.embedded_tags",
+                "Embedded {tagsFormatName} tags",
+                tags.format.name))
     }
 
     private fun finish(raw: String, interpretation: MediaNameInterpretation, kind: MediaKind, confidence: MediaConfidence,
@@ -467,9 +474,11 @@ object MediaRecognizer {
             ?: return Composition(null, null, false, adult)
         val total = if (allSized && totalBytes > 0) totalBytes else primary.toDouble()
         if (weight(dominant.value) / total < 0.6)
-            return Composition(null, "Mixed file types; not classified", multipleVideoEpisodes, adult)
+            return Composition(null, tr("media.media_recognizer.mixed_file_types_not_classified", "Mixed file types; not classified"), multipleVideoEpisodes, adult)
         val extensions = dominant.value.extensions.joinToString("/") { ".$it" }
-        return Composition(dominant.key, "Mostly $extensions files (${dominant.value.count} of ${files.size})",
+        return Composition(dominant.key, tr("media.media_recognizer.mostly_files_of",
+            "Mostly {extensions} files ({dominantValueCount} of {filesCount})",
+            extensions, dominant.value.count, files.size),
             multipleVideoEpisodes, adult)
     }
 
@@ -484,17 +493,20 @@ object MediaRecognizer {
             t == "unrated" -> "Unrated"
             t == "uncut" -> "Uncut"
             t == "remastered" -> "Remastered"
-            t.startsWith("director") || t == "dc" -> "Director's Cut"
+            t.startsWith("director") || t == "dc" -> tr("media.media_recognizer.directors_cut", "Director's Cut")
             t.startsWith("theatrical") -> "Theatrical"
             t == "imax" -> "IMAX"
             t == "criterion" -> "Criterion"
-            t == "final cut" -> "Final Cut"
-            t.startsWith("special") -> "Special Edition"
-            t.contains("anniversary") -> Regex("^\\d{1,3}(?:st|nd|rd|th)").find(t)?.let { "${it.value} Anniversary Edition" } ?: "Anniversary Edition"
-            t.startsWith("ultimate") -> "Ultimate Edition"
-            t.startsWith("collector") -> "Collector's Edition"
-            t.startsWith("deluxe") -> "Deluxe Edition"
-            t == "open matte" -> "Open Matte"
+            t == "final cut" -> tr("media.media_recognizer.final_cut", "Final Cut")
+            t.startsWith("special") -> tr("media.media_recognizer.special_edition", "Special Edition")
+            t.contains("anniversary") -> Regex("^\\d{1,3}(?:st|nd|rd|th)").find(t)?.let { tr("media.media_recognizer.anniversary_edition",
+                "{value} Anniversary Edition",
+                it.value) } ?: tr("media.media_recognizer.anniversary_edition_2",
+                "Anniversary Edition")
+            t.startsWith("ultimate") -> tr("media.media_recognizer.ultimate_edition", "Ultimate Edition")
+            t.startsWith("collector") -> tr("media.media_recognizer.collectors_edition", "Collector's Edition")
+            t.startsWith("deluxe") -> tr("media.media_recognizer.deluxe_edition", "Deluxe Edition")
+            t == "open matte" -> tr("media.media_recognizer.open_matte", "Open Matte")
             t == "redux" -> "Redux"
             else -> token
         }

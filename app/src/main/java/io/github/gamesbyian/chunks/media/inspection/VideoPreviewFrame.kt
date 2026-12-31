@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One decoded preview frame: ephemeral derived data with its time and the bytes read to make it. */
 data class VideoPreview(val frame: Bitmap, val atMs: Long, val bytesRead: Long)
@@ -65,7 +66,8 @@ object VideoPreviewFrame {
         val data = object : MediaDataSource() {
             override fun getSize() = source.size
             override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                if (!allowed()) throw IOException("Preview no longer allowed")
+                if (!allowed()) throw IOException(tr("inspection.video_preview_frame.preview_no_longer_allowed",
+                    "Preview no longer allowed"))
                 if (position >= source.size || size <= 0) return -1
                 val count = budget.readInto(position, buffer, offset, size)
                 if (count == 0) return -1

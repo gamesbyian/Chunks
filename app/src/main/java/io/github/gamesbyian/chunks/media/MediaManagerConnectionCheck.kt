@@ -17,7 +17,9 @@ import kotlinx.coroutines.runInterruptible
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
+/** [title] is the product name its own API reports, so it is the same in every language. */
 internal enum class MediaManagerKind(val title: String, val major: Int, val scanCommand: String) {
     SONARR("Sonarr", 4, "DownloadedEpisodesScan"),
     RADARR("Radarr", 7, "DownloadedMoviesScan");
@@ -35,17 +37,25 @@ internal sealed interface MediaManagerCheckResult {
         override fun toString() = "Media manager folder (redacted)"
     }
 
-    enum class Refused(private val format: String) : MediaManagerCheckResult {
-        ADDRESS("Enter %1\$s’s HTTPS address, including its base path if configured."),
-        KEY("Enter the API key from %1\$s’s General settings."),
-        ANONYMOUS("%1\$s’s status must require authentication before Chunks can verify this connection."),
-        AUTHORIZATION("%1\$s did not accept the API key for this check."),
-        REDIRECT("The address returned a redirect. Enter %1\$s’s own HTTPS address and base path."),
-        REACHABILITY("Chunks could not reach %1\$s over HTTPS."),
-        RECEIPT("Chunks could not confirm %1\$s v%2\$d and its health response."),
-        LIBRARY_RECEIPT("Chunks could not confirm %1\$s v%2\$d and its configured library folders.");
+    enum class Refused(private val say: (MediaManagerKind) -> String) : MediaManagerCheckResult {
+        ADDRESS({ tr("media.media_manager_connection_check.enter_1_ss_https_address_including_its",
+            "Enter {manager}’s HTTPS address, including its base path if configured.", it.title) }),
+        KEY({ tr("media.media_manager_connection_check.enter_the_api_key_from_1_ss",
+            "Enter the API key from {manager}’s General settings.", it.title) }),
+        ANONYMOUS({ tr("media.media_manager_connection_check.1_ss_status_must_require_authentication_before",
+            "{manager}’s status must require authentication before Chunks can verify this connection.", it.title) }),
+        AUTHORIZATION({ tr("media.media_manager_connection_check.1_s_did_not_accept_the_api",
+            "{manager} did not accept the API key for this check.", it.title) }),
+        REDIRECT({ tr("media.media_manager_connection_check.the_address_returned_a_redirect_enter_1",
+            "The address returned a redirect. Enter {manager}’s own HTTPS address and base path.", it.title) }),
+        REACHABILITY({ tr("media.media_manager_connection_check.chunks_could_not_reach_1_s_over",
+            "Chunks could not reach {manager} over HTTPS.", it.title) }),
+        RECEIPT({ tr("media.media_manager_connection_check.chunks_could_not_confirm_1_s_v",
+            "Chunks could not confirm {manager} v{major} and its health response.", it.title, it.major) }),
+        LIBRARY_RECEIPT({ tr("media.media_manager_connection_check.chunks_could_not_confirm_1_s_v_2",
+            "Chunks could not confirm {manager} v{major} and its configured library folders.", it.title, it.major) });
 
-        fun message(kind: MediaManagerKind): String = String.format(Locale.ROOT, format, kind.title, kind.major)
+        fun message(kind: MediaManagerKind): String = say(kind)
     }
 }
 
@@ -71,7 +81,8 @@ internal class MediaManagerConnectionCheck(private val kind: MediaManagerKind, p
                 operation.ensureActive()
                 return runInterruptible(Dispatchers.IO) {
                     http.get(uri, headers) { operation.isActive && current() }
-                }.also { if (!current()) throw IOException("The manager review changed") }
+                }.also { if (!current()) throw IOException(tr("media.media_manager_connection_check.the_manager_review_changed",
+                    "The manager review changed")) }
             }
             val anonymous = get(statusUri, publicHeaders).first
             when (anonymous) {

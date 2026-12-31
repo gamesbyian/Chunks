@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Takes the person from their own finished Add to the new transfer, once. Only an Add they sent and stayed with counts:
@@ -174,8 +175,10 @@ internal fun addedStripItem(
         if (!waited || !reveal.notListed) reveal.said(said)
     }
     if (said == null || client == null) return null
-    return StripItem("added", "Transfer added to $client" + if (reveal.notListed) ". Its list doesn't show it yet." else "", false,
-        justNow = true, action = StripAction("Review", "Review Add on $client") { review(said.key.environment) })
+    return StripItem("added", tr("add_reveal.transfer_added_to_its_list_doesnt_show",
+        "Transfer added to {client}{notListed, select, yes {. Its list doesn't show it yet.} other {}}",
+        client, reveal.notListed), false,
+        justNow = true, action = StripAction(tr("common.review", "Review"), tr("add_reveal.review_add_on", "Review Add on {client}", client)) { review(said.key.environment) })
 }
 
 private const val STRIP_MS = 5_000L
@@ -215,10 +218,13 @@ internal fun listedKey(added: UnifiedTransferKey, sources: List<EnvironmentTrans
 /** What of the current view keeps [key] out, in the words of the tooltip. */
 internal fun hiddenBy(key: UnifiedTransferKey, sources: List<EnvironmentTransferSnapshot>, query: UnifiedTransferQuery,
                       narrowed: Boolean, client: String): String {
-    if (!environmentVisible(query.scope, key.environment)) return "Show $client to see your added transfer"
+    if (!environmentVisible(query.scope, key.environment)) return tr("add_reveal.show_to_see_your_added_transfer",
+        "Show {client} to see your added transfer",
+        client)
     val withoutSearch = UnifiedTransferCatalog.query(sources, query.copy(search = "")).transfers.any { it.key == key }
-    return if (query.search.isNotBlank() && !narrowed && withoutSearch) "Clear the search to see your added transfer"
-    else "Change filters to see your added transfer"
+    return if (query.search.isNotBlank() && !narrowed && withoutSearch) tr("add_reveal.clear_the_search_to_see_your_added",
+        "Clear the search to see your added transfer")
+    else tr("add_reveal.change_filters_to_see_your_added_transfer", "Change filters to see your added transfer")
 }
 
 /**

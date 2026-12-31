@@ -61,7 +61,7 @@ class PortableSetupDocumentInstrumentedTest {
                     CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                         androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
                             .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                            PortableSetupPanel(emptyList(), true) { selected = it }
+                            PortableSetupPanel(emptyList(), true) { entry, _ -> selected = entry }
                         }
                     }
                 }

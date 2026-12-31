@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * An already verified local .torrent draft may be redirected to an authenticated
@@ -28,20 +29,21 @@ internal fun ReviewedTorrentTargetChooser(
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Choose where to add this .torrent",
+            Text(tr("reviewed_torrent_target_chooser.choose_where_to_add_this_torrent", "Choose where to add this .torrent"),
                 style = MaterialTheme.typography.titleSmall)
-            Text((if (localPlaceAvailable) "You can use the local device destination below, or prepare this exact "
-                else "The local download location is unavailable. You can prepare this exact ") +
-                "verified .torrent for the connected rTorrent client. The remote client " +
-                "will download its own payload: no downloaded files move. " +
-                "Original tracker URLs may contain private passkeys. " +
-                "Nothing is sent until you confirm the remote Add.",
+            Text(tr("reviewed_torrent_target_chooser.you_can_use_the_local_device_destination",
+                "{localPlaceAvailable, select, yes {You can use the local device destination below, or prepare this exact } other " +
+                "{The local download location is unavailable. You can prepare this exact }}verified .torrent for the connected " +
+                "rTorrent client. The remote client will download its own payload: no downloaded files move. Original tracker URLs " +
+                "may contain private passkeys. Nothing is sent until you confirm the remote Add.",
+                localPlaceAvailable),
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(
                 onClick = { onPrepareRemoteReview(verifiedTorrentBytes.copyOf()) },
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text("Review .torrent on connected remote client") }
+            ) { Text(tr("reviewed_torrent_target_chooser.review_torrent_on_connected_remote_client",
+                "Review .torrent on connected remote client")) }
         }
     }
 }

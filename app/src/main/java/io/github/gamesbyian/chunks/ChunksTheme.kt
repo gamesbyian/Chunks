@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.ActiveLanguage
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
 import android.graphics.drawable.ColorDrawable
 import android.view.Window
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -280,5 +284,10 @@ internal fun ChunksTheme(
     if (ChunksColors.palette !== palette) ChunksColors.palette = palette
     val accent = ColourRole.ACCENT.color
     MaterialTheme(colorScheme = remember(palette, accent) { chunksColorScheme(palette, accent) }, typography = ChunksTypography,
-        shapes = ChunksShapes) { ProvideEnvironmentAppearance(content) }
+        shapes = ChunksShapes) {
+        val language = ActiveLanguage.current
+        // Built-in English follows the direction of the device, as before. A chosen language brings its own.
+        val direction = if (language == null) LocalLayoutDirection.current else if (language.rightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr
+        CompositionLocalProvider(LocalLayoutDirection provides direction) { ProvideEnvironmentAppearance(content) }
+    }
 }

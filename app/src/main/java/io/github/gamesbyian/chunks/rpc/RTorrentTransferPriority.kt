@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O029: how one rTorrent registration shares this client's slots and bandwidth with the others. rTorrent has no queue
@@ -11,7 +14,8 @@ internal data class RTorrentTransferPriority(
     val level: Level, private val name: String, private val directory: String, private val loaded: Long
 ) {
     /** [OFF] can be set elsewhere and is shown, never offered: rTorrent keeps such a transfer started. */
-    enum class Level(val label: String) { OFF("Off"), LOW("Low"), NORMAL("Normal"), HIGH("High") }
+    enum class Level(private val labelMessage: Message) { OFF(message("common.off", "Off")), LOW(message("common.low", "Low")), NORMAL(message("common.normal", "Normal")), HIGH(message("common.high", "High"));
+        val label: String get() = labelMessage.text }
 
     override fun toString() = "rTorrent transfer priority (redacted)"
 }
@@ -20,7 +24,8 @@ internal class RTorrentTransferPriorityEditor(private val remote: RTorrentRemote
     private val family = object : ClientSettingFamily<RTorrentTransferPriority, Unit, RTorrentTransferPriority.Level> {
         override suspend fun read() = remote.transferPriority(job)
         override fun representable(reviewed: RTorrentTransferPriority, field: Unit, target: RTorrentTransferPriority.Level) =
-            if (target == RTorrentTransferPriority.Level.OFF) "Stop the transfer instead." else null
+            if (target == RTorrentTransferPriority.Level.OFF) tr("rpc.r_torrent_transfer_priority.stop_the_transfer_instead",
+                "Stop the transfer instead.") else null
         override suspend fun write(reviewed: RTorrentTransferPriority, field: Unit, target: RTorrentTransferPriority.Level) {
             remote.call("d.priority.set", listOf(job.hash, target.ordinal.toLong()))
         }

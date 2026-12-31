@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * C1: long-press selects any shown text where it stands. A tap, a swipe and a scroll do what they did before,
@@ -79,7 +80,8 @@ internal fun InPlaceTextSelection(content: @Composable () -> Unit) {
     Box {
         ProseSelectionArea(selection, content)
         if (selection.active) Button(onClick = selection::copy, modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
-            .padding(bottom = 72.dp).heightIn(min = 48.dp).testTag(COPY_SELECTED_TEXT)) { Text("Copy selected text") }
+            .padding(bottom = 72.dp).heightIn(min = 48.dp).testTag(COPY_SELECTED_TEXT)) { Text(tr("common.copy_selected_text",
+                "Copy selected text")) }
     }
 }
 
@@ -87,7 +89,7 @@ internal fun InPlaceTextSelection(content: @Composable () -> Unit) {
 @Composable
 internal fun CopySelectedText(selection: ProseSelection) {
     if (selection.active) TextButton(onClick = selection::copy,
-        modifier = Modifier.heightIn(min = 48.dp).testTag(COPY_SELECTED_TEXT)) { Text("Copy selected text") }
+        modifier = Modifier.heightIn(min = 48.dp).testTag(COPY_SELECTED_TEXT)) { Text(tr("common.copy_selected_text", "Copy selected text")) }
 }
 
 internal const val COPY_SELECTED_TEXT = "chunks.copy_selected_text"

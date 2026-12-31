@@ -19,6 +19,7 @@ import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Keeps the in-process local engine alive while the user has transfers running,
@@ -77,7 +78,7 @@ class LocalEngineService : Service() {
         ): Notification {
             val builder = Notification.Builder(context, AppNoticeChannel.STATUS.id)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("Chunks on this device")
+                .setContentTitle(tr("local_engine_service.chunks_on_this_device", "Chunks on this device"))
                 .setContentText(text)
                 .setVisibility(if (stopAll == null) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE)
                 .setOngoing(true)
@@ -85,7 +86,7 @@ class LocalEngineService : Service() {
                 .setContentIntent(openApp)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
                 builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-            if (stopAll != null) builder.addAction(Notification.Action.Builder(null, "Stop all", stopAll).build())
+            if (stopAll != null) builder.addAction(Notification.Action.Builder(null, tr("local_engine_service.stop_all", "Stop all"), stopAll).build())
             return builder.build()
         }
 
@@ -190,7 +191,8 @@ class LocalEngineService : Service() {
             val generation = requests.generation
             if (workLanes.submitPoll { refresh(generation) }) stallNotice.newPollAdmitted()
             if (stallNotice.shouldWarn(workLanes.inFlightPollMillis())) {
-                publishStatus("Status check delayed; transfer activity unverified")
+                publishStatus(tr("local_engine_service.status_check_delayed_transfer_activity_unverified",
+                    "Status check delayed; transfer activity unverified"))
             }
             if (!stopping) handler.postDelayed(this, TICK_MS)
         }
@@ -223,7 +225,7 @@ class LocalEngineService : Service() {
             LocalServiceStartGate.Decision.PROMOTE -> Unit
         }
         // Must be called promptly for every admitted startForegroundService request.
-        publishStatus("Checking transfers…", promote = true)
+        publishStatus(tr("local_engine_service.checking_transfers", "Checking transfers…"), promote = true)
         if (intent?.action == ACTION_STOP_ALL) {
             // A forged/replayed PendingIntent cannot bypass a locally enabled
             // privacy gate. Android's mandatory onTimeout is intentionally
@@ -440,13 +442,16 @@ class LocalEngineService : Service() {
                     finish()
                     return@post
                 }
-                is LocalServicePoll.Waiting -> "Waiting to retry " + poll.count +
-                    (if (poll.count == 1) " transfer" else " transfers") + " after an error"
-                LocalServicePoll.Delivering -> "Delivering finished files"
-                LocalServicePoll.Unavailable -> "Transfer status unavailable; checking again"
-                is LocalServicePoll.Active -> poll.count.toString() +
-                    (if (poll.count == 1) " transfer" else " transfers") +
-                    " running · " + poll.averagePercent + "% average"
+                is LocalServicePoll.Waiting -> tr("local_engine_service.waiting_to_retry_transfer_after_an_error",
+                    "Waiting to retry {pollCount}{pollCount, plural, one { transfer} other { transfers}} after an error",
+                    poll.count)
+                LocalServicePoll.Delivering -> tr("local_engine_service.delivering_finished_files", "Delivering finished files")
+                LocalServicePoll.Unavailable -> tr("local_engine_service.transfer_status_unavailable_checking_again",
+                    "Transfer status unavailable; checking again")
+                is LocalServicePoll.Active -> tr("local_engine_service.running_average",
+                    "{pollCount} running · {averagePercent}% average",
+                    poll.count.toString() +
+                    (if (poll.count == 1) tr("common.transfer_2", " transfer") else tr("common.transfers_4", " transfers")), poll.averagePercent)
             }
             publishStatus(statusText)
         }
@@ -498,18 +503,22 @@ class LocalEngineService : Service() {
     private fun postConditionsNotice(outcome: LocalConditionPauses.Receipt) {
         val mode = privacyMode()
         val text = when {
-            mode != TransferLockMode.NEVER -> "Unlock Chunks to see transfer activity."
-            outcome.uncertain > 0 -> "A pause could not be confirmed. Check Transfers on this device."
-            else -> "Transfer conditions paused activity. Check Transfers to resume when ready."
+            mode != TransferLockMode.NEVER -> tr("local_engine_service.unlock_chunks_to_see_transfer_activity",
+                "Unlock Chunks to see transfer activity.")
+            outcome.uncertain > 0 -> tr("local_engine_service.a_pause_could_not_be_confirmed_check",
+                "A pause could not be confirmed. Check Transfers on this device.")
+            else -> tr("local_engine_service.transfer_conditions_paused_activity_check_transfers_to",
+                "Transfer conditions paused activity. Check Transfers to resume when ready.")
         }
-        postNotice(CONDITIONS_NOTICE_ID, "Local transfer conditions", text, channel = AppNoticeChannel.STATUS,
+        postNotice(CONDITIONS_NOTICE_ID, tr("local_engine_service.local_transfer_conditions", "Local transfer conditions"), text, channel = AppNoticeChannel.STATUS,
             visibility = visibility(mode), expanded = false, onlyAlertOnce = true)
     }
 
     private fun postWatchdogNotice() {
         if (stopping || privacyMode() != TransferLockMode.NEVER || !notifications.areNotificationsEnabled() ||
             !AppNoticeChannel.canPostLocalEvent(notifications, AppNoticeChannel.PROBLEMS)) return
-        postNotice(WATCHDOG_NOTICE_ID, "Chunks stopped retrying", "Open Transfers on this device for the reason.",
+        postNotice(WATCHDOG_NOTICE_ID, tr("local_engine_service.chunks_stopped_retrying", "Chunks stopped retrying"), tr("local_engine_service.open_transfers_on_this_device_for_the",
+            "Open Transfers on this device for the reason."),
             visibility = Notification.VISIBILITY_SECRET, expanded = false)
     }
 

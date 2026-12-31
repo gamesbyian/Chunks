@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O111: one picture file shown from bytes that were already checked. Drawn by Android's own decoder on this device,
@@ -51,9 +52,9 @@ internal object PicturePreview {
 @Composable
 internal fun PicturePreviewImage(picture: Bitmap?, name: String) {
     if (picture == null) {
-        Text("This file could not be shown as a picture.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("picture_preview.this_file_could_not_be_shown_as", "This file could not be shown as a picture."), style = MaterialTheme.typography.bodySmall)
         return
     }
-    Image(picture.asImageBitmap(), contentDescription = "Preview of $name", contentScale = ContentScale.Fit,
+    Image(picture.asImageBitmap(), contentDescription = tr("picture_preview.preview_of", "Preview of {name}", name), contentScale = ContentScale.Fit,
         modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("picture-preview"))
 }

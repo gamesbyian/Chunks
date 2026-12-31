@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import java.io.IOException
 import java.util.WeakHashMap
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Exact string records that control the route or trust of a remote connection. */
 internal class ClientConnectionRecords(context: Context, file: String) {
@@ -11,7 +12,8 @@ internal class ClientConnectionRecords(context: Context, file: String) {
     private val prefs by lazy { app.getSharedPreferences(file, Context.MODE_PRIVATE) }
 
     fun read(key: String): String? = synchronized(lock) {
-        if (unconfirmed[prefs]?.contains(key) == true) throw IOException("Connection setting could not be confirmed")
+        if (unconfirmed[prefs]?.contains(key) == true) throw IOException(tr("client_connection_records.connection_setting_could_not_be_confirmed",
+            "Connection setting could not be confirmed"))
         stored(key)
     }
 
@@ -39,7 +41,8 @@ internal class ClientConnectionRecords(context: Context, file: String) {
 
     private fun stored(key: String): String? {
         val value = prefs.getString(key, null)
-        if (value == null && prefs.contains(key)) throw IOException("Unreadable connection setting")
+        if (value == null && prefs.contains(key)) throw IOException(tr("client_connection_records.unreadable_connection_setting",
+            "Unreadable connection setting"))
         return value
     }
 

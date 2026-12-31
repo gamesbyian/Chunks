@@ -12,6 +12,7 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal data class LocalTransferConditions(
     val requireWifi: Boolean = false,
@@ -56,16 +57,16 @@ internal data class LocalTransferConditions(
         accept: (label: String, meets: Boolean?, detail: String?) -> Boolean
     ): Boolean {
         if (requireWifi && !accept("Wi-Fi", observed.wifi, null)) return false
-        if (requireUnmetered && !accept("an unmetered connection", observed.unmetered, null)) return false
+        if (requireUnmetered && !accept(tr("local_transfer_conditions.an_unmetered_connection", "an unmetered connection"), observed.unmetered, null)) return false
         if (requireCharging && !accept("charging", observed.charging, null)) return false
         val minimum = minimumBatteryPercent
         if (minimum != null) {
             val battery = observed.batteryPercent
             val detail = if (includeDetails && battery != null) "$battery%" else null
-            if (!accept("battery at $minimum% or higher", battery?.let { it >= minimum }, detail)) return false
+            if (!accept(tr("local_transfer_conditions.battery_at_or_higher", "battery at {minimum}% or higher", minimum), battery?.let { it >= minimum }, detail)) return false
         }
         val window = activityWindow ?: return true
-        return accept("the Local activity window", window.allows(now), if (includeDetails) window.zone.id else null)
+        return accept(tr("local_transfer_conditions.the_local_activity_window", "the Local activity window"), window.allows(now), if (includeDetails) window.zone.id else null)
     }
 }
 
@@ -253,6 +254,8 @@ internal fun localConditionsPermitActivity(context: Context): Boolean? {
 
 internal fun localConditionStartHold(context: Context): String? {
     val unmet = unmetLocalTransferConditions(context)
-        ?: return "Local transfer conditions could not be read. Open Transfer conditions before starting."
-    return unmet.takeIf { it.isNotEmpty() }?.joinToString(", ", "Waiting for ", ". Review Transfer conditions.")
+        ?: return tr("local_transfer_conditions.local_transfer_conditions_could_not_be_read",
+            "Local transfer conditions could not be read. Open Transfer conditions before starting.")
+    return unmet.takeIf { it.isNotEmpty() }?.joinToString(", ", tr("local_transfer_conditions.waiting_for", "Waiting for "), tr("local_transfer_conditions.review_transfer_conditions",
+        ". Review Transfer conditions."))
 }

@@ -31,6 +31,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: DetailCopyOwner,
@@ -66,8 +67,10 @@ internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: Det
                             }
                             if (currentOwner.current()) {
                                 library = observed
-                                status = if (!saved) "Could not confirm the pinned transfer."
-                                else if (pinned) "Transfer unpinned." else "Transfer pinned."
+                                status = if (!saved) tr("transfer_shortcut_controls.could_not_confirm_the_pinned_transfer",
+                                    "Could not confirm the pinned transfer.")
+                                else if (pinned) tr("transfer_shortcut_controls.transfer_unpinned", "Transfer unpinned.") else tr("transfer_shortcut_controls.transfer_pinned",
+                                    "Transfer pinned.")
                             }
                         } finally {
                             pending = false
@@ -75,13 +78,14 @@ internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: Det
                     }
                 }
             }, enabled = !pending && !full, modifier = Modifier.heightIn(min = 48.dp).semantics {
-                contentDescription = if (pinned) "Unpin transfer" else "Pin transfer"
+                contentDescription = if (pinned) tr("transfer_shortcut_controls.unpin_transfer", "Unpin transfer") else tr("transfer_shortcut_controls.pin_transfer", "Pin transfer")
             }) {
-                Text(if (pinned) "Unpin" else "Pin")
+                Text(if (pinned) tr("common.unpin", "Unpin") else tr("common.pin", "Pin"))
             }
         }
-        if (full) Text("The pinned transfer list is full.", style = MaterialTheme.typography.bodySmall)
-        if (pins == null && !pending) Text("Transfer shortcuts are unavailable.", style = MaterialTheme.typography.bodySmall)
+        if (full) Text(tr("transfer_shortcut_controls.the_pinned_transfer_list_is_full", "The pinned transfer list is full."), style = MaterialTheme.typography.bodySmall)
+        if (pins == null && !pending) Text(tr("transfer_shortcut_controls.transfer_shortcuts_are_unavailable",
+            "Transfer shortcuts are unavailable."), style = MaterialTheme.typography.bodySmall)
         ShortcutStatus(status)
     }
 
@@ -114,7 +118,8 @@ internal fun TransferShortcutControls(
                 }
                 library = observed
                 unavailableReview = emptyList()
-                status = if (saved) message else "The shortcut change could not be confirmed."
+                status = if (saved) message else tr("transfer_shortcut_controls.the_shortcut_change_could_not_be_confirmed",
+                    "The shortcut change could not be confirmed.")
             } finally {
                 busy = false
             }
@@ -123,7 +128,8 @@ internal fun TransferShortcutControls(
 
     val items = library
     if (items == null) {
-        Text(if (busy) "Reading transfer shortcuts…" else "Transfer shortcuts are unavailable.")
+        Text(if (busy) tr("transfer_shortcut_controls.reading_transfer_shortcuts", "Reading transfer shortcuts…") else tr("transfer_shortcut_controls.transfer_shortcuts_are_unavailable",
+            "Transfer shortcuts are unavailable."))
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -132,19 +138,20 @@ internal fun TransferShortcutControls(
         val unavailablePins = items.pins.filterNot(available::containsKey)
         val availableRecent = items.recent.mapNotNull(available::get)
         val open: (UnifiedTransferKey) -> Unit = { key -> if (currentResolve(listOf(key)).containsKey(key)) onOpen(key) }
-        Text("Pinned transfers", style = MaterialTheme.typography.labelLarge)
+        Text(tr("transfer_shortcut_controls.pinned_transfers", "Pinned transfers"), style = MaterialTheme.typography.labelLarge)
         ShortcutRows(availablePins, label, busy, open)
         if (unavailablePins.isNotEmpty())
-            Text("Some pinned transfers are unavailable.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("transfer_shortcut_controls.some_pinned_transfers_are_unavailable", "Some pinned transfers are unavailable."), style = MaterialTheme.typography.bodySmall)
         else if (availablePins.isEmpty())
-            Text("Pin a transfer in its Details.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("transfer_shortcut_controls.pin_a_transfer_in_its_details", "Pin a transfer in its Details."), style = MaterialTheme.typography.bodySmall)
         if (unavailableReview.isNotEmpty()) {
             val reviewed = unavailableReview
-            Text("Remove these unavailable shortcuts from the pinned list?")
+            Text(tr("transfer_shortcut_controls.remove_these_unavailable_shortcuts_from_the_pinned",
+                "Remove these unavailable shortcuts from the pinned list?"))
             LocalTransferConfirmationActions(
-                confirmLabel = "Unpin unavailable transfers", cancelLabel = "Cancel", enabled = !busy,
+                confirmLabel = tr("transfer_shortcut_controls.unpin_unavailable_transfers", "Unpin unavailable transfers"), cancelLabel = tr("common.cancel", "Cancel"), enabled = !busy,
                 onConfirm = {
-                    change("Unavailable transfers unpinned.") {
+                    change(tr("transfer_shortcut_controls.unavailable_transfers_unpinned", "Unavailable transfers unpinned.")) {
                         it.removePinned(reviewed) { currentResolve(reviewed).isEmpty() }
                     }
                 },
@@ -152,19 +159,20 @@ internal fun TransferShortcutControls(
             )
         } else if (unavailablePins.isNotEmpty()) {
             TextButton(onClick = { unavailableReview = unavailablePins }, enabled = !busy, modifier = target) {
-                Text("Review unavailable pins…")
+                Text(tr("transfer_shortcut_controls.review_unavailable_pins", "Review unavailable pins…"))
             }
         }
 
-        Text("Recent transfers", style = MaterialTheme.typography.labelLarge)
+        Text(tr("transfer_shortcut_controls.recent_transfers", "Recent transfers"), style = MaterialTheme.typography.labelLarge)
         ShortcutRows(availableRecent, label, busy, open)
         if (availableRecent.isEmpty()) {
-            Text(if (items.recent.isEmpty()) "No recently opened transfers." else "Recent transfers are unavailable.",
+            Text(if (items.recent.isEmpty()) tr("transfer_shortcut_controls.no_recently_opened_transfers", "No recently opened transfers.") else tr("transfer_shortcut_controls.recent_transfers_are_unavailable",
+                "Recent transfers are unavailable."),
                 style = MaterialTheme.typography.bodySmall)
         }
         if (items.recent.isNotEmpty()) {
-            TextButton(onClick = { change("Recent transfers cleared.", TransferShortcuts::clearRecents) },
-                enabled = !busy, modifier = target) { Text("Clear recent transfers") }
+            TextButton(onClick = { change(tr("transfer_shortcut_controls.recent_transfers_cleared", "Recent transfers cleared."), TransferShortcuts::clearRecents) },
+                enabled = !busy, modifier = target) { Text(tr("transfer_shortcut_controls.clear_recent_transfers", "Clear recent transfers")) }
         }
         ShortcutStatus(status)
     }
@@ -184,9 +192,11 @@ private fun ShortcutRows(rows: List<UnifiedTransferObservation>, label: (Environ
                 Text(name)
                 Text(client, style = MaterialTheme.typography.bodySmall)
                 if (sameDisplay.size > 1) {
-                    Text("Info hash ${transfer.key.infoHash}", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("transfer_shortcut_controls.info_hash", "Info hash {infoHash}", transfer.key.infoHash), style = MaterialTheme.typography.bodySmall)
                     if (sameDisplay.count { it.key.infoHash == transfer.key.infoHash } > 1) {
-                        Text("Connection ID ${transfer.key.environment.value}", style = MaterialTheme.typography.bodySmall)
+                        Text(tr("transfer_shortcut_controls.connection_id",
+                            "Connection ID {environmentValue}",
+                            transfer.key.environment.value), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

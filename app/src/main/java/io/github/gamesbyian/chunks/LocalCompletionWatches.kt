@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.savedNoteText
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -7,6 +8,9 @@ import io.github.gamesbyian.chunks.model.CollectionMembershipRules
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal data class LocalCompletionObservation(
     val status: LocalTransferStatus,
@@ -98,7 +102,9 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 (minimumBatteryPercent == null || minimumBatteryPercent in 1..100))
         }
 
-        enum class Match(val label: String) { ALL("All conditions"), ANY("Any condition"), NONE("No conditions match") }
+        enum class Match(private val labelMessage: Message) { ALL(message("local_completion_watches.all_conditions", "All conditions")), ANY(message("local_completion_watches.any_condition", "Any condition")), NONE(message("local_completion_watches.no_conditions_match",
+            "No conditions match"));
+            val label: String get() = labelMessage.text }
 
         fun permits(selectedBytes: Long? = null, readConditions: () -> DeviceTransferConditions): Boolean {
             var observed: DeviceTransferConditions? = null
@@ -108,7 +114,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         }
 
         data class Check(val label: String, val confirmed: Boolean?, val observedValue: String? = null,
-                         val unknown: String = "Android status unknown")
+                         val unknown: String = tr("local_completion_watches.android_status_unknown", "Android status unknown"))
 
         fun checks(observed: DeviceTransferConditions, selectedBytes: Long? = null): List<Check> =
             conditions.map { condition ->
@@ -116,19 +122,30 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
                 when (condition) {
                     Condition.SIZE -> {
                         val range = when {
-                            minimumSelectedMiB == null -> "at most $maximumSelectedMiB MiB"
-                            maximumSelectedMiB == null -> "at least $minimumSelectedMiB MiB"
-                            else -> "$minimumSelectedMiB to $maximumSelectedMiB MiB inclusive"
+                            minimumSelectedMiB == null -> tr("local_completion_watches.at_most_mib",
+                                "at most {maximumSelectedMiB} MiB",
+                                maximumSelectedMiB)
+                            maximumSelectedMiB == null -> tr("local_completion_watches.at_least_mib",
+                                "at least {minimumSelectedMiB} MiB",
+                                minimumSelectedMiB)
+                            else -> tr("local_completion_watches.to_mib_inclusive",
+                                "{minimumSelectedMiB} to {maximumSelectedMiB} MiB inclusive",
+                                minimumSelectedMiB, maximumSelectedMiB)
                         }
-                        Check("Selected files total $range", confirmed,
-                            selectedBytes?.takeIf { it >= 0 }?.let { "$it bytes" }, "Selection unavailable")
+                        Check(tr("local_completion_watches.selected_files_total", "Selected files total {range}", range), confirmed,
+                            selectedBytes?.takeIf { it >= 0 }?.let { tr("common.bytes", "{value} bytes", it) }, tr("local_completion_watches.selection_unavailable",
+                                "Selection unavailable"))
                     }
-                    Condition.HOURS -> Check("Observed during $hours UTC (end excluded)", confirmed,
-                        observed.utcTime?.let { "$it UTC" }, "Time unknown")
-                    Condition.CHARGING -> Check("Charging", confirmed)
-                    Condition.UNMETERED -> Check("Unmetered connection", confirmed)
+                    Condition.HOURS -> Check(tr("local_completion_watches.observed_during_utc_end_excluded",
+                        "Observed during {hours} UTC (end excluded)",
+                        hours), confirmed,
+                        observed.utcTime?.let { "$it UTC" }, tr("local_completion_watches.time_unknown", "Time unknown"))
+                    Condition.CHARGING -> Check(tr("common.charging", "Charging"), confirmed)
+                    Condition.UNMETERED -> Check(tr("common.unmetered_connection", "Unmetered connection"), confirmed)
                     Condition.WIFI -> Check("Wi-Fi", confirmed)
-                    Condition.BATTERY -> Check("Battery at $minimumBatteryPercent% or higher", confirmed,
+                    Condition.BATTERY -> Check(tr("local_completion_watches.battery_at_or_higher",
+                        "Battery at {minimumBatteryPercent}% or higher",
+                        minimumBatteryPercent), confirmed,
                         observed.batteryPercent?.let { "$it%" })
                 }
             }
@@ -164,14 +181,14 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
         fun conditionReport(checks: List<Check>): List<String> {
             val predicate = when (evaluate(checks)) {
-                true -> "Selected condition group confirmed now"
-                false -> "Selected condition group is unmet now"
-                null -> "Selected condition group is unknown now"
+                true -> tr("local_completion_watches.selected_condition_group_confirmed_now", "Selected condition group confirmed now")
+                false -> tr("local_completion_watches.selected_condition_group_is_unmet_now", "Selected condition group is unmet now")
+                null -> tr("local_completion_watches.selected_condition_group_is_unknown_now", "Selected condition group is unknown now")
             }
             return listOf(predicate) + checks.map { result ->
                 val status = when (result.confirmed) {
-                    true -> "confirmed now"
-                    false -> "unmet now"
+                    true -> tr("local_completion_watches.confirmed_now", "confirmed now")
+                    false -> tr("local_completion_watches.unmet_now", "unmet now")
                     null -> result.unknown
                 }
                 listOfNotNull(result.label, status, result.observedValue).joinToString(" · ")
@@ -180,7 +197,12 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
         companion object {
             const val MAX_NAME_LENGTH = 48
-            const val SUGGESTED_NAME = "Selected files completion"
+            private val SUGGESTED = message("local_completion_watches.selected_files_completion", "Selected files completion")
+            private val SUGGESTED_ERROR = message("local_completion_notice_panel.download_error", "Download error")
+            /** These two names are kept as built in and only shown in the chosen language. */
+            val SUGGESTED_NAME: String = SUGGESTED.english
+            val SUGGESTED_ERROR_NAME: String = SUGGESTED_ERROR.english
+            fun shownName(name: String) = savedNoteText(name, SUGGESTED, SUGGESTED_ERROR)
             val DEFAULT = Rule(SUGGESTED_NAME)
             fun validName(name: String) =
                 name.isNotBlank() && name.length <= MAX_NAME_LENGTH && name.none(Char::isISOControl)
@@ -217,7 +239,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule, val collection: CollectionAction?,
         val webhook: WebhookAction? = null, val omitTime: Boolean = false
     ) {
-        fun entry() = Entry(id, outcome, omitTime = omitTime, onError = rule.onError, activeName = rule.name.takeIf { outcome == Outcome.WATCHING })
+        fun entry() = Entry(id, outcome, omitTime = omitTime, onError = rule.onError, activeName = Rule.shownName(rule.name).takeIf { outcome == Outcome.WATCHING })
     }
 
     private var nextId = 1L

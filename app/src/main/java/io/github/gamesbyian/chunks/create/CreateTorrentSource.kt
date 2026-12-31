@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.storage.openableDocumentMetadata
 import io.github.gamesbyian.chunks.storage.openableDocumentName
 import java.io.IOException
 import java.util.BitSet
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The files a user picked for Create & Share, read through Android's document
@@ -69,18 +70,22 @@ internal class CreateTorrentSource private constructor(
         private data class Child(val id: String, val name: String, val folder: Boolean, val size: Long)
 
         private suspend fun listed(read: (ProviderReadLane.Read) -> CreateTorrentSource): CreateTorrentSource =
-            listings.execute(read) ?: throw IOException("Other folders or files are still being read. Try again.")
+            listings.execute(read) ?: throw IOException(tr("create.create_torrent_source.other_folders_or_files_are_still_being",
+                "Other folders or files are still being read. Try again."))
 
         /** One picked file becomes a single-file torrent named after it. */
         suspend fun fromDocument(context: Context, uri: Uri): CreateTorrentSource = listed { read ->
             val resolver = context.contentResolver
             val metadata = resolver.openableDocumentMetadata(uri, read.documentSignal())
             read.checkActive()
-            val fileName = requireNotNull(metadata?.name?.takeIf { it.isNotBlank() }) { "This file has no name the provider will share" }
+            val fileName = requireNotNull(metadata?.name?.takeIf { it.isNotBlank() }) { tr("create.create_torrent_source.this_file_has_no_name_the_provider",
+                "This file has no name the provider will share") }
             val size = metadata?.size
-            require(size != null && size >= 0) { "This file's provider does not report its size" }
+            require(size != null && size >= 0) { tr("create.create_torrent_source.this_files_provider_does_not_report_its",
+                "This file's provider does not report its size") }
             CreateTorrentSource(fileName, listOf(TorrentMetainfoBuilder.Entry(listOf(fileName), size) {
-                requireNotNull(resolver.openInputStream(uri)) { "The file could not be opened" }
+                requireNotNull(resolver.openInputStream(uri)) { tr("create.create_torrent_source.the_file_could_not_be_opened",
+                    "The file could not be opened") }
             }))
         }
 
@@ -95,11 +100,11 @@ internal class CreateTorrentSource private constructor(
             val rootName = resolver.openableDocumentName(
                 DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId), signal
             )
-                ?: "Shared folder"
+                ?: tr("create.create_torrent_source.shared_folder", "Shared folder")
             val entries = ArrayList<TorrentMetainfoBuilder.Entry>()
             fun walk(documentId: String, path: List<String>) {
                 read.checkActive()
-                require(path.size < 64) { "Folders are nested too deeply" }
+                require(path.size < 64) { tr("create.create_torrent_source.folders_are_nested_too_deeply", "Folders are nested too deeply") }
                 val rows = ArrayList<Child>()
                 var fileRows = 0
                 resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId),
@@ -112,31 +117,40 @@ internal class CreateTorrentSource private constructor(
                         if (!folder) {
                             fileRows++
                             require(fileRows <= TorrentMetainfoBuilder.MAX_FILES - entries.size) {
-                                "More than ${TorrentMetainfoBuilder.MAX_FILES} files"
+                                tr("create.create_torrent_source.more_than_files",
+                                    "More than {maxFILES} files",
+                                    TorrentMetainfoBuilder.MAX_FILES)
                             }
                         }
                         rows += Child(requireNotNull(row.id), row.name, folder, row.size ?: -1L)
                     }
                     if (c.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
-                        throw IOException("The folder is still loading. Try again when the file list is ready.")
-                } ?: error("This folder could not be listed")
+                        throw IOException(tr("create.create_torrent_source.the_folder_is_still_loading_try_again",
+                            "The folder is still loading. Try again when the file list is ready."))
+                } ?: error(tr("common.this_folder_could_not_be_listed", "This folder could not be listed"))
                 rows.sortBy { it.name }
                 for ((id, childName, folder, size) in rows) {
                     read.checkActive()
                     val childPath = path + childName
                     if (folder) walk(id, childPath)
                     else {
-                        require(size >= 0) { "The provider does not report the size of ${childPath.joinToString("/")}" }
-                        require(entries.size < TorrentMetainfoBuilder.MAX_FILES) { "More than ${TorrentMetainfoBuilder.MAX_FILES} files" }
+                        require(size >= 0) { tr("create.create_torrent_source.the_provider_does_not_report_the_size",
+                            "The provider does not report the size of {childPath}",
+                            childPath.joinToString("/")) }
+                        require(entries.size < TorrentMetainfoBuilder.MAX_FILES) { tr("create.create_torrent_source.more_than_files",
+                            "More than {maxFILES} files",
+                            TorrentMetainfoBuilder.MAX_FILES) }
                         val document = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
                         entries += TorrentMetainfoBuilder.Entry(childPath, size) {
-                            requireNotNull(resolver.openInputStream(document)) { "${childPath.joinToString("/")} could not be opened" }
+                            requireNotNull(resolver.openInputStream(document)) { tr("create.create_torrent_source.could_not_be_opened",
+                                "{childPath} could not be opened",
+                                childPath.joinToString("/")) }
                         }
                     }
                 }
             }
             walk(rootId, emptyList())
-            require(entries.isNotEmpty()) { "This folder has no files" }
+            require(entries.isNotEmpty()) { tr("create.create_torrent_source.this_folder_has_no_files", "This folder has no files") }
             CreateTorrentSource(rootName, entries)
         }
     }

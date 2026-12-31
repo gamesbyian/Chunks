@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Read-only review. No locks or writer guarantees survive the sample. */
 internal object LocalStoppedSwarmReview {
@@ -110,12 +111,16 @@ internal object LocalStoppedSwarmReview {
                      val inProgressPieces: Int? = null, val suggestedGain: Long = 0, val stopEvidence: StopEvidence? = null,
                      /** False when the destination has too many pieces for a journaled copy. Matching still works. */
                      val rebuildable: Boolean = true) {
-        fun summary() = if (bytes == 0L) "No match from metadata alone"
-            else (if (related) "BEP 38 link · " else "") + "$bytes possible bytes · " + when (additional) {
-            0L -> "all also listed above"
-            bytes -> "no overlap with earlier matches"
-            else -> "$additional bytes beyond earlier matches"
-        } + (inProgressPieces?.let { " · Matching pieces with block activity · $it" } ?: "")
+        fun summary() = if (bytes == 0L) tr("local_stopped_swarm_review.no_match_from_metadata_alone", "No match from metadata alone")
+            else (if (related) tr("local_stopped_swarm_review.bep_38_link", "BEP 38 link · ") else "") + tr("local_stopped_swarm_review.possible_bytes",
+                "{bytes} possible bytes · ",
+                bytes) + when (additional) {
+            0L -> tr("local_stopped_swarm_review.all_also_listed_above", "all also listed above")
+            bytes -> tr("local_stopped_swarm_review.no_overlap_with_earlier_matches", "no overlap with earlier matches")
+            else -> tr("local_stopped_swarm_review.bytes_beyond_earlier_matches", "{additional} bytes beyond earlier matches", additional)
+        } + (inProgressPieces?.let { tr("local_stopped_swarm_review.matching_pieces_with_block_activity",
+            " · Matching pieces with block activity · {value}",
+            it) } ?: "")
     }
 
     /** User-requested metadata search. No payload, network or writer access. */
@@ -713,7 +718,8 @@ internal object LocalStoppedSwarmReview {
         return review.takeUnless { cancelled() }
     }
 
-    private class Stopped : CancellationException("The source check was stopped")
+    private class Stopped : CancellationException(tr("local_stopped_swarm_review.the_source_check_was_stopped",
+        "The source check was stopped"))
 
     class Contribution(val sample: Sample, val digest: String, val evidence: StoppedPieceComparison.Evidence) {
         fun same(other: Contribution) = sample.unchanged(other.sample) && digest == other.digest && evidence == other.evidence

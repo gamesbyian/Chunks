@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.engine.samePriorityRoster
 import java.security.MessageDigest
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Device-private Finish in Order policies for local transfers, keyed by the
@@ -358,7 +359,8 @@ internal class FinishInOrderStore(
         if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE)
             return POLICY_KEY + privateTransferRecordKey(scope, infoHash, localDigest ?: MessageDigest.getInstance("SHA-256"))
         // A hybrid job's policy is kept under both of its digests.
-        require(hashPattern.matches(infoHash) || TorrentIdentity.decode(infoHash)?.v2 != null) { "Invalid transfer identity" }
+        require(hashPattern.matches(infoHash) || TorrentIdentity.decode(infoHash)?.v2 != null) { tr("common.invalid_transfer_identity",
+            "Invalid transfer identity") }
         return POLICY_KEY + digest(scope + "\u0000" + infoHash.uppercase(Locale.ROOT))
     }
 }
@@ -447,15 +449,17 @@ internal object FinishInOrderController {
         if (record.policy.mode == io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK) {
             // Suspend first. An interrupted turn-off must never let the next scheduler tick re-enable it.
             val pending = record.copy(suspendedReason =
-                "Turning off Sequential Playback was not confirmed. Review the files before turning off or resuming.")
+                tr("finish_in_order_controller.turning_off_sequential_playback_was_not_confirmed",
+                    "Turning off Sequential Playback was not confirmed. Review the files before turning off or resuming."))
             if (!store.update(owner, pending)) return@exclusive null
             if (flagOn && !engine.setSequentialDownload(row, false)) return@exclusive null
             if (!engine.saveOrderState(row, sequential = false)) return@exclusive null
         }
         if (!engine.registrationCurrent(row) || !store.remove(owner)) null
-        else "Finish in Order is off. Current file priorities were left exactly as they are." +
-            if (flagOn && record.policy.mode == io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK)
-                " Sequential Playback is off." else ""
+        else tr("finish_in_order_controller.finish_in_order_is_off_current_file",
+            "Finish in Order is off. Current file priorities were left exactly as they are.{flagOn, select, yes { Sequential Playback " +
+            "is off.} other {}}",
+            flagOn && record.policy.mode == io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK)
     }
 
     /** Called off the main thread. Never starts an engine. */
@@ -474,10 +478,11 @@ internal object FinishInOrderController {
             val orderId = checkpoint.confirmedId ?: continue
             val request = store.matchingRequest(hash, t.verifiedV2Identity, orderId) ?: continue
             if (!engine.registrationCurrent(t)) continue
-            val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }
+            var refusal: AddOrderRefusal? = null
+            val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) { refusal = it } } }
                 catch (_: Exception) { null }
-            if (note == AddFinishOrder.NO_ORDER) localTransferKey(t)?.let { store.setUnordered(it.storedIdentity(), true) }
-            if (note != null && !note.contains("not readable yet")) store.clearAfterMetadata(request)
+            if (refusal == AddOrderRefusal.NO_ORDER) localTransferKey(t)?.let { store.setUnordered(it.storedIdentity(), true) }
+            if (note != null && refusal != AddOrderRefusal.FILES_UNREADABLE) store.clearAfterMetadata(request)
         }
         if (requested.any { pending -> transfers.none { it.infoHash == pending } } &&
             LocalEngineHolder.current() === engine) store.removeAbsentRequests(engine)

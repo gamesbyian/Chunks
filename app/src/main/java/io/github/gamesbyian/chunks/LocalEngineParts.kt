@@ -127,6 +127,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
+import io.github.gamesbyian.chunks.seeding.shownNote
 
 // A2611-02: the Local screen's supporting composables, moved unchanged out of LocalEngineScreen.kt.
 /** Latest local action outcome, announced to accessibility services once per change. */
@@ -153,7 +155,7 @@ internal fun LocalOutcomeNotice(
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // The label carries the tone in words (and is spoken first), so it
             // never depends on the warning colour alone.
-            if (needsAttention) Text("Needs attention", color = ChunksColors.Yellow,
+            if (needsAttention) Text(tr("common.needs_attention", "Needs attention"), color = ChunksColors.Yellow,
                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             Text(text, color = ChunksColors.Text, style = MaterialTheme.typography.bodyMedium)
             if (actionLabel != null) OutlinedButton(onClick = onAction,
@@ -173,37 +175,51 @@ internal fun LocalAddReview(
 ) {
     val small = MaterialTheme.typography.bodySmall
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Torrent details", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-        Text("Size " + Units.bytes(preview.sizeBytes), style = small,
-            modifier = Modifier.exactValues { bytes("Size", preview.sizeBytes) })
-        Text("Folder: " + destination.absolutePath, style = small)
+        Text(tr("local_engine_parts.torrent_details", "Torrent details"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text(tr("local_engine_parts.size", "Size {sizeBytes}", Units.bytes(preview.sizeBytes)), style = small,
+            modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), preview.sizeBytes) })
+        Text(tr("local_engine_parts.folder", "Folder: {absolutePath}", destination.absolutePath), style = small)
         seeding?.let { s ->
-            Text("Seeding: " + when (s.source) {
-                io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.RULE -> "rule"
-                else -> "default for this device"
-            } + " · " + s.policy.describe(), style = small)
+            Text(tr("local_engine_parts.seeding", "Seeding: {source} · {policyDescribe}", when (s.source) {
+                io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.RULE -> tr("local_engine_parts.rule", "rule")
+                else -> tr("local_engine_parts.default_for_this_device", "default for this device")
+            }, s.policy.describe()), style = small)
             s.reasons.firstOrNull()?.let { Text(it, style = small) }
-            if (s.conflicts.isNotEmpty()) Text("Other matching rules not used: " + s.conflicts.joinToString(), style = small)
+            if (s.conflicts.isNotEmpty()) Text(tr("local_engine_parts.other_matching_rules_not_used",
+                "Other matching rules not used: {conflicts}",
+                s.conflicts.joinToString()), style = small)
         }
         val space = storagePreflight
-        if (space == null) Text("Checking the chosen download volume and folder…", style = small)
+        if (space == null) Text(tr("local_engine_parts.checking_the_chosen_download_volume_and_folder",
+            "Checking the chosen download volume and folder…"), style = small)
         else {
-            Text(space.availableVolumeBytes?.let { "Free on this volume: " + Units.bytes(it) }
-                ?: "Free space on this volume could not be measured.", style = small,
-                modifier = Modifier.exactValues { space.availableVolumeBytes?.let { bytes("Available", it) } })
+            Text(space.availableVolumeBytes?.let { tr("local_engine_parts.free_on_this_volume",
+                "Free on this volume: {value}",
+                Units.bytes(it)) }
+                ?: tr("local_engine_parts.free_space_on_this_volume_could_not", "Free space on this volume could not be measured."), style = small,
+                modifier = Modifier.exactValues { space.availableVolumeBytes?.let { bytes(tr("common.available", "Available"), it) } })
             space.volumeLimit?.let { volume ->
-                Text("Volume warning limit: " + Units.bytes(volume.limit) + (volume.allocated?.let {
-                    " · " + Units.bytes(it) + " used by the listed folders" } ?: " · use is unknown"), style = small)
+                Text(tr("local_engine_parts.volume_warning_limit",
+                    "Volume warning limit: {limit}{allocated}",
+                    Units.bytes(volume.limit), (volume.allocated?.let {
+                    tr("local_engine_parts.used_by_the_listed_folders", " · {value} used by the listed folders", Units.bytes(it)) } ?: tr("local_engine_parts.use_is_unknown",
+                        " · use is unknown"))), style = small)
             }
             space.folderCapBytes?.let { cap ->
-                Text("Folder limit: " + Units.bytes(cap) + (space.projectedLogicalMaximum?.let {
-                    " · up to " + Units.bytes(it) + " with this torrent" } ?: " · the folder could not be fully measured"),
+                Text(tr("local_engine_parts.folder_limit",
+                    "Folder limit: {cap}{projectedLogicalMaximum}",
+                    Units.bytes(cap), (space.projectedLogicalMaximum?.let {
+                    tr("local_engine_parts.up_to_with_this_torrent", " · up to {value} with this torrent", Units.bytes(it)) } ?: tr("local_engine_parts.the_folder_could_not_be_fully_measured",
+                        " · the folder could not be fully measured"))),
                     style = small)
             }
-            Text("Estimates only: no space is reserved, and file choices or other apps change the result.", style = small)
+            Text(tr("local_engine_parts.estimates_only_no_space_is_reserved_and",
+                "Estimates only: no space is reserved, and file choices or other apps change the result."), style = small)
         }
-        Text(if (startAfterAdd) "The transfer is added stopped, verified, then started."
-            else "It is added stopped. Nothing downloads until you press Start.", style = small)
+        Text(if (startAfterAdd) tr("local_engine_parts.the_transfer_is_added_stopped_verified_then",
+            "The transfer is added stopped, verified, then started.")
+            else tr("local_engine_parts.it_is_added_stopped_nothing_downloads_until",
+                "It is added stopped. Nothing downloads until you press Start."), style = small)
         browserTrackerNotice(preview.browserTrackerCount)?.let { Text(it, style = small) }
     }
 }
@@ -219,33 +235,36 @@ internal fun LocalAddCautions(
     val small = MaterialTheme.typography.bodySmall
     val error = MaterialTheme.colorScheme.error
     storagePreflight?.let { space ->
-        if (space.additionalBytesExceedFree == true) Text("Not enough free space for the whole torrent" +
-            (space.availableVolumeBytes?.let { ": " + Units.bytes(it) + " free" } ?: "") +
-            ". Choose fewer files or free space first.", color = error)
-        space.customWarnings(space.torrentBytes, "the entire torrent").forEach { Text(it, style = small) }
+        if (space.additionalBytesExceedFree == true) Text(tr("local_engine_parts.not_enough_free_space_for_the_whole",
+            "Not enough free space for the whole torrent{availableVolumeBytes}. Choose fewer files or free space first.",
+            (space.availableVolumeBytes?.let { ": " + Units.bytes(it) + " free" } ?: "")), color = error)
+        space.customWarnings(space.torrentBytes, tr("local_engine_parts.the_entire_torrent", "the entire torrent")).forEach { Text(it, style = small) }
         if (space.volumeLimit?.wouldExceed(space.torrentBytes) == true)
-            Text("The whole torrent could exceed your limit for this volume.", color = error)
-        if (space.projectedCapExceeded == true) Text("The whole torrent could exceed your limit for this folder.", color = error)
+            Text(tr("local_engine_parts.the_whole_torrent_could_exceed_your_limit",
+                "The whole torrent could exceed your limit for this volume."), color = error)
+        if (space.projectedCapExceeded == true) Text(tr("local_engine_parts.the_whole_torrent_could_exceed_your_limit_2",
+            "The whole torrent could exceed your limit for this folder."), color = error)
     }
-    if (preview.trackerCount == 0) Text("This torrent lists no tracker, so peers can only be found through DHT " +
-        "(if turned on) or its web sources.", color = error, style = small)
+    if (preview.trackerCount == 0) Text(tr("local_engine_parts.this_torrent_lists_no_tracker_so_peers",
+        "This torrent lists no tracker, so peers can only be found through DHT (if turned on) or its web sources."), color = error, style = small)
     if (recovery != null) ForeignPartialRecoveryPanel(recovery, useRecovery, enabled, onUseRecovery)
 }
 
 private fun stateLabel(transfer: LocalTransferStatus): String = when {
-    transfer.error != null -> "Error"
-    transfer.stopped -> "Stopped"
+    transfer.error != null -> tr("common.error", "Error")
+    transfer.stopped -> tr("common.stopped_2", "Stopped")
     transfer.waitingForSlot -> when (transfer.state) {
-        LocalTransferState.SEEDING, LocalTransferState.FINISHED -> "Waiting to seed"
-        LocalTransferState.DOWNLOADING -> "Waiting to download"
-        else -> "Waiting in queue"
+        LocalTransferState.SEEDING, LocalTransferState.FINISHED -> tr("common.waiting_to_seed", "Waiting to seed")
+        LocalTransferState.DOWNLOADING -> tr("common.waiting_to_download", "Waiting to download")
+        else -> tr("common.waiting_in_queue", "Waiting in queue")
     }
     transfer.state == LocalTransferState.CHECKING && transfer.stopsAfterCheck -> CHECKING_STAYS_STOPPED
-    transfer.state == LocalTransferState.CHECKING -> "Checking existing data"
-    !transfer.metadataKnown || transfer.state == LocalTransferState.DOWNLOADING_METADATA -> "Fetching metadata"
-    transfer.state == LocalTransferState.DOWNLOADING -> "Downloading"
-    transfer.state == LocalTransferState.SEEDING || transfer.state == LocalTransferState.FINISHED -> "Sharing"
-    else -> "Unknown"
+    transfer.state == LocalTransferState.CHECKING -> tr("common.checking_existing_data", "Checking existing data")
+    !transfer.metadataKnown || transfer.state == LocalTransferState.DOWNLOADING_METADATA -> tr("common.fetching_metadata",
+        "Fetching metadata")
+    transfer.state == LocalTransferState.DOWNLOADING -> tr("common.downloading", "Downloading")
+    transfer.state == LocalTransferState.SEEDING || transfer.state == LocalTransferState.FINISHED -> tr("common.sharing", "Sharing")
+    else -> tr("common.unknown_2", "Unknown")
 }
 
 /** Colour family for the state above; always shown next to its label. */
@@ -326,7 +345,7 @@ internal fun LocalTransferCard(
                     })
             if (diagnosticsOpen) {
                 if (alias != null) {
-                    Text("Original torrent: " + transfer.name,
+                    Text(tr("common.original_torrent", "Original torrent: {transferName}", transfer.name),
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -334,7 +353,7 @@ internal fun LocalTransferCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically) {
                 StatusPill(stateLabel(transfer), stateTone(transfer))
-                Text("$percent% · " + transfer.peers + " peers", fontWeight = FontWeight.Bold)
+                Text(tr("local_engine_parts.peers", "{percent}% · {peers} peers", percent, transfer.peers), fontWeight = FontWeight.Bold)
             }
                     }
                 }
@@ -347,8 +366,9 @@ internal fun LocalTransferCard(
                 chunkEnds = TransferProgressChunks.of(rememberLocalTransferKey(transfer)),
                 shape = TransferProgressChunks.shape(rememberLocalTransferKey(transfer)),
                 modifier = Modifier.fillMaxWidth().testTag("local-card-progress")
-                    .semantics { stateDescription = "$percent percent complete" }
-            ) else Text("Progress unknown until torrent metadata arrives",
+                    .semantics { stateDescription = tr("local_engine_parts.percent_complete", "{percent} percent complete", percent) }
+            ) else Text(tr("local_engine_parts.progress_unknown_until_torrent_metadata_arrives",
+                "Progress unknown until torrent metadata arrives"),
                 style = MaterialTheme.typography.bodySmall)
             transfer.deferredStartNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             transfer.error?.let { problem ->
@@ -356,21 +376,22 @@ internal fun LocalTransferCard(
                     style = MaterialTheme.typography.bodySmall)
             }
             if (!transfer.metadataKnown && transfer.error == null && !transfer.stopped)
-                Text("No file data is downloaded until the torrent's description arrives.",
+                Text(tr("local_engine_parts.no_file_data_is_downloaded_until_the",
+                    "No file data is downloaded until the torrent's description arrives."),
                     style = MaterialTheme.typography.bodySmall)
             if (!transfer.stopped) {
                 // The libtorrent status sample is an instantaneous estimate;
                 // unlike the independent observed-growth window below, it
                 // must not be presented as verified bytes or a lasting trend.
-                Text((if (stale) "Last read payload" else "Live payload") +
+                Text((if (stale) tr("local_engine_parts.last_read_payload", "Last read payload") else tr("local_engine_parts.live_payload", "Live payload")) +
                     (Units.timeLeft(transfer.wantedBytes - transfer.doneBytes,
                         transfer.downloadPayloadRateBytesPerSecond.toLong())
                         ?.takeIf { transfer.metadataKnown && !stale }?.let { " · $it" } ?: ""),
                     style = MaterialTheme.typography.labelMedium, color = ChunksColors.TextSecondary)
                 TransferMetrics(transfer.downloadPayloadRateBytesPerSecond.toLong(),
                     transfer.uploadPayloadRateBytesPerSecond.toLong(), Modifier.exactValues {
-                        rate("Download", transfer.downloadPayloadRateBytesPerSecond.toLong())
-                        rate("Upload", transfer.uploadPayloadRateBytesPerSecond.toLong())
+                        rate(tr("common.download", "Download"), transfer.downloadPayloadRateBytesPerSecond.toLong())
+                        rate(tr("common.upload", "Upload"), transfer.uploadPayloadRateBytesPerSecond.toLong())
                     }, fresh = !stale)
             }
             if (diagnosticsOpen) {
@@ -382,24 +403,28 @@ internal fun LocalTransferCard(
                 seeding?.let { SeedingSnapshotSummary(transfer.localRecordIdentity(), it) }
             }
             if (diagnosticsOpen) Units.finishedIn(transfer.addedAtEpochMillis, transfer.finishedAtEpochMillis,
-                transfer.progressPpm.takeIf { transfer.metadataKnown })?.let { Text("Finished in $it", style = MaterialTheme.typography.bodySmall) }
+                transfer.progressPpm.takeIf { transfer.metadataKnown })?.let { Text(tr("common.finished_in", "Finished in {value}", it), style = MaterialTheme.typography.bodySmall) }
             // totalWantedDone is hash-verified completed payload; allTimeDownload
             // is a libtorrent network counter and may exclude HTTPS web seeds.
-            val verifiedText = "Verified on disk " + Units.bytes(transfer.doneBytes) + " of " +
-                Units.bytes(transfer.wantedBytes) + " · Shared " +
-                Units.bytes(transfer.payloadUploadedBytes)
+            val verifiedText = tr("local_engine_parts.verified_on_disk_of_shared",
+                "Verified on disk {doneBytes} of {wantedBytes} · Shared {payloadUploadedBytes}",
+                Units.bytes(transfer.doneBytes), Units.bytes(transfer.wantedBytes), Units.bytes(transfer.payloadUploadedBytes))
             val exactBytes = Modifier.exactValues {
-                bytes("Verified on disk", transfer.doneBytes)
-                bytes("Wanted", transfer.wantedBytes)
-                bytes("Shared", transfer.payloadUploadedBytes)
+                bytes(tr("local_engine_parts.verified_on_disk", "Verified on disk"), transfer.doneBytes)
+                bytes(tr("common.wanted", "Wanted"), transfer.wantedBytes)
+                bytes(tr("local_engine_parts.shared", "Shared"), transfer.payloadUploadedBytes)
             }
             val diagnosticsModifier = Modifier.heightIn(min = 48.dp).semantics {
                 contentDescription = if (diagnosticsOpen)
-                    "Hide diagnostics for ${transfer.name} on this device"
-                else "More details for ${transfer.name} on this device"
-                stateDescription = if (diagnosticsOpen) "Expanded" else "Collapsed"
+                    tr("local_engine_parts.hide_diagnostics_for_on_this_device",
+                        "Hide diagnostics for {transferName} on this device",
+                        transfer.name)
+                else tr("local_engine_parts.more_details_for_on_this_device",
+                    "More details for {transferName} on this device",
+                    transfer.name)
+                stateDescription = if (diagnosticsOpen) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
             }
-            val diagnosticsLabel = if (diagnosticsOpen) "Hide details" else "More details"
+            val diagnosticsLabel = if (diagnosticsOpen) tr("common.hide_details", "Hide details") else tr("common.more_details", "More details")
             // Thin collapsed cards: at ordinary text sizes the disclosure shares the
             // verified-bytes line instead of a full-width row on every card.
             if (LocalDensity.current.fontScale < 1.5f) {
@@ -431,47 +456,56 @@ internal fun LocalTransferCard(
             }
             similar?.invoke()
             if (transfer.payloadDownloadedBytes > 0L) {
-                Text("Network payload counter " + Units.bytes(transfer.payloadDownloadedBytes),
+                Text(tr("local_engine_parts.network_payload_counter",
+                    "Network payload counter {payloadDownloadedBytes}",
+                    Units.bytes(transfer.payloadDownloadedBytes)),
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.exactValues { bytes("Network payload counter", transfer.payloadDownloadedBytes) })
+                    modifier = Modifier.exactValues { bytes(tr("local_engine_parts.network_payload_counter_2", "Network payload counter"), transfer.payloadDownloadedBytes) })
             }
             // Derived only from two or more successful native status reads,
             // never from the Started flag, an RPC acknowledgement or a stale UI.
             observedGrowth?.let { sample ->
-                Text("Observed over ${sample.seconds}s: +" +
-                    Units.bytes(sample.verifiedBytes) + " hash-verified on disk · +" +
-                    Units.bytes(sample.peerPayloadBytes) + " peer-network payload · +" +
-                    Units.bytes(sample.uploadedBytes) + " uploaded",
+                Text(tr("local_engine_parts.observed_over_s_hash_verified_on_disk",
+                    "Observed over {sampleSeconds}s: +{verifiedBytes} hash-verified on disk · +{peerPayloadBytes} peer-network " +
+                    "payload · +{uploadedBytes} uploaded",
+                    sample.seconds, Units.bytes(sample.verifiedBytes), Units.bytes(sample.peerPayloadBytes), Units.bytes(sample.uploadedBytes)),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.exactValues {
-                        bytes("Hash-verified on disk", sample.verifiedBytes)
-                        bytes("Peer-network payload", sample.peerPayloadBytes)
-                        bytes("Uploaded", sample.uploadedBytes)
+                        bytes(tr("local_engine_parts.hash_verified_on_disk", "Hash-verified on disk"), sample.verifiedBytes)
+                        bytes(tr("local_engine_parts.peer_network_payload", "Peer-network payload"), sample.peerPayloadBytes)
+                        bytes(tr("common.uploaded", "Uploaded"), sample.uploadedBytes)
                     })
                 if (!transfer.stopped && sample.verifiedBytes == 0L &&
                     sample.peerPayloadBytes == 0L && transfer.progressPpm < 1_000_000) {
                     val reason = transfer.payloadWait() ?: when {
-                        transfer.downloadPayloadRateBytesPerSecond > 0 -> "The latest reading shows incoming payload."
-                        else -> "No verified or peer-network byte growth during this sample. " +
-                            "That is not proof of a permanent stall; " +
-                            (if (sample.peersNow == 0) "no peers are connected. Check trackers and DHT."
-                            else "connected peers may have no needed pieces. Check availability and requests.")
+                        transfer.downloadPayloadRateBytesPerSecond > 0 -> tr("local_engine_parts.the_latest_reading_shows_incoming_payload",
+                            "The latest reading shows incoming payload.")
+                        else -> tr("local_engine_parts.no_verified_or_peer_network_byte_growth",
+                            "No verified or peer-network byte growth during this sample. That is not proof of a permanent stall; " +
+                            "{peersNow, select, yes {no peers are connected. Check trackers and DHT.} other {connected peers may have " +
+                            "no needed pieces. Check availability and requests.}}",
+                            sample.peersNow == 0)
                     }
                     Text(reason, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (!transfer.stopped && transfer.uploadOnly && transfer.metadataKnown && transfer.uploadOnlyChosen) {
-                Text("Upload only (your choice): sharing verified pieces, requesting none. Turn it off in " +
-                    "Upload only… to continue downloading.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("local_engine_parts.upload_only_your_choice_sharing_verified_pieces",
+                    "Upload only (your choice): sharing verified pieces, requesting none. Turn it off in Upload only… to continue " +
+                    "downloading."), style = MaterialTheme.typography.bodySmall)
             } else if (!transfer.stopped && transfer.uploadOnly && transfer.metadataKnown) {
-                Text("Running in upload-only mode: libtorrent is not requesting file pieces. " +
-                    "This can follow a disk write error; inspect the error above and available storage.",
+                Text(tr("local_engine_parts.running_in_upload_only_mode_libtorrent_is",
+                    "Running in upload-only mode: libtorrent is not requesting file pieces. This can follow a disk write error; " +
+                    "inspect the error above and available storage."),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             } else if (!transfer.stopped && !transfer.waitingForSlot && transfer.peers == 0 &&
                 transfer.progressPpm < 1_000_000) {
                 Text(if (!transfer.metadataKnown)
-                    "No peers yet. Magnet metadata cannot arrive until a tracker or DHT supplies peers."
-                    else "Running, but 0 peers connected. Check trackers, DHT, VPN/firewall and live seed availability. Starting alone cannot produce bytes.",
+                    tr("local_engine_parts.no_peers_yet_magnet_metadata_cannot_arrive",
+                        "No peers yet. Magnet metadata cannot arrive until a tracker or DHT supplies peers.")
+                    else tr("local_engine_parts.running_but_0_peers_connected_check_trackers",
+                        "Running, but 0 peers connected. Check trackers, DHT, VPN/firewall and live seed availability. Starting alone " +
+                        "cannot produce bytes."),
                     style = MaterialTheme.typography.bodySmall)
             }
             } // Diagnostics are presentation-only; primary actions stay exposed.
@@ -479,28 +513,35 @@ internal fun LocalTransferCard(
             val wideText = LocalDensity.current.fontScale >= 1.5f
             val tile: Modifier = if (wideText) Modifier.fillMaxWidth() else Modifier
             val actions: @Composable (Modifier) -> Unit = { each ->
-                ActionTile(if (transfer.stopped) "Start" else "Stop",
+                ActionTile(if (transfer.stopped) tr("common.start", "Start") else tr("common.stop", "Stop"),
                     if (transfer.stopped) ChunksColors.Green else ChunksColors.Purple,
                     onClick = onToggle, enabled = !busy,
                     modifier = each.semantics {
-                        contentDescription = (if (transfer.stopped) "Start " else "Stop ") +
-                            transfer.name + " on this device"
+                        contentDescription = tr("local_engine_parts.on_this_device",
+                            "{detail} on this device",
+                            (if (transfer.stopped) tr("common.start_3", "Start ") else tr("common.stop_3", "Stop ")) +
+                            transfer.name)
                     },
                     icon = if (transfer.stopped) R.drawable.chunks_glyph_play else R.drawable.chunks_glyph_stop,
-                    stacked = !wideText, identity = "Start/Stop")
-                ActionTile("Remove…", RemovalColours.Keep, ink = RemovalColours.Ink, onClick = { confirmRemove = true },
+                    stacked = !wideText, identity = tr("common.start_stop", "Start/Stop"))
+                ActionTile(tr("common.remove_3", "Remove…"), RemovalColours.Keep, ink = RemovalColours.Ink, onClick = { confirmRemove = true },
                     enabled = !busy && !confirmRemove,
                     modifier = each.semantics {
-                        contentDescription = "Remove transfer " + transfer.name + " from this device"
+                        contentDescription = tr("local_engine_parts.remove_transfer_from_this_device",
+                            "Remove transfer {transferName} from this device",
+                            transfer.name)
                     },
                     icon = R.drawable.chunks_glyph_remove, stacked = !wideText)
-                if (transfer.metadataKnown) ActionTile(if (filesShown) "Hide files" else "Files",
+                if (transfer.metadataKnown) ActionTile(if (filesShown) tr("common.hide_files", "Hide files") else tr("common.files", "Files"),
                     ChunksColors.Cyan, onClick = onShowFiles, enabled = !busy,
                     modifier = each.semantics {
-                        contentDescription = (if (filesShown) "Hide files for " else "Show files for ") +
-                            transfer.name + " on this device"
+                        contentDescription = tr("local_engine_parts.on_this_device",
+                            "{detail} on this device",
+                            (if (filesShown) tr("local_engine_parts.hide_files_for", "Hide files for ") else tr("local_engine_parts.show_files_for",
+                            "Show files for ")) +
+                            transfer.name)
                     },
-                    icon = R.drawable.chunks_glyph_folder, stacked = !wideText, identity = "Files")
+                    icon = R.drawable.chunks_glyph_folder, stacked = !wideText, identity = tr("common.files", "Files"))
             }
             if (wideText) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { actions(tile) }
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -512,31 +553,32 @@ internal fun LocalTransferCard(
                     onClick = onRepairTrackers,
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Repair missing trackers from original .torrent…") }
+                ) { Text(tr("local_engine_parts.repair_missing_trackers_from_original_torrent",
+                    "Repair missing trackers from original .torrent…")) }
             }
             if (diagnosticsOpen && onPrepareRemote != null &&
                 transfer.exportIdentity()?.v1 != null) {
                 OutlinedButton(onClick = { confirmHandoff = true }, enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Copy Transfer to remote client…")
+                    Text(tr("local_engine_parts.copy_transfer_to_remote_client", "Copy Transfer to remote client…"))
                 }
                 if (confirmHandoff) {
                     if (transfer.verifiedV2Identity != null) Text(
-                        "Review the public hybrid’s v1 magnet and name in rTorrent. This does not transfer " +
-                            "its v2 identity, trackers or files. Private hybrids cannot use this route. " +
-                            "The Local transfer stays here. No remote job is added until you confirm there.",
+                        tr("local_engine_parts.review_the_public_hybrids_v1_magnet_and",
+                            "Review the public hybrid’s v1 magnet and name in rTorrent. This does not transfer its v2 identity, " +
+                            "trackers or files. Private hybrids cannot use this route. The Local transfer stays here. No remote job " +
+                            "is added until you confirm there."),
                         style = MaterialTheme.typography.bodySmall)
-                    else Text("Chunks opens your rTorrent client's Add review with this torrent's " +
-                        ".torrent definition, including its tracker addresses. For private " +
-                        "trackers these can contain your personal passkey; they are sent only " +
-                        "to the remote client you are signed in to, and nothing is added until you " +
-                        "confirm there. If the definition is unavailable, only the magnet " +
-                        "identity is used, which may not find peers. No payload bytes move; " +
-                        "the remote client downloads from peers itself. The local transfer is untouched.",
+                    else Text(tr("local_engine_parts.chunks_opens_your_rtorrent_clients_add_review",
+                        "Chunks opens your rTorrent client's Add review with this torrent's .torrent definition, including its " +
+                        "tracker addresses. For private trackers these can contain your personal passkey; they are sent only to the " +
+                        "remote client you are signed in to, and nothing is added until you confirm there. If the definition is " +
+                        "unavailable, only the magnet identity is used, which may not find peers. No payload bytes move; the remote " +
+                        "client downloads from peers itself. The local transfer is untouched."),
                         style = MaterialTheme.typography.bodySmall)
                     LocalTransferConfirmationActions(
-                        confirmLabel = "Review remote Add",
-                        cancelLabel = "Cancel",
+                        confirmLabel = tr("local_engine_parts.review_remote_add", "Review remote Add"),
+                        cancelLabel = tr("common.cancel", "Cancel"),
                         enabled = !busy,
                         onConfirm = { confirmHandoff = false; onPrepareRemote() },
                         onCancel = { confirmHandoff = false }
@@ -546,7 +588,8 @@ internal fun LocalTransferCard(
             move?.invoke()
             val fileMismatch = filesShown && !files.isNullOrEmpty() && !files.first().belongsTo(transfer)
             if (fileMismatch && !busy)
-                Text("The transfer or its files changed. Refresh the file list before editing.")
+                Text(tr("local_engine_parts.the_transfer_or_its_files_changed_refresh",
+                    "The transfer or its files changed. Refresh the file list before editing."))
             if (filesShown) LocalFileSelection(
                 files, busy || fileMismatch, transferKey = transfer.infoHash,
                 onFileWanted = { index, wanted ->
@@ -584,19 +627,22 @@ internal fun LocalTransferCard(
                     } catch (cancel: kotlinx.coroutines.CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        LocalDeleteDataPreview.Blocked("Payload backing could not be reviewed")
+                        LocalDeleteDataPreview.Blocked(tr("common.payload_backing_could_not_be_reviewed",
+                            "Payload backing could not be reviewed"))
                     }
                 }
                 val confirmSensitive = rememberSensitiveActionGate(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
                 val canRemoveData = !busy && onRemoveData != null && preview is LocalDeleteDataPreview.Reviewed
-                Text("Remove from this device: " + transfer.name,
+                Text(tr("local_engine_parts.remove_from_this_device", "Remove from this device: {transferName}", transfer.name),
                     style = MaterialTheme.typography.titleSmall)
-                Text("Infohash: " + transfer.infoHash, style = MaterialTheme.typography.bodySmall)
-                Text("Current folder: " + transfer.savePath, style = MaterialTheme.typography.bodySmall)
-                Text("Choose what to remove from this device. Keeping data stops this torrent in Chunks, but leaves downloaded files in their current folder.")
+                Text(tr("common.infohash", "Infohash: {infoHash}", transfer.infoHash), style = MaterialTheme.typography.bodySmall)
+                Text(tr("common.current_folder", "Current folder: {savePath}", transfer.savePath), style = MaterialTheme.typography.bodySmall)
+                Text(tr("local_engine_parts.choose_what_to_remove_from_this_device",
+                    "Choose what to remove from this device. Keeping data stops this torrent in Chunks, but leaves downloaded files " +
+                    "in their current folder."))
                 LocalTransferConfirmationActions(
-                    confirmLabel = "Remove transfer, keep data",
-                    cancelLabel = "Cancel",
+                    confirmLabel = tr("common.remove_transfer_keep_data", "Remove transfer, keep data"),
+                    cancelLabel = tr("common.cancel", "Cancel"),
                     enabled = !busy,
                     onConfirm = { confirmRemove = false; onRemove() },
                     onCancel = { confirmRemove = false },
@@ -604,7 +650,7 @@ internal fun LocalTransferCard(
                 )
                 Button(
                     onClick = {
-                        if (canRemoveData) confirmSensitive("Delete this transfer's files") {
+                        if (canRemoveData) confirmSensitive(tr("common.delete_this_transfers_files", "Delete this transfer's files")) {
                             confirmRemove = false
                             onRemoveData?.invoke()
                         }
@@ -612,10 +658,10 @@ internal fun LocalTransferCard(
                     enabled = canRemoveData,
                     colors = RemovalColours.button(files = true),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text(if (!canRemoveData) "Remove transfer and data (unavailable)"
-                    else "Remove transfer and data") }
+                ) { Text(if (!canRemoveData) tr("common.remove_transfer_and_data_unavailable", "Remove transfer and data (unavailable)")
+                    else tr("common.remove_transfer_and_data", "Remove transfer and data")) }
                 Text(if (onRemoveData != null && previewRemoveData != null && preview == null)
-                    "Checking payload backing…" else localDeleteBackingText(preview),
+                    tr("local_engine_parts.checking_payload_backing", "Checking payload backing…") else localDeleteBackingText(preview),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -641,7 +687,7 @@ internal fun LocalFileSelection(
     onFileWanted: (Int, Boolean) -> Unit
 ) {
     if (files == null) {
-        Text("Loading files…", style = MaterialTheme.typography.bodySmall)
+        Text(tr("common.loading_files", "Loading files…"), style = MaterialTheme.typography.bodySmall)
         return
     }
     var fileSearch by rememberSaveable(transferKey) { mutableStateOf("") }
@@ -680,21 +726,23 @@ internal fun LocalFileSelection(
     }
     val focusPlan = remember(files) { LocalEpisodeFocusPlanner.plan(files) }
 
-    Text("Untick a file to skip downloading it. Already downloaded parts are kept.",
+    Text(tr("local_engine_parts.untick_a_file_to_skip_downloading_it",
+        "Untick a file to skip downloading it. Already downloaded parts are kept."),
         style = MaterialTheme.typography.bodySmall)
     if (files.isNotEmpty()) {
         ClearableTransferSearchField(
             value = fileSearch,
             onValueChange = { selectingText = false; fileSearch = it; requestedPage = 0 },
-            label = "Search this transfer's files"
+            label = tr("common.search_this_transfers_files", "Search this transfer's files")
         )
-        Text(if (searchResult == null) "Searching file paths…" else
-            "Showing ${matchedIndices.size} of ${files.size} file paths" +
-                if (fileSearch.isNotBlank()) " · filtered" else "",
+        Text(if (searchResult == null) tr("common.searching_file_paths", "Searching file paths…") else
+            tr("common.showing_of_file_paths_filtered",
+                "Showing {matchedIndicesCount} of {filesCount} file paths{isNotBlank, select, yes { · filtered} other {}}",
+                matchedIndices.size, files.size, fileSearch.isNotBlank()),
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (searchResult?.isEmpty() == true) Text(
-            "No files match this search. Clear it to see the full list.",
+            tr("common.no_files_match_this_search_clear_it", "No files match this search. Clear it to see the full list."),
             style = MaterialTheme.typography.bodySmall)
     }
     if (copyOwner != null && pageFiles.isNotEmpty()) {
@@ -708,8 +756,8 @@ internal fun LocalFileSelection(
                 selectingText = true
             }
         }, modifier = Modifier.heightIn(min = 48.dp).semantics {
-            stateDescription = if (selectingText) "Selecting file text" else "File list"
-        }) { Text(if (selectingText) "Done selecting text" else "Select text") }
+            stateDescription = if (selectingText) tr("common.selecting_file_text", "Selecting file text") else tr("common.file_list", "File list")
+        }) { Text(if (selectingText) tr("common.done_selecting_text", "Done selecting text") else tr("common.select_text", "Select text")) }
         if (selectingText) {
             LocalFilePageNavigation(page, pageCount, matchedIndices.size, busy) {
                 selectingText = false
@@ -725,17 +773,15 @@ internal fun LocalFileSelection(
         OutlinedButton(onClick = { pendingEpisodeFocus = !pendingEpisodeFocus },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Focus first unfinished episode (one time)")
+            Text(tr("local_engine_parts.focus_first_unfinished_episode_one_time", "Focus first unfinished episode (one time)"))
         }
         if (pendingEpisodeFocus) {
-            Text("Detected first episode: " +
-                focusPlan.firstEpisode.path.substringAfterLast('/') +
-                ". This one-time change gives it High native priority, keeps " +
-                "the following episode at Normal, and assigns later episodes " +
-                "Low priority. ${focusPlan.changes.size} existing file priorities " +
-                "will change, including manual settings. No files are skipped, " +
-                "deleted or downloaded automatically. This does not guarantee " +
-                "completion order or advance automatically to the next episode.",
+            Text(tr("local_engine_parts.detected_first_episode_this_one_time_change",
+                "Detected first episode: {substringAfterLast}. This one-time change gives it High native priority, keeps the " +
+                "following episode at Normal, and assigns later episodes Low priority. {changesCount} existing file priorities will " +
+                "change, including manual settings. No files are skipped, deleted or downloaded automatically. This does not " +
+                "guarantee completion order or advance automatically to the next episode.",
+                focusPlan.firstEpisode.path.substringAfterLast('/'), focusPlan.changes.size),
                 style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
@@ -743,11 +789,11 @@ internal fun LocalFileSelection(
                     onFocusEpisodes(focusPlan)
                 }, enabled = !busy && focusPlan.changes.isNotEmpty(),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Confirm episode focus")
+                    Text(tr("local_engine_parts.confirm_episode_focus", "Confirm episode focus"))
                 }
                 OutlinedButton(onClick = { pendingEpisodeFocus = false },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Cancel")
+                    Text(tr("common.cancel", "Cancel"))
                 }
             }
         }
@@ -758,21 +804,23 @@ internal fun LocalFileSelection(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { pendingBatch = true }, enabled = !busy,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text("Select page")
+                Text(tr("local_engine_parts.select_page", "Select page"))
             }
             OutlinedButton(onClick = { pendingBatch = false }, enabled = !busy,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text("Skip page")
+                Text(tr("local_engine_parts.skip_page", "Skip page"))
             }
         }
         pendingBatch?.let { want ->
             val changes = pageFiles.count { it.wanted != want }
-            Text(if (changes == 0) "All ${pageFiles.size} files on this page already " +
-                    (if (want) "are selected." else "are skipped.")
-                else "Review: " + (if (want) "select " else "skip ") +
-                    "${changes} of ${pageFiles.size} visible matching files on this page. " +
-                    "Already downloaded bytes are never deleted. Changing wanted pieces " +
-                    "may stop or resume downloading; other pages are untouched.",
+            Text(if (changes == 0) tr("local_engine_parts.all_files_on_this_page_already_are",
+                "All {pageFilesCount} files on this page already {want, select, yes {are selected.} other {are skipped.}}",
+                pageFiles.size, want)
+                else tr("local_engine_parts.review_select_of_visible_matching_files_on",
+                    "Review: {want, select, yes {select } other {skip }}{changes} of {pageFilesCount} visible matching files on this " +
+                    "page. Already downloaded bytes are never deleted. Changing wanted pieces may stop or resume downloading; other " +
+                    "pages are untouched.",
+                    want, changes, pageFiles.size),
                 style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
@@ -781,11 +829,11 @@ internal fun LocalFileSelection(
                     onBatchFileWanted(reviewed, want)
                 }, enabled = !busy && changes > 0,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(if (want) "Confirm select page" else "Confirm skip page")
+                    Text(if (want) tr("local_engine_parts.confirm_select_page", "Confirm select page") else tr("local_engine_parts.confirm_skip_page", "Confirm skip page"))
                 }
                 OutlinedButton(onClick = { pendingBatch = null },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Cancel")
+                    Text(tr("common.cancel", "Cancel"))
                 }
             }
         }
@@ -805,32 +853,36 @@ internal fun LocalFileSelection(
                     verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(file.path.substringAfterLast('/'),
                         style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    Text(Units.bytes(file.sizeBytes) + " · " + percent + "%" +
-                        if (file.wanted) "" else " · skipped",
+                    Text(tr("local_engine_parts.text",
+                        "{sizeBytes} · {percent}%{wanted, select, yes {} other { · skipped}}",
+                        Units.bytes(file.sizeBytes), percent, file.wanted),
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.exactValues { bytes("Size", file.sizeBytes); bytes("Done", file.doneBytes) })
+                        modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), file.sizeBytes); bytes(tr("common.done", "Done"), file.doneBytes) })
                     FileProgressLine(if (file.sizeBytes <= 0L) 1f else file.doneBytes.toFloat() / file.sizeBytes,
                         file.wanted, Modifier.fillMaxWidth())
                     sharedPieces?.get(file.index)?.let { note ->
                         io.github.gamesbyian.chunks.engine.LocalSharedPieces.describe(note, file.wanted) { i ->
-                            files.firstOrNull { it.index == i }?.path?.substringAfterLast('/') ?: "another file"
+                            files.firstOrNull { it.index == i }?.path?.substringAfterLast('/') ?: tr("local_engine_parts.another_file",
+                                "another file")
                         }
                     }?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("local-file-shared-${file.index}")) }
                 }
             }
             if (file.wanted && onFilePriority != null) {
                 val priorityName = when (file.priority) {
-                    1 -> "Low"
-                    4 -> "Normal"
-                    7 -> "High"
-                    else -> "Custom"
+                    1 -> tr("common.low", "Low")
+                    4 -> tr("common.normal", "Normal")
+                    7 -> tr("common.high", "High")
+                    else -> tr("local_engine_parts.custom", "Custom")
                 }
                 OutlinedButton(
                     onClick = { priorityEditorIndex =
                         if (priorityEditorIndex == file.index) null else file.index },
                     enabled = !busy,
                     // The names need the width; the button still says what it changes to a screen reader.
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Priority: " + priorityName },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = tr("local_engine_parts.priority",
+                        "Priority: {priorityName}",
+                        priorityName) },
                     contentPadding = CompactButtonPadding
                 ) { Text(priorityName, Modifier.clearAndSetSemantics { }) }
             }
@@ -838,11 +890,12 @@ internal fun LocalFileSelection(
         }
         if (file.wanted && priorityEditorIndex == file.index &&
             onFilePriority != null) {
-            Text("Change download priority for " + file.path.substringAfterLast('/') +
-                ". This affects piece scheduling, not the files already downloaded.",
+            Text(tr("local_engine_parts.change_download_priority_for_this_affects_piece",
+                "Change download priority for {substringAfterLast}. This affects piece scheduling, not the files already downloaded.",
+                file.path.substringAfterLast('/')),
                 style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(1 to "Low", 4 to "Normal", 7 to "High").forEach { (value, label) ->
+                listOf(1 to tr("common.low", "Low"), 4 to tr("common.normal", "Normal"), 7 to tr("common.high", "High")).forEach { (value, label) ->
                     OutlinedButton(
                         onClick = {
                             priorityEditorIndex = null
@@ -860,13 +913,15 @@ internal fun LocalFileSelection(
 @Composable
 private fun LocalFilePageNavigation(page: Int, pageCount: Int, matches: Int, busy: Boolean, onPage: (Int) -> Unit) {
     if (pageCount <= 1) return
-    Text("Files page ${page + 1} of $pageCount ($matches matching files)",
+    Text(tr("local_engine_parts.files_page_of_matching_files",
+        "Files page {page} of {pageCount} ({matches} matching files)",
+        page + 1, pageCount, matches),
         style = MaterialTheme.typography.bodySmall)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { onPage(page - 1) }, enabled = !busy && page > 0,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous page") }
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("common.previous_page", "Previous page")) }
         OutlinedButton(onClick = { onPage(page + 1) }, enabled = !busy && page + 1 < pageCount,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next page") }
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("common.next_page", "Next page")) }
     }
 }
 
@@ -880,13 +935,14 @@ private fun LocalFileTextRows(files: List<LocalTransferFile>, owner: DetailCopyO
         SelectableInformation(clipboard) {
             Column {
                 Text(file.path, style = MaterialTheme.typography.bodyMedium)
-                Text("${Units.bytes(file.sizeBytes)} · ${file.sizeBytes} bytes" +
-                    if (file.wanted) "" else " · skipped", style = MaterialTheme.typography.bodySmall)
+                Text(tr("local_engine_parts.bytes",
+                    "{sizeBytes} · {sizeBytes2} bytes{wanted, select, yes {} other { · skipped}}",
+                    Units.bytes(file.sizeBytes), file.sizeBytes, file.wanted), style = MaterialTheme.typography.bodySmall)
             }
         }
         OutlinedButton(onClick = { clipboard.copy(file.path) },
             modifier = Modifier.heightIn(min = 48.dp).testTag("local-file-copy-${file.index}")) {
-            Text("Copy full file path")
+            Text(tr("common.copy_full_file_path", "Copy full file path"))
         }
     }
 }
@@ -899,19 +955,29 @@ internal fun parseSpeedLimit(text: String): Int? {
     return if (kib in 0..(Int.MAX_VALUE / 1024)) kib * 1024 else null
 }
 
+/** The file list could not be read yet, so a later pass tries again. */
+internal enum class AddOrderRefusal { FILES_UNREADABLE, NO_ORDER }
+internal val FINISH_FILES_UNREADABLE: String get() = tr("local_engine_parts.finish_in_order_was_not_set_up",
+    "Finish in Order was not set up: the file list is not readable yet.")
+
 /** Current saved value and where it came from, in one sentence. */
-internal fun speedLimitSummary(limits: LocalRateLimits): String {
-    fun one(bytes: Int) = if (bytes == 0) "unlimited" else "${bytes / 1024} KiB/s"
+internal fun speedLimitSummary(limits: LocalRateLimits, lead: Boolean = true): String {
+    fun one(bytes: Int) = if (bytes == 0) tr("common.unlimited_2", "unlimited") else "${bytes / 1024} KiB/s"
     return if (limits == LocalRateLimits())
-        "Now: unlimited download and upload (default)."
-    else "Now: download ${one(limits.downloadBytesPerSecond)}, upload " +
-        "${one(limits.uploadBytesPerSecond)} (your saved limit)."
+        if (lead) tr("local_engine_parts.now_unlimited_download_and_upload_default", "Now: unlimited download and upload (default).") else tr("local_engine_parts.unlimited_download_and_upload_default",
+            "unlimited download and upload (default).")
+    else if (lead) tr("local_engine_parts.now_download_upload_your_saved_limit",
+        "Now: download {one}, upload {one2} (your saved limit).",
+        one(limits.downloadBytesPerSecond), one(limits.uploadBytesPerSecond))
+    else tr("local_engine_parts.download_upload_your_saved_limit",
+        "download {one}, upload {one2} (your saved limit).",
+        one(limits.downloadBytesPerSecond), one(limits.uploadBytesPerSecond))
 }
 
 private fun speedText(bytesPerSecond: Int) = if (bytesPerSecond == 0) "" else (bytesPerSecond / 1024).toString()
 
 internal fun localExactRateValues(label: String, limits: LocalRateLimits): List<String> {
-    fun exact(value: Int) = if (value == 0) "Unlimited" else "$value B/s"
+    fun exact(value: Int) = if (value == 0) tr("common.unlimited", "Unlimited") else "$value B/s"
     return listOf(label, "Download · " + exact(limits.downloadBytesPerSecond),
         "Upload · " + exact(limits.uploadBytesPerSecond))
 }
@@ -928,24 +994,27 @@ internal fun LocalSpeedLimits() {
     var savedConfirmed by remember { mutableStateOf(true) }
     val downloadLimit = parseSpeedLimit(download)
     val uploadLimit = parseSpeedLimit(upload)
-    Text("Speed limits", fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+    Text(tr("common.speed_limits", "Speed limits"), fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
     CopyableClientSettingValues(
         owner = saved,
-        displayed = listOf("Normal limits: ${speedLimitSummary(saved).removePrefix("Now: ")}"),
-        complete = localExactRateValues("Saved Local normal speed limits", saved),
-        copyLabel = "Copy exact saved normal limits",
+        displayed = listOf(tr("local_engine_parts.normal_limits",
+            "Normal limits: {speedLimitSummary}",
+            speedLimitSummary(saved, lead = false))),
+        complete = localExactRateValues(tr("local_engine_parts.saved_local_normal_speed_limits", "Saved Local normal speed limits"), saved),
+        copyLabel = tr("local_engine_parts.copy_exact_saved_normal_limits", "Copy exact saved normal limits"),
         current = { !saving && savedConfirmed }
     )
     SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
-    Text("In KiB per second; leave blank for unlimited. Devices on your own network are not limited.",
+    Text(tr("local_engine_parts.in_kib_per_second_leave_blank_for",
+        "In KiB per second; leave blank for unlimited. Devices on your own network are not limited."),
         style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(value = download, onValueChange = { download = it; result = null },
-            label = { Text("Download") }, singleLine = true, isError = downloadLimit == null,
+            label = { Text(tr("common.download", "Download")) }, singleLine = true, isError = downloadLimit == null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f))
         OutlinedTextField(value = upload, onValueChange = { upload = it; result = null },
-            label = { Text("Upload") }, singleLine = true, isError = uploadLimit == null,
+            label = { Text(tr("common.upload", "Upload")) }, singleLine = true, isError = uploadLimit == null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f))
     }
@@ -965,14 +1034,19 @@ internal fun LocalSpeedLimits() {
                     savedConfirmed = confirmed
                     if (confirmed) saved = wanted
                     result = if (confirmed)
-                        "Normal limits saved. The calendar can use different limits during its window."
+                        tr("local_engine_parts.normal_limits_saved_the_calendar_can_use",
+                            "Normal limits saved. The calendar can use different limits during its window.")
                     else
-                        "Speed limits were not saved. The engine did not confirm them, or local storage could not commit. Live limits may be uncertain."
+                        tr("local_engine_parts.speed_limits_were_not_saved_the_engine",
+                            "Speed limits were not saved. The engine did not confirm them, or local storage could not commit. Live " +
+                            "limits may be uncertain.")
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
                     savedConfirmed = false
-                    result = "Speed limits were not confirmed or saved. The running engine may have changed; check its state before trying again."
+                    result = tr("local_engine_parts.speed_limits_were_not_confirmed_or_saved",
+                        "Speed limits were not confirmed or saved. The running engine may have changed; check its state before trying " +
+                        "again.")
                 } finally {
                     saving = false
                 }
@@ -980,7 +1054,7 @@ internal fun LocalSpeedLimits() {
         }
     }, enabled = !saving && downloadLimit != null && uploadLimit != null,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (saving) "Checking speed limits…" else "Save speed limits")
+        Text(if (saving) tr("local_engine_parts.checking_speed_limits", "Checking speed limits…") else tr("local_engine_parts.save_speed_limits", "Save speed limits"))
     }
     // Contextual reset beside the value it changes; it follows the same
     // engine-confirmed save path, so an unconfirmed reset is reported as such.
@@ -999,20 +1073,24 @@ internal fun LocalSpeedLimits() {
                         download = ""
                         upload = ""
                     }
-                    result = if (confirmed) "Normal limits reset to unlimited on this device."
-                    else "Speed limits were not reset. The engine did not confirm, or local storage could not commit. Live limits may be uncertain."
+                    result = if (confirmed) tr("local_engine_parts.normal_limits_reset_to_unlimited_on_this",
+                        "Normal limits reset to unlimited on this device.")
+                    else tr("local_engine_parts.speed_limits_were_not_reset_the_engine",
+                        "Speed limits were not reset. The engine did not confirm, or local storage could not commit. Live limits may " +
+                        "be uncertain.")
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
                     savedConfirmed = false
-                    result = "Speed limits were not confirmed or reset. Check the engine state before trying again."
+                    result = tr("local_engine_parts.speed_limits_were_not_confirmed_or_reset",
+                        "Speed limits were not confirmed or reset. Check the engine state before trying again.")
                 } finally {
                     saving = false
                 }
             }
         }
     }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text("Reset to unlimited (default)")
+        Text(tr("local_engine_parts.reset_to_unlimited_default", "Reset to unlimited (default)"))
     }
     result?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     LocalSpeedPolicySettings()
@@ -1041,7 +1119,8 @@ internal fun FinishInOrderAddChoice(
         .toggleable(value = defaultOn, enabled = enabled, role = Role.Checkbox, onValueChange = onDefault),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox("LocalEngineParts.3", checked = defaultOn, enabled = enabled, onCheckedChange = null)
-        Text("Tick this for new multi-file Adds on this device. Existing transfers are not changed.",
+        Text(tr("local_engine_parts.tick_this_for_new_multi_file_adds",
+            "Tick this for new multi-file Adds on this device. Existing transfers are not changed."),
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
     }
 }
@@ -1053,29 +1132,34 @@ internal fun FinishInOrderAddChoice(
  */
 internal suspend fun enableFinishInOrderAfterAdd(
     context: Context, engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus,
-    arranged: AddFinishOrder? = null
+    arranged: AddFinishOrder? = null,
+    /** Told why nothing was set up when a later try could differ, or never can. */ onRefused: (AddOrderRefusal) -> Unit = {}
 ): String {
     val infoHash = row.infoHash
     val owner = localTransferKey(row)?.storedIdentity()
-        ?: return "Finish in Order was not set up. Confirm the transfer identity first."
-    val files = engine.files(infoHash) ?: return "Finish in Order was not set up: the file list is not readable yet."
+        ?: return tr("local_engine_parts.finish_in_order_was_not_set_up_2",
+            "Finish in Order was not set up. Confirm the transfer identity first.")
+    val files = engine.files(infoHash) ?: return FINISH_FILES_UNREADABLE.also { onRefused(AddOrderRefusal.FILES_UNREADABLE) }
     val plan = AddFinishOrder.plan(files, arranged)
-    val policy = plan.policy ?: return plan.refusal ?: AddFinishOrder.NO_ORDER
+    val policy = plan.policy ?: return (plan.refusal ?: AddFinishOrder.NO_ORDER)
+        .also { if (arranged == null) onRefused(AddOrderRefusal.NO_ORDER) }
     val store = FinishInOrderStore(context)
     if (!FinishInOrderController.exclusive {
             engine.registrationCurrent(row) && store.saveForNewAdd(owner,
                 io.github.gamesbyian.chunks.engine.FinishInOrderRecord(policy))
-        }) return "Finish in Order was not set up. Check for a saved order in Files."
+        }) return tr("local_engine_parts.finish_in_order_was_not_set_up_3",
+            "Finish in Order was not set up. Check for a saved order in Files.")
     val step = FinishInOrderController.exclusive {
         store.get(owner)?.let { FinishInOrderController.runner(engine, store, row).step(infoHash, it) }
     }
     return when (step) {
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Applied,
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Idle ->
-            "Finish in Order is on for ${policy.order.size} files."
+            tr("common.finish_in_order_is_on_for_files", "Finish in Order is on for {orderCount} files.", policy.order.size)
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Suspended ->
-            "Finish in Order is paused: " + step.record.suspendedReason
-        else -> "Finish in Order is saved and will apply once the engine reports this transfer."
+            tr("common.finish_in_order_is_paused", "Finish in Order is paused: {suspendedReason}", step.record.shownSuspension())
+        else -> tr("local_engine_parts.finish_in_order_is_saved_and_will",
+            "Finish in Order is saved and will apply once the engine reports this transfer.")
     }
 }
 
@@ -1118,9 +1202,9 @@ private fun LocalDeviceCapExplanation(
         val explanation = io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.explain(
             io.github.gamesbyian.chunks.seeding.SeedingResolution(policy,
                 source ?: io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.DEFAULT, null, emptyList()),
-            "This device", null, bandwidth)
+            tr("common.this_device_2", "This device"), null, bandwidth)
         lines = explanation.lines.filter { it.field == io.github.gamesbyian.chunks.seeding.EffectiveSeedingExplanation.Field.UPLOAD_CAP }
-            .map { it.text } + explanation.findings.map { "Note: " + it.text }
+            .map { it.text } + explanation.findings.map { tr("local_engine_parts.note", "Note: {text}", it.text) }
     }
     lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
@@ -1134,30 +1218,37 @@ internal fun SeedingSnapshotSummary(hash: String, assignment: io.github.gamesbyi
     var why by remember(hash) { mutableStateOf(false) }
     val policy = assignment.policy
     if (policy == null) {
-        Text(assignment.note ?: "Seeding: not managed by rules (it was here before Smart Seeding started).",
+        Text(assignment.shownNote() ?: tr("local_engine_parts.seeding_not_managed_by_rules_it_was",
+            "Seeding: not managed by rules (it was here before Smart Seeding started)."),
             style = MaterialTheme.typography.bodySmall)
         return
     }
-    Text("Seeding: " + (if (assignment.source == io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.RULE)
-        "rule" else "default for this device") + " · " + policy.describe(), style = MaterialTheme.typography.bodySmall)
+    Text(tr("local_engine_parts.seeding_rule",
+        "Seeding: {source, select, yes {rule} other {default for this device}} · {policyDescribe}",
+        assignment.source == io.github.gamesbyian.chunks.seeding.SeedingResolution.Source.RULE, policy.describe()), style = MaterialTheme.typography.bodySmall)
     assignment.stoppedByRule?.let {
-        Text("Paused by this rule ($it). If you start it again, the rule will not pause it again.",
+        Text(tr("local_engine_parts.paused_by_this_rule_if_you_start",
+            "Paused by this rule ({value}). If you start it again, the rule will not pause it again.",
+            it),
             style = MaterialTheme.typography.bodySmall)
     }
-    if (assignment.capPending) Text("Upload limit unconfirmed. Chunks will check it without resending it.",
+    if (assignment.capPending) Text(tr("local_engine_parts.upload_limit_unconfirmed_chunks_will_check_it",
+        "Upload limit unconfirmed. Chunks will check it without resending it."),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    assignment.note?.takeUnless { assignment.capPending && it == io.github.gamesbyian.chunks.seeding.CAP_UNCONFIRMED }
-        ?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    assignment.note?.takeUnless { assignment.capPending && it == io.github.gamesbyian.chunks.seeding.CAP_UNCONFIRMED.english }
+        ?.let { Text(assignment.shownNote().orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     if (assignment.reasons.isNotEmpty()) {
         TextButton(onClick = { why = !why }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (why) "Hide why" else "Why this rule?")
+            Text(if (why) tr("common.hide_why", "Hide why") else tr("local_engine_parts.why_this_rule", "Why this rule?"))
         }
         if (why) {
             assignment.reasons.forEach { Text("• " + it, style = MaterialTheme.typography.bodySmall) }
             if (assignment.conflicts.isNotEmpty())
-                Text("Also matched with different limits: " + assignment.conflicts.joinToString() +
-                    ". The rule earlier in your saved order applies.", style = MaterialTheme.typography.bodySmall)
-            Text("Chosen when this transfer was added. Later rule edits do not change it.",
+                Text(tr("local_engine_parts.also_matched_with_different_limits_the_rule",
+                    "Also matched with different limits: {conflicts}. The rule earlier in your saved order applies.",
+                    assignment.conflicts.joinToString()), style = MaterialTheme.typography.bodySmall)
+            Text(tr("local_engine_parts.chosen_when_this_transfer_was_added_later",
+                "Chosen when this transfer was added. Later rule edits do not change it."),
                 style = MaterialTheme.typography.bodySmall)
             LocalDeviceCapExplanation(hash, policy, assignment.source)
         }

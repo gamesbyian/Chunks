@@ -26,6 +26,7 @@ import io.github.gamesbyian.chunks.media.ui.TransferArtworkDialog
 import io.github.gamesbyian.chunks.media.ui.TransferIdentificationDialog
 import io.github.gamesbyian.chunks.media.ui.TransferMediaSummaryRoute
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only media decoration and a user-requested identification editor for Combined details.
@@ -44,7 +45,8 @@ internal fun TransferMediaDetailSection(
     else {
         identity?.invoke()
         if (naming != null) TransferNameRow(naming)
-        Text("Saved labels, artwork and history are unavailable until the full torrent identity is verified.")
+        Text(tr("transfer_media_detail_section.saved_labels_artwork_and_history_are_unavailable",
+            "Saved labels, artwork and history are unavailable until the full torrent identity is verified."))
     }
 }
 
@@ -93,10 +95,10 @@ internal fun TransferNameRow(naming: TransferNaming) = TransferEditRow(naming, n
 private fun TransferEditRow(naming: TransferNaming?, media: MediaTransferKey?, onEdit: (String) -> Unit) {
     val session = naming?.let { rememberNamingSession(it) }
     EqualButtonRow(listOfNotNull(
-        if (naming != null && session != null) EqualButton("Name", R.drawable.chunks_glyph_rename, ChunksSemantics.DETAILS_NAME) {
+        if (naming != null && session != null) EqualButton(tr("common.name", "Name"), R.drawable.chunks_glyph_rename, ChunksSemantics.DETAILS_NAME) {
             session.begin(naming.alias) } else null,
-        if (media != null) EqualButton("Identification", R.drawable.chunks_glyph_search, ChunksSemantics.DETAILS_IDENTIFICATION) { onEdit(IDENTIFICATION) } else null,
-        if (media != null) EqualButton("Artwork", R.drawable.chunks_glyph_image, ChunksSemantics.DETAILS_ARTWORK) { onEdit(ARTWORK) } else null))
+        if (media != null) EqualButton(tr("common.identification", "Identification"), R.drawable.chunks_glyph_search, ChunksSemantics.DETAILS_IDENTIFICATION) { onEdit(IDENTIFICATION) } else null,
+        if (media != null) EqualButton(tr("transfer_media_detail_section.artwork", "Artwork"), R.drawable.chunks_glyph_image, ChunksSemantics.DETAILS_ARTWORK) { onEdit(ARTWORK) } else null))
     if (naming != null && session != null) TransferNameDialog(naming, session)
 }
 

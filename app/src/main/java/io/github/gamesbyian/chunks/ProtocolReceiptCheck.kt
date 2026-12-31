@@ -5,12 +5,14 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Result of one explicit read-only check of a retained typed-client receipt. */
 internal enum class ProtocolReceiptCheck { RELEASED, READ_FAILED, SAVE_FAILED, OWNER_CHANGED, NOT_CHECKABLE }
 
-internal const val RECEIPT_SAVE_FAILURE =
-    "Could not save the result on this device. Commands remain paused. Check again without repeating the request."
+internal val RECEIPT_SAVE_FAILURE: String get() =
+    tr("protocol_receipt_check.could_not_save_the_result_on_this",
+        "Could not save the result on this device. Commands remain paused. Check again without repeating the request.")
 
 /**
  * The ONE read-only reconciliation of a retained receipt (#2026), shared by

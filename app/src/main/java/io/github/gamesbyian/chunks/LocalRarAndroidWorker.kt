@@ -10,6 +10,7 @@ import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** App-owned one-attempt isolated decoder. The app never loads its native code. */
 class LocalRarWorkerService : Service() {
@@ -27,7 +28,8 @@ class LocalRarWorkerService : Service() {
                 return true
             }
             requireNotNull(reply)
-            check(admitted.compareAndSet(false, true)) { "Archive worker already used" }
+            check(admitted.compareAndSet(false, true)) { tr("local_rar_android_worker.archive_worker_already_used",
+                "Archive worker already used") }
             // Backstop for loss of the parent while native work is still running.
             val retirement = LocalArchiveDecodeTime.Backstop()
             val descriptors = ArrayList<ParcelFileDescriptor>()

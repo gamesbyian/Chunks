@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import java.net.URI
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O066: a client's own list of peer addresses it refuses. Transmission and Deluge (its bundled Blocklist plugin) download
@@ -29,7 +30,8 @@ internal data class ClientPeerFilter(
 
     /** Where the list is, without the rest of a web address. */
     val shownSource: String? get() = source?.takeIf { it.isNotEmpty() }?.let { value ->
-        if (sourceIsFile) value else runCatching { URI(value).host }.getOrNull() ?: "an unreadable address"
+        if (sourceIsFile) value else runCatching { URI(value).host }.getOrNull() ?: tr("common.an_unreadable_address",
+            "an unreadable address")
     }
     override fun toString() = "ClientPeerFilter(on=$on, redacted)"
 
@@ -40,12 +42,14 @@ internal data class ClientPeerFilter(
 
         /** Why the client could not use this address or file, or null. */
         fun sourceProblem(value: String, file: Boolean): String? {
-            if (value.length !in 1..MAX_SOURCE || value.any(Char::isISOControl)) return "Enter where the list is"
+            if (value.length !in 1..MAX_SOURCE || value.any(Char::isISOControl)) return tr("rpc.client_peer_filter.enter_where_the_list_is",
+                "Enter where the list is")
             if (file) return if ((value.startsWith("/") || Regex("[A-Za-z]:[/\\\\].+").matches(value)) &&
-                files.any { value.endsWith(it, ignoreCase = true) }) null else "Enter the full path of a .dat, .p2p or .p2b file on the device that runs that client"
+                files.any { value.endsWith(it, ignoreCase = true) }) null else tr("rpc.client_peer_filter.enter_the_full_path_of_a_dat",
+                    "Enter the full path of a .dat, .p2p or .p2b file on the device that runs that client")
             val uri = try { URI(value) } catch (_: Exception) { null }
             return if (uri?.scheme?.lowercase() in setOf("http", "https") && !uri?.host.isNullOrBlank() && uri?.fragment == null) null
-                else "Enter a full http or https address"
+                else tr("rpc.client_peer_filter.enter_a_full_http_or_https_address", "Enter a full http or https address")
         }
     }
 }
@@ -64,7 +68,7 @@ internal interface PeerFilterClient : TorrentClient {
     suspend fun setPeerFilter(field: PeerFilterField, target: PeerFilterTarget)
     /** Asks once for a new download. The answer tells from a later read whether that download worked. */
     suspend fun updatePeerFilter(reviewed: ClientPeerFilter): (ClientPeerFilter) -> Boolean =
-        throw ClientRefusedException("This client has no list to download")
+        throw ClientRefusedException(tr("rpc.client_peer_filter.this_client_has_no_list_to_download", "This client has no list to download"))
 }
 
 /** One reviewed change at a time through the shared [ClientSettingEdit] workflow. */
@@ -108,14 +112,18 @@ internal class PeerFilterEditor(private val client: PeerFilterClient, readbackAt
 
     companion object {
         fun representable(reviewed: ClientPeerFilter, field: PeerFilterField, target: PeerFilterTarget): String? = when (field) {
-            PeerFilterField.ON -> if (target is PeerFilterTarget.Switch) null else "Choose on or off"
-            PeerFilterField.TRACKERS -> if (target is PeerFilterTarget.Switch && reviewed.trackers != null) null else "This client has no such switch"
-            PeerFilterField.ON_START -> if (target is PeerFilterTarget.Switch && reviewed.onStart != null) null else "This client has no such switch"
-            PeerFilterField.SOURCE -> if (reviewed.source == null) "Turn the list on first"
+            PeerFilterField.ON -> if (target is PeerFilterTarget.Switch) null else tr("common.choose_on_or_off", "Choose on or off")
+            PeerFilterField.TRACKERS -> if (target is PeerFilterTarget.Switch && reviewed.trackers != null) null else tr("common.this_client_has_no_such_switch",
+                "This client has no such switch")
+            PeerFilterField.ON_START -> if (target is PeerFilterTarget.Switch && reviewed.onStart != null) null else tr("common.this_client_has_no_such_switch",
+                "This client has no such switch")
+            PeerFilterField.SOURCE -> if (reviewed.source == null) tr("rpc.client_peer_filter.turn_the_list_on_first",
+                "Turn the list on first")
                 else ClientPeerFilter.sourceProblem((target as? PeerFilterTarget.Source)?.value.orEmpty(), reviewed.sourceIsFile)
             PeerFilterField.UPDATE -> when {
-                !reviewed.updates -> "This client has no list to download"
-                reviewed.source.isNullOrEmpty() -> "Set the address of a list first"
+                !reviewed.updates -> tr("rpc.client_peer_filter.this_client_has_no_list_to_download", "This client has no list to download")
+                reviewed.source.isNullOrEmpty() -> tr("rpc.client_peer_filter.set_the_address_of_a_list_first",
+                    "Set the address of a list first")
                 else -> null
             }
         }

@@ -46,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O153: a job's own speed limits and seeding rule, carried to a verified copy of the job only when the person asks for it.
@@ -53,20 +54,25 @@ import kotlinx.coroutines.withContext
  */
 internal object CarryJobRules {
     /** What the source has now. A null limit could not be read; 0 is no limit. */
-    data class Rules(val download: Long?, val upload: Long?, val seeding: SeedingPolicy?, val clientLabel: String) {
+    data class Rules(val download: Long?, val upload: Long?, val seeding: SeedingPolicy?, val clientLabel: String,
+                     /** This device: Chunks' own rules are all there is. */ val local: Boolean = false) {
         val none get() = download == 0L && upload == 0L && seeding == null
 
         /** Every rule in words, with the ones that cannot be read. */
         fun describe() = listOfNotNull(
-            download?.takeIf { it > 0 }?.let { "Download limit ${Units.bytes(it)}/s" },
-            upload?.takeIf { it > 0 }?.let { "Upload limit ${Units.bytes(it)}/s" },
+            download?.takeIf { it > 0 }?.let { tr("carry_job_rules.download_limit_s", "Download limit {value}/s", Units.bytes(it)) },
+            upload?.takeIf { it > 0 }?.let { tr("carry_job_rules.upload_limit_s", "Upload limit {value}/s", Units.bytes(it)) },
             seeding?.describe(),
-            "This job has no speed limit or seeding rule of its own".takeIf { none },
-            "$clientLabel does not tell Chunks this job's own speed limits".takeIf { download == null && upload == null },
-            "Its own download limit could not be read".takeIf { download == null && upload != null },
-            "Its own upload limit could not be read".takeIf { upload == null && download != null },
-            "A ratio or time limit set in $clientLabel itself is not read or carried"
-                .takeIf { clientLabel != "This device" })
+            tr("carry_job_rules.this_job_has_no_speed_limit_or", "This job has no speed limit or seeding rule of its own").takeIf { none },
+            tr("carry_job_rules.does_not_tell_chunks_this_jobs_own",
+                "{clientLabel} does not tell Chunks this job's own speed limits",
+                clientLabel).takeIf { download == null && upload == null },
+            tr("carry_job_rules.its_own_download_limit_could_not_be", "Its own download limit could not be read").takeIf { download == null && upload != null },
+            tr("carry_job_rules.its_own_upload_limit_could_not_be", "Its own upload limit could not be read").takeIf { upload == null && download != null },
+            tr("carry_job_rules.a_ratio_or_time_limit_set_in",
+                "A ratio or time limit set in {clientLabel} itself is not read or carried",
+                clientLabel)
+                .takeIf { !local })
     }
 
     /** One rule to mention. [carried]: it is in place, and only applies under the stated condition. */
@@ -80,7 +86,8 @@ internal object CarryJobRules {
         suspend fun limit(direction: CapDirection) = own(client, identity, registration, direction)?.current
         val key = registration?.receiptHash ?: identity.storedIdentity()
         return Rules(limit(CapDirection.DOWNLOAD), limit(CapDirection.UPLOAD),
-            withContext(Dispatchers.IO) { SeedingAddChoice.current(context, environment(clientId), key) }, clientLabel)
+            withContext(Dispatchers.IO) { SeedingAddChoice.current(context, environment(clientId), key) }, clientLabel,
+            local = clientId == EnvironmentSnapshots.LOCAL.value)
     }
 
     /** Applies [rules] to the exact copy on [target], each once. Returns what a person should know; empty when everything carried over. */
@@ -91,34 +98,56 @@ internal object CarryJobRules {
         if (rules.none) return notes
         val client = try { withContext(Dispatchers.IO) { target.createOperations().client } }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { return listOf(Note("Its speed limits and seeding rule were not carried: ${target.label} could not be opened")) }
+            catch (_: Exception) { return listOf(Note(tr("carry_job_rules.its_speed_limits_and_seeding_rule_were",
+                "Its speed limits and seeding rule were not carried: {targetLabel} could not be opened",
+                target.label))) }
         val registration = registration(client, identity)
         val key = registration?.receiptHash ?: identity.storedIdentity()
-        if (rules.download == null && rules.upload == null) left("Its own speed limits could not be read on ${rules.clientLabel}, so none were carried")
+        if (rules.download == null && rules.upload == null) left(tr("carry_job_rules.its_own_speed_limits_could_not_be",
+            "Its own speed limits could not be read on {clientLabel}, so none were carried",
+            rules.clientLabel))
         else for ((direction, wanted) in listOf(CapDirection.DOWNLOAD to rules.download, CapDirection.UPLOAD to rules.upload)) {
-            if (wanted == null) { left("Its ${direction.label} limit could not be read, so it was not carried"); continue }
+            if (wanted == null) { left(tr("carry_job_rules.its_limit_could_not_be_read_so",
+                "Its {directionLabel} limit could not be read, so it was not carried",
+                direction.label)); continue }
             if (wanted == 0L) continue
             val own = own(client, identity, registration, direction)
             when {
-                own == null -> left("${target.label} did not take its ${direction.label} limit of ${Units.bytes(wanted)}/s: it has none per transfer, or it could not be read")
+                own == null -> left(tr("carry_job_rules.did_not_take_its_limit_of_s",
+                    "{targetLabel} did not take its {directionLabel} limit of {wanted}/s: it has none per transfer, or it could not " +
+                    "be read",
+                    target.label, direction.label, Units.bytes(wanted)))
                 own.current == wanted -> Unit
-                own.current != 0L -> left("Its ${direction.label} limit was not carried: the copy already has another one")
-                own.storable(wanted) != wanted -> left("${target.label} cannot hold its ${direction.label} limit of exactly $wanted bytes/s")
+                own.current != 0L -> left(tr("carry_job_rules.its_limit_was_not_carried_the_copy",
+                    "Its {directionLabel} limit was not carried: the copy already has another one",
+                    direction.label))
+                own.storable(wanted) != wanted -> left(tr("carry_job_rules.cannot_hold_its_limit_of_exactly_bytes",
+                    "{targetLabel} cannot hold its {directionLabel} limit of exactly {wanted} bytes/s",
+                    target.label, direction.label, wanted))
                 else -> when (write(target.id, key, own, wanted, ownerCurrent)) {
                     is ClientOperationOutcome.Verified -> Unit
-                    is ClientOperationOutcome.Refused -> left("${target.label} refused its ${direction.label} limit")
+                    is ClientOperationOutcome.Refused -> left(tr("carry_job_rules.refused_its_limit",
+                        "{targetLabel} refused its {directionLabel} limit",
+                        target.label, direction.label))
                     // The write may have arrived. It is never sent again.
-                    else -> left("Its ${direction.label} limit is not confirmed on ${target.label}. Check it there")
+                    else -> left(tr("carry_job_rules.its_limit_is_not_confirmed_on_check",
+                        "Its {directionLabel} limit is not confirmed on {targetLabel}. Check it there",
+                        direction.label, target.label))
                 }
             }
         }
         val policy = rules.seeding ?: return notes
         when {
             client.kind == TorrentClientKind.ARIA2 || client.kind == TorrentClientKind.BIGLYBT ->
-                left("${target.label} cannot take its seeding rule after the job was added")
+                left(tr("carry_job_rules.cannot_take_its_seeding_rule_after_the",
+                    "{targetLabel} cannot take its seeding rule after the job was added",
+                    target.label))
             client.kind == TorrentClientKind.RTORRENT && policy.uploadLimit != null ->
-                left("Its seeding rule was not carried: ${target.label} has no upload limit per transfer")
-            !ownerCurrent() -> left("Its seeding rule was not carried: the connection changed")
+                left(tr("carry_job_rules.its_seeding_rule_was_not_carried_has",
+                    "Its seeding rule was not carried: {targetLabel} has no upload limit per transfer",
+                    target.label))
+            !ownerCurrent() -> left(tr("carry_job_rules.its_seeding_rule_was_not_carried_the",
+                "Its seeding rule was not carried: the connection changed"))
             else -> withContext(Dispatchers.IO) {
                 SeedingAddChoice.carry(context, environment(target.id), key, policy, rules.clientLabel)
             }?.let { notes += it }
@@ -133,7 +162,8 @@ internal object CarryJobRules {
     } catch (_: CancellationException) {
         // The write fence cancels when a connection changes. The caller itself is still running.
         currentCoroutineContext().ensureActive()
-        listOf(Note("Its speed limits and seeding rule may not have been carried: the connection changed"))
+        listOf(Note(tr("carry_job_rules.its_speed_limits_and_seeding_rule_may",
+            "Its speed limits and seeding rule may not have been carried: the connection changed")))
     }
 
     private suspend fun registration(client: TorrentClient, identity: TorrentIdentity): QBittorrentReportedIdentity? =
@@ -153,10 +183,11 @@ internal object CarryJobRules {
 
     private suspend fun write(environment: String, hash: String, own: OwnSpeedLimit, limit: Long, ownerCurrent: () -> Boolean) = try {
         withContext(RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary {
-            if (!ownerCurrent()) throw ClientRefusedException("The selected connection changed")
+            if (!ownerCurrent()) throw ClientRefusedException(tr("common.the_selected_connection_changed",
+                "The selected connection changed"))
         }) { recordedRule(environment, hash, TransferActionKind.LIMIT, TransferActionOrigin.PERSON) { own.apply(limit) } }
     } catch (cancel: CancellationException) { throw cancel }
-      catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "The limit was not confirmed") }
+      catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, tr("common.the_limit_was_not_confirmed", "The limit was not confirmed")) }
 
     private suspend fun <T> quietly(read: suspend () -> T?): T? = try { read() }
         catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
@@ -177,12 +208,13 @@ internal fun CarryRulesChoice(enabled: Boolean, preview: (suspend () -> CarryJob
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(CARRY_RULES_TAG)
         .toggleable(on, enabled = enabled, role = Role.Switch) { on = it; CarryJobRules.choose(context, it) },
         verticalAlignment = Alignment.CenterVertically) {
-        Text("Carry speed and seeding rules", Modifier.weight(1f))
-        ChunksSwitch(identity = "Carry speed and seeding rules", checked = on, onCheckedChange = null, enabled = enabled)
+        Text(tr("common.carry_speed_and_seeding_rules", "Carry speed and seeding rules"), Modifier.weight(1f))
+        ChunksSwitch(identity = tr("common.carry_speed_and_seeding_rules", "Carry speed and seeding rules"), checked = on, onCheckedChange = null, enabled = enabled)
     }
     if (!on) return
-    Text("After a copy is confirmed, it gets the speed limits and seeding rule of the original. A rule the other client cannot " +
-        "hold exactly is named and left out. The original keeps its own.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("carry_job_rules.after_a_copy_is_confirmed_it_gets",
+        "After a copy is confirmed, it gets the speed limits and seeding rule of the original. A rule the other client cannot hold " +
+        "exactly is named and left out. The original keeps its own."), style = MaterialTheme.typography.bodySmall)
     if (preview == null) return
     val rules by produceState<CarryJobRules.Rules?>(null, preview) { value = preview() }
     rules?.describe()?.forEach { Text("$it.".replace("..", "."), style = MaterialTheme.typography.bodySmall) }

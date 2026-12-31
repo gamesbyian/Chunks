@@ -27,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What one tap reads: the transfer's frozen assignment, whether rules act here, and the client's own limits. */
 internal data class ProtocolSeedingFacts(
@@ -67,22 +68,27 @@ internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accou
         loading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PartRead("Seeding limits", if (startOpen) "Refresh seeding limits" else if (open) "Hide seeding limits"
-            else "Why these seeding limits?", enabled = !startOpen || !loading, tag = null) {
+        PartRead(tr("protocol_seeding_explanation.seeding_limits", "Seeding limits"), if (startOpen) tr("common.refresh_seeding_limits", "Refresh seeding limits") else if (open) tr("protocol_seeding_explanation.hide_seeding_limits",
+            "Hide seeding limits")
+            else tr("protocol_seeding_explanation.why_these_seeding_limits", "Why these seeding limits?"), enabled = !startOpen || !loading, tag = null) {
             facts = null
             if (startOpen) { loading = true; revision++ } else { failed = false; open = !open }
         }
         if (!open) return@Column
         Text(when {
-            loading -> "Reading this transfer's seeding limits…"
-            failed -> "Could not confirm the seeding limits for this transfer."
-            else -> "Seeding limits for this transfer on $clientLabel."
+            loading -> tr("protocol_seeding_explanation.reading_this_transfers_seeding_limits", "Reading this transfer's seeding limits…")
+            failed -> tr("protocol_seeding_explanation.could_not_confirm_the_seeding_limits_for",
+                "Could not confirm the seeding limits for this transfer.")
+            else -> tr("protocol_seeding_explanation.seeding_limits_for_this_transfer_on",
+                "Seeding limits for this transfer on {clientLabel}.",
+                clientLabel)
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (!startOpen) OutlinedButton(onClick = {
             facts = null
             loading = true
             revision++
-        }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh seeding limits") }
+        }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("common.refresh_seeding_limits",
+            "Refresh seeding limits")) }
         val current = facts ?: return@Column
         protocolSeedingLines(clientLabel, current).forEach { (warning, text) ->
             Text(text, style = MaterialTheme.typography.bodySmall,
@@ -95,35 +101,53 @@ internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accou
 internal fun protocolSeedingLines(clientLabel: String, facts: ProtocolSeedingFacts): List<Pair<Boolean, String>> = buildList {
     val assignment = facts.assignment
     val policy = assignment?.policy
-    if (!facts.enforced) add(false to "Smart Seeding is off for $clientLabel, so Chunks does not stop this transfer.")
+    if (!facts.enforced) add(false to tr("protocol_seeding_explanation.smart_seeding_is_off_for_so_chunks",
+        "Smart Seeding is off for {clientLabel}, so Chunks does not stop this transfer.",
+        clientLabel))
     val goal = policy?.uploadLimit?.bytesPerSecond
     val observed = facts.observedCap
-    if (goal != null) add(false to "Saved Chunks upload target for this transfer is $goal B/s.")
+    if (goal != null) add(false to tr("protocol_seeding_explanation.saved_chunks_upload_target_for_this_transfer",
+        "Saved Chunks upload target for this transfer is {goal} B/s.",
+        goal))
     when {
-        !facts.limitsSupported -> if (goal != null) add(true to "rTorrent cannot apply this per-transfer upload target.")
-        observed == null -> add(false to "This transfer's own upload cap could not be read.")
+        !facts.limitsSupported -> if (goal != null) add(true to tr("protocol_seeding_explanation.rtorrent_cannot_apply_this_per_transfer_upload",
+            "rTorrent cannot apply this per-transfer upload target."))
+        observed == null -> add(false to tr("protocol_seeding_explanation.this_transfers_own_upload_cap_could_not",
+            "This transfer's own upload cap could not be read."))
         else -> {
-            add(false to if (observed == 0L) "$clientLabel reports no per-transfer upload cap."
-                else "$clientLabel reports a per-transfer upload cap of $observed B/s.")
+            add(false to if (observed == 0L) tr("protocol_seeding_explanation.reports_no_per_transfer_upload_cap",
+                "{clientLabel} reports no per-transfer upload cap.",
+                clientLabel)
+                else tr("protocol_seeding_explanation.reports_a_per_transfer_upload_cap_of",
+                    "{clientLabel} reports a per-transfer upload cap of {observed} B/s.",
+                    clientLabel, observed))
             if (goal != null && facts.enforced && observed != goal)
-                add(true to "The reported cap differs from the saved Chunks target.")
+                add(true to tr("protocol_seeding_explanation.the_reported_cap_differs_from_the_saved",
+                    "The reported cap differs from the saved Chunks target."))
         }
     }
-    if (facts.bandwidth == null) add(false to "The client-wide upload cap could not be read.")
-    if (assignment?.capPending == true) add(true to "Upload limit unconfirmed. This read does not retry it.")
+    if (facts.bandwidth == null) add(false to tr("protocol_seeding_explanation.the_client_wide_upload_cap_could_not",
+        "The client-wide upload cap could not be read."))
+    if (assignment?.capPending == true) add(true to tr("protocol_seeding_explanation.upload_limit_unconfirmed_this_read_does_not",
+        "Upload limit unconfirmed. This read does not retry it."))
     if (assignment?.stopAttemptedReason != null && assignment.stoppedByRule == null)
-        add(true to "A previous stop is unconfirmed. This read does not retry it.")
+        add(true to tr("protocol_seeding_explanation.a_previous_stop_is_unconfirmed_this_read",
+            "A previous stop is unconfirmed. This read does not retry it."))
     if (policy == null || !facts.enforced) {
-        if (policy == null) add(false to if (assignment == null) "Smart Seeding has not chosen a policy for this transfer yet."
-            else "This transfer was here before Smart Seeding started, so no Chunks rule manages it.")
-        if (facts.limitsSupported && facts.limits == null) add(false to "$clientLabel's own seeding limits could not be read.")
+        if (policy == null) add(false to if (assignment == null) tr("protocol_seeding_explanation.smart_seeding_has_not_chosen_a_policy",
+            "Smart Seeding has not chosen a policy for this transfer yet.")
+            else tr("protocol_seeding_explanation.this_transfer_was_here_before_smart_seeding",
+                "This transfer was here before Smart Seeding started, so no Chunks rule manages it."))
+        if (facts.limitsSupported && facts.limits == null) add(false to tr("protocol_seeding_explanation.s_own_seeding_limits_could_not_be",
+            "{clientLabel}'s own seeding limits could not be read.",
+            clientLabel))
         // The client's own limits still apply to it.
         val clientOnly = EffectiveSeedingExplanation.explain(
             SeedingResolution(io.github.gamesbyian.chunks.seeding.SeedingPolicy(), SeedingResolution.Source.DEFAULT, null,
                 emptyList()), clientLabel, facts.limits, facts.bandwidth)
         clientOnly.lines.filter { it.source == EffectiveSeedingExplanation.Source.CLIENT_LIMIT }.forEach { add(false to it.text) }
         clientOnly.findings.filter { it.conflict == EffectiveSeedingExplanation.Conflict.UNSAFE_SEEDING_REDUCTION }
-            .forEach { add(true to "Warning: " + it.text) }
+            .forEach { add(true to tr("protocol_seeding_explanation.warning", "Warning: {text}", it.text)) }
         return@buildList
     }
     val explanation = EffectiveSeedingExplanation.explain(
@@ -135,12 +159,18 @@ internal fun protocolSeedingLines(clientLabel: String, facts: ProtocolSeedingFac
     }.forEach { add(false to it.text) }
     explanation.findings.forEach { finding ->
         val unsafe = finding.conflict == EffectiveSeedingExplanation.Conflict.UNSAFE_SEEDING_REDUCTION
-        add(unsafe to (if (unsafe) "Warning: " else "Note: ") + finding.text)
+        add(unsafe to (if (unsafe) tr("common.warning", "Warning: ") else tr("common.note", "Note: ")) + finding.text)
     }
-    assignment.reasons.forEach { add(false to "Why: $it") }
-    assignment.stoppedByRule?.let { add(false to "Stopped by its Chunks rule ($it).") }
-    if (!facts.limitsSupported) add(false to "$clientLabel does not report native seeding limits through this connection.")
-    else if (facts.limits == null) add(false to "$clientLabel's own seeding limits could not be read.")
+    assignment.reasons.forEach { add(false to tr("protocol_seeding_explanation.why", "Why: {value}", it)) }
+    assignment.stoppedByRule?.let { add(false to tr("protocol_seeding_explanation.stopped_by_its_chunks_rule",
+        "Stopped by its Chunks rule ({value}).",
+        it)) }
+    if (!facts.limitsSupported) add(false to tr("protocol_seeding_explanation.does_not_report_native_seeding_limits_through",
+        "{clientLabel} does not report native seeding limits through this connection.",
+        clientLabel))
+    else if (facts.limits == null) add(false to tr("protocol_seeding_explanation.s_own_seeding_limits_could_not_be",
+        "{clientLabel}'s own seeding limits could not be read.",
+        clientLabel))
 }
 
 /** Reads for one exact remote profile and transfer, off the main thread. */

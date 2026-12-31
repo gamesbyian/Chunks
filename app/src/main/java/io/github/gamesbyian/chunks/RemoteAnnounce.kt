@@ -27,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O219 on a remote client: asks it to contact one exact running transfer's trackers now. Trackers answer later and
@@ -58,17 +59,22 @@ internal object RemoteAnnounce {
 
     suspend fun ask(client: TorrentClient, environment: String, hash: String, ownerCurrent: () -> Boolean,
                     identity: String = hash, clock: () -> Long = android.os.SystemClock::elapsedRealtime): Result {
-        if (!client.supportsAnnounce) return Result.Refused("This remote client takes no such request from Chunks.")
+        if (!client.supportsAnnounce) return Result.Refused(tr("remote_announce.this_remote_client_takes_no_such_request",
+            "This remote client takes no such request from Chunks."))
         val row = try { client.torrent(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
-            return Result.Refused("The transfer could not be read first, so nothing was sent.")
-        } ?: return Result.Refused("This transfer is no longer on the remote client.")
+            return Result.Refused(tr("remote_announce.the_transfer_could_not_be_read_first",
+                "The transfer could not be read first, so nothing was sent."))
+        } ?: return Result.Refused(tr("remote_announce.this_transfer_is_no_longer_on_the",
+            "This transfer is no longer on the remote client."))
         // A stopped transfer has nothing to announce; an unclear state is not guessed.
         when (row.runState.started) {
             true -> Unit
             false -> return Result.Stopped
-            null -> return Result.Refused("This transfer is not downloading or seeding now, so nothing was sent.")
+            null -> return Result.Refused(tr("remote_announce.this_transfer_is_not_downloading_or_seeding",
+                "This transfer is not downloading or seeding now, so nothing was sent."))
         }
-        if (!ownerCurrent()) return Result.Refused("The connection changed, so nothing was sent.")
+        if (!ownerCurrent()) return Result.Refused(tr("remote_announce.the_connection_changed_so_nothing_was_sent",
+            "The connection changed, so nothing was sent."))
         claim("$environment\u0000${hash.lowercase()}", clock())?.let { return Result.TooSoon(it) }
         return TransferActionLog.remote(environment, identity, TransferActionKind.ANNOUNCE, ::recorded) { beforeWrite ->
             try {
@@ -79,7 +85,8 @@ internal object RemoteAnnounce {
                 }
                 Result.Accepted
             } catch (cancel: CancellationException) { throw cancel }
-            catch (refused: ClientRefusedException) { Result.Refused("The remote client refused the request.") }
+            catch (refused: ClientRefusedException) { Result.Refused(tr("remote_announce.the_remote_client_refused_the_request",
+                "The remote client refused the request.")) }
             catch (_: Exception) { Result.Uncertain }
         }
     }
@@ -91,12 +98,20 @@ internal object RemoteAnnounce {
     }
 
     fun describe(result: Result, clientLabel: String): String = when (result) {
-        Result.Accepted -> "$clientLabel took the request. It may wait, or ignore it, if it contacted the trackers only a " +
-            "few minutes ago. Use Check trackers to see the results."
-        Result.Stopped -> "This transfer is stopped on $clientLabel, so it does not contact trackers."
-        is Result.TooSoon -> "Its trackers were asked less than a minute ago. Try again in ${result.seconds} s."
+        Result.Accepted -> tr("remote_announce.took_the_request_it_may_wait_or",
+            "{clientLabel} took the request. It may wait, or ignore it, if it contacted the trackers only a few minutes ago. Use " +
+            "Check trackers to see the results.",
+            clientLabel)
+        Result.Stopped -> tr("remote_announce.this_transfer_is_stopped_on_so_it",
+            "This transfer is stopped on {clientLabel}, so it does not contact trackers.",
+            clientLabel)
+        is Result.TooSoon -> tr("remote_announce.its_trackers_were_asked_less_than_a",
+            "Its trackers were asked less than a minute ago. Try again in {resultSeconds} s.",
+            result.seconds)
         is Result.Refused -> result.reason
-        Result.Uncertain -> "The reply from $clientLabel was lost, so it may or may not have asked the trackers. Nothing was sent again."
+        Result.Uncertain -> tr("remote_announce.the_reply_from_was_lost_so_it",
+            "The reply from {clientLabel} was lost, so it may or may not have asked the trackers. Nothing was sent again.",
+            clientLabel)
     }
 }
 
@@ -128,7 +143,7 @@ internal fun RemoteAnnounceControl(hash: String, clientLabel: String, environmen
         }
     }, enabled = current && !asking,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_ANNOUNCE)) {
-        Text(if (asking) "Asking $clientLabel…" else "Ask trackers for peers")
+        Text(if (asking) tr("remote_announce.asking", "Asking {clientLabel}…", clientLabel) else tr("common.ask_trackers_for_peers", "Ask trackers for peers"))
     }
     message?.let { Text(it, style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

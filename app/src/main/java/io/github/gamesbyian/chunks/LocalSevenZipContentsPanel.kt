@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalSevenZipContentsPanel(
@@ -46,31 +47,42 @@ internal fun LocalSevenZipContentsPanel(
     val allToSave = result?.takeIf { reviewingAll && memberToSave == null }
     if (!open) {
         OutlinedButton(onClick = { if (owner.current()) open = true },
-            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_scan, "Review 7z contents check") }
+            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_scan, tr("local_seven_zip_contents_panel.review_7z_contents_check",
+                "Review 7z contents check")) }
     } else {
         if (allToSave != null || memberToSave != null) {
             val bytes = memberToSave?.size ?: allToSave.orEmpty().sumOf { it.size }
             ArchiveSpaceReview(candidate.files.sumOf { it.sizeBytes }, bytes, bytes)
         }
         if (allToSave != null) {
-            Text("Save all ${allToSave.size} verified files (${allToSave.sumOf { it.size }} bytes) as new files in " +
-                "Downloads / Chunks Exports, one at a time? Each is decoded and checked again before it is saved. " +
-                "Files already saved are not saved twice. The source volumes will be kept.")
+            Text(tr("local_seven_zip_contents_panel.save_all_verified_files_bytes_as_new",
+                "Save all {allToSaveCount} verified files ({sumOf} bytes) as new files in Downloads / Chunks Exports, one at a time? " +
+                "Each is decoded and checked again before it is saved. Files already saved are not saved twice. The source volumes " +
+                "will be kept.",
+                allToSave.size, allToSave.sumOf { it.size }))
         } else if (memberToSave == null) {
-            Text("Verify up to ${LocalArchiveOutputManifest.MAX_MEMBERS} files in the current archive, up to 64 GiB in total. The check decodes privately and creates no extracted files.")
+            Text(tr("local_seven_zip_contents_panel.verify_up_to_files_in_the_current",
+                "Verify up to {maxMEMBERS} files in the current archive, up to 64 GiB in total. The check decodes privately and " +
+                "creates no extracted files.",
+                LocalArchiveOutputManifest.MAX_MEMBERS))
         } else {
             SelectableInformation(clipboard) {
                 val saveAs = LocalSevenZipDownloadsPublication.requestedName(memberToSave.path)
-                Text("Save " + memberToSave.path + " (" + memberToSave.size +
-                    " bytes) as a new file in Downloads / Chunks Exports? The source volumes will be kept." +
-                    if (saveAs != memberToSave.path) " It is saved as $saveAs with a unique suffix if needed." else "")
+                Text(tr("local_seven_zip_contents_panel.save_bytes_as_a_new_file_in",
+                    "Save {path} ({memberToSaveCount} bytes) as a new file in Downloads / Chunks Exports? The source volumes will be " +
+                    "kept.{detail}",
+                    memberToSave.path, memberToSave.size, if (saveAs != memberToSave.path) tr("local_seven_zip_contents_panel.it_is_saved_as_with_a_unique",
+                        " It is saved as {saveAs} with a unique suffix if needed.",
+                        saveAs) else ""))
             }
         }
         if (attempt == null) {
             SecurePasswordInput(
                 value = password,
                 onValueChange = { if (it.length <= LocalSevenZipWorkerService.MAX_PASSWORD) password = it },
-                label = if (memberToSave == null && allToSave == null) "Archive password (optional)" else "Re-enter archive password if required")
+                label = if (memberToSave == null && allToSave == null) tr("local_seven_zip_contents_panel.archive_password_optional",
+                    "Archive password (optional)") else tr("local_seven_zip_contents_panel.re_enter_archive_password_if_required",
+                    "Re-enter archive password if required"))
             OutlinedButton(onClick = {
                 if (!open || attempt != null || !owner.current() || memberToSave !== currentReviewedMember())
                     return@OutlinedButton
@@ -115,9 +127,9 @@ internal fun LocalSevenZipContentsPanel(
                 }
             }, modifier = Modifier.heightIn(min = 48.dp)) {
                 GlyphLabel(R.drawable.chunks_glyph_archive, when {
-                    allToSave != null -> "Save all verified files"
-                    memberToSave == null -> "Verify archive contents"
-                    else -> "Save verified archive file"
+                    allToSave != null -> tr("local_seven_zip_contents_panel.save_all_verified_files", "Save all verified files")
+                    memberToSave == null -> tr("local_seven_zip_contents_panel.verify_archive_contents", "Verify archive contents")
+                    else -> tr("local_seven_zip_contents_panel.save_verified_archive_file", "Save verified archive file")
                 })
             }
             if (memberToSave != null || allToSave != null) {
@@ -125,14 +137,15 @@ internal fun LocalSevenZipContentsPanel(
                     password = ""
                     reviewedMember = null
                     reviewingAll = false
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel save review") }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_seven_zip_contents_panel.cancel_save_review",
+                    "Cancel save review")) }
             }
         } else {
             val progress = when {
-                allToSave != null -> "Saving verified archive files…"
-                memberToSave != null -> "Saving verified archive file…"
-                publication != null -> "Checking save receipt…"
-                else -> "Verifying archive contents…"
+                allToSave != null -> tr("local_seven_zip_contents_panel.saving_verified_archive_files", "Saving verified archive files…")
+                memberToSave != null -> tr("local_seven_zip_contents_panel.saving_verified_archive_file", "Saving verified archive file…")
+                publication != null -> tr("local_seven_zip_contents_panel.checking_save_receipt", "Checking save receipt…")
+                else -> tr("local_seven_zip_contents_panel.verifying_archive_contents", "Verifying archive contents…")
             }
             Text(progress, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
@@ -146,9 +159,11 @@ internal fun LocalSevenZipContentsPanel(
             allSaved = null
             publication = null
             open = false
-        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close contents check") }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_seven_zip_contents_panel.close_contents_check",
+            "Close contents check")) }
     }
-    if (refused) Text("Could not verify the exact archive. Check the password, volumes or file format.",
+    if (refused) Text(tr("local_seven_zip_contents_panel.could_not_verify_the_exact_archive_check",
+        "Could not verify the exact archive. Check the password, volumes or file format."),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     val verified = result.orEmpty()
     val allSupported = verified.isNotEmpty() && verified.all {
@@ -161,7 +176,9 @@ internal fun LocalSevenZipContentsPanel(
             publication = null
             allSaved = null
             reviewingAll = true
-        }, modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_save, "Review save of all ${verified.size} files") }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_save, tr("local_seven_zip_contents_panel.review_save_of_all_files",
+            "Review save of all {verifiedCount} files",
+            verified.size)) }
     }
     allSaved?.let {
         SelectableInformation(clipboard) {
@@ -174,7 +191,10 @@ internal fun LocalSevenZipContentsPanel(
         OutlinedButton(
             onClick = { if (result === verified && owner.current()) clipboard.copy(member.sha256) },
             modifier = Modifier.heightIn(min = 48.dp)
-        ) { GlyphLabel(R.drawable.chunks_glyph_copy, if (verified.size == 1) "Copy verified SHA-256" else "Copy SHA-256 for " + member.path) }
+        ) { GlyphLabel(R.drawable.chunks_glyph_copy, if (verified.size == 1) tr("local_seven_zip_contents_panel.copy_verified_sha_256",
+            "Copy verified SHA-256") else tr("common.copy_sha_256_for",
+            "Copy SHA-256 for {path}",
+            member.path)) }
         if (reviewedMember == null && !reviewingAll && attempt == null) {
             if (OwnedMediaStoreDocumentPublication.zipMemberMime(LocalSevenZipDownloadsPublication.requestedName(member.path)) != null) {
                 OutlinedButton(onClick = {
@@ -183,9 +203,13 @@ internal fun LocalSevenZipContentsPanel(
                     publication = null
                     reviewedMember = member
                 }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    GlyphLabel(R.drawable.chunks_glyph_save, if (verified.size == 1) "Review save to Downloads" else "Review save for " + member.path)
+                    GlyphLabel(R.drawable.chunks_glyph_save, if (verified.size == 1) tr("local_seven_zip_contents_panel.review_save_to_downloads",
+                        "Review save to Downloads") else tr("local_seven_zip_contents_panel.review_save_for",
+                        "Review save for {path}",
+                        member.path))
                 }
-            } else Text("This verified file type is unavailable for saving to Downloads.")
+            } else Text(tr("local_seven_zip_contents_panel.this_verified_file_type_is_unavailable_for",
+                "This verified file type is unavailable for saving to Downloads."))
         }
         }
     }
@@ -194,14 +218,19 @@ internal fun LocalSevenZipContentsPanel(
         LocalArchivesInside(LocalArchiveRoot.SevenZip(review, candidate), verified, attempt == null, engine, owner.current)
     val receipt = when (val saved = publication) {
         is LocalSevenZipDownloadsPublication.Outcome.Published ->
-            "Saved to Downloads / Chunks Exports: " + saved.receipt.publishedName
+            tr("local_seven_zip_contents_panel.saved_to_downloads_chunks_exports",
+                "Saved to Downloads / Chunks Exports: {publishedName}",
+                saved.receipt.publishedName)
         is LocalSevenZipDownloadsPublication.Outcome.PreviouslyPublished ->
-            "This exact archive file was already saved."
+            tr("local_seven_zip_contents_panel.this_exact_archive_file_was_already_saved", "This exact archive file was already saved.")
         is LocalSevenZipDownloadsPublication.Outcome.NeedsAttention ->
-            (if (saved.pendingBytesVerified) "The bytes match, but the file is still pending in Downloads."
-            else "Could not confirm this save.") + " Operation " + saved.operationId + "."
+            tr("local_seven_zip_contents_panel.the_bytes_match_but_the_file_is",
+                "{pendingBytesVerified, select, yes {The bytes match, but the file is still pending in Downloads.} other {Could not " +
+                "confirm this save.}} Operation {operationId}.",
+                saved.pendingBytesVerified, saved.operationId)
         LocalSevenZipDownloadsPublication.Outcome.Refused ->
-            "Could not save the exact archive file. Check the password and current source volumes."
+            tr("local_seven_zip_contents_panel.could_not_save_the_exact_archive_file",
+                "Could not save the exact archive file. Check the password and current source volumes.")
         null -> null
     }
     receipt?.let {
@@ -223,7 +252,7 @@ internal fun LocalSevenZipContentsPanel(
                     attempt = null
                 }
             }
-        }) { Text("Check save receipt") }
+        }) { Text(tr("local_seven_zip_contents_panel.check_save_receipt", "Check save receipt")) }
     }
 }
 
@@ -235,7 +264,8 @@ private fun saveAll(
 ): String {
     // One decode: the worker writes every file and each chosen one is saved in turn under its own receipt.
     val once = engine()?.publishSevenZipAll(context, review, candidate, members, password, authorized)
-        ?: return "Could not save these files. Check the password and current source volumes."
+        ?: return tr("local_seven_zip_contents_panel.could_not_save_these_files_check_the",
+            "Could not save these files. Check the password and current source volumes.")
     // Too large to decode whole within free space (or refused): save each file on its own instead.
     val all = if (once.decodeRefused) saveEach(context, engine, review, candidate, members, password, authorized) else once
     val saved = all.saved
@@ -243,11 +273,15 @@ private fun saveAll(
     when (val failed = all.failed) {
         null -> Unit
         is LocalSevenZipDownloadsPublication.Outcome.NeedsAttention ->
-            return sevenZipAllText(saved, previously, members.size) + " Could not confirm the save of " + all.failedPath +
-                (if (failed.pendingBytesVerified) " (bytes match, still pending)" else "") + ". Operation " + failed.operationId + "."
-        else -> return sevenZipAllText(saved, previously, members.size) +
-            (all.failedPath?.let { " Could not save $it." } ?: " The remaining files were not saved.") +
-            " Check the password and current source volumes."
+            return tr("local_seven_zip_contents_panel.could_not_confirm_the_save_of_bytes",
+                "{sevenZipAllText} Could not confirm the save of {failedPath}{pendingBytesVerified, select, yes { (bytes match, still " +
+                "pending)} other {}}. Operation {operationId}.",
+                sevenZipAllText(saved, previously, members.size), all.failedPath, failed.pendingBytesVerified, failed.operationId)
+        else -> return tr("local_seven_zip_contents_panel.check_the_password_and_current_source_volumes",
+            "{sevenZipAllText} Check the password and current source volumes.",
+            sevenZipAllText(saved, previously, members.size) +
+            (all.failedPath?.let { tr("local_seven_zip_contents_panel.could_not_save", " Could not save {value}.", it) } ?: tr("local_seven_zip_contents_panel.the_remaining_files_were_not_saved",
+                " The remaining files were not saved.")))
     }
     // Every file was saved earlier, so no save decoded the archive here: record the whole set once.
     if (previously == members.size && authorized())
@@ -277,7 +311,13 @@ private fun saveEach(
 
 internal fun sevenZipAllText(saved: Int, previously: Int, total: Int): String {
     val done = saved + previously
-    return (if (done == total) "All $total files are saved and verified in Downloads / Chunks Exports."
-    else "$done of $total files are saved and verified in Downloads / Chunks Exports.") +
-        (if (previously > 0) " $previously had already been saved." else "")
+    return (if (done == total) tr("local_seven_zip_contents_panel.all_files_are_saved_and_verified_in",
+        "All {total} files are saved and verified in Downloads / Chunks Exports.",
+        total)
+    else tr("local_seven_zip_contents_panel.of_files_are_saved_and_verified_in",
+        "{done} of {total} files are saved and verified in Downloads / Chunks Exports.",
+        done, total)) +
+        (if (previously > 0) tr("local_seven_zip_contents_panel.had_already_been_saved",
+            " {previously} had already been saved.",
+            previously) else "")
 }

@@ -19,6 +19,7 @@ import io.github.gamesbyian.chunks.model.CollectionMembershipFilter
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Use the same exact authorized scopes as Combined transfer aliases. */
 @Composable
@@ -47,11 +48,11 @@ internal fun CombinedCollectionChips(
     val choices = remember(memberships) { CollectionMembershipFilter.choices(memberships.orEmpty().values) }
     if (choices.isEmpty() && selected == null) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Collections", style = MaterialTheme.typography.labelLarge)
+        Text(tr("common.collections", "Collections"), style = MaterialTheme.typography.labelLarge)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FilterChip(selected = selected == null, onClick = { onSelect(null) },
-                label = { Text("Any collection") }, modifier = Modifier.heightIn(min = 48.dp))
+                label = { Text(tr("combined_collection_filter.any_collection", "Any collection")) }, modifier = Modifier.heightIn(min = 48.dp))
             val shown = if (selected != null && choices.none { it.first.equals(selected, ignoreCase = true) })
                 choices + (selected to 0) else choices
             shown.forEach { (name, count) ->

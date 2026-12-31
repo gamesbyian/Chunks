@@ -64,6 +64,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Result of one deliberate inspection; null info means "Technical details unavailable". */
 data class MediaInspectionState(val running: Boolean = false, val info: MediaTechnicalInfo? = null, val attempted: Boolean = false)
@@ -80,53 +81,59 @@ private fun colourLine(colour: VideoColourFacts): String = listOfNotNull(
     colour.transfer?.let {
         when (it) {
             1 -> "BT.709 transfer"
-            16 -> "PQ transfer (SMPTE ST 2084)"
-            18 -> "HLG transfer (ARIB STD-B67)"
-            else -> "Transfer code $it"
+            16 -> tr("ui.media_technical_details.pq_transfer_smpte_st_2084", "PQ transfer (SMPTE ST 2084)")
+            18 -> tr("ui.media_technical_details.hlg_transfer_arib_std_b67", "HLG transfer (ARIB STD-B67)")
+            else -> tr("ui.media_technical_details.transfer_code", "Transfer code {value}", it)
         }
     },
     colour.primaries?.let {
         when (it) {
             1 -> "BT.709 primaries"
             9 -> "BT.2020 primaries"
-            else -> "Primaries code $it"
+            else -> tr("ui.media_technical_details.primaries_code", "Primaries code {value}", it)
         }
     },
     colour.matrix?.let {
         when (it) {
-            0 -> "RGB identity matrix"
+            0 -> tr("ui.media_technical_details.rgb_identity_matrix", "RGB identity matrix")
             1 -> "BT.709 matrix"
-            9 -> "BT.2020 non-constant matrix"
-            10 -> "BT.2020 constant matrix"
-            else -> "Matrix code $it"
+            9 -> tr("ui.media_technical_details.bt_2020_non_constant_matrix", "BT.2020 non-constant matrix")
+            10 -> tr("ui.media_technical_details.bt_2020_constant_matrix", "BT.2020 constant matrix")
+            else -> tr("ui.media_technical_details.matrix_code", "Matrix code {value}", it)
         }
     },
-    colour.range?.let { when (it) { 1 -> "Limited range"; 2 -> "Full range"; else -> "Matrix-defined range" } },
-    colour.bitsPerChannel?.let { "$it bits per channel" }
+    colour.range?.let { when (it) { 1 -> tr("ui.media_technical_details.limited_range", "Limited range"); 2 -> tr("ui.media_technical_details.full_range", "Full range"); else -> tr("ui.media_technical_details.matrix_defined_range",
+        "Matrix-defined range") } },
+    colour.bitsPerChannel?.let { tr("ui.media_technical_details.bits_per_channel", "{value} bits per channel", it) }
 ).joinToString(" · ")
 
 private fun trackLine(t: MediaTrack): String {
     val lang = when (t.languageSource) {
         FactSource.DETECTED -> t.language
-        FactSource.CONTAINER_DEFAULT -> "eng (container default, not verified)"
-        FactSource.MISSING -> "language unknown"
+        FactSource.CONTAINER_DEFAULT -> tr("ui.media_technical_details.eng_container_default_not_verified",
+            "eng (container default, not verified)")
+        FactSource.MISSING -> tr("ui.media_technical_details.language_unknown", "language unknown")
     }
-    val channels = when (t.channels) { null -> null; 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${t.channels} channels" }
+    val channels = when (t.channels) { null -> null; 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> tr("ui.media_technical_details.channels",
+        "{channels} channels",
+        t.channels) }
     val timing = t.defaultFrameDurationNs?.let { duration ->
         val rate = BigDecimal.valueOf(1_000_000_000).divide(BigDecimal.valueOf(duration),
             MathContext(5, RoundingMode.HALF_UP)).stripTrailingZeros().toPlainString()
-        "$rate fps nominal ($duration ns per frame from header)"
+        tr("ui.media_technical_details.fps_nominal_ns_per_frame_from_header",
+            "{rate} fps nominal ({duration} ns per frame from header)",
+            rate, duration)
     }
-    return listOfNotNull(t.codec ?: "unknown codec", if (t.width != null && t.height != null) "${t.width}×${t.height}" else null, channels,
-        t.sampleTableBytes?.let { "$it bytes in sample table" },
-        t.declaredAverageBps?.let { "$it bit/s declared average" },
+    return listOfNotNull(t.codec ?: tr("ui.media_technical_details.unknown_codec", "unknown codec"), if (t.width != null && t.height != null) "${t.width}×${t.height}" else null, channels,
+        t.sampleTableBytes?.let { tr("ui.media_technical_details.bytes_in_sample_table", "{value} bytes in sample table", it) },
+        t.declaredAverageBps?.let { tr("ui.media_technical_details.bit_s_declared_average", "{value} bit/s declared average", it) },
         t.audioBitDepth?.let { "$it-bit" },
         t.sampleRate?.let { "${it / 1000.0} kHz".replace(".0 ", " ") }, timing,
         t.avcConfiguration?.let(::avcLine), t.hevcConfiguration?.let(::hevcLine),
         lang, t.name?.let { "“$it”" },
         "default".takeIf { t.isDefault == true },
-        "forced subtitle flag".takeIf { t.forcedSubtitle == true },
-        "hearing-impaired subtitle flag".takeIf { t.hearingImpairedSubtitle == true })
+        tr("ui.media_technical_details.forced_subtitle_flag", "forced subtitle flag").takeIf { t.forcedSubtitle == true },
+        tr("ui.media_technical_details.hearing_impaired_subtitle_flag", "hearing-impaired subtitle flag").takeIf { t.hearingImpairedSubtitle == true })
         .joinToString(" · ")
 }
 
@@ -135,7 +142,7 @@ private fun avcLine(facts: AvcConfigurationFacts): String {
         66 -> "Baseline"
         77 -> "Main"
         88 -> "Extended"
-        100 -> "High"
+        100 -> tr("common.high", "High")
         110 -> "High 10"
         122 -> "High 4:2:2"
         244 -> "High 4:4:4 Predictive"
@@ -143,21 +150,25 @@ private fun avcLine(facts: AvcConfigurationFacts): String {
     }
     val namedProfile = profile?.let { " ($it)" }.orEmpty()
     val compatibility = "0x%02X".format(java.util.Locale.ROOT, facts.profileCompatibility)
-    return "AVC profile indication ${facts.profileIdc}$namedProfile · Compatibility $compatibility · Level indication ${facts.levelIdc}"
+    return tr("ui.media_technical_details.avc_profile_indication_compatibility_level_indication",
+        "AVC profile indication {profileIdc}{namedProfile} · Compatibility {compatibility} · Level indication {levelIdc}",
+        facts.profileIdc, namedProfile, compatibility, facts.levelIdc)
 }
 
 private fun hevcLine(facts: HevcConfigurationFacts): String {
     val profile = if (facts.profileSpace == 0) when (facts.profileIdc) {
         1 -> "Main"
         2 -> "Main 10"
-        3 -> "Main Still Picture"
+        3 -> tr("ui.media_technical_details.main_still_picture", "Main Still Picture")
         else -> null
     } else null
     val namedProfile = profile?.let { " ($it)" }.orEmpty()
     val compatibility = "0x%08X".format(java.util.Locale.ROOT, facts.profileCompatibility)
-    val tier = if (facts.highTier) "High tier" else "Main tier"
-    return "HEVC profile indication ${facts.profileIdc}$namedProfile · Profile space ${facts.profileSpace} · " +
-        "$tier · Compatibility $compatibility · Level indication ${facts.levelIdc}"
+    val tier = if (facts.highTier) tr("ui.media_technical_details.high_tier", "High tier") else tr("ui.media_technical_details.main_tier", "Main tier")
+    return tr("ui.media_technical_details.hevc_profile_indication_profile_space_compatibility_leve",
+        "HEVC profile indication {profileIdc}{namedProfile} · Profile space {profileSpace} · {tier} · Compatibility {compatibility} · " +
+        "Level indication {levelIdc}",
+        facts.profileIdc, namedProfile, facts.profileSpace, tier, compatibility, facts.levelIdc)
 }
 
 /** Choose one exact completed file before any header is read. */
@@ -179,7 +190,8 @@ internal fun LocalMediaInspectionPicker(
                 choosing = false
                 comparing = !comparing
             }, enabled = currentReadAllowed(), modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (comparing) "Done comparing media files" else "Compare two media files")
+                Text(if (comparing) tr("ui.media_technical_details.done_comparing_media_files", "Done comparing media files") else tr("ui.media_technical_details.compare_two_media_files",
+                    "Compare two media files"))
             }
             if (comparing) {
                 if (currentReadAllowed()) key(source, copyOwner?.generation) {
@@ -189,7 +201,8 @@ internal fun LocalMediaInspectionPicker(
             }
             OutlinedButton(onClick = { choosing = !choosing }, enabled = currentReadAllowed(),
                 modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (choosing) "Hide media files" else "Choose file for media details")
+                Text(if (choosing) tr("ui.media_technical_details.hide_media_files", "Hide media files") else tr("ui.media_technical_details.choose_file_for_media_details",
+                    "Choose file for media details"))
             }
             if (choosing) {
                 MediaFileChoices(options, page, onPage = { page = it }, canChoose = { currentReadAllowed() }) { hint ->
@@ -218,7 +231,7 @@ internal fun MediaFileChoices(
     canChoose: (MediaFileHint) -> Boolean, onChoose: (MediaFileHint) -> Unit
 ) {
     val pageCount = (options.size + MEDIA_PICKER_PAGE_SIZE - 1) / MEDIA_PICKER_PAGE_SIZE
-    Text("Media files ${page + 1} of $pageCount")
+    Text(tr("ui.media_technical_details.media_files_of", "Media files {page} of {pageCount}", page + 1, pageCount))
     options.drop(page * MEDIA_PICKER_PAGE_SIZE).take(MEDIA_PICKER_PAGE_SIZE).forEach { hint ->
         OutlinedButton(onClick = { onChoose(hint) }, enabled = canChoose(hint),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -227,10 +240,10 @@ internal fun MediaFileChoices(
     }
     if (pageCount > 1) ResponsiveActionGroup(maxColumns = 2) { place ->
         TextButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = place) {
-            Text("Previous media files")
+            Text(tr("ui.media_technical_details.previous_media_files", "Previous media files"))
         }
         TextButton(onClick = { onPage(page + 1) }, enabled = page + 1 < pageCount,
-            modifier = place) { Text("Next media files") }
+            modifier = place) { Text(tr("ui.media_technical_details.next_media_files", "Next media files")) }
     }
 }
 
@@ -245,7 +258,7 @@ internal suspend fun inspectReviewedMedia(readAllowed: () -> Boolean, open: () -
         if (reviewed == null) return@withContext null
         MediaTrackInspector.inspect(reviewed.withReadFence {
             job?.ensureActive()
-            check(readAllowed()) { "Media review expired" }
+            check(readAllowed()) { tr("common.media_review_expired", "Media review expired") }
         }).takeIf { allowed() }
     }
 
@@ -254,10 +267,10 @@ internal const val MAX_REPORT_TRACKS = 24
 
 private fun displayedTrack(index: Int, track: MediaTrack): String {
     val kind = when (track.kind) {
-        TrackKind.VIDEO -> "Video"
-        TrackKind.AUDIO -> "Audio"
-        TrackKind.SUBTITLE -> "Subtitles"
-        TrackKind.OTHER -> "Other"
+        TrackKind.VIDEO -> tr("common.video", "Video")
+        TrackKind.AUDIO -> tr("common.audio", "Audio")
+        TrackKind.SUBTITLE -> tr("ui.media_technical_details.subtitles", "Subtitles")
+        TrackKind.OTHER -> tr("common.other", "Other")
     }
     val colour = track.colour?.let(::colourLine)?.takeIf(String::isNotEmpty)
     return "${index + 1}. $kind — ${trackLine(track)}" + (colour?.let { "\n$it" } ?: "")
@@ -285,18 +298,22 @@ internal fun MediaTechnicalDetails(
     val scope = rememberCoroutineScope()
     val currentReadAllowed by rememberUpdatedState(readAllowed)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Media details", style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
+        Text(tr("common.media_details", "Media details"), style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, modifier = Modifier.semantics { heading() })
         val info = state.info
         when {
             state.running -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Inspecting" }, strokeWidth = 2.dp)
-                Text("Reading file headers…", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+                CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = tr("ui.media_technical_details.inspecting",
+                    "Inspecting") }, strokeWidth = 2.dp)
+                Text(tr("ui.media_technical_details.reading_file_headers", "Reading file headers…"), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             }
             info != null -> {
                 val container = listOfNotNull(info.container, info.durationMs?.let(::formatDuration)).joinToString(" · ")
                 val summary = container + "\n" + MediaTrackInspector.summary(info)
-                val partial = "Partial: only the readable headers were inspected."
-                val provenance = "How determined: ${info.container} headers, parser v${info.parserVersion}. Detected facts only; no frames decoded."
+                val partial = tr("ui.media_technical_details.partial_only_the_readable_headers_were_inspected",
+                    "Partial: only the readable headers were inspected.")
+                val provenance = tr("ui.media_technical_details.how_determined_headers_parser_v_detected_facts",
+                    "How determined: {container} headers, parser v{parserVersion}. Detected facts only; no frames decoded.",
+                    info.container, info.parserVersion)
                 SelectableDetailText(copyOwner, fileName to info) {
                     Text(summary, style = MaterialTheme.typography.bodyMedium, color = ChunksColors.Text)
                 }
@@ -309,7 +326,9 @@ internal fun MediaTechnicalDetails(
                     val report = remember(info, tracksShown, chaptersShown) {
                         val tracks = info.tracks.take(MAX_REPORT_TRACKS)
                         buildList {
-                            if (limited) add("First $MAX_REPORT_TRACKS of ${info.tracks.size} media tracks")
+                            if (limited) add(tr("ui.media_technical_details.first_of_media_tracks",
+                                "First {maxREPORTTRACKS} of {tracksCount} media tracks",
+                                MAX_REPORT_TRACKS, info.tracks.size))
                             add(if (limited) container + "\n" + MediaTrackInspector.summary(info.copy(tracks = tracks)) else summary)
                             if (info.partial) add(partial)
                             if (tracksShown) {
@@ -324,12 +343,16 @@ internal fun MediaTechnicalDetails(
                             expanded == tracksShown && chaptersExpanded == chaptersShown
                     }
                     OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (limited) "Copy media details for the first $MAX_REPORT_TRACKS tracks"
-                            else "Copy displayed media details")
+                        Text(if (limited) tr("ui.media_technical_details.copy_media_details_for_the_first_tracks",
+                            "Copy media details for the first {maxREPORTTRACKS} tracks",
+                            MAX_REPORT_TRACKS)
+                            else tr("ui.media_technical_details.copy_displayed_media_details", "Copy displayed media details"))
                     }
                 }
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (expanded) "Hide tracks" else "Show ${info.tracks.size} tracks")
+                    Text(if (expanded) tr("ui.media_technical_details.hide_tracks", "Hide tracks") else tr("ui.media_technical_details.show_tracks",
+                        "Show {tracksCount} tracks",
+                        info.tracks.size))
                 }
                 if (expanded) Column(Modifier.fillMaxWidth().background(ChunksColors.Surface, RoundedCornerShape(12.dp)).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -345,8 +368,9 @@ internal fun MediaTechnicalDetails(
                     TextButton(onClick = { chaptersExpanded = !chaptersExpanded },
                         modifier = Modifier.heightIn(min = 48.dp)) {
                         val count = info.chapters.size
-                        Text(if (chaptersExpanded) "Hide chapters" else "Show " + count +
-                            if (count == 1) " chapter" else " chapters")
+                        Text(if (chaptersExpanded) tr("ui.media_technical_details.hide_chapters", "Hide chapters") else tr("ui.media_technical_details.show_chapter",
+                            "Show {count}{count, plural, one { chapter} other { chapters}}",
+                            count))
                     }
                     if (chaptersExpanded) info.chapters.forEachIndexed { index, chapter ->
                         SelectableDetailText(copyOwner, Triple(fileName, info, index)) {
@@ -364,8 +388,10 @@ internal fun MediaTechnicalDetails(
                     }
                 }
             }
-            state.attempted -> Text("Technical details unavailable for this file.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
-            else -> Text("Reads only this file's container headers, on this device.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            state.attempted -> Text(tr("ui.media_technical_details.technical_details_unavailable_for_this_file",
+                "Technical details unavailable for this file."), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            else -> Text(tr("ui.media_technical_details.reads_only_this_files_container_headers_on",
+                "Reads only this file's container headers, on this device."), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
         if (!state.running && state.info == null) OutlinedButton(onClick = {
             if (!currentReadAllowed()) return@OutlinedButton
@@ -374,7 +400,9 @@ internal fun MediaTechnicalDetails(
                 val result = inspectReviewedMedia(currentReadAllowed, open)
                 state = MediaInspectionState(info = result.takeIf { currentReadAllowed() }, attempted = true)
             }
-        }, enabled = currentReadAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) "Try again" else "Inspect media") }
+        }, enabled = currentReadAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (state.attempted) tr("common.try_again",
+            "Try again") else tr("ui.media_technical_details.inspect_media",
+            "Inspect media")) }
     }
 }
 
@@ -396,32 +424,42 @@ private fun VideoPreviewSection(fileName: String, durationMs: Long?, open: () ->
     if (shown != null && readAllowed()) {
         val image = remember(shown) { shown.frame.asImageBitmap() }
         val at = formatChapterTime(shown.atMs)
-        androidx.compose.foundation.Image(image, contentDescription = "Preview frame from $fileName near $at",
+        androidx.compose.foundation.Image(image, contentDescription = tr("ui.media_technical_details.preview_frame_from_near",
+            "Preview frame from {fileName} near {at}",
+            fileName, at),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(RoundedCornerShape(8.dp)))
-        Text("Frame at the nearest available keyframe to $at, decoded on this device from ${formatPreviewBytes(shown.bytesRead)} of the file. " +
-            "A preview only; it does not prove the file is complete or intact.",
+        Text(tr("ui.media_technical_details.frame_at_the_nearest_available_keyframe_to",
+            "Frame at the nearest available keyframe to {at}, decoded on this device from {formatPreviewBytes} of the file. A preview " +
+            "only; it does not prove the file is complete or intact.",
+            at, formatPreviewBytes(shown.bytesRead)),
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         if (length == null) return
     }
     if (length != null) {
-        val position = requested?.let { formatChapterTime(it) } ?: "Automatic"
-        Text("Preview time · $position / ${formatChapterTime(length)}")
+        val position = requested?.let { formatChapterTime(it) } ?: tr("common.automatic", "Automatic")
+        Text(tr("ui.media_technical_details.preview_time",
+            "Preview time · {position} / {formatChapterTime}",
+            position, formatChapterTime(length)))
         io.github.gamesbyian.chunks.ChunksSlider(identity = "preview-time", value = progress ?: 0.1f, onValueChange = { progress = it },
             enabled = !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                contentDescription = "Choose preview time"
+                contentDescription = tr("ui.media_technical_details.choose_preview_time", "Choose preview time")
                 stateDescription = position
             })
         if (progress != null) OutlinedButton(onClick = { progress = null }, enabled = !running,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Use automatic preview time") }
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("ui.media_technical_details.use_automatic_preview_time",
+                "Use automatic preview time")) }
     }
     if (running) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Decoding preview" }, strokeWidth = 2.dp)
-        Text("Decoding one frame…", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+        CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = tr("ui.media_technical_details.decoding_preview",
+            "Decoding preview") }, strokeWidth = 2.dp)
+        Text(tr("ui.media_technical_details.decoding_one_frame", "Decoding one frame…"), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
     } else {
-        Text(if (failed) "A preview frame could not be decoded from this file."
-            else "Decodes one frame on this device, reading up to " +
-                formatPreviewBytes(io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.MAX_READ_BYTES) + " of this file.",
+        Text(if (failed) tr("ui.media_technical_details.a_preview_frame_could_not_be_decoded",
+            "A preview frame could not be decoded from this file.")
+            else tr("ui.media_technical_details.decodes_one_frame_on_this_device_reading",
+                "Decodes one frame on this device, reading up to {formatPreviewBytes} of this file.",
+                formatPreviewBytes(io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.MAX_READ_BYTES)),
             style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         OutlinedButton(onClick = {
             if (!readAllowed()) return@OutlinedButton
@@ -438,12 +476,18 @@ private fun VideoPreviewSection(fileName: String, durationMs: Long?, open: () ->
                 failed = result == null
                 running = false
             }
-        }, enabled = readAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (requested != null) "Preview near ${formatChapterTime(requested)}" else if (failed) "Try preview again" else "Generate preview") }
+        }, enabled = readAllowed(), modifier = Modifier.heightIn(min = 48.dp)) { Text(if (requested != null) tr("ui.media_technical_details.preview_near",
+            "Preview near {formatChapterTime}",
+            formatChapterTime(requested)) else if (failed) tr("ui.media_technical_details.try_preview_again",
+            "Try preview again") else tr("ui.media_technical_details.generate_preview",
+            "Generate preview")) }
     }
 }
 
 private fun formatPreviewBytes(bytes: Long): String =
-    if (bytes >= 1L shl 20) "${(bytes + (1L shl 19)) shr 20} MiB" else "${(bytes + 512) shr 10} KiB"
+    if (bytes >= 1L shl 20) tr("ui.media_technical_details.mib", "{bytes} MiB", (bytes + (1L shl 19)) shr 20) else tr("ui.media_technical_details.kib",
+        "{bytes} KiB",
+        (bytes + 512) shr 10)
 
 @Composable
 private fun MediaFilenameReview(path: String, info: MediaTechnicalInfo, owner: DetailCopyOwner, authorized: () -> Boolean) {
@@ -459,10 +503,10 @@ private fun MediaFilenameReview(path: String, info: MediaTechnicalInfo, owner: D
         SelectableInformation(clipboard) { Text(snapshot) }
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = { clipboard.copy(snapshot) }, modifier = place) {
-                Text("Copy media filename review")
+                Text(tr("ui.media_technical_details.copy_media_filename_review", "Copy media filename review"))
             }
             OutlinedButton(onClick = { report = null }, modifier = place) {
-                Text("Close filename review")
+                Text(tr("ui.media_technical_details.close_filename_review", "Close filename review"))
             }
         }
     } else {
@@ -479,7 +523,8 @@ private fun MediaFilenameReview(path: String, info: MediaTechnicalInfo, owner: D
             }
         }, enabled = !checking && path.length <= 4096 && owner.current() && current(),
             modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (checking) "Reviewing file name…" else "Review this file name for Plex")
+            Text(if (checking) tr("ui.media_technical_details.reviewing_file_name", "Reviewing file name…") else tr("ui.media_technical_details.review_this_file_name_for_plex",
+                "Review this file name for Plex"))
         }
     }
 }
@@ -488,16 +533,20 @@ internal fun mediaFilenameReviewText(path: String, info: MediaTechnicalInfo): St
     val finding = PlexNameAnalyzer.analyze(path)
     val tags = MediaNameInterpreter.interpret(path).spans.filter { it.kind == MediaNameSpanKind.RELEASE_TECHNICAL }
     return buildList {
-        add("File name · ${finding.raw}")
-        if (tags.isNotEmpty()) add("Filename tags · " + tags.joinToString(", ") { it.literal })
+        add(tr("ui.media_technical_details.file_name", "File name · {raw}", finding.raw))
+        if (tags.isNotEmpty()) add(tr("ui.media_technical_details.filename_tags",
+            "Filename tags · {tags}",
+            tags.joinToString(", ") { it.literal }))
         info.video.take(4).forEachIndexed { index, track ->
             val dimensions = if (track.width != null && track.height != null) "${track.width}×${track.height}" else null
             val facts = listOfNotNull(track.codec, dimensions)
-            if (facts.isNotEmpty()) add("Video ${index + 1} header · " + facts.joinToString(" · "))
+            if (facts.isNotEmpty()) add(tr("ui.media_technical_details.video_header",
+                "Video {index} header · {facts}",
+                index + 1, facts.joinToString(" · ")))
         }
-        if (info.partial) add("Only readable headers were inspected.")
+        if (info.partial) add(tr("ui.media_technical_details.only_readable_headers_were_inspected", "Only readable headers were inspected."))
         add(finding.bucket.label)
-        if (finding.changed) add("Suggested file name · ${finding.proposed}")
+        if (finding.changed) add(tr("ui.media_technical_details.suggested_file_name", "Suggested file name · {proposed}", finding.proposed))
         addAll(finding.reasons.map { it.message })
     }.joinToString("\n")
 }

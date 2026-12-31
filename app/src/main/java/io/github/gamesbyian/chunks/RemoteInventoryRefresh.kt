@@ -30,12 +30,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-internal enum class RemoteInventoryRefresh(val persisted: String, val label: String, val periodMillis: Long?) {
-    ADAPTIVE("adaptive", "Adaptive", 60_000L),
-    MANUAL("manual", "Manual", null),
-    THIRTY_SECONDS("every_30_seconds", "Every 30 seconds", 30_000L),
-    NINETY_SECONDS("every_90_seconds", "Every 90 seconds", 90_000L);
+internal enum class RemoteInventoryRefresh(val persisted: String, private val labelMessage: Message, val periodMillis: Long?) {
+    ADAPTIVE("adaptive", message("remote_inventory_refresh.adaptive", "Adaptive"), 60_000L),
+    MANUAL("manual", message("remote_inventory_refresh.manual", "Manual"), null),
+    THIRTY_SECONDS("every_30_seconds", message("remote_inventory_refresh.every_30_seconds", "Every 30 seconds"), 30_000L),
+    NINETY_SECONDS("every_90_seconds", message("remote_inventory_refresh.every_90_seconds", "Every 90 seconds"), 90_000L);
+    val label: String get() = labelMessage.text
 
     /** Milliseconds from the last attempt to the next automatic one: the chosen period, doubled per failure in a row. */
     fun delayAfter(failures: Int): Long? = periodMillis?.let { period ->
@@ -55,12 +59,21 @@ internal enum class RemoteInventoryRefresh(val persisted: String, val label: Str
     /** Client status: what happens next after a failed read. */
     fun retryText(failures: Int, lastAttempt: Long?, now: Long, signInRefused: Boolean = false): String? {
         if (failures <= 0) return null
-        val count = if (failures == 1) "1 failed read" else "$failures failed reads in a row"
-        if (signInRefused) return "$count. Sign-in was refused, so Chunks will not retry by itself."
-        val wait = delayAfter(failures) ?: return "$count. Automatic refresh is off."
+        val count = if (failures == 1) tr("remote_inventory_refresh.1_failed_read", "1 failed read") else tr("remote_inventory_refresh.failed_reads_in_a_row",
+            "{failures} failed reads in a row",
+            failures)
+        if (signInRefused) return tr("remote_inventory_refresh.sign_in_was_refused_so_chunks_will",
+            "{count}. Sign-in was refused, so Chunks will not retry by itself.",
+            count)
+        val wait = delayAfter(failures) ?: return tr("remote_inventory_refresh.automatic_refresh_is_off",
+            "{count}. Automatic refresh is off.",
+            count)
         val left = lastAttempt?.let { (it + wait - now).coerceAtLeast(0L) } ?: 0L
-        return if (left == 0L) "$count. Retrying shortly." else "$count. Next retry in " +
-            if (left < 60_000L) "${(left + 999) / 1_000} seconds." else "${(left + 59_999) / 60_000} minutes."
+        return if (left == 0L) tr("remote_inventory_refresh.retrying_shortly", "{count}. Retrying shortly.", count) else tr("remote_inventory_refresh.next_retry_in",
+            "{count}. Next retry in {detail}",
+            count, if (left < 60_000L) tr("remote_inventory_refresh.seconds", "{left} seconds.", (left + 999) / 1_000) else tr("remote_inventory_refresh.minutes",
+                "{left} minutes.",
+                (left + 59_999) / 60_000))
     }
 
     companion object {
@@ -143,8 +156,11 @@ internal fun RemoteInventoryRefreshOptions(modifier: Modifier = Modifier) {
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     Column(modifier.selectableGroup()) {
-        Text("Remote transfer refresh", style = MaterialTheme.typography.titleMedium)
-        Text("Controls automatic reads of saved and connected remote clients while Transfers is visible. After a failed read, each retry waits twice as long, up to 30 minutes. Adaptive also reads the progress of transfers that are downloading about once a second. Refresh is available under Client status.",
+        Text(tr("common.remote_transfer_refresh", "Remote transfer refresh"), style = MaterialTheme.typography.titleMedium)
+        Text(tr("remote_inventory_refresh.controls_automatic_reads_of_saved_and_connected",
+            "Controls automatic reads of saved and connected remote clients while Transfers is visible. After a failed read, each " +
+            "retry waits twice as long, up to 30 minutes. Adaptive also reads the progress of transfers that are downloading about " +
+            "once a second. Refresh is available under Client status."),
             style = MaterialTheme.typography.bodySmall)
         for (mode in RemoteInventoryRefresh.entries) {
             val selected = choice == mode
@@ -167,6 +183,7 @@ internal fun RemoteInventoryRefreshOptions(modifier: Modifier = Modifier) {
                 Text(mode.label)
             }
         }
-        if (failed) Text("Could not save the remote refresh setting.", color = MaterialTheme.colorScheme.error)
+        if (failed) Text(tr("remote_inventory_refresh.could_not_save_the_remote_refresh_setting",
+            "Could not save the remote refresh setting."), color = MaterialTheme.colorScheme.error)
     }
 }

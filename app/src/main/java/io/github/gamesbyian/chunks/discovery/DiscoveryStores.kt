@@ -14,6 +14,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One user-added source: an RSS/Atom feed, or a Torznab-compatible indexer (Prowlarr, Jackett
@@ -249,14 +250,16 @@ internal class FeedSubscriptionStore(
         val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(url)
         if (check !is io.github.gamesbyian.chunks.TorrentLinkCheck.Fetchable) return Saved.Refused(when (check) {
             is io.github.gamesbyian.chunks.TorrentLinkCheck.Problem ->
-                if (check.message == io.github.gamesbyian.chunks.TorrentLinkCheck.CREDENTIALS) DiscoveryFeedFetcher.CREDENTIALS
+                if (check.kind == io.github.gamesbyian.chunks.TorrentLinkCheck.Problem.Kind.CREDENTIALS) DiscoveryFeedFetcher.CREDENTIALS
                 else DiscoveryFeedFetcher.NOT_HTTPS
             else -> DiscoveryFeedFetcher.NOT_HTTPS
         })
-        val current = observeSubscriptions() ?: return Saved.Refused("Saved sources could not be read. Nothing was changed.")
+        val current = observeSubscriptions() ?: return Saved.Refused(tr("discovery.discovery_stores.saved_sources_could_not_be_read_nothing",
+            "Saved sources could not be read. Nothing was changed."))
         val exact = url.trim()
         if (prowlarrBase != null && FeedSubscription.prowlarrBaseFor(prowlarrBase, exact, kind) == null)
-            return Saved.Refused("The indexer is outside the reviewed Prowlarr address.")
+            return Saved.Refused(tr("discovery.discovery_stores.the_indexer_is_outside_the_reviewed_prowlarr",
+                "The indexer is outside the reviewed Prowlarr address."))
         if (signIn != null && (kind != FeedSubscription.Kind.FEED || !signInFits(exact, signIn)))
             return Saved.Refused(SIGN_IN_ORIGIN)
         if (current.any { it.url == exact }) return Saved.Refused(DUPLICATE)
@@ -386,13 +389,19 @@ internal class FeedSubscriptionStore(
         const val K_RECORD = "sealed_subscriptions"
         private const val SEARCH_SELECTION = "sealed_indexer_selection"
         const val MAX = 50
-        const val DUPLICATE = "This feed is already saved."
-        const val API_KEY = "Enter the indexer's API key (letters, digits and symbols, no spaces)."
-        const val GONE = "This indexer is no longer saved, so its key was not changed."
-        const val SOURCE_CHANGED = "This feed changed or was removed. Reopen it before editing its sign-in."
-        const val SIGN_IN_ORIGIN = "Save a valid sign-in for the feed’s exact HTTPS site."
-        const val SIGN_IN_CHANGE_UNCONFIRMED = "The previous sign-in could not be cleared securely. Review the saved feed again."
-        const val FULL = "Chunks keeps up to 50 feeds. Remove one to add another."
+        val DUPLICATE: String get() = tr("discovery.discovery_stores.this_feed_is_already_saved", "This feed is already saved.")
+        val API_KEY: String get() = tr("discovery.discovery_stores.enter_the_indexers_api_key_letters_digits",
+            "Enter the indexer's API key (letters, digits and symbols, no spaces).")
+        val GONE: String get() = tr("discovery.discovery_stores.this_indexer_is_no_longer_saved_so",
+            "This indexer is no longer saved, so its key was not changed.")
+        val SOURCE_CHANGED: String get() = tr("discovery.discovery_stores.this_feed_changed_or_was_removed_reopen",
+            "This feed changed or was removed. Reopen it before editing its sign-in.")
+        val SIGN_IN_ORIGIN: String get() = tr("discovery.discovery_stores.save_a_valid_sign_in_for_the",
+            "Save a valid sign-in for the feed’s exact HTTPS site.")
+        val SIGN_IN_CHANGE_UNCONFIRMED: String get() = tr("discovery.discovery_stores.the_previous_sign_in_could_not_be",
+            "The previous sign-in could not be cleared securely. Review the saved feed again.")
+        val FULL: String get() = tr("discovery.discovery_stores.chunks_keeps_up_to_50_feeds_remove",
+            "Chunks keeps up to 50 feeds. Remove one to add another.")
     }
 }
 
@@ -477,7 +486,8 @@ object DiscoveryRuntime {
  * narrows what is shown; it never fetches, adds or starts anything.
  */
 class DiscoverySavedFilterStore internal constructor(
-    context: Context, private val keys: SealingKeys, prefsName: String = PREFS, private val noun: String = "filter"
+    context: Context, private val keys: SealingKeys, prefsName: String = PREFS, private val noun: String = tr("discovery.discovery_stores.filter",
+        "filter")
 ) {
     constructor(context: Context) : this(context, AndroidKeystoreSealingKeys(FeedSubscriptionStore.ALIAS))
 
@@ -508,10 +518,17 @@ class DiscoverySavedFilterStore internal constructor(
     }
 
     @Synchronized fun add(text: String): Saved {
-        val filter = normalize(text) ?: return Saved.Refused("Type the words to save first.")
-        val current = volatileOnly ?: readPersisted() ?: return Saved.Refused("Saved ${noun}s could not be read. Nothing was changed.")
-        if (filter in current) return Saved.Refused("This $noun is already saved.")
-        if (current.size >= MAX) return Saved.Refused("Chunks keeps up to $MAX saved ${noun}s. Remove one to save another.")
+        val filter = normalize(text) ?: return Saved.Refused(tr("discovery.discovery_stores.type_the_words_to_save_first",
+            "Type the words to save first."))
+        val current = volatileOnly ?: readPersisted() ?: return Saved.Refused(tr("discovery.discovery_stores.saved_s_could_not_be_read_nothing",
+            "Saved {noun}s could not be read. Nothing was changed.",
+            noun))
+        if (filter in current) return Saved.Refused(tr("discovery.discovery_stores.this_is_already_saved",
+            "This {noun} is already saved.",
+            noun))
+        if (current.size >= MAX) return Saved.Refused(tr("discovery.discovery_stores.chunks_keeps_up_to_saved_s_remove",
+            "Chunks keeps up to {max} saved {noun}s. Remove one to save another.",
+            MAX, noun))
         return if (persist(current + filter)) Saved.Persisted else Saved.MemoryOnly
     }
 
@@ -569,8 +586,10 @@ class DiscoverySavedFilterStore internal constructor(
         const val K_RECORD = "sealed_filters"
         const val MAX = 20
         const val MAX_LENGTH = 200
-        const val GONE = "This indexer is no longer saved, so its key was not changed."
-        const val FULL = "Chunks keeps up to 20 saved filters. Remove one to save another."
+        val GONE: String get() = tr("discovery.discovery_stores.this_indexer_is_no_longer_saved_so",
+            "This indexer is no longer saved, so its key was not changed.")
+        val FULL: String get() = tr("discovery.discovery_stores.chunks_keeps_up_to_20_saved_filters",
+            "Chunks keeps up to 20 saved filters. Remove one to save another.")
         /** Saved indexer searches: the same sealed list, kept apart from filters. */
         const val SEARCH_PREFS = "chunks_discovery_searches_v1"
         fun searches(context: Context) = DiscoverySavedFilterStore(context,

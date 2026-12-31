@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.model
 import java.text.Normalizer
 import java.util.Locale
 import java.util.TreeMap
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only ZIP central-directory preflight. Entries are untrusted; passing this scan
@@ -55,17 +56,20 @@ object ZipEntryPreflight {
         var total: Long? = 0
         var files = 0
         if (entries.size > limits.maxEntries)
-            problems += "ZIP entry count exceeds the configured limit"
+            problems += tr("model.zip_entry_preflight.zip_entry_count_exceeds_the_configured_limit",
+                "ZIP entry count exceeds the configured limit")
 
         for (entry in entries.asSequence().take(limits.maxEntries + 1)) {
             val canonical = safeName(entry.rawName, entry.directory, limits.maxDepth)
             if (canonical == null) {
-                problems += "ZIP entry has an unsafe, absolute, ambiguous or excessively deep path"
+                problems += tr("model.zip_entry_preflight.zip_entry_has_an_unsafe_absolute_ambiguous",
+                    "ZIP entry has an unsafe, absolute, ambiguous or excessively deep path")
                 continue
             }
             val key = canonical.lowercase(Locale.ROOT)
             if (seen.putIfAbsent(key, entry.directory) != null)
-                problems += "ZIP contains duplicate or Unicode/case-colliding paths"
+                problems += tr("model.zip_entry_preflight.zip_contains_duplicate_or_unicode_case_colliding",
+                    "ZIP contains duplicate or Unicode/case-colliding paths")
             names += canonical
             if (preview.size < 8) preview += entry.rawName
             if (entry.directory) continue
@@ -74,7 +78,8 @@ object ZipEntryPreflight {
             val size = entry.declaredSizeBytes
             val compressed = entry.compressedSizeBytes
             if (size != null && size < 0 || compressed != null && compressed < 0) {
-                problems += "ZIP contains an invalid negative length"
+                problems += tr("model.zip_entry_preflight.zip_contains_an_invalid_negative_length",
+                    "ZIP contains an invalid negative length")
                 continue
             }
             if (size == null) total = null
@@ -83,17 +88,20 @@ object ZipEntryPreflight {
                 total = if (previous == null) null
                     else try { Math.addExact(previous, size) }
                     catch (_: ArithmeticException) {
-                        problems += "ZIP declared output byte total overflows"
+                        problems += tr("model.zip_entry_preflight.zip_declared_output_byte_total_overflows",
+                            "ZIP declared output byte total overflows")
                         null
                     }
                 if (size > limits.maxDeclaredBytes || total != null && total > limits.maxDeclaredBytes)
-                    problems += "ZIP declared output exceeds the configured byte limit"
+                    problems += tr("model.zip_entry_preflight.zip_declared_output_exceeds_the_configured_byte",
+                        "ZIP declared output exceeds the configured byte limit")
             }
             if (size != null && compressed != null) {
                 if (compressed == 0L && size > 0L ||
                     compressed > 0L && (size / compressed > limits.maxRatio ||
                         size / compressed == limits.maxRatio && size % compressed > 0L)) {
-                    problems += "ZIP member expansion ratio exceeds the configured limit"
+                    problems += tr("model.zip_entry_preflight.zip_member_expansion_ratio_exceeds_the_configured",
+                        "ZIP member expansion ratio exceeds the configured limit")
                 }
             }
         }
@@ -106,7 +114,7 @@ object ZipEntryPreflight {
                     seen.ceilingKey(prefix)?.startsWith(prefix) == true
                 }
             }) {
-            problems += "ZIP has a file that is also a parent directory"
+            problems += tr("model.zip_entry_preflight.zip_has_a_file_that_is_also", "ZIP has a file that is also a parent directory")
         }
 
         return ZipPreflightResult(

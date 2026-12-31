@@ -25,6 +25,7 @@ import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only Fix for Plex recommendations for a transfer's file names. It reads only the names
@@ -51,12 +52,14 @@ internal fun PlexNameCheck(transferKey: String, paths: List<String>, copyOwner: 
             },
             enabled = !running && paths.isNotEmpty(),
             modifier = Modifier.heightIn(min = 48.dp).testTag(TAG)
-        ) { Text(if (running) "Checking names…" else "Check names for Plex (preview only)") }
+        ) { Text(if (running) tr("ui.plex_name_check.checking_names", "Checking names…") else tr("ui.plex_name_check.check_names_for_plex_preview_only",
+            "Check names for Plex (preview only)")) }
         findings?.let { result ->
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$TAG.result")) {
                 Text(plexCheckSummary(result), style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$TAG.summary"))
-                Text("Nothing was renamed. Suggestions follow Plex's published naming guide; they cannot promise " +
-                    "that Plex will match a title, and renaming a transfer in Chunks' list does not change what Plex sees.",
+                Text(tr("ui.plex_name_check.nothing_was_renamed_suggestions_follow_plexs_published",
+                    "Nothing was renamed. Suggestions follow Plex's published naming guide; they cannot promise that Plex will match " +
+                    "a title, and renaming a transfer in Chunks' list does not change what Plex sees."),
                     style = MaterialTheme.typography.bodySmall)
                 val shown = result.filter { it.bucket == PlexNameAnalyzer.Bucket.SAFE || it.bucket == PlexNameAnalyzer.Bucket.REVIEW }
                 shown.take(MAX_LISTED).forEach { finding ->
@@ -65,7 +68,7 @@ internal fun PlexNameCheck(transferKey: String, paths: List<String>, copyOwner: 
                             Column {
                                 Text("${finding.bucket.label}: ${finding.raw}", style = MaterialTheme.typography.bodyMedium)
                                 if (finding.changed) {
-                                    Text("Suggested: ${finding.proposed}", style = MaterialTheme.typography.bodySmall,
+                                    Text(tr("ui.plex_name_check.suggested", "Suggested: {proposed}", finding.proposed), style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.testTag("$TAG.proposed"))
                                 }
                                 finding.reasons.forEach {
@@ -74,12 +77,12 @@ internal fun PlexNameCheck(transferKey: String, paths: List<String>, copyOwner: 
                             }
                         }
                         if (finding.changed) {
-                            CopyDetailValue(copyOwner, "Copy suggested path", finding.proposed)
+                            CopyDetailValue(copyOwner, tr("ui.plex_name_check.copy_suggested_path", "Copy suggested path"), finding.proposed)
                         }
                     }
                 }
                 if (shown.size > MAX_LISTED) {
-                    Text("…and ${shown.size - MAX_LISTED} more.", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("ui.plex_name_check.and_more", "…and {shownCount} more.", shown.size - MAX_LISTED), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -89,7 +92,7 @@ internal fun PlexNameCheck(transferKey: String, paths: List<String>, copyOwner: 
 internal fun plexCheckSummary(findings: List<PlexNameAnalyzer.Finding>): String {
     val counts = PlexNameAnalyzer.Bucket.values().map { bucket -> bucket to findings.count { it.bucket == bucket } }
         .filter { it.second > 0 }
-    return if (counts.isEmpty()) "No files to check." else counts.joinToString(" · ") { (bucket, n) -> "${bucket.label}: $n" }
+    return if (counts.isEmpty()) tr("common.no_files_to_check", "No files to check.") else counts.joinToString(" · ") { (bucket, n) -> "${bucket.label}: $n" }
 }
 
 private const val TAG = "chunks.details.plex_check"

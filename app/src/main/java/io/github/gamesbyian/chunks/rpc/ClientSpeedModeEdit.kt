@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The one field of a speed-mode edit: whether the client is on its alternative limits now. */
 internal enum class SpeedModeField { ALTERNATIVE_LIMITS }
@@ -21,7 +22,7 @@ internal class ClientSpeedModeEditor(
         override suspend fun write(reviewed: NativeBandwidth, field: SpeedModeField, target: Boolean) =
             client.setAlternativeLimitsActive(reviewed, target)
         override fun representable(reviewed: NativeBandwidth, field: SpeedModeField, target: Boolean) =
-            if (reviewed.alternate == null) "This client has no alternative limits" else null
+            if (reviewed.alternate == null) tr("common.this_client_has_no_alternative_limits", "This client has no alternative limits") else null
         override fun satisfies(observed: NativeBandwidth, field: SpeedModeField, target: Boolean) =
             observed.alternate?.enabled == target
         override fun unchangedExcept(reviewed: NativeBandwidth, observed: NativeBandwidth, field: SpeedModeField) =

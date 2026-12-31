@@ -10,6 +10,7 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.time.Instant
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Strict v1 inventory and v2 settings manifests on the unchanged v1 archive transport.
@@ -96,7 +97,8 @@ internal object SnapshotManifestV1 {
     ) {
         fun verifiedMetainfo(hash: String): ByteArray? = metainfoByHash[hash]?.copyOf()?.also { bytes ->
             require(SnapshotArchiveV1.digest(bytes) == originalMetainfoDigests[hash]) {
-                "Original torrent bytes changed after verifying the snapshot"
+                tr("snapshots.snapshot_manifest_v1.original_torrent_bytes_changed_after_verifying_the",
+                    "Original torrent bytes changed after verifying the snapshot")
             }
         }
 
@@ -130,7 +132,8 @@ internal object SnapshotManifestV1 {
 
     private fun verifiedManifestJson(manifest: Manifest, metainfoByHash: Map<String, ByteArray>): ByteArray {
         verify(manifest, metainfoByHash)
-        return manifestJson(manifest).also { require(it.size <= MAX_MANIFEST_BYTES) { "Snapshot manifest too large" } }
+        return manifestJson(manifest).also { require(it.size <= MAX_MANIFEST_BYTES) { tr("snapshots.snapshot_manifest_v1.snapshot_manifest_too_large",
+            "Snapshot manifest too large") } }
     }
 
     /**
@@ -210,28 +213,37 @@ internal object SnapshotManifestV1 {
         val json = strictUtf8(contents.manifestJson)
         val reader = Json(json)
         val root = reader.parse() as? Map<*, *>
-            ?: throw IllegalArgumentException("Snapshot manifest must be an object")
-        val version = root["schemaVersion"] as? Long ?: throw IllegalArgumentException("Missing schema version")
+            ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.snapshot_manifest_must_be_an_object",
+                "Snapshot manifest must be an object"))
+        val version = root["schemaVersion"] as? Long ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.missing_schema_version",
+            "Missing schema version"))
         val common = setOf("schemaVersion", "producer", "createdAtUtc", "source", "items")
         fields(root, if (version in 3L..6L) common + "bep52" else common)
-        require(version in 1L..6L) { "Unsupported snapshot schema version" }
-        require(version != 1L || reader.nodes <= 4096) { "Snapshot JSON size limit" }
+        require(version in 1L..6L) { tr("snapshots.snapshot_manifest_v1.unsupported_snapshot_schema_version",
+            "Unsupported snapshot schema version") }
+        require(version != 1L || reader.nodes <= 4096) { tr("snapshots.snapshot_manifest_v1.snapshot_json_size_limit",
+            "Snapshot JSON size limit") }
         val source = Source.entries.singleOrNull { it.wire == root["source"] }
-            ?: throw IllegalArgumentException("Unsupported snapshot source kind")
-        require(!source.inventoryOnly || version == 1L) { "Unsupported client inventory schema" }
-        require(!source.publicMagnetOnly || version <= 2L) { "Unsupported magnet snapshot schema" }
-        require(source != Source.QBITTORRENT || version <= 2L || version in 4L..6L) { "Unsupported qBittorrent schema" }
+            ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.unsupported_snapshot_source_kind",
+                "Unsupported snapshot source kind"))
+        require(!source.inventoryOnly || version == 1L) { tr("snapshots.snapshot_manifest_v1.unsupported_client_inventory_schema",
+            "Unsupported client inventory schema") }
+        require(!source.publicMagnetOnly || version <= 2L) { tr("snapshots.snapshot_manifest_v1.unsupported_magnet_snapshot_schema",
+            "Unsupported magnet snapshot schema") }
+        require(source != Source.QBITTORRENT || version <= 2L || version in 4L..6L) { tr("snapshots.snapshot_manifest_v1.unsupported_qbittorrent_schema",
+            "Unsupported qBittorrent schema") }
         val entries = root["items"] as? List<*>
-            ?: throw IllegalArgumentException("Missing snapshot items")
-        require(entries.size <= MAX_ITEMS) { "Too many snapshot items" }
+            ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.missing_snapshot_items", "Missing snapshot items"))
+        require(entries.size <= MAX_ITEMS) { tr("snapshots.snapshot_manifest_v1.too_many_snapshot_items", "Too many snapshot items") }
         val items = entries.map { entry ->
             val obj = entry as? Map<*, *>
-                ?: throw IllegalArgumentException("Invalid snapshot item")
+                ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.invalid_snapshot_item", "Invalid snapshot item"))
             val itemFields = setOf("infoHashV1", "originalName", "recovery",
                 "magnet", "sourceDirectoryHint")
             fields(obj, if (version != 1L) itemFields + "settings" else itemFields)
             val recovery = Recovery.entries.singleOrNull { it.wire == obj["recovery"] }
-                ?: throw IllegalArgumentException("Unknown snapshot recovery category")
+                ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.unknown_snapshot_recovery_category",
+                    "Unknown snapshot recovery category"))
             Item(
                 string(obj, "infoHashV1"),
                 string(obj, "originalName"),
@@ -243,10 +255,12 @@ internal object SnapshotManifestV1 {
         }
         if (source.publicMagnetOnly && version == 2L) require(items.singleOrNull()?.settings?.displayAlias != null)
         val inventory = if (version < 3L) emptyList() else {
-            val rows = root["bep52"] as? List<*> ?: throw IllegalArgumentException("Invalid BEP 52 inventory")
+            val rows = root["bep52"] as? List<*> ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.invalid_bep_52_inventory",
+                "Invalid BEP 52 inventory"))
             require(rows.isNotEmpty() && rows.size + items.size <= MAX_ITEMS)
             rows.map { value ->
-                val row = value as? Map<*, *> ?: throw IllegalArgumentException("Invalid BEP 52 inventory")
+                val row = value as? Map<*, *> ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.invalid_bep_52_inventory",
+                    "Invalid BEP 52 inventory"))
                 require(row.keys.all {
                     it in setOf("identity", "originalName", "sourceDirectoryHint") ||
                         version >= 4L && it == "definition" ||
@@ -259,10 +273,14 @@ internal object SnapshotManifestV1 {
             }
         }
         val manifest = Manifest(string(root, "producer"), string(root, "createdAtUtc"), source, items, inventory)
-        require(version != 2L || items.any { it.settings != null }) { "Missing v2 snapshot settings" }
-        require(version != 4L || inventory.any { it.hasDefinition }) { "Missing BEP 52 definition" }
-        require(version != 5L || inventory.any { it.displayAlias != null }) { "Missing BEP 52 alias" }
-        require(version != 6L || inventory.any { it.filePriorities != null }) { "Missing BEP 52 file priorities" }
+        require(version != 2L || items.any { it.settings != null }) { tr("snapshots.snapshot_manifest_v1.missing_v2_snapshot_settings",
+            "Missing v2 snapshot settings") }
+        require(version != 4L || inventory.any { it.hasDefinition }) { tr("snapshots.snapshot_manifest_v1.missing_bep_52_definition",
+            "Missing BEP 52 definition") }
+        require(version != 5L || inventory.any { it.displayAlias != null }) { tr("snapshots.snapshot_manifest_v1.missing_bep_52_alias",
+            "Missing BEP 52 alias") }
+        require(version != 6L || inventory.any { it.filePriorities != null }) { tr("snapshots.snapshot_manifest_v1.missing_bep_52_file_priorities",
+            "Missing BEP 52 file priorities") }
         val originals = contents.metainfoByHash
         val mappings = verify(manifest, originals)
         return Verified(manifest, originals,
@@ -274,9 +292,9 @@ internal object SnapshotManifestV1 {
 
     private fun readSettings(value: Any?): Settings {
         val fields = value as? Map<*, *>
-            ?: throw IllegalArgumentException("Invalid snapshot settings")
+            ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.invalid_snapshot_settings", "Invalid snapshot settings"))
         require(fields.keys.all { it == "displayAlias" || it == "filePriorities" }) {
-            "Unknown snapshot setting"
+            tr("snapshots.snapshot_manifest_v1.unknown_snapshot_setting", "Unknown snapshot setting")
         }
         return Settings(optionalString(fields, "displayAlias"), readPriorities(fields))
     }
@@ -284,25 +302,29 @@ internal object SnapshotManifestV1 {
     private fun readPriorities(fields: Map<*, *>) =
         optionalString(fields, "filePriorities")?.let { codes ->
             require(codes.length in 1..SnapshotFilePriorities.MAX_FILES) {
-                "Invalid snapshot file priority count"
+                tr("snapshots.snapshot_manifest_v1.invalid_snapshot_file_priority_count", "Invalid snapshot file priority count")
             }
             codes.map { code ->
                 SnapshotFilePriorities.Level.entries.singleOrNull { it.wire == code }
-                    ?: throw IllegalArgumentException("Unknown snapshot file priority")
+                    ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.unknown_snapshot_file_priority",
+                        "Unknown snapshot file priority"))
             }
         }
 
     internal fun validateAlias(alias: String): String {
-        safeText(alias, TransferDisplayNames.MAX_ALIAS_LENGTH, "display alias")
-        require(TransferDisplayNames.validateAlias(alias) == alias) { "Noncanonical display alias" }
+        safeText(alias, TransferDisplayNames.MAX_ALIAS_LENGTH, tr("snapshots.snapshot_manifest_v1.display_alias", "display alias"))
+        require(TransferDisplayNames.validateAlias(alias) == alias) { tr("snapshots.snapshot_manifest_v1.noncanonical_display_alias",
+            "Noncanonical display alias") }
         return alias
     }
 
     private fun verifyDefinition(row: Bep52Inventory, bytes: ByteArray): LocalMetainfoPreview {
         val preview = try { TorrentMetainfoReader.reviewLocalFile(bytes) }
-        catch (failure: Exception) { throw IllegalArgumentException("Invalid BEP 52 definition", failure) }
+        catch (failure: Exception) { throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.invalid_bep_52_definition",
+            "Invalid BEP 52 definition"), failure) }
         require(preview.identity == row.identity && preview.name == row.originalName) {
-            "Snapshot BEP 52 identity or original name mismatch"
+            tr("snapshots.snapshot_manifest_v1.snapshot_bep_52_identity_or_original_name",
+                "Snapshot BEP 52 identity or original name mismatch")
         }
         return preview
     }
@@ -317,7 +339,8 @@ internal object SnapshotManifestV1 {
                 manifest.items.all { it.infoHashV1 != "0".repeat(40) &&
                     it.recovery == Recovery.INVENTORY && it.settings == null &&
                     it.magnet == null && it.sourceDirectoryHint == null }) {
-                "This client supports only names and verified v1 inventory identifiers"
+                tr("snapshots.snapshot_manifest_v1.this_client_supports_only_names_and_verified",
+                    "This client supports only names and verified v1 inventory identifiers")
             }
         }
         if (manifest.source.publicMagnetOnly && !listed) {
@@ -334,97 +357,112 @@ internal object SnapshotManifestV1 {
                         levels.all { level -> level == SnapshotFilePriorities.Level.SKIP } } != true &&
                     identifiers.add(requireNotNull(it.identity.v2).take(40)) &&
                     it.identity.v1?.let(identifiers::add) != false
-            }) { "Expected distinct verified qBittorrent definitions" }
+            }) { tr("snapshots.snapshot_manifest_v1.expected_distinct_verified_qbittorrent_definitions",
+                "Expected distinct verified qBittorrent definitions") }
             require(manifest.items.all {
                 (it.settings == null || it.recovery == Recovery.METAINFO) && it.magnet == null && it.sourceDirectoryHint == null &&
                     (it.recovery == Recovery.INVENTORY || it.recovery == Recovery.METAINFO)
-            }) { "This client snapshot supports only v1 inventory, verified definitions and their settings" }
+            }) { tr("snapshots.snapshot_manifest_v1.this_client_snapshot_supports_only_v1_inventory",
+                "This client snapshot supports only v1 inventory, verified definitions and their settings") }
         }
-        require(manifest.producer == "chunks-android") { "Unknown snapshot producer" }
+        require(manifest.producer == "chunks-android") { tr("snapshots.snapshot_manifest_v1.unknown_snapshot_producer",
+            "Unknown snapshot producer") }
         require(manifest.createdAtUtc.length in 20..40 &&
             manifest.createdAtUtc.endsWith('Z') &&
             runCatching { Instant.parse(manifest.createdAtUtc) }.isSuccess) {
-            "Invalid UTC creation timestamp"
+            tr("snapshots.snapshot_manifest_v1.invalid_utc_creation_timestamp", "Invalid UTC creation timestamp")
         }
-        require(manifest.size <= MAX_ITEMS) { "Too many snapshot entries" }
+        require(manifest.size <= MAX_ITEMS) { tr("snapshots.snapshot_manifest_v1.too_many_snapshot_entries", "Too many snapshot entries") }
         val seen = HashSet<String>()
         val digests = HashSet<String>()
         for (row in manifest.bep52) {
             require(manifest.source in setOf(Source.LOCAL, Source.QBITTORRENT) && digests.add(requireNotNull(row.identity.v2)) &&
-                seen.add(row.identity.legacyLocator())) { "Ambiguous BEP 52 inventory" }
-            safeText(row.originalName, MAX_NAME, "original torrent name")
+                seen.add(row.identity.legacyLocator())) { tr("snapshots.snapshot_manifest_v1.ambiguous_bep_52_inventory",
+                    "Ambiguous BEP 52 inventory") }
+            safeText(row.originalName, MAX_NAME, tr("snapshots.snapshot_manifest_v1.original_torrent_name", "original torrent name"))
             require(row.originalName != "." && row.originalName != "..")
             require(row.hasDefinition || row.filePriorities == null)
             row.displayAlias?.let {
-                require(row.hasDefinition && validateAlias(it) != row.originalName) { "Invalid BEP 52 alias" }
+                require(row.hasDefinition && validateAlias(it) != row.originalName) { tr("snapshots.snapshot_manifest_v1.invalid_bep_52_alias",
+                    "Invalid BEP 52 alias") }
             }
-            row.sourceDirectoryHint?.let { safeText(it, MAX_DIRECTORY_HINT, "historical destination hint") }
+            row.sourceDirectoryHint?.let { safeText(it, MAX_DIRECTORY_HINT, tr("snapshots.snapshot_manifest_v1.historical_destination_hint",
+                "historical destination hint")) }
         }
         val required = HashSet<String>()
         val itemsByHash = manifest.items.associateBy { it.infoHashV1 }
         var priorityCount = 0
         for (item in manifest.items) {
             require(v1Hash.matches(item.infoHashV1) && seen.add(item.infoHashV1)) {
-                "Missing, noncanonical or duplicate snapshot infohash"
+                tr("snapshots.snapshot_manifest_v1.missing_noncanonical_or_duplicate_snapshot_infohash",
+                    "Missing, noncanonical or duplicate snapshot infohash")
             }
-            safeText(item.originalName, MAX_NAME, "original torrent name")
+            safeText(item.originalName, MAX_NAME, tr("snapshots.snapshot_manifest_v1.original_torrent_name", "original torrent name"))
             require(item.originalName != "." && item.originalName != "..") {
-                "Unsafe original torrent name"
+                tr("snapshots.snapshot_manifest_v1.unsafe_original_torrent_name", "Unsafe original torrent name")
             }
             item.sourceDirectoryHint?.let {
-                safeText(it, MAX_DIRECTORY_HINT, "historical destination hint")
+                safeText(it, MAX_DIRECTORY_HINT, tr("snapshots.snapshot_manifest_v1.historical_destination_hint",
+                    "historical destination hint"))
             }
             item.settings?.let { settings ->
                 require(settings.displayAlias != null || settings.filePriorities != null) {
-                    "Empty snapshot settings"
+                    tr("snapshots.snapshot_manifest_v1.empty_snapshot_settings", "Empty snapshot settings")
                 }
                 settings.displayAlias?.let(::validateAlias)
                 settings.filePriorities?.let { priorities ->
                     require(item.recovery == Recovery.METAINFO &&
                         priorities.size in 1..SnapshotFilePriorities.MAX_FILES) {
-                        "File priorities require a bounded verified metainfo layout"
+                        tr("snapshots.snapshot_manifest_v1.file_priorities_require_a_bounded_verified_metainfo",
+                            "File priorities require a bounded verified metainfo layout")
                     }
                     require(manifest.source !in setOf(Source.RTORRENT, Source.QBITTORRENT) ||
                         SnapshotFilePriorities.Level.LOW !in priorities) {
-                        "This client cannot supply Low file priority"
+                        tr("snapshots.snapshot_manifest_v1.this_client_cannot_supply_low_file_priority",
+                            "This client cannot supply Low file priority")
                     }
                     priorityCount += priorities.size
                     require(priorityCount <= SnapshotFilePriorities.MAX_TOTAL_FILES) {
-                        "Too many snapshot file priorities"
+                        tr("snapshots.snapshot_manifest_v1.too_many_snapshot_file_priorities", "Too many snapshot file priorities")
                     }
                 }
             }
             when (item.recovery) {
                 Recovery.METAINFO -> {
                     require(item.magnet == null) {
-                        "Complete metainfo entry must not claim a second recovery method"
+                        tr("snapshots.snapshot_manifest_v1.complete_metainfo_entry_must_not_claim_a",
+                            "Complete metainfo entry must not claim a second recovery method")
                     }
                     required += item.infoHashV1
                 }
                 Recovery.MAGNET -> {
                     val magnet = item.magnet
-                        ?: throw IllegalArgumentException("Missing fallback magnet")
-                    safeText(magnet, MAX_MAGNET, "fallback magnet")
+                        ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.missing_fallback_magnet",
+                            "Missing fallback magnet"))
+                    safeText(magnet, MAX_MAGNET, tr("snapshots.snapshot_manifest_v1.fallback_magnet", "fallback magnet"))
                     require(magnet.startsWith("magnet:?", ignoreCase = true)) {
-                        "Invalid fallback magnet"
+                        tr("snapshots.snapshot_manifest_v1.invalid_fallback_magnet", "Invalid fallback magnet")
                     }
                     val xt = magnet.substringAfter('?').split('&')
                         .filter { it.substringBefore('=').equals("xt", ignoreCase = true) }
                         .map { it.substringAfter('=', missingDelimiterValue = "") }
                     require(xt.size == 1 &&
                         xt.single().equals("urn:btih:" + item.infoHashV1, ignoreCase = true)) {
-                        "Fallback magnet identity does not match snapshot"
+                        tr("snapshots.snapshot_manifest_v1.fallback_magnet_identity_does_not_match_snapshot",
+                            "Fallback magnet identity does not match snapshot")
                     }
                 }
                 Recovery.INVENTORY, Recovery.FAILED -> require(item.magnet == null) {
-                    "Inventory-only item must not claim a usable magnet"
+                    tr("snapshots.snapshot_manifest_v1.inventory_only_item_must_not_claim_a",
+                        "Inventory-only item must not claim a usable magnet")
                 }
             }
         }
         val definitions = manifest.bep52.filter { it.hasDefinition }
         val v2Hashes = definitions.map { requireNotNull(it.identity.v2) }
         require(metainfo.keys == required + v2Hashes) {
-            "Snapshot metainfo membership differs from declared complete entries"
+            tr("snapshots.snapshot_manifest_v1.snapshot_metainfo_membership_differs_from_declared_compl",
+                "Snapshot metainfo membership differs from declared complete entries")
         }
         for (row in definitions) {
             val definition = metainfo.getValue(requireNotNull(row.identity.v2))
@@ -442,19 +480,24 @@ internal object SnapshotManifestV1 {
             val preview = try {
                 TorrentMetainfoReader.preview(bytes)
             } catch (error: Exception) {
-                throw IllegalArgumentException("Unsupported or unsafe torrent metadata for " +
-                    hash, error)
+                throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.unsupported_or_unsafe_torrent_metadata_for",
+                    "Unsupported or unsafe torrent metadata for {hash}",
+                    hash), error)
             }
             require(preview.infoHashV1 == hash) {
-                "Snapshot torrent metainfo identity mismatch for " + hash
+                tr("snapshots.snapshot_manifest_v1.snapshot_torrent_metainfo_identity_mismatch_for",
+                    "Snapshot torrent metainfo identity mismatch for {hash}",
+                    hash)
             }
             val item = itemsByHash.getValue(hash)
             require(preview.name == item.originalName) {
-                "Snapshot original name differs from verified torrent metainfo"
+                tr("snapshots.snapshot_manifest_v1.snapshot_original_name_differs_from_verified_torrent",
+                    "Snapshot original name differs from verified torrent metainfo")
             }
             item.settings?.filePriorities?.let { levels ->
                 val files = SnapshotFilePriorities.layout(preview)
-                require(files.size == levels.size) { "File priorities do not match metainfo layout" }
+                require(files.size == levels.size) { tr("snapshots.snapshot_manifest_v1.file_priorities_do_not_match_metainfo_layout",
+                    "File priorities do not match metainfo layout") }
                 mappings[hash] = files.zip(levels) { file, level ->
                     SnapshotFilePriorities.Mapping(file, level)
                 }
@@ -469,11 +512,14 @@ internal object SnapshotManifestV1 {
                 allowed.contains("schemaVersion") ->
                     setOf("schemaVersion", "producer", "createdAtUtc", "source", "items")
                 else -> setOf("infoHashV1", "originalName", "recovery")
-            })) { "Missing or unexpected snapshot manifest fields" }
+            })) { tr("snapshots.snapshot_manifest_v1.missing_or_unexpected_snapshot_manifest_fields",
+                "Missing or unexpected snapshot manifest fields") }
     }
 
     private fun string(obj: Map<*, *>, key: String): String =
-        obj[key] as? String ?: throw IllegalArgumentException("Invalid snapshot field " + key)
+        obj[key] as? String ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.invalid_snapshot_field",
+            "Invalid snapshot field {key}",
+            key))
 
     private fun optionalString(obj: Map<*, *>, key: String): String? {
         if (!obj.containsKey(key)) return null
@@ -483,7 +529,7 @@ internal object SnapshotManifestV1 {
     private fun safeText(value: String, maxLength: Int, name: String) {
         require(value.isNotEmpty() && value.length <= maxLength &&
             value.none { it.code < 32 || it.code == 127 } &&
-            validSurrogates(value)) { "Unsafe or oversized " + name }
+            validSurrogates(value)) { tr("snapshots.snapshot_manifest_v1.unsafe_or_oversized", "Unsafe or oversized {name}", name) }
     }
 
     private fun validSurrogates(value: String): Boolean {
@@ -505,7 +551,7 @@ internal object SnapshotManifestV1 {
             .onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(bytes)).toString()
     } catch (_: CharacterCodingException) {
-        throw IllegalArgumentException("Snapshot manifest is not UTF-8")
+        throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.snapshot_manifest_is_not_utf_8", "Snapshot manifest is not UTF-8"))
     }
 
     private fun quote(value: String): String = buildString {
@@ -532,7 +578,8 @@ internal object SnapshotManifestV1 {
         fun parse(): Any {
             val value = read(0)
             whitespace()
-            require(at == source.length) { "Trailing snapshot JSON content" }
+            require(at == source.length) { tr("snapshots.snapshot_manifest_v1.trailing_snapshot_json_content",
+                "Trailing snapshot JSON content") }
             return value
         }
         private fun whitespace() {
@@ -541,7 +588,7 @@ internal object SnapshotManifestV1 {
         private fun read(depth: Int): Any {
             whitespace()
             require(depth <= 8 && ++nodes <= 4096 + 3 * MAX_ITEMS && at < source.length) {
-                "Snapshot JSON nesting or size limit"
+                tr("snapshots.snapshot_manifest_v1.snapshot_json_nesting_or_size_limit", "Snapshot JSON nesting or size limit")
             }
             return when (source[at]) {
                 '{' -> {
@@ -552,13 +599,16 @@ internal object SnapshotManifestV1 {
                     while (true) {
                         whitespace()
                         val key = readString()
-                        require(key !in map) { "Duplicate snapshot JSON property" }
+                        require(key !in map) { tr("snapshots.snapshot_manifest_v1.duplicate_snapshot_json_property",
+                            "Duplicate snapshot JSON property") }
                         whitespace()
-                        require(consume(':')) { "Missing JSON property separator" }
+                        require(consume(':')) { tr("snapshots.snapshot_manifest_v1.missing_json_property_separator",
+                            "Missing JSON property separator") }
                         map[key] = read(depth + 1)
                         whitespace()
                         if (consume('}')) break
-                        require(consume(',')) { "Missing JSON object separator" }
+                        require(consume(',')) { tr("snapshots.snapshot_manifest_v1.missing_json_object_separator",
+                            "Missing JSON object separator") }
                     }
                     map
                 }
@@ -568,11 +618,13 @@ internal object SnapshotManifestV1 {
                     whitespace()
                     if (consume(']')) return list
                     while (true) {
-                        require(list.size <= MAX_ITEMS) { "Excess snapshot JSON items" }
+                        require(list.size <= MAX_ITEMS) { tr("snapshots.snapshot_manifest_v1.excess_snapshot_json_items",
+                            "Excess snapshot JSON items") }
                         list += read(depth + 1)
                         whitespace()
                         if (consume(']')) break
-                        require(consume(',')) { "Missing JSON array separator" }
+                        require(consume(',')) { tr("snapshots.snapshot_manifest_v1.missing_json_array_separator",
+                            "Missing JSON array separator") }
                     }
                     list
                 }
@@ -584,29 +636,29 @@ internal object SnapshotManifestV1 {
                     val start = at
                     if (source[at] == '-') at++
                     require(at < source.length && source[at] in '0'..'9') {
-                        "Invalid snapshot JSON number"
+                        tr("snapshots.snapshot_manifest_v1.invalid_snapshot_json_number", "Invalid snapshot JSON number")
                     }
                     if (source[at] == '0') at++ else {
                         while (at < source.length && source[at] in '0'..'9') at++
                     }
                     // Only integer schema versions use JSON numbers in this contract.
                     source.substring(start, at).toLongOrNull()
-                        ?: throw IllegalArgumentException("Invalid JSON integer")
+                        ?: throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.invalid_json_integer", "Invalid JSON integer"))
                 }
             }
         }
         private fun readString(): String {
-            require(consume('"')) { "Expected snapshot JSON string" }
+            require(consume('"')) { tr("snapshots.snapshot_manifest_v1.expected_snapshot_json_string", "Expected snapshot JSON string") }
             val result = StringBuilder()
             while (at < source.length) {
                 val char = source[at++]
                 if (char == '"') {
                     val text = result.toString()
-                    require(validSurrogates(text)) { "Unpaired JSON surrogate" }
+                    require(validSurrogates(text)) { tr("snapshots.snapshot_manifest_v1.unpaired_json_surrogate", "Unpaired JSON surrogate") }
                     return text
                 }
                 if (char == '\\') {
-                    require(at < source.length) { "Truncated JSON escape" }
+                    require(at < source.length) { tr("snapshots.snapshot_manifest_v1.truncated_json_escape", "Truncated JSON escape") }
                     val escape = source[at++]
                     val decoded = when (escape) {
                         '"' -> '"'
@@ -618,47 +670,54 @@ internal object SnapshotManifestV1 {
                         'r' -> '\r'
                         't' -> '\t'
                         'u' -> {
-                            require(at + 4 <= source.length) { "Truncated JSON unicode escape" }
+                            require(at + 4 <= source.length) { tr("snapshots.snapshot_manifest_v1.truncated_json_unicode_escape",
+                                "Truncated JSON unicode escape") }
                             val hex = source.substring(at, at + 4)
                             require(hex.all { it in "0123456789abcdefABCDEF" }) {
-                                "Invalid JSON unicode escape"
+                                tr("snapshots.snapshot_manifest_v1.invalid_json_unicode_escape", "Invalid JSON unicode escape")
                             }
                             at += 4
                             val code = hex.toInt(16).toChar()
                             if (code.isHighSurrogate()) {
                                 require(at + 6 <= source.length &&
                                     source.substring(at, at + 2) == "\\u") {
-                                    "Unpaired JSON high surrogate"
+                                    tr("snapshots.snapshot_manifest_v1.unpaired_json_high_surrogate", "Unpaired JSON high surrogate")
                                 }
                                 at += 2
                                 val lowText = source.substring(at, at + 4)
                                 require(lowText.all { it in "0123456789abcdefABCDEF" }) {
-                                    "Invalid JSON low surrogate"
+                                    tr("snapshots.snapshot_manifest_v1.invalid_json_low_surrogate", "Invalid JSON low surrogate")
                                 }
                                 at += 4
                                 val low = lowText.toInt(16).toChar()
-                                require(low.isLowSurrogate()) { "Unpaired JSON high surrogate" }
+                                require(low.isLowSurrogate()) { tr("snapshots.snapshot_manifest_v1.unpaired_json_high_surrogate",
+                                    "Unpaired JSON high surrogate") }
                                 result.append(code)
                                 low
                             } else {
-                                require(!code.isLowSurrogate()) { "Unpaired JSON low surrogate" }
+                                require(!code.isLowSurrogate()) { tr("snapshots.snapshot_manifest_v1.unpaired_json_low_surrogate",
+                                    "Unpaired JSON low surrogate") }
                                 code
                             }
                         }
-                        else -> throw IllegalArgumentException("Unsupported JSON escape")
+                        else -> throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.unsupported_json_escape",
+                            "Unsupported JSON escape"))
                     }
                     result.append(decoded)
                 } else {
-                    require(char.code >= 32) { "Unescaped JSON control character" }
+                    require(char.code >= 32) { tr("snapshots.snapshot_manifest_v1.unescaped_json_control_character",
+                        "Unescaped JSON control character") }
                     result.append(char)
                 }
-                require(result.length <= 16384) { "Snapshot JSON string is too large" }
+                require(result.length <= 16384) { tr("snapshots.snapshot_manifest_v1.snapshot_json_string_is_too_large",
+                    "Snapshot JSON string is too large") }
             }
-            throw IllegalArgumentException("Unterminated snapshot JSON string")
+            throw IllegalArgumentException(tr("snapshots.snapshot_manifest_v1.unterminated_snapshot_json_string",
+                "Unterminated snapshot JSON string"))
         }
         private fun literal(text: String) {
             require(source.regionMatches(at, text, 0, text.length)) {
-                "Invalid snapshot JSON literal"
+                tr("snapshots.snapshot_manifest_v1.invalid_snapshot_json_literal", "Invalid snapshot JSON literal")
             }
             at += text.length
         }

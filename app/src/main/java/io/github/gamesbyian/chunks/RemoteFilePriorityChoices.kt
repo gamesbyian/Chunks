@@ -8,6 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A presentation-only priority chooser. The owning controller retains
@@ -27,7 +29,7 @@ internal fun RemoteFilePriorityChoices(
     }
 }
 
-private val priorities = listOf("Skip", "Normal", "High")
+private val priorities by localized { listOf(tr("common.skip", "Skip"), tr("common.normal", "Normal"), tr("common.high", "High")) }
 
 @Composable
 private fun FilePriorityChoice(
@@ -44,7 +46,9 @@ private fun FilePriorityChoice(
         onClick = { onChoose(value) },
         label = { Text(name) },
         modifier = modifier.heightIn(min = 48.dp).semantics {
-            contentDescription = "Choose $name priority for file ${fileIndex + 1}: $filePath"
+            contentDescription = tr("remote_file_priority_choices.choose_priority_for_file",
+                "Choose {name} priority for file {fileIndex}: {filePath}",
+                name, fileIndex + 1, filePath)
         }
     )
 }

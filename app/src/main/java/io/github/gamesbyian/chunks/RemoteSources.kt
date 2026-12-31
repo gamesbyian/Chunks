@@ -38,6 +38,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O219/O220 on a remote client: add or remove one tracker or web seed of one public transfer, turn a tracker off
@@ -52,11 +54,14 @@ internal object RemoteSources {
     fun problem(kind: ClientSourceKind, address: String): String? = when (kind) {
         ClientSourceKind.TRACKER -> if (SourceAddresses.trackerAdmitted(address) &&
             SourceAddresses.label(address).first.isNotEmpty()) null
-            else "Enter one tracker address that starts with https://, http:// or udp://."
+            else tr("remote_sources.enter_one_tracker_address_that_starts_with",
+                "Enter one tracker address that starts with https://, http:// or udp://.")
         ClientSourceKind.WEB_SEED -> when (SourceAddresses.webSeedRefusal(address)) {
             null -> null
-            LocalWebSeedEditOutcome.CREDENTIALS -> "That address contains a user name or password, so it is not sent."
-            else -> "Enter one web address that starts with https:// or http://."
+            LocalWebSeedEditOutcome.CREDENTIALS -> tr("remote_sources.that_address_contains_a_user_name_or",
+                "That address contains a user name or password, so it is not sent.")
+            else -> tr("remote_sources.enter_one_web_address_that_starts_with",
+                "Enter one web address that starts with https:// or http://.")
         }
     }
 
@@ -70,12 +75,18 @@ internal object RemoteSources {
         val named = (add ?: requireNotNull(remove).address).let(ClientSourceText::canonical)
         val matches = fresh.entries.filter { ClientSourceText.canonical(it.address) == named }
         if (add != null) {
-            if (!fresh.adds) return Result.Refused("This remote client does not take additions from Chunks.")
-            if (matches.isNotEmpty()) return Result.Refused("That address is already listed. Nothing was changed.")
-            if (fresh.entries.size >= MAX_ADDED_TO) return Result.Refused("This transfer already lists $MAX_ADDED_TO or more. Nothing was changed.")
+            if (!fresh.adds) return Result.Refused(tr("remote_sources.this_remote_client_does_not_take_additions",
+                "This remote client does not take additions from Chunks."))
+            if (matches.isNotEmpty()) return Result.Refused(tr("remote_sources.that_address_is_already_listed_nothing_was",
+                "That address is already listed. Nothing was changed."))
+            if (fresh.entries.size >= MAX_ADDED_TO) return Result.Refused(tr("remote_sources.this_transfer_already_lists_or_more_nothing",
+                "This transfer already lists {maxADDEDTO} or more. Nothing was changed.",
+                MAX_ADDED_TO))
         } else {
-            if (!fresh.removes) return Result.Refused("This remote client does not remove addresses for Chunks.")
-            if (matches.size != 1) return Result.Refused("That address is listed more than once, so it cannot be removed exactly.")
+            if (!fresh.removes) return Result.Refused(tr("remote_sources.this_remote_client_does_not_remove_addresses",
+                "This remote client does not remove addresses for Chunks."))
+            if (matches.size != 1) return Result.Refused(tr("remote_sources.that_address_is_listed_more_than_once",
+                "That address is listed more than once, so it cannot be removed exactly."))
         }
         val action = if (kind == ClientSourceKind.TRACKER) TransferActionKind.TRACKERS else TransferActionKind.WEB_SEEDS
         fun addresses(list: ClientSources) = list.entries.map { ClientSourceText.canonical(it.address) }.sorted()
@@ -91,8 +102,10 @@ internal object RemoteSources {
         privacyRefusal(client, hash)?.let { return it }
         val fresh = read(client, hash, ClientSourceKind.TRACKER) ?: return UNREAD
         if (!fresh.same(shown)) return CHANGED
-        if (!fresh.orders) return Result.Refused("This remote client does not reorder tracker tiers for Chunks.")
-        val order = fresh.promoted(tier) ?: return Result.Refused("That tier is already first. Nothing was changed.")
+        if (!fresh.orders) return Result.Refused(tr("remote_sources.this_remote_client_does_not_reorder_tracker",
+            "This remote client does not reorder tracker tiers for Chunks."))
+        val order = fresh.promoted(tier) ?: return Result.Refused(tr("remote_sources.that_tier_is_already_first_nothing_was",
+            "That tier is already first. Nothing was changed."))
         // A client may number its tiers anew, so only which trackers share a tier and the order of the tiers count.
         fun tiers(list: List<List<ClientSource>>) = list.map { t -> t.map { ClientSourceText.canonical(it.address) }.sorted() }
         fun ranked(list: ClientSources) = tiers(list.entries.groupBy { it.tier ?: -1 }.toSortedMap().values.toList())
@@ -107,12 +120,16 @@ internal object RemoteSources {
         privacyRefusal(client, hash)?.let { return it }
         val fresh = read(client, hash, ClientSourceKind.TRACKER) ?: return UNREAD
         if (!fresh.same(shown)) return CHANGED
-        if (!fresh.switches) return Result.Refused("This remote client does not turn trackers off for Chunks.")
+        if (!fresh.switches) return Result.Refused(tr("remote_sources.this_remote_client_does_not_turn_trackers",
+            "This remote client does not turn trackers off for Chunks."))
         val named = ClientSourceText.canonical(listed.address)
         val match = fresh.entries.filter { ClientSourceText.canonical(it.address) == named }.let { rows ->
-            rows.singleOrNull() ?: return Result.Refused("That address is listed more than once, so it cannot be changed exactly.")
+            rows.singleOrNull() ?: return Result.Refused(tr("remote_sources.that_address_is_listed_more_than_once_2",
+                "That address is listed more than once, so it cannot be changed exactly."))
         }
-        if (match.enabled != !on) return Result.Refused("That tracker is already ${if (on) "on" else "off"}. Nothing was changed.")
+        if (match.enabled != !on) return Result.Refused(tr("remote_sources.that_tracker_is_already_on_nothing_was",
+            "That tracker is already {on, select, yes {on} other {off}}. Nothing was changed.",
+            on))
         fun states(list: ClientSources) = list.entries.map { ClientSourceText.canonical(it.address) to it.enabled }.sortedBy { it.first }
         val wanted = states(fresh).map { if (it.first == named) named to on else it }
         return send(client, environment, hash, ClientSourceKind.TRACKER, TransferActionKind.TRACKERS, fresh, wanted, ::states, waitMs, ownerCurrent) {
@@ -120,13 +137,17 @@ internal object RemoteSources {
         }
     }
 
-    private val UNREAD = Result.Refused("The list could not be read, so nothing was changed.")
-    private val CHANGED = Result.Refused("The list changed since it was shown. Check it again; nothing was changed.")
+    private val UNREAD by localized { Result.Refused(tr("remote_sources.the_list_could_not_be_read_so",
+        "The list could not be read, so nothing was changed.")) }
+    private val CHANGED by localized { Result.Refused(tr("remote_sources.the_list_changed_since_it_was_shown",
+        "The list changed since it was shown. Check it again; nothing was changed.")) }
 
     private suspend fun privacyRefusal(client: TorrentClient, hash: String): Result? =
         when (try { client.privateTorrent(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }) {
-            true -> Result.Refused("This torrent is private, so its sources stay as its tracker set them.")
-            null -> Result.Refused("The remote client did not say whether this torrent is private, so nothing was changed.")
+            true -> Result.Refused(tr("remote_sources.this_torrent_is_private_so_its_sources",
+                "This torrent is private, so its sources stay as its tracker set them."))
+            null -> Result.Refused(tr("remote_sources.the_remote_client_did_not_say_whether",
+                "The remote client did not say whether this torrent is private, so nothing was changed."))
             false -> null
         }
 
@@ -149,7 +170,7 @@ internal object RemoteSources {
 
     /** Scheme and host only: the rest can be a passkey. */
     fun name(source: ClientSource): String = SourceAddresses.label(source.address).let { (scheme, host) ->
-        if (scheme.isEmpty()) "an address that cannot be read" else "$host (${scheme.uppercase(java.util.Locale.ROOT)})"
+        if (scheme.isEmpty()) tr("remote_sources.an_address_that_cannot_be_read", "an address that cannot be read") else "$host (${scheme.uppercase(java.util.Locale.ROOT)})"
     }
 }
 
@@ -169,7 +190,7 @@ internal fun RemoteDetailsSources(
 @Composable
 private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: String, environment: String?, current: Boolean,
                              client: TorrentClient, ownerCurrent: () -> Boolean) {
-    val noun = if (kind == ClientSourceKind.TRACKER) "tracker" else "web seed"
+    val noun = if (kind == ClientSourceKind.TRACKER) tr("remote_sources.tracker", "tracker") else tr("remote_sources.web_seed", "web seed")
     val tag = "${ChunksSemantics.PROTOCOL_SOURCES}.${kind.name.lowercase(java.util.Locale.ROOT)}"
     val scope = rememberCoroutineScope()
     val owner by rememberUpdatedState(ownerCurrent)
@@ -185,7 +206,11 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
         list = withContext(Dispatchers.IO) {
             try { client.sources(hash, kind) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { failed = true; null }
         }
-        if (list == null) message = if (failed) "The ${noun}s could not be read from $clientLabel." else "$clientLabel does not report ${noun}s."
+        if (list == null) message = if (failed) tr("remote_sources.the_s_could_not_be_read_from",
+            "The {noun}s could not be read from {clientLabel}.",
+            noun, clientLabel) else tr("remote_sources.does_not_report_s",
+            "{clientLabel} does not report {noun}s.",
+            clientLabel, noun)
         busy = false
     }
     fun change(add: String?, remove: ClientSource?, done: String) {
@@ -204,7 +229,9 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
         removing = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { RemoteSources.promote(client, environment, hash, shown, tier, ownerCurrent = { owner() }) }
-            message = RemotePeerBans.describe(result, clientLabel, "$clientLabel now lists that tier one place earlier.")
+            message = RemotePeerBans.describe(result, clientLabel, tr("remote_sources.now_lists_that_tier_one_place_earlier",
+                "{clientLabel} now lists that tier one place earlier.",
+                clientLabel))
             request++
         }
     }
@@ -214,50 +241,70 @@ private fun RemoteSourceList(kind: ClientSourceKind, hash: String, clientLabel: 
         removing = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { RemoteSources.switch(client, environment, hash, shown, source, on, ownerCurrent = { owner() }) }
-            message = RemotePeerBans.describe(result, clientLabel, "$clientLabel now lists ${RemoteSources.name(source)} as ${if (on) "on" else "off"}.")
+            message = RemotePeerBans.describe(result, clientLabel, tr("remote_sources.now_lists_as_on",
+                "{clientLabel} now lists {source} as {on, select, yes {on} other {off}}.",
+                clientLabel, RemoteSources.name(source), on))
             request++
         }
     }
     val button = Modifier.heightIn(min = 48.dp)
     ReadWhenShown(hash, client, ready = current) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PartRead(if (kind == ClientSourceKind.TRACKER) "Trackers" else "Web seeds",
-            if (list == null) "Show ${noun}s" else "Show ${noun}s again", current && !busy, tag) {
+        PartRead(if (kind == ClientSourceKind.TRACKER) tr("common.trackers", "Trackers") else tr("common.web_seeds", "Web seeds"),
+            if (list == null) tr("remote_sources.show_s", "Show {noun}s", noun) else tr("remote_sources.show_s_again", "Show {noun}s again", noun), current && !busy, tag) {
             message = null; removing = null; request++
         }
         val shown = list
         if (shown != null) {
-            if (shown.entries.isEmpty()) Text("$clientLabel lists no ${noun}s for this transfer.", style = MaterialTheme.typography.bodyMedium)
+            if (shown.entries.isEmpty()) Text(tr("remote_sources.lists_no_s_for_this_transfer",
+                "{clientLabel} lists no {noun}s for this transfer.",
+                clientLabel, noun), style = MaterialTheme.typography.bodyMedium)
             shown.entries.take(MAX_SOURCES_SHOWN).forEach { source ->
                 val name = RemoteSources.name(source)
                 Text(name + (source.tier?.let { " · tier $it" } ?: "") + (if (source.enabled == false) " · off" else ""), style = MaterialTheme.typography.bodySmall)
                 ResponsiveActionGroup(maxColumns = 2) { place ->
                     if (shown.removes && removing !== source) OutlinedButton(onClick = { removing = source; message = null },
-                        enabled = current && !busy, modifier = place.testTag("$tag.remove")) { Text("Remove $name…") }
+                        enabled = current && !busy, modifier = place.testTag("$tag.remove")) { Text(tr("common.remove_2",
+                            "Remove {name}…",
+                            name)) }
                     if (shown.switches && source.enabled != null) OutlinedButton(onClick = { switch(source, !source.enabled) },
                         enabled = current && !busy, modifier = place.testTag("$tag.switch")) {
-                        Text("Turn $name ${if (source.enabled) "off" else "on"}")
+                        Text(tr("remote_sources.turn_off", "Turn {name} {enabled, select, yes {off} other {on}}", name, source.enabled))
                     }
                 }
                 if (removing === source) {
-                    Text("Remove this $noun from the transfer on $clientLabel? Downloaded files stay. To use it again you need its " +
-                        "full address.", style = MaterialTheme.typography.bodyMedium)
+                    Text(tr("remote_sources.remove_this_from_the_transfer_on_downloaded",
+                        "Remove this {noun} from the transfer on {clientLabel}? Downloaded files stay. To use it again you need its " +
+                        "full address.",
+                        noun, clientLabel), style = MaterialTheme.typography.bodyMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { change(null, source, "$clientLabel no longer lists $name for this transfer.") },
-                            enabled = current && !busy, modifier = button.testTag("$tag.confirm")) { Text("Remove $noun") }
-                        OutlinedButton(onClick = { removing = null }, modifier = button) { Text("Keep it") }
+                        OutlinedButton(onClick = { change(null, source, tr("remote_sources.no_longer_lists_for_this_transfer",
+                            "{clientLabel} no longer lists {name} for this transfer.",
+                            clientLabel, name)) },
+                            enabled = current && !busy, modifier = button.testTag("$tag.confirm")) { Text(tr("remote_sources.remove",
+                                "Remove {noun}",
+                                noun)) }
+                        OutlinedButton(onClick = { removing = null }, modifier = button) { Text(tr("common.keep_it", "Keep it")) }
                     }
                 }
             }
-            if (shown.entries.size > MAX_SOURCES_SHOWN) Text("and ${shown.entries.size - MAX_SOURCES_SHOWN} more, managed on $clientLabel",
+            if (shown.entries.size > MAX_SOURCES_SHOWN) Text(tr("remote_sources.and_more_managed_on",
+                "and {entriesCount} more, managed on {clientLabel}",
+                shown.entries.size - MAX_SOURCES_SHOWN, clientLabel),
                 style = MaterialTheme.typography.bodySmall)
-            if (!shown.removes) Text("Chunks cannot ${if (shown.adds) "remove" else "change"} ${noun}s on this $clientLabel.",
+            if (!shown.removes) Text(tr("remote_sources.chunks_cannot_remove_s_on_this",
+                "Chunks cannot {adds, select, yes {remove} other {change}} {noun}s on this {clientLabel}.",
+                shown.adds, noun, clientLabel),
                 style = MaterialTheme.typography.bodySmall)
-            if (shown.switches) Text("$clientLabel does not contact a tracker that is off. The address stays listed. " +
-                "One that is turned on can be contacted at once.", style = MaterialTheme.typography.bodySmall)
+            if (shown.switches) Text(tr("remote_sources.does_not_contact_a_tracker_that_is",
+                "{clientLabel} does not contact a tracker that is off. The address stays listed. One that is turned on can be " +
+                "contacted at once.",
+                clientLabel), style = MaterialTheme.typography.bodySmall)
             if (shown.orders) SourceTierOrder(shown, clientLabel, tag, current && !busy, ::promote)
             if (shown.adds) SourceAdd(kind, noun, tag, clientLabel, current && !busy) { address ->
-                change(address, null, "$clientLabel now lists ${RemoteSources.name(ClientSource(address))} for this transfer.")
+                change(address, null, tr("remote_sources.now_lists_for_this_transfer",
+                    "{clientLabel} now lists {clientSource} for this transfer.",
+                    clientLabel, RemoteSources.name(ClientSource(address))))
             }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
@@ -274,29 +321,37 @@ private fun SourceTierOrder(shown: ClientSources, clientLabel: String, tag: Stri
     var chosen by remember(shown) { mutableStateOf<Int?>(null) }
     val button = Modifier.heightIn(min = 48.dp)
     if (!open) {
-        OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = button.testTag("$tag.order")) { Text("Change tier order…") }
+        OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = button.testTag("$tag.order")) { Text(tr("remote_sources.change_tier_order",
+            "Change tier order…")) }
         return
     }
     val tier = chosen
     if (tier == null) {
-        Text("A client usually asks the trackers of the first tier first. Choose a tier to move one place earlier.",
+        Text(tr("remote_sources.a_client_usually_asks_the_trackers_of",
+            "A client usually asks the trackers of the first tier first. Choose a tier to move one place earlier."),
             style = MaterialTheme.typography.bodyMedium)
         tiers.drop(1).forEach { row ->
-            OutlinedButton(onClick = { chosen = row }, enabled = enabled, modifier = button) { Text("Move tier $row earlier") }
+            OutlinedButton(onClick = { chosen = row }, enabled = enabled, modifier = button) { Text(tr("remote_sources.move_tier_earlier",
+                "Move tier {row} earlier",
+                row)) }
         }
-        OutlinedButton(onClick = { open = false }, modifier = button) { Text("Keep this order") }
+        OutlinedButton(onClick = { open = false }, modifier = button) { Text(tr("remote_sources.keep_this_order", "Keep this order")) }
         return
     }
     val order = remember(shown, tier) { shown.promoted(tier) } ?: return
-    Text("New order on $clientLabel:", style = MaterialTheme.typography.bodyMedium)
+    Text(tr("remote_sources.new_order_on", "New order on {clientLabel}:", clientLabel), style = MaterialTheme.typography.bodyMedium)
     order.forEachIndexed { index, sources ->
         Text("${index + 1}. " + sources.joinToString(" · ") { RemoteSources.name(it) }, style = MaterialTheme.typography.bodySmall)
     }
-    Text("$clientLabel takes only the whole list, so a tracker that someone else changes there at the same moment could be lost. " +
-        "It may contact its trackers again.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("remote_sources.takes_only_the_whole_list_so_a",
+        "{clientLabel} takes only the whole list, so a tracker that someone else changes there at the same moment could be lost. It " +
+        "may contact its trackers again.",
+        clientLabel), style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { promote(tier) }, enabled = enabled, modifier = button.testTag("$tag.order.confirm")) { Text("Use this order") }
-        OutlinedButton(onClick = { chosen = null; open = false }, modifier = button) { Text("Keep this order") }
+        OutlinedButton(onClick = { promote(tier) }, enabled = enabled, modifier = button.testTag("$tag.order.confirm")) { Text(tr("common.use_this_order",
+            "Use this order")) }
+        OutlinedButton(onClick = { chosen = null; open = false }, modifier = button) { Text(tr("remote_sources.keep_this_order",
+            "Keep this order")) }
     }
 }
 
@@ -307,15 +362,16 @@ private fun SourceAdd(kind: ClientSourceKind, noun: String, tag: String, clientL
     val exact = address.trim()
     val problem = if (exact.isEmpty()) null else RemoteSources.problem(kind, exact)
     OutlinedTextField(value = address, onValueChange = { address = it }, singleLine = true, enabled = enabled, isError = problem != null,
-        label = { Text("New $noun address") },
+        label = { Text(tr("remote_sources.new_address", "New {noun} address", noun)) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth().testTag("$tag.address"))
     if (problem != null) Text(problem, style = MaterialTheme.typography.bodySmall)
-    if (exact.isNotEmpty() && problem == null) Text("$clientLabel may contact this server at once. " +
-        (if (kind == ClientSourceKind.TRACKER) "It learns the client's address and which torrent this is." else "It is asked for the files.") +
-        (if (exact.startsWith("http://")) " This address is not encrypted." else ""), style = MaterialTheme.typography.bodySmall)
+    if (exact.isNotEmpty() && problem == null) Text(tr("remote_sources.may_contact_this_server_at_once_it",
+        "{clientLabel} may contact this server at once. {kind, select, yes {It learns the client's address and which torrent this " +
+        "is.} other {It is asked for the files.}}{startsWith, select, yes { This address is not encrypted.} other {}}",
+        clientLabel, kind == ClientSourceKind.TRACKER, exact.startsWith("http://")), style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = { add(exact); address = "" }, enabled = enabled && exact.isNotEmpty() && problem == null,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.add")) { Text("Add $noun") }
+        modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.add")) { Text(tr("common.add_2", "Add {noun}", noun)) }
 }
 
 private const val MAX_SOURCES_SHOWN = 50

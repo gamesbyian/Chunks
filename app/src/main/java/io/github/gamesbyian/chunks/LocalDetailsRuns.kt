@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Local Details work survives the row leaving composition during removal or a native file check. */
 internal object LocalDetailsRuns {
@@ -28,11 +29,14 @@ internal object LocalDetailsRuns {
     private val checks = mutableStateMapOf<LocalFolderOwner, Check>()
     private val completedChecks = LinkedHashSet<LocalFolderOwner>()
 
-    const val ENGINE_UNAVAILABLE = "The local engine is not running. Nothing was changed."
-    const val LOCKED = "Another change to this device's transfers is in progress. Nothing was changed."
+    val ENGINE_UNAVAILABLE: String get() = tr("local_details_runs.the_local_engine_is_not_running_nothing",
+        "The local engine is not running. Nothing was changed.")
+    val LOCKED: String get() = tr("common.another_change_to_this_devices_transfers_is_2",
+        "Another change to this device's transfers is in progress. Nothing was changed.")
 
     private const val RECENT_CHECKS = 64
-    private const val CHECKING = "Checking every piece. The transfer stops again by itself when the check ends."
+    private val CHECKING: String get() = tr("local_details_runs.checking_every_piece_the_transfer_stops_again",
+        "Checking every piece. The transfer stops again by itself when the check ends.")
 
     /** False when another local change holds the shared fence. */
     fun run(infoHash: String, outcomeKey: String = infoHash, block: suspend () -> String?): Boolean {
@@ -54,7 +58,8 @@ internal object LocalDetailsRuns {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                "The result could not be confirmed. Refresh before another change; nothing was retried."
+                tr("local_details_runs.the_result_could_not_be_confirmed_refresh",
+                    "The result could not be confirmed. Refresh before another change; nothing was retried.")
             }
             if (text != null) outcomes[outcomeKey] = text
         }
@@ -120,20 +125,24 @@ internal object LocalDetailsRuns {
 }
 
 internal fun recheckOutcomeText(fenced: Boolean, result: LocalCommandResult?): String {
-    if (!fenced) return "Another change to this device's transfers is in progress. Nothing was checked."
+    if (!fenced) return tr("local_details_runs.another_change_to_this_devices_transfers_is",
+        "Another change to this device's transfers is in progress. Nothing was checked.")
     val status = result?.status
     return when (result?.outcome) {
         LocalCommandOutcome.VERIFIED -> {
             val percent = (status?.progressPpm ?: 0) / 10_000.0
-            "Check finished: " + String.format(java.util.Locale.ROOT, "%.1f", percent) +
-                "% verified on this device. The transfer is still stopped."
+            tr("local_details_runs.check_finished_verified_on_this_device_the",
+                "Check finished: {root}% verified on this device. The transfer is still stopped.",
+                String.format(java.util.Locale.ROOT, "%.1f", percent))
         }
         LocalCommandOutcome.UNCERTAIN ->
-            "The check is still running. The transfer stops again by itself when it finishes, or you can Stop it now."
+            tr("local_details_runs.the_check_is_still_running_the_transfer",
+                "The check is still running. The transfer stops again by itself when it finishes, or you can Stop it now.")
         LocalCommandOutcome.REFUSED ->
-            "This transfer can be rechecked only while it is stopped with known files."
+            tr("local_details_runs.this_transfer_can_be_rechecked_only_while",
+                "This transfer can be rechecked only while it is stopped with known files.")
         LocalCommandOutcome.NOT_FOUND, null ->
-            "This transfer is no longer on this device. Nothing was checked."
+            tr("local_details_runs.this_transfer_is_no_longer_on_this", "This transfer is no longer on this device. Nothing was checked.")
     }
 }
 

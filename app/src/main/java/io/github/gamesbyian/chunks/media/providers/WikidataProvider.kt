@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.media.MediaProviderInfo
 import io.github.gamesbyian.chunks.media.MediaProviderOutcome
 import io.github.gamesbyian.chunks.media.ProviderHttp
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Keyless film, TV, video game and comic/manga identity from Wikidata (`wbsearchentities`, CC0
@@ -33,8 +34,9 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         id = ID, displayName = "Wikidata",
         kinds = setOf(MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE,
             MediaKind.GAME, MediaKind.COMIC, MediaKind.MAGAZINE, MediaKind.SOFTWARE),
-        license = "CC0", attribution = "Film, TV, game, comic, magazine and software identity from Wikidata (CC0); " +
-            "logos and covers from Wikimedia Commons under each image's own licence, credited in Details",
+        license = "CC0", attribution = tr("providers.wikidata_provider.film_tv_game_comic_magazine_and_software",
+            "Film, TV, game, comic, magazine and software identity from Wikidata (CC0); logos and covers from Wikimedia Commons under " +
+            "each image's own licence, credited in Details"),
         termsUrl = "https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits", minIntervalMs = 1_000,
         apiHosts = setOf("www.wikidata.org", "query.wikidata.org", "commons.wikimedia.org"), artworkHosts = setOf("upload.wikimedia.org"),
         // Commons images come only with a Wikidata match's own refine: never a reason to retry for art.
@@ -44,7 +46,8 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         return ProviderHttp.searchJson(http, info,
             "https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en&uselang=en&type=item&limit=12&search=" +
                 ProviderHttp.enc(query.title)) { json ->
-            val items = json.get("search") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema("Missing search")
+            val items = json.get("search") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema(tr("providers.wikidata_provider.missing_search",
+                "Missing search"))
             val candidates = items.items.mapNotNull { item ->
                 val id = item["id"]?.string?.takeIf { it.matches(QID) } ?: return@mapNotNull null
                 val label = item["label"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -211,7 +214,9 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         val artist = ProviderHttp.plain(meta?.get("Artist")?.get("value")?.string)?.replace(Regex("\\s+"), " ")?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
         return runCatching {
             ArtworkCandidate(ID, url, kind.preferredArtworkRole, info["thumbwidth"]?.int?.takeIf { it > 0 }, info["thumbheight"]?.int?.takeIf { it > 0 },
-                credit = listOfNotNull(artist, license).joinToString(", ") + " · Wikimedia Commons")
+                credit = tr("providers.wikidata_provider.wikimedia_commons",
+                    "{listOfNotNull} · Wikimedia Commons",
+                    listOfNotNull(artist, license).joinToString(", ")))
         }.getOrNull()
     }
 

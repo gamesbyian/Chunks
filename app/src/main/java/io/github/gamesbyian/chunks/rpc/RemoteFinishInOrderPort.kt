@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
 import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Finish in Order on rTorrent. rTorrent has only off(0)/normal(1)/high(2), so
@@ -78,7 +79,8 @@ internal class RemoteFinishInOrderPort(
             // An unexpected value is not a Normal priority. Refuse the
             // observation so Finish in Order cannot write against a false
             // priority baseline supplied by a gateway or malformed response.
-            require(remote in 0..2) { "Unsupported rTorrent file priority" }
+            require(remote in 0..2) { tr("rpc.remote_finish_in_order_port.unsupported_rtorrent_file_priority",
+                "Unsupported rTorrent file priority") }
             return when (remote) {
                 0 -> 0
                 2 -> FinishInOrderPlanner.HIGH
@@ -88,7 +90,7 @@ internal class RemoteFinishInOrderPort(
 
         fun toRemote(planner: Int): Int {
             require(planner in 0..FinishInOrderPlanner.HIGH) {
-                "Unsupported Finish in Order priority"
+                tr("common.unsupported_finish_in_order_priority", "Unsupported Finish in Order priority")
             }
             return when {
                 planner == 0 -> 0

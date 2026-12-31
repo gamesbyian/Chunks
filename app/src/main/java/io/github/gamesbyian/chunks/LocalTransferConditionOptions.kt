@@ -42,6 +42,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visible: Boolean = true) {
@@ -85,14 +86,17 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visibl
         }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Transfer conditions", style = MaterialTheme.typography.titleMedium,
+        Text(tr("common.transfer_conditions", "Transfer conditions"), style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() })
         SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
-        Text("Chunks checks these requirements before Starting or fetching new magnet metadata. While monitoring transfers, " +
-            "an unmet requirement can also pause activity. Use Start when requirements are met.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("local_transfer_condition_options.chunks_checks_these_requirements_before_starting_or",
+            "Chunks checks these requirements before Starting or fetching new magnet metadata. While monitoring transfers, an unmet " +
+            "requirement can also pause activity. Use Start when requirements are met."), style = MaterialTheme.typography.bodySmall)
 
         if (savedConditions == null) {
-            Text(if (attemptedRead) "Transfer conditions are unavailable." else "Reading transfer conditions…")
+            Text(if (attemptedRead) tr("local_transfer_condition_options.transfer_conditions_are_unavailable",
+                "Transfer conditions are unavailable.") else tr("local_transfer_condition_options.reading_transfer_conditions",
+                "Reading transfer conditions…"))
         } else {
             var wifi by remember(savedConditions) { mutableStateOf(savedConditions.requireWifi) }
             var unmetered by remember(savedConditions) { mutableStateOf(savedConditions.requireUnmetered) }
@@ -115,10 +119,13 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visibl
             val draft = LocalTransferConditions(wifi, unmetered, charging, minimum, window)
             val editable = proposed == null && !saving
             val at = observed?.second
-            val status = if (!savedConditions.enabled) "Automatic pause is off." else observed?.let { (conditions, instant) ->
+            val status = if (!savedConditions.enabled) tr("local_transfer_condition_options.automatic_pause_is_off",
+                "Automatic pause is off.") else observed?.let { (conditions, instant) ->
                 conditions?.let {
                     val unmet = savedConditions.unmet(it, instant)
-                    if (unmet.isEmpty()) "Current conditions are met." else "Waiting for " + unmet.joinToString(", ") + "."
+                    if (unmet.isEmpty()) tr("local_transfer_condition_options.current_conditions_are_met", "Current conditions are met.") else tr("local_transfer_condition_options.waiting_for",
+                        "Waiting for {unmet}.",
+                        unmet.joinToString(", "))
                 }
             }
             val confirmed = transferConditionValues(savedConditions)
@@ -136,10 +143,13 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visibl
                     }
                 }
                 OutlinedButton(onClick = { clipboard.copy(copied.joinToString("\n")) }, enabled = !saving && proposed == null,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy saved transfer conditions") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_transfer_condition_options.copy_saved_transfer_conditions",
+                        "Copy saved transfer conditions")) }
             }
             if (configuredWindow != null && at != null) {
-                val line = "Saved schedule ${activityWindowBoundaryText(configuredWindow, at)}"
+                val line = tr("local_transfer_condition_options.saved_schedule",
+                    "Saved schedule {activityWindowBoundaryText}",
+                    activityWindowBoundaryText(configuredWindow, at))
                 val clipboard = rememberInformationClipboard(line, sensitive = true) {
                     saved == savedConditions && !saving && proposed == null &&
                         runCatching { LocalTransferConditionStore(context).read() == savedConditions }.getOrDefault(false) &&
@@ -147,42 +157,51 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visibl
                 }
                 SelectableInformation(clipboard) { Text(line, style = MaterialTheme.typography.bodySmall) }
                 OutlinedButton(onClick = { clipboard.copy(line) }, enabled = !saving && proposed == null,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy next activity change") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_transfer_condition_options.copy_next_activity_change",
+                        "Copy next activity change")) }
             }
-            ConditionChoice("Require Wi-Fi", wifi, editable) { wifi = it }
-            ConditionChoice("Require an unmetered connection", unmetered, editable) { unmetered = it }
-            ConditionChoice("Require charging", charging, editable) { charging = it }
+            ConditionChoice(tr("common.require_wi_fi", "Require Wi-Fi"), wifi, editable) { wifi = it }
+            ConditionChoice(tr("common.require_an_unmetered_connection", "Require an unmetered connection"), unmetered, editable) { unmetered = it }
+            ConditionChoice(tr("common.require_charging", "Require charging"), charging, editable) { charging = it }
             OutlinedTextField(value = battery, onValueChange = { battery = it.take(3) },
-                label = { Text("Minimum battery percent") }, supportingText = { Text("Leave blank for any battery level.") },
+                label = { Text(tr("common.minimum_battery_percent", "Minimum battery percent")) }, supportingText = { Text(tr("common.leave_blank_for_any_battery_level",
+                    "Leave blank for any battery level.")) },
                 isError = !batteryValid, enabled = editable, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-            ConditionChoice("Limit activity to a weekly window", windowOn, editable) { windowOn = it }
+            ConditionChoice(tr("local_transfer_condition_options.limit_activity_to_a_weekly_window", "Limit activity to a weekly window"), windowOn, editable) { windowOn = it }
             if (windowOn) {
-                CalendarField("Activity time zone", zone, editable) { zone = it }
+                CalendarField(tr("local_transfer_condition_options.activity_time_zone", "Activity time zone"), zone, editable) { zone = it }
                 CalendarWeekdays(days, editable) { days = it }
-                CalendarField("Activity starts (HH:mm)", start, editable) { start = it }
-                CalendarField("Activity ends (HH:mm)", end, editable) { end = it }
-                Text("An overnight window belongs to the day it starts. Use Start when requirements are met.",
+                CalendarField(tr("local_transfer_condition_options.activity_starts_hh_mm", "Activity starts (HH:mm)"), start, editable) { start = it }
+                CalendarField(tr("local_transfer_condition_options.activity_ends_hh_mm", "Activity ends (HH:mm)"), end, editable) { end = it }
+                Text(tr("local_transfer_condition_options.an_overnight_window_belongs_to_the_day",
+                    "An overnight window belongs to the day it starts. Use Start when requirements are met."),
                     style = MaterialTheme.typography.bodySmall)
-                if (window == null) Text("Enter a time zone, distinct start and end times, and at least one day.",
+                if (window == null) Text(tr("local_transfer_condition_options.enter_a_time_zone_distinct_start_and",
+                    "Enter a time zone, distinct start and end times, and at least one day."),
                     style = MaterialTheme.typography.bodySmall)
             }
             val review = proposed
             if (review == null) {
                 OutlinedButton(onClick = { proposed = draft; message = null },
                     enabled = draftValid && draft != savedConditions && !saving,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review transfer conditions") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_transfer_condition_options.review_transfer_conditions",
+                        "Review transfer conditions")) }
             } else {
                 Text(if (review.enabled)
-                    "Apply these requirements to current and future activity on this device? " +
-                        "Chunks checks them while monitoring transfers and pauses eligible jobs when a requirement is unmet."
-                    else "Turn off automatic pause for these conditions?",
+                    tr("local_transfer_condition_options.apply_these_requirements_to_current_and_future",
+                        "Apply these requirements to current and future activity on this device? Chunks checks them while monitoring " +
+                        "transfers and pauses eligible jobs when a requirement is unmet.")
+                    else tr("local_transfer_condition_options.turn_off_automatic_pause_for_these_conditions",
+                        "Turn off automatic pause for these conditions?"),
                     style = MaterialTheme.typography.bodyMedium)
                 transferConditionValues(review).forEach { value ->
                     Text(value, style = MaterialTheme.typography.bodySmall)
                 }
                 if (review.activityWindow != null && at != null) {
-                    Text("If applied, the schedule ${activityWindowBoundaryText(review.activityWindow, at)}",
+                    Text(tr("local_transfer_condition_options.if_applied_the_schedule",
+                        "If applied, the schedule {activityWindowBoundaryText}",
+                        activityWindowBoundaryText(review.activityWindow, at)),
                         style = MaterialTheme.typography.bodySmall)
                 }
                 ResponsiveActionGroup(maxColumns = 2) { place ->
@@ -202,16 +221,19 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visibl
                                     }
                                 }
                                 saved = updated?.second
-                                message = if (updated?.first == true) "Transfer conditions saved."
-                                    else "The change could not be confirmed. Check the saved conditions."
+                                message = if (updated?.first == true) tr("local_transfer_condition_options.transfer_conditions_saved",
+                                    "Transfer conditions saved.")
+                                    else tr("local_transfer_condition_options.the_change_could_not_be_confirmed_check",
+                                        "The change could not be confirmed. Check the saved conditions.")
                                 proposed = null
                             } finally {
                                 saving = false
                             }
                         }
-                    }, enabled = !saving, modifier = place) { Text("Apply transfer conditions") }
+                    }, enabled = !saving, modifier = place) { Text(tr("local_transfer_condition_options.apply_transfer_conditions",
+                        "Apply transfer conditions")) }
                     OutlinedButton(onClick = { proposed = null }, enabled = !saving,
-                        modifier = place) { Text("Cancel") }
+                        modifier = place) { Text(tr("common.cancel", "Cancel")) }
                 }
             }
         }
@@ -220,23 +242,29 @@ internal fun LocalTransferConditionOptions(modifier: Modifier = Modifier, visibl
 }
 
 private fun transferConditionValues(conditions: LocalTransferConditions): List<String> = buildList {
-    if (conditions.requireWifi) add("Wi-Fi required")
-    if (conditions.requireUnmetered) add("Unmetered connection required")
-    if (conditions.requireCharging) add("Charging required")
-    conditions.minimumBatteryPercent?.let { add("Minimum battery · $it%") }
+    if (conditions.requireWifi) add(tr("local_transfer_condition_options.wi_fi_required", "Wi-Fi required"))
+    if (conditions.requireUnmetered) add(tr("local_transfer_condition_options.unmetered_connection_required",
+        "Unmetered connection required"))
+    if (conditions.requireCharging) add(tr("local_transfer_condition_options.charging_required", "Charging required"))
+    conditions.minimumBatteryPercent?.let { add(tr("local_transfer_condition_options.minimum_battery", "Minimum battery · {value}%", it)) }
     conditions.activityWindow?.let { window ->
         val days = window.days.sortedBy { it.value }.joinToString(", ") {
             it.getDisplayName(TextStyle.FULL, Locale.getDefault())
         }
-        add("Activity window · ${window.start}–${window.end} (${window.zone.id})")
+        add(tr("local_transfer_condition_options.activity_window",
+            "Activity window · {start}–{end} ({id})",
+            window.start, window.end, window.zone.id))
         add(days)
     }
 }
 
 private fun activityWindowBoundaryText(window: LocalActivityWindow, now: Instant): String {
-    val boundary = window.nextBoundary(now) ?: return "has no change in the next two weeks."
+    val boundary = window.nextBoundary(now) ?: return tr("local_transfer_condition_options.has_no_change_in_the_next_two",
+        "has no change in the next two weeks.")
     val at = boundary.at.atZone(window.zone).format(DateTimeFormatter.ofPattern("EEE, MMM d, uuuu HH:mm XXX"))
-    return "${if (boundary.opens) "opens" else "closes"} $at (${window.zone.id})."
+    return tr("local_transfer_condition_options.opens",
+        "{opens, select, yes {opens} other {closes}} {at} ({id}).",
+        boundary.opens, at, window.zone.id)
 }
 
 @Composable

@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.Message
 import java.io.File
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Kinds of real POSIX folders the local device engine can write torrents into. */
 internal enum class LocalPlaceKind(val key: String) {
@@ -46,14 +49,23 @@ internal data class LocalPlaceChoice(
  */
 internal object LocalPublicDownloadsAccess {
     const val ANDROID_10 = 29
-    const val NEEDS_PERMISSION =
-        "On Android 10, Chunks needs your permission to save into shared Downloads"
+    val NEEDS_PERMISSION: String get() = Refusal.NEEDS_PERMISSION.text
 
-    fun refusal(sdk: Int, legacyStorage: Boolean, storagePermissionGranted: Boolean): String? = when {
+    enum class Refusal(private val message: Message) {
+        UNSUPPORTED(message("local_download_place_policy.this_android_version_is_not_supported_for",
+            "This Android version is not supported for shared Downloads")),
+        SCOPED(message("local_download_place_policy.android_10_placed_chunks_in_scoped_storage",
+            "Android 10 placed Chunks in scoped storage, so shared Downloads is unavailable")),
+        NEEDS_PERMISSION(message("local_download_place_policy.on_android_10_chunks_needs_your_permission",
+            "On Android 10, Chunks needs your permission to save into shared Downloads"));
+        val text: String get() = message.text
+    }
+
+    fun refusal(sdk: Int, legacyStorage: Boolean, storagePermissionGranted: Boolean): Refusal? = when {
         sdk > ANDROID_10 -> null
-        sdk < ANDROID_10 -> "This Android version is not supported for shared Downloads"
-        !legacyStorage -> "Android 10 placed Chunks in scoped storage, so shared Downloads is unavailable"
-        !storagePermissionGranted -> NEEDS_PERMISSION
+        sdk < ANDROID_10 -> Refusal.UNSUPPORTED
+        !legacyStorage -> Refusal.SCOPED
+        !storagePermissionGranted -> Refusal.NEEDS_PERMISSION
         else -> null
     }
 }
@@ -97,16 +109,21 @@ internal object LocalDownloadPlacePolicy {
             fallback.place, choices, null, LocalPlaceResolution.Provenance.SAVED_CHOICE)
         val wanted = remembered?.let(byKind::get)
         val notice = when {
-            fallback == null -> "No local download folder passed Chunks' write check, so local Adds are unavailable."
+            fallback == null -> tr("local_download_place_policy.no_local_download_folder_passed_chunks_write",
+                "No local download folder passed Chunks' write check, so local Adds are unavailable.")
             remembered != null && wanted == null ->
-                "Your saved download location is not available on this device now. " +
-                    "New Adds use ${fallback.place.title} instead."
+                tr("local_download_place_policy.your_saved_download_location_is_not_available",
+                    "Your saved download location is not available on this device now. New Adds use {placeTitle} instead.",
+                    fallback.place.title)
             wanted != null ->
-                "Your saved download location (${wanted.place.title}) failed its write check: " +
-                    "${wanted.failure}. New Adds use ${fallback.place.title} instead."
+                tr("local_download_place_policy.your_saved_download_location_failed_its_write",
+                    "Your saved download location ({placeTitle}) failed its write check: {failure}. New Adds use {placeTitle2} " +
+                    "instead.",
+                    wanted.place.title, wanted.failure, fallback.place.title)
             fallback.place.kind != LocalPlaceKind.PUBLIC_DOWNLOADS -> byKind[LocalPlaceKind.PUBLIC_DOWNLOADS]
-                ?.let { "Downloads/Chunks Downloads is unavailable (${it.failure}). " +
-                    "New Adds use ${fallback.place.title}." }
+                ?.let { tr("local_download_place_policy.downloads_chunks_downloads_is_unavailable_new_adds",
+                    "Downloads/Chunks Downloads is unavailable ({failure}). New Adds use {placeTitle}.",
+                    it.failure, fallback.place.title) }
             else -> null
         }
         return LocalPlaceResolution(fallback?.place, choices, notice,
@@ -127,7 +144,9 @@ internal object LocalAddPlacePolicy {
         val choice = default.choices.singleOrNull { identity(it.place) == currentIdentity }
         return LocalPlaceResolution(choice?.takeIf { it.verified }?.place, default.choices,
             if (choice?.verified == true) null else
-                "The location chosen for this Add is unavailable. Choose another location or use the local device default; nothing has been added.",
+                tr("local_download_place_policy.the_location_chosen_for_this_add_is",
+                    "The location chosen for this Add is unavailable. Choose another location or use the local device default; " +
+                    "nothing has been added."),
             LocalPlaceResolution.Provenance.CURRENT_ADD)
     }
 }

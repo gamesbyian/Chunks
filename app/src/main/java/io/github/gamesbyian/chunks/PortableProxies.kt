@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.engine.LocalPeerProxy
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O098: the proxies for web traffic, for each remote client's server and for this device's peers, as addresses only. A proxy's sign-in never
@@ -137,13 +138,17 @@ internal object PortableProxies {
     }
 
     data class Outcome(val saved: Boolean,
-        val detail: String = if (saved) "Saved on this device." else "Not saved. Its setting on this device may have changed.")
+        val detail: String = if (saved) tr("portable_proxies.saved_on_this_device", "Saved on this device.") else tr("portable_proxies.not_saved_its_setting_on_this_device",
+            "Not saved. Its setting on this device may have changed."))
 
-    fun label(entry: Entry): String = if (entry.peers) "Peers and trackers on this device"
+    fun label(entry: Entry): String = if (entry.peers) tr("portable_proxies.peers_and_trackers_on_this_device",
+        "Peers and trackers on this device")
         else entry.traffic?.label ?: requireNotNull(entry.server).removePrefix("https://")
 
     fun shown(entry: Entry, text: String): String = if (!entry.peers) text else peerProxy(text)?.let {
-        "${LocalPeerProxySettings.kindName(it.kind)} proxy ${LocalPeerProxySettings.address(it)} · ${LocalPeerProxySettings.carriesName(it.carries)}"
+        tr("portable_proxies.proxy",
+            "{kind} proxy {value} · {carries}",
+            LocalPeerProxySettings.kindName(it.kind), LocalPeerProxySettings.address(it), LocalPeerProxySettings.carriesName(it.carries))
     } ?: text
 }
 
@@ -156,9 +161,10 @@ internal fun ProxyPart(entries: List<PortableProxies.Entry>) {
     var results by remember(entries) { mutableStateOf<Map<PortableProxies.Entry, PortableProxies.Outcome>>(emptyMap()) }
     var busy by remember(entries) { mutableStateOf(false) }
     LaunchedEffect(entries) { here = withContext(Dispatchers.IO) { entries.associateWith { PortableProxies.current(context, it) } } }
-    Text("Proxies in the file", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-    Text("A proxy sees where its traffic goes, so use only one you trust. Chosen traffic then goes only through it, and stops if it " +
-        "does not answer. Nothing is tested here. If a proxy needs a sign-in, enter it in that proxy's settings.",
+    Text(tr("portable_proxies.proxies_in_the_file", "Proxies in the file"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text(tr("portable_proxies.a_proxy_sees_where_its_traffic_goes",
+        "A proxy sees where its traffic goes, so use only one you trust. Chosen traffic then goes only through it, and stops if it " +
+        "does not answer. Nothing is tested here. If a proxy needs a sign-in, enter it in that proxy's settings."),
         style = MaterialTheme.typography.bodySmall)
     val known = here ?: return
     entries.forEach { entry ->
@@ -166,11 +172,14 @@ internal fun ProxyPart(entries: List<PortableProxies.Entry>) {
         val open = now != null && now != entry.text && entry !in results
         val state = when {
             entry in results -> results.getValue(entry).detail
-            now == null -> "The proxy saved here cannot be read. Change it in its own settings."
-            now == entry.text -> "Already used here."
-            now.isEmpty() && entry.traffic?.parent != null -> "Here: uses ${entry.traffic.parent.label}"
-            now.isEmpty() -> "Here: no proxy"
-            else -> "Here: ${PortableProxies.shown(entry, now)}"
+            now == null -> tr("portable_proxies.the_proxy_saved_here_cannot_be_read",
+                "The proxy saved here cannot be read. Change it in its own settings.")
+            now == entry.text -> tr("portable_proxies.already_used_here", "Already used here.")
+            now.isEmpty() && entry.traffic?.parent != null -> tr("portable_proxies.here_uses",
+                "Here: uses {parentLabel}",
+                entry.traffic.parent.label)
+            now.isEmpty() -> tr("portable_proxies.here_no_proxy", "Here: no proxy")
+            else -> tr("portable_proxies.here", "Here: {entry}", PortableProxies.shown(entry, now))
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(entry in chosen, enabled = open && !busy, role = Role.Checkbox) {
             chosen = if (it) chosen + entry else chosen - entry
@@ -189,7 +198,11 @@ internal fun ProxyPart(entries: List<PortableProxies.Entry>) {
                 chosen = emptySet()
             } finally { busy = false }
         }
-    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy && chosen.isNotEmpty()) { Text("Use ${chosen.size} chosen proxies") }
-    if (results.isNotEmpty()) Text("${results.count { it.value.saved }} of ${results.size} proxies saved.",
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy && chosen.isNotEmpty()) { Text(tr("portable_proxies.use_chosen_proxies",
+        "Use {chosenCount} chosen proxies",
+        chosen.size)) }
+    if (results.isNotEmpty()) Text(tr("portable_proxies.of_proxies_saved",
+        "{resultsCount} of {resultsCount2} proxies saved.",
+        results.count { it.value.saved }, results.size),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

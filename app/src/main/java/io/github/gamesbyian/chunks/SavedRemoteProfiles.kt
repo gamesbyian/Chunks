@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The app shell's saved connection state and ordered credential edits. Live sessions have their own owner. */
 internal class SavedRemoteProfiles private constructor(
@@ -110,8 +111,10 @@ internal class SavedRemoteProfiles private constructor(
         publishRTorrent(roster)
         if (persisted && remember) remembered.value = credentials
         notice.value = when {
-            !persisted -> "Connected, but login remembering settings could not be saved. Confirm the preference before restarting."
-            !remember -> "Connected without remembering credentials. Your opt-out persists across restarts."
+            !persisted -> tr("saved_remote_profiles.connected_but_login_remembering_settings_could_not",
+                "Connected, but login remembering settings could not be saved. Confirm the preference before restarting.")
+            !remember -> tr("saved_remote_profiles.connected_without_remembering_credentials_your_opt_out",
+                "Connected without remembering credentials. Your opt-out persists across restarts.")
             else -> null
         }
         val scope = RemoteVerifiedUiIdentity.aliasScopeOf(credentials)
@@ -160,6 +163,17 @@ internal class SavedRemoteProfiles private constructor(
         }
     }
 
+    /** Saves one verified login beside the others. The current session and the login it reconnects with stay as they are. */
+    suspend fun rememberRTorrent(credentials: RemoteCredentials, ticket: Long, label: String?): List<RememberedRemoteProfileRoster.Profile>? {
+        val roster = withContext(Dispatchers.IO) {
+            synchronized(RemoteCredentialLock.monitor) {
+                if (vault.rememberingEnabled() && writeSafely { rTorrentStore.saveVerifiedIfCurrent(credentials, ticket, label) }) readRTorrentRoster() else null
+            }
+        }
+        roster?.let(::publishRTorrent)
+        return roster?.profiles
+    }
+
     suspend fun renameRTorrent(id: String, label: String): Boolean =
         rename { rTorrentStore.rename(id, label) }
 
@@ -194,8 +208,10 @@ internal class SavedRemoteProfiles private constructor(
             }
         }) { removed, _ ->
             if (removed) onRemoved()
-            notice.value = if (removed) "Saved profile forgotten on this device."
-                else "Could not confirm full credential removal. Review saved profiles."
+            notice.value = if (removed) tr("saved_remote_profiles.saved_profile_forgotten_on_this_device",
+                "Saved profile forgotten on this device.")
+                else tr("saved_remote_profiles.could_not_confirm_full_credential_removal_review",
+                    "Could not confirm full credential removal. Review saved profiles.")
         }
     }
 
@@ -210,8 +226,10 @@ internal class SavedRemoteProfiles private constructor(
                     EnvironmentId(profile.id))
             }
         }) { removed, _ ->
-            notice.value = if (removed) "Saved connection forgotten on this device."
-                else "Could not confirm credential removal. Review saved connections."
+            notice.value = if (removed) tr("saved_remote_profiles.saved_connection_forgotten_on_this_device",
+                "Saved connection forgotten on this device.")
+                else tr("saved_remote_profiles.could_not_confirm_credential_removal_review_saved",
+                    "Could not confirm credential removal. Review saved connections.")
         }
     }
 
@@ -252,9 +270,12 @@ internal class SavedRemoteProfiles private constructor(
         queueEdit(scope, { changeRemembering(enabled) }) { persisted, roster ->
             remembering.value = roster.remembering
             notice.value = when {
-                !persisted -> "Could not save the credential remembering preference. Retry this change."
-                !enabled -> "Login remembering disabled across restarts; saved credentials erased."
-                else -> "Login remembering enabled. Credentials are saved after your next successful Connect."
+                !persisted -> tr("saved_remote_profiles.could_not_save_the_credential_remembering_preference",
+                    "Could not save the credential remembering preference. Retry this change.")
+                !enabled -> tr("saved_remote_profiles.login_remembering_disabled_across_restarts_saved_credent",
+                    "Login remembering disabled across restarts; saved credentials erased.")
+                else -> tr("saved_remote_profiles.login_remembering_enabled_credentials_are_saved_after",
+                    "Login remembering enabled. Credentials are saved after your next successful Connect.")
             }
         }
     }
@@ -280,7 +301,8 @@ internal class SavedRemoteProfiles private constructor(
                     owner.publishRoster(roster)
                     if (roster.rTorrent.unavailable || roster.protocolsUnavailable ||
                         (roster.rTorrent.hasLegacy && login == null)) {
-                        owner.notice.value = "Some saved connections could not be opened. Their saved records were kept."
+                        owner.notice.value = tr("saved_remote_profiles.some_saved_connections_could_not_be_opened",
+                            "Some saved connections could not be opened. Their saved records were kept.")
                     }
                     owner
                 }
@@ -313,8 +335,9 @@ internal fun rememberSavedRemoteProfiles(edits: RemoteCredentialActionQueue): Sa
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(if (failed) "Could not open saved connections." else "Loading saved connections…")
-            if (failed) TextButton(onClick = { failed = false; retry++ }) { Text("Retry") }
+            Text(if (failed) tr("saved_remote_profiles.could_not_open_saved_connections", "Could not open saved connections.") else tr("saved_remote_profiles.loading_saved_connections",
+                "Loading saved connections…"))
+            if (failed) TextButton(onClick = { failed = false; retry++ }) { Text(tr("saved_remote_profiles.retry", "Retry")) }
         }
     }
     return owner

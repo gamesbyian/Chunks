@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.storage.FolderDelivery.Held
 import io.github.gamesbyian.chunks.storage.FolderDelivery.Member
 import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * What a folder delivery does with names on the server that are already taken (O105). A different file stays as it is
@@ -67,7 +68,9 @@ internal class DeliveredNames(
             replacing = key.takeIf { there != null }
             upload()
             replacing = null
-            files.held(member.path, member.size) ?: throw Conflict("$key is no longer there.")
+            files.held(member.path, member.size) ?: throw Conflict(tr("storage.delivered_names.is_no_longer_there",
+                "{key} is no longer there.",
+                key))
         } else there
         if (found.sha256 != state().sent[key]) {
             different[key] = found
@@ -90,7 +93,9 @@ internal class DeliveredNames(
         if (replacing != member.key) return
         val earlier = state().aside
         if (earlier != null && (state().asideOf != member.key || files.held(beside(member.key, earlier), 0) != null))
-            throw Conflict("A replaced copy of ${state().asideOf} is still there as $earlier.")
+            throw Conflict(tr("storage.delivered_names.a_replaced_copy_of_is_still_there",
+                "A replaced copy of {asideOf} is still there as {earlier}.",
+                state().asideOf, earlier))
         val name = earlier ?: (".chunks-" + UUID.randomUUID().toString().replace("-", "") + ".old")
         record(state().copy(aside = name, asideOf = member.key))
         files.move(member.path, beside(member.key, name))
@@ -100,7 +105,9 @@ internal class DeliveredNames(
         val name = state().aside?.takeIf { state().asideOf == key } ?: return
         val approved = state().held[key]
         val old = files.held(beside(key, name), approved?.size ?: 0) ?: return
-        if (old != approved) throw Conflict("The file $key replaces has changed. It is kept there as $name.")
+        if (old != approved) throw Conflict(tr("storage.delivered_names.the_file_replaces_has_changed_it_is",
+            "The file {key} replaces has changed. It is kept there as {name}.",
+            key, name))
         files.remove(beside(key, name))
     }
 
@@ -123,9 +130,13 @@ internal class DeliveredNames(
             record(state().copy(held = different.toMap(), replace = emptySet()))
         val first = different.keys.firstOrNull() ?: return
         throw Conflict(when {
-            different.size > 1 -> "${different.size} files there are different from yours."
-            first in state().sent -> "The copy of $first there is different."
-            else -> "$first was put there by something else."
+            different.size > 1 -> tr("storage.delivered_names.files_there_are_different_from_yours",
+                "{differentCount} files there are different from yours.",
+                different.size)
+            first in state().sent -> tr("storage.delivered_names.the_copy_of_there_is_different",
+                "The copy of {first} there is different.",
+                first)
+            else -> tr("storage.delivered_names.was_put_there_by_something_else", "{first} was put there by something else.", first)
         })
     }
 }

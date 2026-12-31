@@ -13,6 +13,7 @@ import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Bounded read-only evidence from the exact completed file row in a Local
@@ -98,22 +99,25 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
                 io.named(path) == identity
 
         private fun <T> pinned(block: (LocalMediaReadPort.Pinned) -> T): T {
-            if (refused) throw IOException("Media observation expired")
+            if (refused) throw IOException(tr("local_completed_media_files.media_observation_expired", "Media observation expired"))
             try {
-                if (!current()) throw IOException("Media source changed")
+                if (!current()) throw IOException(tr("local_completed_media_files.media_source_changed", "Media source changed"))
                 return io.withPinned(path) { fd ->
                     if (fd.identity() != identity || !current())
-                        throw IOException("Media source changed before reading")
+                        throw IOException(tr("local_completed_media_files.media_source_changed_before_reading",
+                            "Media source changed before reading"))
                     val result = block(fd)
                     if (fd.identity() != identity || !current())
-                        throw IOException("Media source changed during reading")
+                        throw IOException(tr("local_completed_media_files.media_source_changed_during_reading",
+                            "Media source changed during reading"))
                     result
                 }
             } catch (_: Exception) {
                 // Even if the original path later reappears, a partially
                 // consumed observation must never silently rebind.
                 refused = true
-                throw IOException("Media source identity or read could not be confirmed")
+                throw IOException(tr("local_completed_media_files.media_source_identity_or_read_could_not",
+                    "Media source identity or read could not be confirmed"))
             }
         }
 
@@ -122,7 +126,7 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
 
         private fun readableBytes(offset: Long, length: Int): Int {
             if (offset < 0 || length !in 0..MAX_RANGE_BYTES)
-                throw IOException("Invalid or excessive media range")
+                throw IOException(tr("local_completed_media_files.invalid_or_excessive_media_range", "Invalid or excessive media range"))
             return if (offset >= size) 0 else minOf(length.toLong(), size - offset).toInt()
         }
 
@@ -130,7 +134,8 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
             var filled = 0
             while (filled < count) {
                 val n = fd.read(bytes, start + filled, count - filled, offset + filled)
-                if (n <= 0 || n > count - filled) throw IOException("Incomplete media read")
+                if (n <= 0 || n > count - filled) throw IOException(tr("local_completed_media_files.incomplete_media_read",
+                    "Incomplete media read"))
                 filled += n
             }
         }
@@ -191,7 +196,8 @@ internal interface LocalMediaReadPort {
 
 internal object AndroidLocalMediaReadPort : LocalMediaReadPort {
     private fun identity(stat: android.system.StructStat): LocalPinnedReadIdentity {
-        if (!OsConstants.S_ISREG(stat.st_mode)) throw IOException("Media source is not regular")
+        if (!OsConstants.S_ISREG(stat.st_mode)) throw IOException(tr("local_completed_media_files.media_source_is_not_regular",
+            "Media source is not regular"))
         return LocalPinnedReadIdentity.from(stat)
     }
 

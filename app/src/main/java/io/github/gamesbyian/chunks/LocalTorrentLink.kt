@@ -2,10 +2,12 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.net.URLDecoder
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Only the Local form offers a btmh exact source. No peer, tracker or web seed is contacted here. */
 internal object LocalTorrentLink {
-    private const val INVALID = "Use one complete v2 hash and one HTTPS exact source (xs), or open the .torrent file."
+    private val INVALID: String get() = tr("local_torrent_link.use_one_complete_v2_hash_and_one",
+        "Use one complete v2 hash and one HTTPS exact source (xs), or open the .torrent file.")
 
     fun inspect(text: String): TorrentLinkCheck = inspect(text, allowSelection = false)
 
@@ -28,7 +30,8 @@ internal object LocalTorrentLink {
             if (!hasSource) return ordinary
         }
         val invalid = TorrentLinkCheck.Problem(INVALID)
-        val invalidSelection = TorrentLinkCheck.Problem("Use one file selection with up to 300 distinct indices and no overlapping ranges.")
+        val invalidSelection = TorrentLinkCheck.Problem(tr("local_torrent_link.use_one_file_selection_with_up_to",
+            "Use one file selection with up to 300 distinct indices and no overlapping ranges."))
         var source: String? = null
         var selected: Set<Int>? = null
         try {
@@ -63,10 +66,12 @@ internal object LocalTorrentLink {
         if (result !is TorrentLinkResult.Fetched) return result
         if (link.expectedV1 != null && (link.expectedV2 == null || result.preview.infoHashV1 != link.expectedV1 ||
                 result.preview.v2InfoHash != link.expectedV2 || result.preview.isPrivate))
-            return TorrentLinkResult.Refused("The public document must match both magnet hashes. Nothing was added.")
+            return TorrentLinkResult.Refused(tr("local_torrent_link.the_public_document_must_match_both_magnet",
+                "The public document must match both magnet hashes. Nothing was added."))
         val wanted = link.selected ?: return result
         val refused = TorrentLinkResult.Refused(
-            "Could not match the magnet’s file selection to this public torrent. Check for missing files or padding indices.")
+            tr("local_torrent_link.could_not_match_the_magnets_file_selection",
+                "Could not match the magnet’s file selection to this public torrent. Check for missing files or padding indices."))
         if (link.expectedV2 == null || result.preview.v2InfoHash != link.expectedV2) return refused
         val draft = selectedLocalDraft(result.bytes, result.preview, wanted) ?: return refused
         return result.copy(proposedFiles = draft.proposedFiles ?: return refused)

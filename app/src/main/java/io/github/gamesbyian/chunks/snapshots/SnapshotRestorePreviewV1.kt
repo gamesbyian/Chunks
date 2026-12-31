@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.snapshots
 import java.util.Locale
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only missing-only import proposal. The target inventory MUST be fully
@@ -72,7 +73,8 @@ internal object SnapshotRestorePreviewV1 {
         local: List<LocalObservation>? = null
     ): Preview {
         require(targetInventoryComplete) {
-            "Target inventory is not complete; cannot safely identify missing transfers"
+            tr("snapshots.snapshot_restore_preview_v1.target_inventory_is_not_complete_cannot_safely",
+                "Target inventory is not complete; cannot safely identify missing transfers")
         }
         val targetSet = SnapshotTargetInventory.requireValid(targetObservedHashes).hashes
         val identities = local?.let { rows ->

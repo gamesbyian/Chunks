@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.URI
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Response
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** JSON POST response policy for the clients using a JSON command envelope. */
 internal object ClientJsonPost {
@@ -23,7 +24,7 @@ internal object ClientJsonPost {
     } catch (limit: FileSearchLimitReached) {
         throw limit
     } catch (failure: IOException) {
-        throw TransportFailure.wrap("$label RPC transport failed", failure)
+        throw TransportFailure.wrap(tr("rpc.client_json_post.rpc_transport_failed", "{label} RPC transport failed", label), failure)
     }
 
     private fun readReply(response: Response, searchBounded: Boolean, replyHeaders: List<String>, label: String): Reply {
@@ -41,7 +42,9 @@ internal object ClientJsonPost {
                     val count = reader.read(buffer)
                     if (count < 0) break
                     builder.append(buffer, 0, count)
-                    if (builder.length > CLIENT_REPLY_MAX) throw IOException("$label reply too large")
+                    if (builder.length > CLIENT_REPLY_MAX) throw IOException(tr("rpc.client_json_post.reply_too_large",
+                        "{label} reply too large",
+                        label))
                 }
                 builder.toString()
             }

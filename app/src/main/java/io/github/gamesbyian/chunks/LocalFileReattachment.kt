@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.engine.LocalFileRelink
 import io.github.gamesbyian.chunks.engine.LocalPayloadCopy
 import java.io.File
 import java.io.FileDescriptor
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Turns a matching renamed-file check into a reviewed in-place reattachment
@@ -26,13 +27,22 @@ internal object LocalFileReattachment {
         val message: String
         data class Reattached(val path: String, val verified: Boolean, val progressPpm: Int?) : Outcome {
             override val message get() = if (verified)
-                "Reattached. The transfer now uses $path and every piece of it verified. It stays stopped until you Start it."
-            else "Reattached $path, but its pieces did not all verify. The transfer stays stopped; Start is refused until Recheck files verifies it."
+                tr("local_file_reattachment.reattached_the_transfer_now_uses_and_every",
+                    "Reattached. The transfer now uses {path} and every piece of it verified. It stays stopped until you Start it.",
+                    path)
+            else tr("local_file_reattachment.reattached_but_its_pieces_did_not_all",
+                "Reattached {path}, but its pieces did not all verify. The transfer stays stopped; Start is refused until Recheck " +
+                "files verifies it.",
+                path)
         }
         class Group(val count: Int, val verified: Boolean) : Outcome {
             override val message get() = if (verified)
-                "Reattached. All $count mapped files verified. The transfer stays stopped until you Start it."
-            else "Saved $count paths. Keep the transfer stopped and use Recheck files to verify the layout before Start."
+                tr("local_file_reattachment.reattached_all_mapped_files_verified_the_transfer",
+                    "Reattached. All {count} mapped files verified. The transfer stays stopped until you Start it.",
+                    count)
+            else tr("local_file_reattachment.saved_paths_keep_the_transfer_stopped_and",
+                "Saved {count} paths. Keep the transfer stopped and use Recheck files to verify the layout before Start.",
+                count)
         }
         data class Refused(override val message: String) : Outcome
         data class Uncertain(override val message: String) : Outcome
@@ -108,7 +118,8 @@ internal object LocalFileReattachment {
         val backing = mutableMapOf<Offer, LocalPinnedReadIdentity>()
         val needed = offers.filter { it.copyIn }.sumOf { it.review.window.length }
         if (needed > 0 && offers.first().place.root.usableSpace < needed + LocalPayloadCopy.SPACE_MARGIN_BYTES)
-            return Outcome.Refused("There is not enough free space to copy these files into the transfer's folder. Nothing was changed.")
+            return Outcome.Refused(tr("local_file_reattachment.there_is_not_enough_free_space_to",
+                "There is not enough free space to copy these files into the transfer's folder. Nothing was changed."))
         try {
             for (offer in offers) {
                 val review = offer.review
@@ -120,8 +131,10 @@ internal object LocalFileReattachment {
                     expected = selected, expectedSiblings = offer.pins.drop(1), cancelled = cancelled)
                 if (checked != LocalRenamedFileCheck.Result.MATCH) return Outcome.Refused(review.message(checked))
                 val pin = if (offer.copyIn) copies.copy(resolver, document, selected, offer.place, offer.relative, copying, cancelled)
-                    ?: return Outcome.Refused(if (cancelled()) "Copying was stopped. The transfer is unchanged."
-                        else "The file could not be copied into the transfer's folder. The transfer is unchanged.")
+                    ?: return Outcome.Refused(if (cancelled()) tr("local_file_reattachment.copying_was_stopped_the_transfer_is_unchanged",
+                        "Copying was stopped. The transfer is unchanged.")
+                        else tr("local_file_reattachment.the_file_could_not_be_copied_into",
+                            "The file could not be copied into the transfer's folder. The transfer is unchanged."))
                 else resolver.openFileDescriptor(document, "r")?.use { parcel ->
                     LocalReattachmentBackingProof.observe(offer.place, offer.relative, review.window.length, parcel.fileDescriptor)
                 }.takeIf { it == selected } ?: return changed
@@ -129,7 +142,8 @@ internal object LocalFileReattachment {
                 expected[review.window.index] = LocalBackingIdentity(pin.dev, pin.inode, pin.size)
             }
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-        catch (_: Exception) { return Outcome.Refused("Could not reopen every selected file. Nothing was reattached.") }
+        catch (_: Exception) { return Outcome.Refused(tr("local_file_reattachment.could_not_reopen_every_selected_file_nothing",
+            "Could not reopen every selected file. Nothing was reattached.")) }
         val engine = port() ?: return changed
         if (cancelled() || offers.any { !it.review.current(engine) } ||
             engine.status(hash)?.nativeReviewToken != status.nativeReviewToken) return changed

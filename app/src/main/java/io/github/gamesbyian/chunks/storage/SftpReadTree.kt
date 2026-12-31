@@ -17,6 +17,7 @@ import net.schmizz.sshj.sftp.OpenMode
 import net.schmizz.sshj.sftp.RemoteFile
 import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.sftp.SFTPEngine
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Where a client's files are reached over SFTP. No password. The pin is the server's own host key. */
 internal data class SftpReadPlace(val host: String, val port: Int, val user: String, val pin: String, val root: String) {
@@ -64,7 +65,7 @@ internal class SftpReadTree(
         // Readers share one connection attempt. Revocation and idle retirement only take the state monitor.
         synchronized(connecting) {
             val retired = synchronized(this) {
-                if (!authorized()) throw IOException("SFTP sign-in ended")
+                if (!authorized()) throw IOException(tr("storage.sftp_read_tree.sftp_sign_in_ended", "SFTP sign-in ended"))
                 idleClose?.cancel(false)
                 idleClose = null
                 use++
@@ -86,7 +87,7 @@ internal class SftpReadTree(
                         return opened
                     }
                 }
-                throw IOException("SFTP sign-in ended")
+                throw IOException(tr("storage.sftp_read_tree.sftp_sign_in_ended", "SFTP sign-in ended"))
             } finally {
                 if (!adopted) opened.closeConnection()
             }
@@ -146,11 +147,12 @@ internal class SftpReadTree(
                 if (attempt == 1 || live.ssh.isConnected) throw failure
             } finally { end() }
         }
-        throw IOException("SFTP connection lost")
+        throw IOException(tr("storage.sftp_read_tree.sftp_connection_lost", "SFTP connection lost"))
     }
 
     override fun root(): MappedTree.Node? = call { sftp ->
-        if (strict && sftp.canonicalize(place.root) != place.root) throw IOException("SFTP root is a link")
+        if (strict && sftp.canonicalize(place.root) != place.root) throw IOException(tr("storage.sftp_read_tree.sftp_root_is_a_link",
+            "SFTP root is a link"))
         (if (strict) sftp.lstat(place.root) else sftp.stat(place.root)).takeIf { it.type == FileMode.Type.DIRECTORY }?.let { node(place.root, place.root, it) }
     }
 
@@ -158,7 +160,8 @@ internal class SftpReadTree(
         require(rowLimit > 0)
         checkActive()
         if (strict && (!RemotePaths.contains(place.root, folder.id) || sftp.canonicalize(folder.id) != folder.id))
-            throw IOException("SFTP directory is outside the reviewed root")
+            throw IOException(tr("storage.sftp_read_tree.sftp_directory_is_outside_the_reviewed_root",
+                "SFTP directory is outside the reviewed root"))
         var seen = 0
         var truncated = false
         val rows = sftp.ls(folder.id, RemoteResourceSelector {
@@ -171,7 +174,8 @@ internal class SftpReadTree(
                 RemoteResourceSelector.Result.ACCEPT
             }
         })
-        if (strict && truncated) throw IOException("SFTP directory exceeded the recovery limit")
+        if (strict && truncated) throw IOException(tr("storage.sftp_read_tree.sftp_directory_exceeded_the_recovery_limit",
+            "SFTP directory exceeded the recovery limit"))
         val nodes = ArrayList<MappedTree.Node>(rows.size)
         for (row in rows) {
             checkActive()
@@ -202,11 +206,13 @@ internal class SftpReadTree(
         val parent = path.substringBeforeLast('/')
         if (!allowed() || !current() || !RemotePaths.containsDescendant(place.root, path) ||
             sftp.canonicalize(parent) != parent || sftp.lstat(parent).type != FileMode.Type.DIRECTORY)
-            throw IOException("The recovery folder changed")
-        if (!allowed() || !current()) throw IOException("Recovery authorization ended")
+            throw IOException(tr("storage.sftp_read_tree.the_recovery_folder_changed", "The recovery folder changed"))
+        if (!allowed() || !current()) throw IOException(tr("storage.sftp_read_tree.recovery_authorization_ended",
+            "Recovery authorization ended"))
         sftp.sftpEngine.makeDir(path, FileAttributes.Builder().withPermissions(448).build()) // 0700
         if (sftp.canonicalize(path) != path || sftp.lstat(path).type != FileMode.Type.DIRECTORY)
-            throw IOException("The new recovery folder could not be confirmed")
+            throw IOException(tr("storage.sftp_read_tree.the_new_recovery_folder_could_not_be",
+                "The new recovery folder could not be confirmed"))
     }
 
     fun copyRecoveryMember(source: MappedTree.Node, target: String, recoveryRoot: String, size: Long,
@@ -218,7 +224,7 @@ internal class SftpReadTree(
             !RemotePaths.containsDescendant(recoveryRoot, target) ||
             sftp.canonicalize(source.id) != source.id || sftp.canonicalize(parent) != parent ||
             sftp.lstat(source.id).type != FileMode.Type.REGULAR || !allowed() || !current())
-            throw IOException("The source or recovery folder changed")
+            throw IOException(tr("storage.sftp_read_tree.the_source_or_recovery_folder_changed", "The source or recovery folder changed"))
         SftpDelivery.recoveryCopy(sftp, source.id, target, size) { current() && allowed() }
     }
 
@@ -233,7 +239,8 @@ internal class SftpReadTree(
         val handle = try {
             if (strict && (!RemotePaths.containsDescendant(place.root, file.id) ||
                     live.sftp.canonicalize(file.id) != file.id || live.sftp.lstat(file.id).type != FileMode.Type.REGULAR))
-                throw IOException("SFTP file is outside the reviewed root")
+                throw IOException(tr("storage.sftp_read_tree.sftp_file_is_outside_the_reviewed_root",
+                    "SFTP file is outside the reviewed root"))
             live.sftp.open(file.id, EnumSet.of(OpenMode.READ))
         }
             catch (failure: Exception) {

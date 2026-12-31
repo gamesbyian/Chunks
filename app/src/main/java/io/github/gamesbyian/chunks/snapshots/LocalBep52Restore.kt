@@ -9,6 +9,9 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A single stopped registration from a verified schema 4–6 document. The durable key
  * spans archives, so repacking an uncertain operation cannot authorize a second Add. */
@@ -36,11 +39,16 @@ internal object LocalBep52Restore {
     }
 
     class GroupResult(val total: Int, val verified: Int, val uncertain: Int? = null) {
-        val message get() = "Verified $verified of $total stopped definitions. " + when {
-            uncertain != null -> "Definition $uncertain is unconfirmed. Check its previous restore. No retry was sent."
-            verified < total -> "The rest were not sent. Compare the snapshot and review previous attempts."
-            else -> "No files or settings were restored."
-        }
+        val message get() = tr("snapshots.local_bep52_restore.verified_of_stopped_definitions",
+            "Verified {verified} of {total} stopped definitions. {detail}",
+            verified, total, when {
+            uncertain != null -> tr("snapshots.local_bep52_restore.definition_is_unconfirmed_check_its_previous_restore",
+                "Definition {uncertain} is unconfirmed. Check its previous restore. No retry was sent.",
+                uncertain)
+            verified < total -> tr("snapshots.local_bep52_restore.the_rest_were_not_sent_compare_the",
+                "The rest were not sent. Compare the snapshot and review previous attempts.")
+            else -> tr("snapshots.local_bep52_restore.no_files_or_settings_were_restored", "No files or settings were restored.")
+        })
     }
 
     private fun receiptKey(target: String, id: TorrentIdentity) =
@@ -74,11 +82,13 @@ internal object LocalBep52Restore {
         return row
     }
 
-    enum class Finding(val label: String) {
-        VERIFIED("Stopped registration verified"),
-        UNCONFIRMED("Previous attempt unconfirmed"),
-        DIFFERENT("Record does not match this snapshot and folder"),
-        ABSENT("No restore record")
+    enum class Finding(private val labelMessage: Message) {
+        VERIFIED(message("snapshots.local_bep52_restore.stopped_registration_verified", "Stopped registration verified")),
+        UNCONFIRMED(message("snapshots.local_bep52_restore.previous_attempt_unconfirmed", "Previous attempt unconfirmed")),
+        DIFFERENT(message("snapshots.local_bep52_restore.record_does_not_match_this_snapshot_and",
+            "Record does not match this snapshot and folder")),
+        ABSENT(message("snapshots.local_bep52_restore.no_restore_record", "No restore record"));
+        val label: String get() = labelMessage.text
     }
 
     private class Check(val bytes: ByteArray, val key: String, val saved: String?, val finding: Finding)
@@ -171,11 +181,16 @@ internal object LocalBep52Restore {
         return stopped()
     }
 
-    enum class Outcome(val message: String) {
-        VERIFIED("Verified the exact stopped registration and destination. Payload files were not restored or checked."),
-        BLOCKED("No Add sent. Check for an existing job or previous attempt, then compare the snapshot again."),
-        UNKNOWN("Registration could not be confirmed. Check the previous restore with the same snapshot and folder. Nothing was retried."),
-        NO_RECORD("No matching restore record for this snapshot and destination. No Add sent.")
+    enum class Outcome(private val messageMessage: Message) {
+        VERIFIED(message("snapshots.local_bep52_restore.verified_the_exact_stopped_registration_and_destination",
+            "Verified the exact stopped registration and destination. Payload files were not restored or checked.")),
+        BLOCKED(message("snapshots.local_bep52_restore.no_add_sent_check_for_an_existing",
+            "No Add sent. Check for an existing job or previous attempt, then compare the snapshot again.")),
+        UNKNOWN(message("snapshots.local_bep52_restore.registration_could_not_be_confirmed_check_the",
+            "Registration could not be confirmed. Check the previous restore with the same snapshot and folder. Nothing was retried.")),
+        NO_RECORD(message("snapshots.local_bep52_restore.no_matching_restore_record_for_this_snapshot",
+            "No matching restore record for this snapshot and destination. No Add sent."));
+        val message: String get() = messageMessage.text
     }
 
     /** Re-read every registration, including pending or hidden entries, while holding the engine monitor. */

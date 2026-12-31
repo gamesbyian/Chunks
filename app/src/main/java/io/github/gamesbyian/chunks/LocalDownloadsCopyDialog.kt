@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The review before several finished files are copied to Downloads: which files, and what each will be called. */
 internal object LocalDownloadsCopyDialog {
@@ -46,29 +47,42 @@ internal object LocalDownloadsCopyDialog {
         val names = remember(source, find) { DeliveryFileFinder.matchingPaths(targets.keys.toList(), find) }
         ReviewableAlertDialog(
             onDismissRequest = dismiss,
-            title = { Text("Keep both or skip files") },
+            title = { Text(tr("local_downloads_copy_dialog.keep_both_or_skip_files", "Keep both or skip files")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Checked files get unique names in Downloads/Chunks Exports. Uncheck a file to skip it. Existing files stay unchanged.")
+                    Text(tr("local_downloads_copy_dialog.checked_files_get_unique_names_in_downloads",
+                        "Checked files get unique names in Downloads/Chunks Exports. Uncheck a file to skip it. Existing files stay " +
+                        "unchanged."))
                     if (source.files.any { '/' in it.outputPath }) {
-                        Text("All copies go into one folder. Subfolders are omitted. Review each source path and proposed name below.")
+                        Text(tr("local_downloads_copy_dialog.all_copies_go_into_one_folder_subfolders",
+                            "All copies go into one folder. Subfolders are omitted. Review each source path and proposed name below."))
                     }
-                    Text("${chosen.size} of ${targets.size} files · ${Units.bytes(chosen.sumOf { it.sizeBytes })}")
+                    Text(tr("local_downloads_copy_dialog.of_files",
+                        "{chosenCount} of {targetsCount} files · {sumOf}",
+                        chosen.size, targets.size, Units.bytes(chosen.sumOf { it.sizeBytes })))
                     if (chosen.size > LocalMultiLibraryMediaStoreCopy.MAX_FILES)
-                        Text("Choose up to ${LocalMultiLibraryMediaStoreCopy.MAX_FILES} files at a time.")
+                        Text(tr("common.choose_up_to_files_at_a_time",
+                            "Choose up to {maxFILES} files at a time.",
+                            LocalMultiLibraryMediaStoreCopy.MAX_FILES))
                     if (proposed != null) {
-                        Text("Subtitle tags such as .en and .eng.forced follow the shared suffix.")
+                        Text(tr("local_downloads_copy_dialog.subtitle_tags_such_as_en_and_eng",
+                            "Subtitle tags such as .en and .eng.forced follow the shared suffix."))
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .toggleable(shownPlex, role = Role.Checkbox) { plex = it },
                             verticalAlignment = Alignment.CenterVertically) {
                             Checkbox("LocalDownloadsCopyDialog.1", checked = shownPlex, onCheckedChange = null)
-                            Text("Use Plex names and a shared unique suffix for matching videos and subtitles")
+                            Text(tr("local_downloads_copy_dialog.use_plex_names_and_a_shared_unique",
+                                "Use Plex names and a shared unique suffix for matching videos and subtitles"))
                         }
                     }
                     DeliveryFileFinder.Field(targets.size, find, true) { find = it }
                     if (DeliveryFileFinder.offered(targets.size)) ResponsiveActionGroup(maxColumns = 2) { place ->
-                        OutlinedButton({ skipped = skipped - names.toSet() }, place) { Text("Include ${names.size}") }
-                        OutlinedButton({ skipped = skipped + names }, place) { Text("Skip ${names.size}") }
+                        OutlinedButton({ skipped = skipped - names.toSet() }, place) { Text(tr("local_downloads_copy_dialog.include",
+                            "Include {namesCount}",
+                            names.size)) }
+                        OutlinedButton({ skipped = skipped + names }, place) { Text(tr("local_downloads_copy_dialog.skip",
+                            "Skip {namesCount}",
+                            names.size)) }
                     }
                     names.take(FILES_SHOWN).forEach { name ->
                         val include = name !in shownSkipped
@@ -78,16 +92,26 @@ internal object LocalDownloadsCopyDialog {
                             }, verticalAlignment = Alignment.CenterVertically) {
                             Checkbox("LocalDownloadsCopyDialog.2", checked = include, onCheckedChange = null)
                             val target = targets.getValue(name)
-                            val label = if (shownPlex && include) "$name\nCopy as ${proposed?.get(name)?.name} with the shared suffix"
-                                else if (target != name) "$name\nCopy as $target with a unique suffix" else name
+                            val label = if (shownPlex && include) tr("local_downloads_copy_dialog.copy_as_with_the_shared_suffix",
+                                "{name}\nCopy as {getName} with the shared suffix",
+                                name, proposed?.get(name)?.name)
+                                else if (target != name) tr("local_downloads_copy_dialog.copy_as_with_a_unique_suffix",
+                                    "{name}\nCopy as {target} with a unique suffix",
+                                    name, target) else name
                             Text(label, Modifier.padding(start = 8.dp))
                         }
                     }
-                    if (names.size > FILES_SHOWN) Text("${FILES_SHOWN} of ${names.size} files shown. Type part of a name to find another.")
+                    if (names.size > FILES_SHOWN) Text(tr("local_downloads_copy_dialog.of_files_shown_type_part_of_a",
+                        "{filesSHOWN} of {namesCount} files shown. Type part of a name to find another.",
+                        FILES_SHOWN, names.size))
                     if (other.isNotEmpty()) {
-                        Text("Not copied · ${other.size}. They are empty, or two would get the same name.")
+                        Text(tr("local_downloads_copy_dialog.not_copied_they_are_empty_or_two",
+                            "Not copied · {otherCount}. They are empty, or two would get the same name.",
+                            other.size))
                         other.take(RESULTS_SHOWN).forEach { Text(it, Modifier.padding(start = 8.dp)) }
-                        if (other.size > RESULTS_SHOWN) Text("${other.size - RESULTS_SHOWN} more.", Modifier.padding(start = 8.dp))
+                        if (other.size > RESULTS_SHOWN) Text(tr("local_downloads_copy_dialog.more",
+                            "{otherCount} more.",
+                            other.size - RESULTS_SHOWN), Modifier.padding(start = 8.dp))
                     }
                 }
             },
@@ -95,10 +119,11 @@ internal object LocalDownloadsCopyDialog {
                 OutlinedButton(onClick = {
                     if (skipped == shownSkipped && plex == shownPlex) confirm(shownSkipped, shownPlex)
                 }, enabled = chosen.size in 1..LocalMultiLibraryMediaStoreCopy.MAX_FILES, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Copy selected (${chosen.size})")
+                    Text(tr("local_downloads_copy_dialog.copy_selected", "Copy selected ({chosenCount})", chosen.size))
                 }
             },
-            dismissButton = { OutlinedButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } }
+            dismissButton = { OutlinedButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel",
+                "Cancel")) } }
         )
     }
 }

@@ -8,9 +8,9 @@
 
 > **Universal Add client parity:** [One shared Add UX, architecture, status model and acceptance plan](design/UNIVERSAL-ADD-CLIENT-PARITY.md) governs the shared submission authority, navigation continuity and per-client capability behavior. Use [WORK-QUEUE](WORK-QUEUE.md) and [SPEC-COVERAGE](SPEC-COVERAGE.md) for remaining implementation and acceptance obligations.
 
-**Owner-approved language packs (2026-12-31):** [Community language packs and application localization](LANGUAGE-PACKS.md) is the normative import/export, language selection, translator catalog and acceptance contract. Pending implementation.
+**Owner-approved language packs (2026-12-31):** [Community language packs and application localization](LANGUAGE-PACKS.md) is the normative import/export, language selection, translator catalog and acceptance contract. Implemented in source with focused automated evidence; [what is outstanding](LANGUAGE-PACKS.md#implementation-and-evidence-2026-12-31) includes the handset pass. [Pack format](LANGUAGE-PACK-FORMAT.md) is for people who write packs.
 
-**Owner-approved AYA workflows (2026-12-31):** [Optional AYA-assisted workflows](AYA-ASSISTED-WORKFLOWS.md) is the binding configuration questionnaire, module reuse, help, artwork, rule authoring and manual return/import contract, with AY1–AY7 acceptance. Pending implementation.
+**Owner-approved AYA workflows (2026-12-31):** [Optional AYA-assisted workflows](AYA-ASSISTED-WORKFLOWS.md) is the binding configuration questionnaire, module reuse, help, artwork, rule authoring and manual return/import contract, with AY1–AY7 acceptance. Implemented in source with focused automated evidence; [what is outstanding](AYA-ASSISTED-WORKFLOWS.md#implementation-and-evidence-2026-12-31) includes real recipient trials and the handset pass.
 
 **Owner-approved follow-up (2026-12-31):** [Independent engineering review](audits/ENGINEERING-QUALITY-REVIEW-2026-12-31.md) findings are explicitly dispatched through the [active work queue](WORK-QUEUE.md#owner-approved-independent-review-follow-up-2026-12-31) and [issue #687](https://github.com/gamesbyian/Chunks/issues/687#issuecomment-8246236240), not a new campaign.
 

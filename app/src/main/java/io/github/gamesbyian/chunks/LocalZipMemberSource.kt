@@ -9,6 +9,7 @@ import java.util.zip.ZipFile
 import net.lingala.zip4j.model.FileHeader
 import net.lingala.zip4j.model.enums.AesVersion
 import net.lingala.zip4j.model.enums.EncryptionMethod
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The members of one ZIP, whether or not some need a password. Each [Entry] opens to its decompressed bytes. */
 internal class LocalZipMemberSource private constructor(
@@ -46,7 +47,8 @@ internal class LocalZipMemberSource private constructor(
 
         private fun headers(zip: net.lingala.zip4j.ZipFile): List<FileHeader> = zip.fileHeaders.onEach { header ->
             // An undecodable name must not be saved under a substitute.
-            if (header.fileName.isNullOrEmpty() || '\uFFFD' in header.fileName) throw IOException("Unreadable ZIP member name")
+            if (header.fileName.isNullOrEmpty() || '\uFFFD' in header.fileName) throw IOException(tr("local_zip_member_source.unreadable_zip_member_name",
+                "Unreadable ZIP member name"))
         }
 
         fun describe(path: File): List<ZipMemberDescriptor> = protected(path, null).use { zip ->

@@ -35,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O122: several definitions given to BiglyBT, each through an Add authority of its own. One authority sends one document and
@@ -44,7 +45,8 @@ internal class BiglyBackupClient(private val rpc: BiglyBtRpc, private val author
     private val adds = ConcurrentHashMap<String, BiglyBtRpc.AddClient>()
 
     private suspend fun authority() =
-        rpc.AddClient(rpc.transfers().instance ?: throw IOException("BiglyBT did not identify this session"), authorized)
+        rpc.AddClient(rpc.transfers().instance ?: throw IOException(tr("common.biglybt_did_not_identify_this_session",
+            "BiglyBT did not identify this session")), authorized)
 
     override suspend fun session() = authority().session()
     override suspend fun torrent(hash: String) = (adds[hash] ?: authority()).torrent(hash)
@@ -56,8 +58,11 @@ internal class BiglyBackupClient(private val rpc: BiglyBtRpc, private val author
         val named = if (request.directory != null) request else request.copy(directory = client.session().defaultDownloadDirectory)
         val source = named.source as? ClientAddSource.TorrentFile
         if (source == null || BiglyBtAddPlan.review(source, named.directory) == null) throw ClientRefusedException(
-            "BiglyBT takes only public v1 definitions of up to ${BiglyBtRpc.MAX_FILES} files without extra client fields from here")
-        if (adds.putIfAbsent(source.infoHash, client) != null) throw ClientRefusedException("Already sent. Compare the snapshot again")
+            tr("snapshots.bigly_backup_restore.biglybt_takes_only_public_v1_definitions_of",
+                "BiglyBT takes only public v1 definitions of up to {maxFILES} files without extra client fields from here",
+                BiglyBtRpc.MAX_FILES))
+        if (adds.putIfAbsent(source.infoHash, client) != null) throw ClientRefusedException(tr("snapshots.bigly_backup_restore.already_sent_compare_the_snapshot_again",
+            "Already sent. Compare the snapshot again"))
         client.add(named)
     }
 }
@@ -80,11 +85,12 @@ internal fun BiglySnapshotImport(owner: Any, enabled: Boolean, open: (BiglyAccou
         uri?.let { chosen -> LaunchedEffect(chosen) {
             try {
                 archive = withContext(Dispatchers.IO) { SnapshotDocumentReaderV1.inspect(resolver, chosen) }
-                notice = "Snapshot ready. Connect to compare it with BiglyBT. Nothing is added before your review."
+                notice = tr("snapshots.bigly_backup_restore.snapshot_ready_connect_to_compare_it_with",
+                    "Snapshot ready. Connect to compare it with BiglyBT. Nothing is added before your review.")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = "Could not verify this snapshot."
+                notice = tr("snapshots.bigly_backup_restore.could_not_verify_this_snapshot", "Could not verify this snapshot.")
             } finally { uri = null }
         } }
         OutlinedButton(enabled = enabled && !awaiting && uri == null, modifier = touch, onClick = {
@@ -93,9 +99,10 @@ internal fun BiglySnapshotImport(owner: Any, enabled: Boolean, open: (BiglyAccou
             awaiting = true
             try { picker.launch(arrayOf("*/*")) } catch (_: Exception) {
                 awaiting = false
-                notice = "Could not open the document picker."
+                notice = tr("common.could_not_open_the_document_picker", "Could not open the document picker.")
             }
-        }) { Text(if (uri == null) "Restore from a snapshot" else "Checking the snapshot…") }
+        }) { Text(if (uri == null) tr("common.restore_from_a_snapshot", "Restore from a snapshot") else tr("snapshots.bigly_backup_restore.checking_the_snapshot",
+            "Checking the snapshot…")) }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         archive?.let { ready -> OutlinedButton(enabled = enabled, modifier = touch, onClick = {
             if (active && archive === ready) {
@@ -103,7 +110,7 @@ internal fun BiglySnapshotImport(owner: Any, enabled: Boolean, open: (BiglyAccou
                 notice = ""
                 open(BiglyAccount.Panel.Restore(ready))
             }
-        }) { Text("Connect and compare with BiglyBT") } }
+        }) { Text(tr("snapshots.bigly_backup_restore.connect_and_compare_with_biglybt", "Connect and compare with BiglyBT")) } }
     }
 }
 
@@ -112,14 +119,17 @@ internal fun BiglyBackupRestoreDialog(account: BiglyAccount, archive: SnapshotMa
     val ticket = remember(account) { RemoteCredentialLock.capture() }
     val current = { RemoteCredentialLock.current(ticket) }
     val operations = remember(account) { ClientOperations(BiglyBackupClient(BiglyBtRpc(account.credentials), current)) }
-    ReviewableAlertDialog(onDismissRequest = close, title = { Text("Restore to BiglyBT") }, text = {
+    ReviewableAlertDialog(onDismissRequest = close, title = { Text(tr("snapshots.bigly_backup_restore.restore_to_biglybt",
+        "Restore to BiglyBT")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("BiglyBT takes public v1 .torrent definitions only, with up to " +
-                "${BiglyBtRpc.MAX_FILES} files. File choices are not restored.")
+            Text(tr("snapshots.bigly_backup_restore.biglybt_takes_public_v1_torrent_definitions_only",
+                "BiglyBT takes public v1 .torrent definitions only, with up to {maxFILES} files. File choices are not restored.",
+                BiglyBtRpc.MAX_FILES))
             ClientBackupRestore(account.id, account.label?.takeIf { it.isNotBlank() } ?: "BiglyBT", ProtocolAliasScope.of(account.id), operations,
                 archive, current)
         }
     }, confirmButton = {
-        OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to inventory") }
+        OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.back_to_inventory",
+            "Back to inventory")) }
     })
 }

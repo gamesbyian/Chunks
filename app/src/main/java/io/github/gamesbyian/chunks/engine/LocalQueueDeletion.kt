@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** In-memory consent only. Never put filenames, file keys or the review in the command journal. */
 internal sealed interface LocalQueueDeletion {
@@ -22,7 +23,8 @@ internal sealed interface LocalQueueDeletion {
     companion object {
         /** Called after the engine's ownership, hard-link, rebind and competing-job survey. */
         fun capture(targets: List<File>): LocalQueueDeletion {
-            val unavailable = Blocked("Cannot confirm file sizes and stable file identities for this transfer.")
+            val unavailable = Blocked(tr("engine.local_queue_deletion.cannot_confirm_file_sizes_and_stable_file",
+                "Cannot confirm file sizes and stable file identities for this transfer."))
             if (targets.isEmpty()) return unavailable
             return try {
                 val unique = hashSetOf<Any>()
@@ -31,7 +33,8 @@ internal sealed interface LocalQueueDeletion {
                     val path = file.absolutePath
                     if (path.any { it.isISOControl() || it.category == CharCategory.FORMAT ||
                             it.category == CharCategory.LINE_SEPARATOR || it.category == CharCategory.PARAGRAPH_SEPARATOR })
-                        return Blocked("A filename cannot be displayed safely for permanent deletion.")
+                        return Blocked(tr("engine.local_queue_deletion.a_filename_cannot_be_displayed_safely_for",
+                            "A filename cannot be displayed safely for permanent deletion."))
                     val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
                     val identity = attrs.fileKey() ?: return unavailable
                     if (!attrs.isRegularFile || attrs.size() < 0 || !unique.add(identity)) return unavailable

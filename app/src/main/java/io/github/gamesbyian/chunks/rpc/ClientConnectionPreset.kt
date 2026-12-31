@@ -1,13 +1,16 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+
 /**
  * O042 / F05.09: a bounded connection preset for a remote client. A preset moves only the client's own peer limits
  * and, where the client reports them, its upload slots; every other setting is left exactly as reviewed. Values are
  * fixed and stated with their reason, never inferred or tuned automatically.
  */
 internal enum class ClientConnectionPreset(
-    val label: String,
-    val reason: String,
+    private val labelMessage: Message,
+    private val reasonMessage: Message,
     /** More only ever raises a limit and leaves an unlimited one alone; Lighter only ever lowers. */
     private val raises: Boolean,
     private val peersGlobal: Long,
@@ -15,10 +18,13 @@ internal enum class ClientConnectionPreset(
     private val slotsGlobal: Long,
     private val slotsPerTorrent: Long
 ) {
-    LIGHTER("Lighter on the client", "Fewer connections and upload slots: less load on the client's CPU, memory " +
-        "and network. Large swarms are usually slower.", false, 100, 30, 8, 3),
-    MORE("More connections", "More connections and upload slots: can help large swarms on a fast connection, and " +
-        "uses more of the client's CPU, memory and network.", true, 800, 150, 30, 8);
+    LIGHTER(message("common.lighter_on_the_client", "Lighter on the client"), message("rpc.client_connection_preset.fewer_connections_and_upload_slots_less_load",
+        "Fewer connections and upload slots: less load on the client's CPU, memory and network. Large swarms are usually slower."), false, 100, 30, 8, 3),
+    MORE(message("common.more_connections", "More connections"), message("rpc.client_connection_preset.more_connections_and_upload_slots_can_help",
+        "More connections and upload slots: can help large swarms on a fast connection, and uses more of the client's CPU, memory and " +
+        "network."), true, 800, 150, 30, 8);
+    val label: String get() = labelMessage.text
+    val reason: String get() = reasonMessage.text
 
     /**
      * The changes this preset makes to [reviewed], in a fixed order, for the limits the client has and only in the

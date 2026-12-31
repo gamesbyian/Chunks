@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * User-created, empty-or-populated Collection *names* on this device.
@@ -170,7 +171,8 @@ internal class CollectionNameRegistry(context: Context) {
     }
 
     private fun key(scope: String): String {
-        require(scope.isNotBlank() && scope.length <= 8192) { "Invalid Collection scope" }
+        require(scope.isNotBlank() && scope.length <= 8192) { tr("collection_name_registry.invalid_collection_scope",
+            "Invalid Collection scope") }
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(scope.toByteArray(Charsets.UTF_8))
         return "scope_" + digest.toHexString()

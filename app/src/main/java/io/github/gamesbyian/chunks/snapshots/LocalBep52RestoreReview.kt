@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.LocalDownloadPlace
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalBep52RestoreReview(
@@ -36,54 +37,72 @@ internal fun LocalBep52RestoreReview(
     }
     var expanded by remember(review) { mutableStateOf(false) }
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Verified v2 or hybrid definition ${index + 1} of ${rows.size}")
+    Text(tr("snapshots.local_bep52_restore_review.verified_v2_or_hybrid_definition_of",
+        "Verified v2 or hybrid definition {index} of {rowsCount}",
+        index + 1, rows.size))
     Text(row.originalName)
-    row.identity.v1?.let { Text("v1 $it") }
-    Text("v2 ${row.identity.v2}")
+    row.identity.v1?.let { Text(tr("common.v1_4", "v1 {value}", it)) }
+    Text(tr("common.v2_2", "v2 {v2}", row.identity.v2))
     ResponsiveActionGroup(maxColumns = 2) { place ->
-        if (index > 0) OutlinedButton(onClick = { index-- }, modifier = place) { Text("Previous definition") }
-        if (index < rows.lastIndex) OutlinedButton(onClick = { index++ }, modifier = place) { Text("Next definition") }
+        if (index > 0) OutlinedButton(onClick = { index-- }, modifier = place) { Text(tr("snapshots.local_bep52_restore_review.previous_definition",
+            "Previous definition")) }
+        if (index < rows.lastIndex) OutlinedButton(onClick = { index++ }, modifier = place) { Text(tr("snapshots.local_bep52_restore_review.next_definition",
+            "Next definition")) }
     }
     if (!review.eligible) {
-        Text("An identity could not be confirmed or overlaps another registration. Restore is unavailable.")
+        Text(tr("snapshots.local_bep52_restore_review.an_identity_could_not_be_confirmed_or",
+            "An identity could not be confirmed or overlaps another registration. Restore is unavailable."))
         return
     }
     if (row.filePriorities != null) {
-        Text("Saved file priorities · ${row.filePriorities.size} files")
+        Text(tr("snapshots.local_bep52_restore_review.saved_file_priorities_files",
+            "Saved file priorities · {filePrioritiesCount} files",
+            row.filePriorities.size))
         if (review.present && reviewPriorities != null) {
             OutlinedButton(onClick = { reviewPriorities(review) }, enabled = ready, modifier = touch) {
-                Text("Check current Local file priorities")
+                Text(tr("snapshots.local_bep52_restore_review.check_current_local_file_priorities", "Check current Local file priorities"))
             }
-        } else Text("Compare again after adding the definition to review file priorities.")
+        } else Text(tr("snapshots.local_bep52_restore_review.compare_again_after_adding_the_definition_to",
+            "Compare again after adding the definition to review file priorities."))
     }
     if (row.displayAlias != null) {
-        Text("Saved display alias · ${row.displayAlias}")
+        Text(tr("snapshots.local_bep52_restore_review.saved_display_alias", "Saved display alias · {displayAlias}", row.displayAlias))
         if (review.present && applyAlias != null) {
-            Text("Apply only this name on this device. An existing alias will be kept. Files stay unchanged.")
-            OutlinedButton(onClick = { applyAlias(review) }, modifier = touch) { Text("Apply saved display alias") }
-        } else Text("Compare again after registering the definition to review the alias separately.")
+            Text(tr("snapshots.local_bep52_restore_review.apply_only_this_name_on_this_device",
+                "Apply only this name on this device. An existing alias will be kept. Files stay unchanged."))
+            OutlinedButton(onClick = { applyAlias(review) }, modifier = touch) { Text(tr("snapshots.local_bep52_restore_review.apply_saved_display_alias",
+                "Apply saved display alias")) }
+        } else Text(tr("snapshots.local_bep52_restore_review.compare_again_after_registering_the_definition_to",
+            "Compare again after registering the definition to review the alias separately."))
     }
     if (!expanded) {
         OutlinedButton(onClick = { expanded = true }, modifier = touch) {
-            Text(if (review.present) "Review previous stopped restore" else "Review stopped restore")
+            Text(if (review.present) tr("snapshots.local_bep52_restore_review.review_previous_stopped_restore",
+                "Review previous stopped restore") else tr("snapshots.local_bep52_restore_review.review_stopped_restore",
+                "Review stopped restore"))
         }
         return
     }
-    Text("This device · ${place.title}\n${place.root.path}")
-    Text("Only the original torrent definition is restored. It may contain private tracker addresses and passkeys. " +
-        "Historical paths, payload files and settings are excluded. No download or Start is requested.")
+    Text(tr("snapshots.local_bep52_restore_review.this_device", "This device · {placeTitle}\n{path}", place.title, place.root.path))
+    Text(tr("snapshots.local_bep52_restore_review.only_the_original_torrent_definition_is_restored",
+        "Only the original torrent definition is restored. It may contain private tracker addresses and passkeys. Historical paths, " +
+        "payload files and settings are excluded. No download or Start is requested."))
     if (!review.present) {
-        Text("A durable record is saved before the Add. An interrupted Add is never repeated automatically.")
+        Text(tr("snapshots.local_bep52_restore_review.a_durable_record_is_saved_before_the",
+            "A durable record is saved before the Add. An interrupted Add is never repeated automatically."))
         OutlinedButton(modifier = touch, onClick = { expanded = false; submit(review, false) }) {
-            GlyphLabel(R.drawable.chunks_glyph_restore, "Restore this definition stopped")
+            GlyphLabel(R.drawable.chunks_glyph_restore, tr("snapshots.local_bep52_restore_review.restore_this_definition_stopped",
+                "Restore this definition stopped"))
         }
     }
-    Text("Check an earlier attempt against the current identity and folder without sending another Add.")
+    Text(tr("snapshots.local_bep52_restore_review.check_an_earlier_attempt_against_the_current",
+        "Check an earlier attempt against the current identity and folder without sending another Add."))
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(modifier = place, onClick = { expanded = false; submit(review, true) }) {
-            Text("Check previous restore only")
+            Text(tr("snapshots.local_bep52_restore_review.check_previous_restore_only", "Check previous restore only"))
         }
-        OutlinedButton(modifier = place, onClick = { expanded = false }) { Text("Cancel restore review") }
+        OutlinedButton(modifier = place, onClick = { expanded = false }) { Text(tr("snapshots.local_bep52_restore_review.cancel_restore_review",
+            "Cancel restore review")) }
     }
 }
 
@@ -101,37 +120,48 @@ internal fun LocalBep52GroupReview(
     }
     val touch = Modifier.heightIn(min = 48.dp)
     if (group.canInspect) {
-        Text("Check all ${group.definitions.size} v2 and hybrid definitions against previous restores " +
-            "in ${place.root.path}, including transfers already present. No Add or file changes.")
+        Text(tr("snapshots.local_bep52_restore_review.check_all_v2_and_hybrid_definitions_against",
+            "Check all {definitionsCount} v2 and hybrid definitions against previous restores in {path}, including transfers already " +
+            "present. No Add or file changes.",
+            group.definitions.size, place.root.path))
         OutlinedButton(enabled = ready, modifier = touch, onClick = {
             if (ready) submit(group, true)
-        }) { Text("Check previous restores only") }
+        }) { Text(tr("snapshots.local_bep52_restore_review.check_previous_restores_only", "Check previous restores only")) }
     }
     if (!group.eligible) return
     var expanded by remember(group) { mutableStateOf(false) }
     if (!expanded) {
         OutlinedButton(enabled = ready, modifier = touch, onClick = { expanded = true }) {
-            Text("Review ${group.rows.size} missing v2 and hybrid definitions")
+            Text(tr("snapshots.local_bep52_restore_review.review_missing_v2_and_hybrid_definitions",
+                "Review {rowsCount} missing v2 and hybrid definitions",
+                group.rows.size))
         }
         return
     }
-    Text("Restore stopped on this device · ${place.title}\n${place.root.path}")
+    Text(tr("snapshots.local_bep52_restore_review.restore_stopped_on_this_device",
+        "Restore stopped on this device · {placeTitle}\n{path}",
+        place.title, place.root.path))
     for ((index, row) in group.rows.withIndex()) {
         Text("${index + 1}. ${row.originalName}")
-        row.identity.v1?.let { Text("v1 · $it") }
-        Text("v2 · ${row.identity.v2}")
+        row.identity.v1?.let { Text(tr("common.v1", "v1 · {value}", it)) }
+        Text(tr("common.v2", "v2 · {v2}", row.identity.v2))
     }
-    Text("These definitions may contain private trackers and passkeys. Choose a folder without existing targets. " +
-        "No files, historical paths, settings or Start commands are included.")
-    Text("Each transfer is checked separately. If one cannot be confirmed, earlier registrations remain. " +
-        "Compare again and check previous restores individually. No automatic retry.")
+    Text(tr("snapshots.local_bep52_restore_review.these_definitions_may_contain_private_trackers_and",
+        "These definitions may contain private trackers and passkeys. Choose a folder without existing targets. No files, historical " +
+        "paths, settings or Start commands are included."))
+    Text(tr("snapshots.local_bep52_restore_review.each_transfer_is_checked_separately_if_one",
+        "Each transfer is checked separately. If one cannot be confirmed, earlier registrations remain. Compare again and check " +
+        "previous restores individually. No automatic retry."))
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(enabled = ready, modifier = place, onClick = {
             if (expanded && ready) {
                 expanded = false
                 submit(group, false)
             }
-        }) { Text("Restore these ${group.rows.size} definitions stopped") }
-        OutlinedButton(modifier = place, onClick = { expanded = false }) { Text("Cancel group review") }
+        }) { Text(tr("snapshots.local_bep52_restore_review.restore_these_definitions_stopped",
+            "Restore these {rowsCount} definitions stopped",
+            group.rows.size)) }
+        OutlinedButton(modifier = place, onClick = { expanded = false }) { Text(tr("snapshots.local_bep52_restore_review.cancel_group_review",
+            "Cancel group review")) }
     }
 }

@@ -8,6 +8,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Isolated, read-only qBittorrent WebUI API v2 probe. It cannot perform
@@ -87,31 +88,38 @@ internal class QBittorrentReadOnlyRpc(
     /** One login. Repeat inventory only for declared BEP 52 registrations, without exporting private definitions. */
     suspend fun inspect(): Snapshot = withContext(Dispatchers.IO) {
         val sessionCookie = loginOnce()
-        val version = text(read("app/version", sessionCookie), "application version", 128)
-        val webApiVersion = text(read("app/webapiVersion", sessionCookie), "WebUI API version", 64)
+        val version = text(read("app/version", sessionCookie), tr("rpc.q_bittorrent_read_only_rpc.application_version",
+            "application version"), 128)
+        val webApiVersion = text(read("app/webapiVersion", sessionCookie), tr("rpc.q_bittorrent_read_only_rpc.webui_api_version",
+            "WebUI API version"), 64)
         val body = read("torrents/info", sessionCookie)
         val rows = ExactRpcJson.arrayBody(body)
-        if (rows.length() > 50_000) throw IOException("qBittorrent inventory exceeds safety limit")
+        if (rows.length() > 50_000) throw IOException(tr("common.qbittorrent_inventory_exceeds_safety_limit",
+            "qBittorrent inventory exceeds safety limit"))
         val reported = QBittorrentReportedIdentity.roster(rows)
         if (reported.isNotEmpty()) {
             val after = ExactRpcJson.arrayBody(read("torrents/info", sessionCookie))
             if (after.length() > 50_000 || reported != QBittorrentReportedIdentity.roster(after))
-                throw IOException("qBittorrent registrations changed during inventory")
+                throw IOException(tr("rpc.q_bittorrent_read_only_rpc.qbittorrent_registrations_changed_during_inventory",
+                    "qBittorrent registrations changed during inventory"))
         }
         val seen = HashSet<String>()
         val torrents = (0 until rows.length()).map { index ->
             val row = rows.opt(index) as? JSONObject
-                ?: throw IOException("Invalid qBittorrent inventory row")
+                ?: throw IOException(tr("rpc.q_bittorrent_read_only_rpc.invalid_qbittorrent_inventory_row",
+                    "Invalid qBittorrent inventory row"))
             val hash = requiredText(row, "hash", 64).lowercase()
             if (!HASH.matches(hash) || !seen.add(hash)) {
-                throw IOException("Ambiguous qBittorrent torrent identity")
+                throw IOException(tr("rpc.q_bittorrent_read_only_rpc.ambiguous_qbittorrent_torrent_identity",
+                    "Ambiguous qBittorrent torrent identity"))
             }
             Torrent(
                 hash = hash,
                 name = requiredText(row, "name", 2048),
                 state = requiredText(row, "state", 128),
                 selectedSizeBytes = nonnegative(row, "size")
-                    ?: throw IOException("Missing qBittorrent selected size"),
+                    ?: throw IOException(tr("rpc.q_bittorrent_read_only_rpc.missing_qbittorrent_selected_size",
+                        "Missing qBittorrent selected size")),
                 // Real qBittorrent (4.6.3) reports total_size -1 while a magnet
                 // has no metadata yet: that is "not known", not corruption.
                 totalSizeBytes = nonnegativeOrUnknown(row, "total_size"),
@@ -143,7 +151,8 @@ internal class QBittorrentReadOnlyRpc(
     private suspend fun loginOnce(): String {
         if (auth.username.isBlank() || auth.username.length > 256 ||
             auth.username.any { it.isISOControl() } ||
-            auth.password.isEmpty()) throw IOException("Missing or invalid qBittorrent login")
+            auth.password.isEmpty()) throw SignInProblem(tr("rpc.q_bittorrent_read_only_rpc.missing_or_invalid_qbittorrent_login",
+                "Missing or invalid qBittorrent login"))
         val form = "username=" + URLEncoder.encode(auth.username, "UTF-8") +
             "&password=" + URLEncoder.encode(auth.password, "UTF-8")
         val response = wire.exchange(Request(
@@ -155,12 +164,13 @@ internal class QBittorrentReadOnlyRpc(
             (response.status == 204 && response.body.isBlank())
         if (!accepted) {
             // Fixed, credential-free reasons; 5.x answers failed logins 401.
-            throw IOException("qBittorrent authentication refused (" + when {
-                response.status == 200 -> "credentials rejected"
-                response.status == 401 -> "401 unauthorized"
-                response.status == 403 -> "403 forbidden, possibly too many failed logins"
-                else -> "HTTP " + response.status
-            } + ")")
+            throw SignInProblem(tr("common.qbittorrent_authentication_refused", "qBittorrent authentication refused ({detail})", when {
+                response.status == 200 -> tr("common.credentials_rejected", "credentials rejected")
+                response.status == 401 -> tr("common.401_unauthorized", "401 unauthorized")
+                response.status == 403 -> tr("common.403_forbidden_possibly_too_many_failed_logins",
+                    "403 forbidden, possibly too many failed logins")
+                else -> tr("common.http", "HTTP {status}", response.status)
+            }))
         }
         // Modern qBittorrent names the cookie QBT_SID_<WebUIPort> to
         // distinguish parallel WebUI daemons on one origin; older versions
@@ -174,7 +184,7 @@ internal class QBittorrentReadOnlyRpc(
             if (name == "SID" || PORT_COOKIE.matches(name)) name to value else null
         }
         if (sessionCookies.size != 1 || !SID.matches(sessionCookies.single().second)) {
-            throw IOException("qBittorrent session cookie missing or invalid")
+            throw IOException(tr("common.qbittorrent_session_cookie_missing_or_invalid", "qBittorrent session cookie missing or invalid"))
         }
         return sessionCookies.single().let { (name, value) -> name + "=" + value }
     }
@@ -183,9 +193,10 @@ internal class QBittorrentReadOnlyRpc(
         val response = wire.exchange(Request(endpoint(method), "GET", null, origin, sessionCookie))
         if (response.status != 200) {
             throw if (response.status in 100..599) RpcHttpStatusException(response.status)
-            else IOException("Invalid qBittorrent HTTP response")
+            else IOException(tr("rpc.q_bittorrent_read_only_rpc.invalid_qbittorrent_http_response", "Invalid qBittorrent HTTP response"))
         }
-        if (response.body.length > CLIENT_REPLY_MAX) throw IOException("qBittorrent reply too large")
+        if (response.body.length > CLIENT_REPLY_MAX) throw IOException(tr("rpc.q_bittorrent_read_only_rpc.qbittorrent_reply_too_large",
+            "qBittorrent reply too large"))
         return response.body
     }
 
@@ -195,21 +206,23 @@ internal class QBittorrentReadOnlyRpc(
     private fun text(body: String, label: String, maxLength: Int): String {
         val value = body.trim()
         if (value.length !in 1..maxLength || value.any { it.isISOControl() }) {
-            throw IOException("Invalid qBittorrent $label")
+            throw IOException(tr("rpc.q_bittorrent_read_only_rpc.invalid_qbittorrent", "Invalid qBittorrent {label}", label))
         }
         return value
     }
 
     private fun requiredText(row: JSONObject, name: String, maxLength: Int): String =
         optionalText(row, name, maxLength)?.takeIf { it.isNotBlank() }
-            ?: throw IOException("Invalid qBittorrent inventory text")
+            ?: throw IOException(tr("rpc.q_bittorrent_read_only_rpc.invalid_qbittorrent_inventory_text",
+                "Invalid qBittorrent inventory text"))
 
     private fun optionalText(row: JSONObject, name: String, maxLength: Int): String? {
         if (!row.has(name) || row.isNull(name)) return null
         val value = row.opt(name) as? String
-            ?: throw IOException("Invalid qBittorrent inventory text")
+            ?: throw IOException(tr("rpc.q_bittorrent_read_only_rpc.invalid_qbittorrent_inventory_text",
+                "Invalid qBittorrent inventory text"))
         if (value.length > maxLength || value.any { it.isISOControl() }) {
-            throw IOException("Invalid qBittorrent inventory text")
+            throw IOException(tr("rpc.q_bittorrent_read_only_rpc.invalid_qbittorrent_inventory_text", "Invalid qBittorrent inventory text"))
         }
         return value
     }
@@ -232,9 +245,11 @@ internal class QBittorrentReadOnlyRpc(
     private fun nonnegative(row: JSONObject, name: String): Long? {
         if (!row.has(name) || row.isNull(name)) return null
         val value = row.opt(name) as? Number
-            ?: throw IOException("Invalid qBittorrent inventory counter")
+            ?: throw IOException(tr("rpc.q_bittorrent_read_only_rpc.invalid_qbittorrent_inventory_counter",
+                "Invalid qBittorrent inventory counter"))
         return value.toString().toLongOrNull()?.takeIf { it >= 0 }
-            ?: throw IOException("Invalid qBittorrent inventory counter")
+            ?: throw IOException(tr("rpc.q_bittorrent_read_only_rpc.invalid_qbittorrent_inventory_counter",
+                "Invalid qBittorrent inventory counter"))
     }
 
     internal companion object {
@@ -245,19 +260,21 @@ internal class QBittorrentReadOnlyRpc(
 
         fun validateRoot(raw: String): URI {
             val uri = try { URI(raw) } catch (_: Exception) {
-                throw IllegalArgumentException("Invalid qBittorrent web root")
+                throw IllegalArgumentException(tr("rpc.q_bittorrent_read_only_rpc.invalid_qbittorrent_web_root",
+                    "Invalid qBittorrent web root"))
             }
             val loopback = uri.host in setOf("localhost", "127.0.0.1", "::1", "[::1]")
             val path = uri.rawPath.orEmpty()
             require(uri.scheme.equals("https", true) ||
                 (uri.scheme.equals("http", true) && loopback)) {
-                "qBittorrent requires HTTPS except for loopback testing"
+                tr("rpc.q_bittorrent_read_only_rpc.qbittorrent_requires_https_except_for_loopback_testing",
+                    "qBittorrent requires HTTPS except for loopback testing")
             }
             require(!uri.host.isNullOrBlank() && uri.userInfo == null &&
                 uri.rawQuery == null && uri.rawFragment == null &&
                 path.startsWith("/") && path.endsWith("/") && path.length in 1..2048 &&
                 stableRemoteMountPath(path)) {
-                "Invalid or ambiguous qBittorrent web root"
+                tr("rpc.q_bittorrent_read_only_rpc.invalid_or_ambiguous_qbittorrent_web_root", "Invalid or ambiguous qBittorrent web root")
             }
             return uri
         }
@@ -275,9 +292,11 @@ internal class QBittorrentReadOnlyRpc(
                     val limit = request.maxResponseBytes ?: if (request.searchBounded) MAX_BODY else CLIENT_REPLY_MAX
                     response.body.byteStream().readAtMost(limit + 1).also {
                         if (it.size > limit) when {
-                            request.maxResponseBytes != null -> throw IOException("qBittorrent response exceeded its expected size")
+                            request.maxResponseBytes != null -> throw IOException(tr("common.qbittorrent_response_exceeded_its_expected_size",
+                                "qBittorrent response exceeded its expected size"))
                             request.searchBounded -> throw FileSearchLimitReached()
-                            else -> throw IOException("qBittorrent reply too large")
+                            else -> throw IOException(tr("rpc.q_bittorrent_read_only_rpc.qbittorrent_reply_too_large",
+                                "qBittorrent reply too large"))
                         }
                     }
                 } else ByteArray(0)
@@ -288,7 +307,7 @@ internal class QBittorrentReadOnlyRpc(
         } catch (limit: FileSearchLimitReached) {
             throw limit
         } catch (failure: IOException) {
-            throw TransportFailure.wrap("qBittorrent connection or response failed", failure)
+            throw TransportFailure.wrap(tr("common.qbittorrent_connection_or_response_failed", "qBittorrent connection or response failed"), failure)
         }
     }
 }

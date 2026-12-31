@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.media.Json
 import java.time.Instant
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** This comparison grants no network access, completion milestone or sender identity. */
 internal object BrowserReceiptCheck {
@@ -33,7 +34,7 @@ internal object BrowserReceiptCheck {
         val expected = when (row["expectedChecksumMatched"]) {
             Json.Bool(true) -> true
             Json.Null -> false
-            else -> error("Unknown checksum claim")
+            else -> error(tr("create.browser_receipt_check.unknown_checksum_claim", "Unknown checksum claim"))
         }
         Comparison(hash == plan.hash, size == plan.size, sha == digest, reused, time, expected)
     }.getOrNull()
@@ -43,22 +44,31 @@ internal object BrowserReceiptCheck {
 internal fun BrowserReceiptReview(plan: BrowserSeederExport, current: () -> Boolean) {
     var expanded by remember(plan) { mutableStateOf(false) }
     OutlinedButton({ if (current()) expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (expanded) "Clear and close comparison" else "Compare a browser receipt…")
+        Text(if (expanded) tr("create.browser_receipt_check.clear_and_close_comparison", "Clear and close comparison") else tr("create.browser_receipt_check.compare_a_browser_receipt",
+            "Compare a browser receipt…"))
     }
     if (!expanded) return
     var input by remember(plan) { mutableStateOf("") }
-    Text("Ask the recipient for the browser’s connection receipt. This unsigned report can be edited. " +
-        "Matching values cannot prove who received or saved a file. Comparison stays on this device.")
+    Text(tr("create.browser_receipt_check.ask_the_recipient_for_the_browsers_connection",
+        "Ask the recipient for the browser’s connection receipt. This unsigned report can be edited. Matching values cannot prove who " +
+        "received or saved a file. Comparison stays on this device."))
     OutlinedTextField(input, { if (current()) input = it.take(2049) },
-        label = { Text("Paste connection receipt JSON") }, maxLines = 6)
+        label = { Text(tr("create.browser_receipt_check.paste_connection_receipt_json", "Paste connection receipt JSON")) }, maxLines = 6)
     if (input.isBlank()) return
     val result = remember(input, plan) { BrowserReceiptCheck.compare(plan, input) }
     if (result == null) {
-        Text("Cannot read this receipt. Paste the complete Chunks browser connection report.")
+        Text(tr("create.browser_receipt_check.cannot_read_this_receipt_paste_the_complete",
+            "Cannot read this receipt. Paste the complete Chunks browser connection report."))
         return
     }
     fun match(same: Boolean) = if (same) "matches" else "differs"
-    Text("V1 hash ${match(result.sameTopic)} · file size ${match(result.sameLength)} · file SHA-256 ${match(result.sameDigest)}")
-    Text("Browser reports ${result.previouslyChecked} bytes already checked before connecting. Reported time · ${result.time}")
-    Text(if (result.expected) "Browser reports a matching expected SHA-256." else "No expected SHA-256 was supplied to the browser.")
+    Text(tr("create.browser_receipt_check.v1_hash_file_size_file_sha_256",
+        "V1 hash {match} · file size {match2} · file SHA-256 {match3}",
+        match(result.sameTopic), match(result.sameLength), match(result.sameDigest)))
+    Text(tr("create.browser_receipt_check.browser_reports_bytes_already_checked_before_connecting",
+        "Browser reports {previouslyChecked} bytes already checked before connecting. Reported time · {time}",
+        result.previouslyChecked, result.time))
+    Text(if (result.expected) tr("create.browser_receipt_check.browser_reports_a_matching_expected_sha_256",
+        "Browser reports a matching expected SHA-256.") else tr("create.browser_receipt_check.no_expected_sha_256_was_supplied_to",
+        "No expected SHA-256 was supplied to the browser."))
 }

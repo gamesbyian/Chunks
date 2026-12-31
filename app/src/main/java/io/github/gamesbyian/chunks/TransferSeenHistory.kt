@@ -45,20 +45,29 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A difference between two complete lists of one client. Fixed words only. */
-internal enum class TransferSeenEvent(val label: String) {
-    FINISHED("Finished downloading"), FAILED("The client reported an error"), RECOVERED("The error is gone"),
-    STARTED("Started"), STOPPED("Stopped"), ADDED("Added to the client"), REMOVED("No longer on the client"),
-    MANY("Many transfers appeared or disappeared at once")
+internal enum class TransferSeenEvent(private val labelMessage: Message) {
+    FINISHED(message("transfer_seen_history.finished_downloading", "Finished downloading")), FAILED(message("transfer_seen_history.the_client_reported_an_error", "The client reported an error")), RECOVERED(message("transfer_seen_history.the_error_is_gone",
+        "The error is gone")),
+    STARTED(message("common.started", "Started")), STOPPED(message("common.stopped_2", "Stopped")), ADDED(message("transfer_seen_history.added_to_the_client", "Added to the client")), REMOVED(message("transfer_seen_history.no_longer_on_the_client",
+        "No longer on the client")),
+    MANY(message("transfer_seen_history.many_transfers_appeared_or_disappeared_at_once", "Many transfers appeared or disappeared at once"));
+    val label: String get() = labelMessage.text
 }
 
 /** What this device's own command history says about the time between the two lists. Only [NOT_CHUNKS] is a conclusion. */
-internal enum class TransferSeenCause(val label: String) {
-    THIS_TRANSFER("Chunks sent a command for it in that time"),
-    THIS_CLIENT("Chunks sent this client other commands in that time"),
-    NOT_CHUNKS("inferred: not Chunks on this device, which sent this client nothing in that time"),
-    UNKNOWN("cause not known")
+internal enum class TransferSeenCause(private val labelMessage: Message) {
+    THIS_TRANSFER(message("transfer_seen_history.chunks_sent_a_command_for_it_in", "Chunks sent a command for it in that time")),
+    THIS_CLIENT(message("transfer_seen_history.chunks_sent_this_client_other_commands_in",
+        "Chunks sent this client other commands in that time")),
+    NOT_CHUNKS(message("transfer_seen_history.inferred_not_chunks_on_this_device_which",
+        "inferred: not Chunks on this device, which sent this client nothing in that time")),
+    UNKNOWN(message("transfer_seen_history.cause_not_known", "cause not known"));
+    val label: String get() = labelMessage.text
 }
 
 /** [transfer] and [environment] are the private digests of [TransferAction]. The change happened after [since] and by [at]. */
@@ -257,8 +266,10 @@ internal fun TransferSeen.line(time: (Long) -> String = ::outcomeTime): String =
 internal fun seenReport(rows: List<TransferSeen>): String? {
     if (rows.isEmpty()) return null
     return buildList {
-        add("Changes seen in saved clients' lists")
-        add("Compared on this device. Each change happened between the two UTC times. \"Inferred\" is a conclusion, not something a client reported.")
+        add(tr("transfer_seen_history.changes_seen_in_saved_clients_lists", "Changes seen in saved clients' lists"))
+        add(tr("transfer_seen_history.compared_on_this_device_each_change_happened",
+            "Compared on this device. Each change happened between the two UTC times. \"Inferred\" is a conclusion, not something a " +
+            "client reported."))
         rows.asReversed().forEach { row -> add(row.line { Instant.ofEpochMilli(it).toString() }) }
     }.joinToString("\n")
 }
@@ -290,8 +301,9 @@ internal fun TransferSeenSection(key: UnifiedTransferKey, copyOwner: DetailCopyO
     val lines = rows.takeLast(20).asReversed().map { it.line() }
     Card(Modifier.fillMaxWidth().testTag(SEEN_HISTORY_TAG)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Changes in the client's list", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Text("Each change happened between the two times, whoever made it.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("transfer_seen_history.changes_in_the_clients_list", "Changes in the client's list"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+            Text(tr("transfer_seen_history.each_change_happened_between_the_two_times",
+                "Each change happened between the two times, whoever made it."), style = MaterialTheme.typography.bodySmall)
             SelectableDetailText(copyOwner, lines) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -325,33 +337,46 @@ internal fun TransferSeenHistoryOptions() {
         erasing = null
         scope.launch {
             try {
-                notice = if (withContext(Dispatchers.IO) { work() }) done else "The change could not be saved."
+                notice = if (withContext(Dispatchers.IO) { work() }) done else tr("common.the_change_could_not_be_saved",
+                    "The change could not be saved.")
             } finally { busy = false }
         }
     }
-    fun turn(on: Boolean) = change(if (on) "Changes will be recorded from the next list." else "Recording stopped and the record was erased.") {
+    fun turn(on: Boolean) = change(if (on) tr("transfer_seen_history.changes_will_be_recorded_from_the_next",
+        "Changes will be recorded from the next list.") else tr("transfer_seen_history.recording_stopped_and_the_record_was_erased",
+        "Recording stopped and the record was erased.")) {
         store.setEnabled(on) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Changes seen on saved clients", style = MaterialTheme.typography.titleMedium)
-        Text("Compares each client's list with the one before it, also after Chunks was closed. It records transfers that finished, failed, " +
-            "started, stopped, appeared or disappeared, and says when Chunks on this device was not the cause. Up to ${TransferSeenStore.MAX_ROWS} " +
-            "changes for 30 days, on this device only, without names, addresses or folders.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("transfer_seen_history.changes_seen_on_saved_clients", "Changes seen on saved clients"), style = MaterialTheme.typography.titleMedium)
+        Text(tr("transfer_seen_history.compares_each_clients_list_with_the_one",
+            "Compares each client's list with the one before it, also after Chunks was closed. It records transfers that finished, " +
+            "failed, started, stopped, appeared or disappeared, and says when Chunks on this device was not the cause. Up to " +
+            "{maxROWS} changes for 30 days, on this device only, without names, addresses or folders.",
+            TransferSeenStore.MAX_ROWS), style = MaterialTheme.typography.bodySmall)
         val on = enabled
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$SEEN_HISTORY_TAG.enabled").toggleable(
             value = on == true, enabled = on != null && !busy, role = Role.Switch,
             onValueChange = { next -> if (next || rows.isEmpty()) turn(next) else erasing = true }), verticalAlignment = Alignment.CenterVertically) {
-            Text("Record changes", Modifier.weight(1f))
+            Text(tr("transfer_seen_history.record_changes", "Record changes"), Modifier.weight(1f))
             ChunksSwitch(identity = "record-changes", checked = on == true, onCheckedChange = null, enabled = on != null && !busy)
         }
-        if (on == true && rows.isEmpty()) Text("No changes recorded.", style = MaterialTheme.typography.bodyMedium)
+        if (on == true && rows.isEmpty()) Text(tr("transfer_seen_history.no_changes_recorded", "No changes recorded."), style = MaterialTheme.typography.bodyMedium)
         SeenHistoryReview(rows, reviewing) { reviewing = it }
         if (rows.isNotEmpty() && erasing == null) OutlinedButton(onClick = { erasing = false }, enabled = !busy,
-            modifier = button.testTag("$SEEN_HISTORY_TAG.clear")) { Text("Clear recorded changes…") }
+            modifier = button.testTag("$SEEN_HISTORY_TAG.clear")) { Text(tr("transfer_seen_history.clear_recorded_changes",
+                "Clear recorded changes…")) }
         erasing?.let { stop ->
-            Text(if (stop) "Stop recording and erase all ${rows.size} recorded changes?" else "Erase all ${rows.size} recorded changes?")
-            LocalTransferConfirmationActions(confirmLabel = if (stop) "Stop and erase" else "Erase changes", cancelLabel = "Cancel", enabled = !busy,
-                onConfirm = { if (stop) turn(false) else change("Recorded changes erased.") { store.clear() } }, onCancel = { erasing = null })
+            Text(if (stop) tr("transfer_seen_history.stop_recording_and_erase_all_recorded_changes",
+                "Stop recording and erase all {rowsCount} recorded changes?",
+                rows.size) else tr("transfer_seen_history.erase_all_recorded_changes",
+                "Erase all {rowsCount} recorded changes?",
+                rows.size))
+            LocalTransferConfirmationActions(confirmLabel = if (stop) tr("transfer_seen_history.stop_and_erase", "Stop and erase") else tr("transfer_seen_history.erase_changes",
+                "Erase changes"), cancelLabel = tr("common.cancel",
+                "Cancel"), enabled = !busy,
+                onConfirm = { if (stop) turn(false) else change(tr("transfer_seen_history.recorded_changes_erased",
+                    "Recorded changes erased.")) { store.clear() } }, onCancel = { erasing = null })
         }
         notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
@@ -361,10 +386,13 @@ internal fun TransferSeenHistoryOptions() {
 private fun SeenHistoryReview(rows: List<TransferSeen>, open: Boolean, onOpen: (Boolean) -> Unit) {
     val report = remember(rows) { seenReport(rows) } ?: return
     OutlinedButton(onClick = { onOpen(!open) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$SEEN_HISTORY_TAG.review")) {
-        Text(if (open) "Close recorded changes" else "Review recorded changes (${rows.size})")
+        Text(if (open) tr("transfer_seen_history.close_recorded_changes", "Close recorded changes") else tr("transfer_seen_history.review_recorded_changes",
+            "Review recorded changes ({rowsCount})",
+            rows.size))
     }
     if (!open) return
     val clipboard = rememberInformationClipboard(report, sensitive = true) { true }
     SelectableInformation(clipboard) { Text(report, style = MaterialTheme.typography.bodyMedium) }
-    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy recorded changes") }
+    OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("transfer_seen_history.copy_recorded_changes",
+        "Copy recorded changes")) }
 }

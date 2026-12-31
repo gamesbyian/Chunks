@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalVerifiedInfohashReview(
@@ -51,14 +52,16 @@ internal fun LocalVerifiedInfohashReview(
                     val result = withContext(Dispatchers.IO) { read(provider()) }
                     if (allowed()) {
                         observed = result
-                        if (result == null) status = "Full infohashes are unavailable for this registration."
+                        if (result == null) status = tr("local_verified_infohash_review.full_infohashes_are_unavailable_for_this_registration",
+                            "Full infohashes are unavailable for this registration.")
                     }
                 } finally {
                     reading = false
                 }
             }
         }, enabled = !reading && allowed(), modifier = action) {
-            Text(if (reading) "Checking full infohashes…" else "Check full infohashes")
+            Text(if (reading) tr("local_verified_infohash_review.checking_full_infohashes", "Checking full infohashes…") else tr("local_verified_infohash_review.check_full_infohashes",
+                "Check full infohashes"))
         }
         status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val reviewed = observed
@@ -68,7 +71,9 @@ internal fun LocalVerifiedInfohashReview(
             val digests = listOfNotNull(reviewed.identity.v1?.let { "v1" to it }, reviewed.identity.v2?.let { "v2" to it })
             SelectableInformation(clipboard) {
                 Column {
-                    digests.forEach { (version, hash) -> Text("$version infohash · $hash") }
+                    digests.forEach { (version, hash) -> Text(tr("local_verified_infohash_review.infohash",
+                        "{version} infohash · {hash}",
+                        version, hash)) }
                 }
             }
             OutlinedButton(onClick = {
@@ -82,10 +87,12 @@ internal fun LocalVerifiedInfohashReview(
                             if (read(port) != reviewed) null else port?.recoveryRecord(reviewed)
                         }
                         if (current()) status = result?.report()
-                            ?: "No matching saved recovery record could be confirmed. Nothing was changed."
+                            ?: tr("local_verified_infohash_review.no_matching_saved_recovery_record_could_be",
+                                "No matching saved recovery record could be confirmed. Nothing was changed.")
                     } finally { reading = false }
                 }
-            }, enabled = !reading, modifier = action) { Text("Check saved recovery record") }
+            }, enabled = !reading, modifier = action) { Text(tr("local_verified_infohash_review.check_saved_recovery_record",
+                "Check saved recovery record")) }
             LocalWantedMagnetReview(reviewed, { provider() }) { current() && !reading }
             if (reviewed.identity.v2 != null && reviewedRegistration != null) {
                 if (reviewed.identity.v1 != null &&
@@ -107,7 +114,8 @@ internal fun LocalVerifiedInfohashReview(
                                     if (latest == reviewed) clipboard.copy(hash)
                                     else {
                                         observed = null
-                                        status = "The registration changed. Check its full infohashes again."
+                                        status = tr("local_verified_infohash_review.the_registration_changed_check_its_full_infohashes",
+                                            "The registration changed. Check its full infohashes again.")
                                     }
                                 }
                             } finally {
@@ -115,7 +123,9 @@ internal fun LocalVerifiedInfohashReview(
                             }
                         }
                     }
-                }, enabled = !reading, modifier = action) { Text("Copy $version infohash") }
+                }, enabled = !reading, modifier = action) { Text(tr("local_verified_infohash_review.copy_infohash",
+                    "Copy {version} infohash",
+                    version)) }
             }
         }
     }
@@ -154,15 +164,20 @@ private fun EarlierLocalAliasReview(
                     }
                     if (!current()) return@launch
                     choice = observed?.second
-                    if (observed == null) message = "The transfer changed. Check its full infohashes again."
-                    else if (choice == null) message = "No earlier name is available to copy. Existing names are kept."
+                    if (observed == null) message = tr("local_verified_infohash_review.the_transfer_changed_check_its_full_infohashes",
+                        "The transfer changed. Check its full infohashes again.")
+                    else if (choice == null) message = tr("local_verified_infohash_review.no_earlier_name_is_available_to_copy",
+                        "No earlier name is available to copy. Existing names are kept.")
                 } else {
                     val copied = withContext(Dispatchers.IO) { apply(store, candidate) { isActive && current() } }
                     if (!current()) return@launch
                     message = when (copied) {
-                        true -> "Copied the display name. The earlier name was kept."
-                        false -> "The copy could not be confirmed. Check both names before trying again."
-                        null -> "The transfer changed. Check its full infohashes again."
+                        true -> tr("local_verified_infohash_review.copied_the_display_name_the_earlier_name",
+                            "Copied the display name. The earlier name was kept.")
+                        false -> tr("local_verified_infohash_review.the_copy_could_not_be_confirmed_check",
+                            "The copy could not be confirmed. Check both names before trying again.")
+                        null -> tr("local_verified_infohash_review.the_transfer_changed_check_its_full_infohashes",
+                            "The transfer changed. Check its full infohashes again.")
                     }
                 }
             } finally { busy = false }
@@ -172,17 +187,20 @@ private fun EarlierLocalAliasReview(
     val candidate = choice
     if (candidate == null) {
         OutlinedButton(onClick = { check(null) }, enabled = !busy, modifier = touch) {
-            Text("Review earlier Local display name")
+            Text(tr("local_verified_infohash_review.review_earlier_local_display_name", "Review earlier Local display name"))
         }
     } else {
-        Text("Earlier name saved for this v1 hash: ${candidate.label}")
-        Text("It may belong to an earlier registration. Copy it to this hybrid transfer only if you recognize it. " +
-            "The earlier record and files stay unchanged.")
+        Text(tr("local_verified_infohash_review.earlier_name_saved_for_this_v1_hash",
+            "Earlier name saved for this v1 hash: {candidateLabel}",
+            candidate.label))
+        Text(tr("local_verified_infohash_review.it_may_belong_to_an_earlier_registration",
+            "It may belong to an earlier registration. Copy it to this hybrid transfer only if you recognize it. The earlier record " +
+            "and files stay unchanged."))
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = { check(candidate) }, enabled = !busy, modifier = place) {
-                Text("Copy name to this hybrid transfer")
+                Text(tr("local_verified_infohash_review.copy_name_to_this_hybrid_transfer", "Copy name to this hybrid transfer"))
             }
-            OutlinedButton(onClick = { choice = null }, enabled = !busy, modifier = place) { Text("Cancel") }
+            OutlinedButton(onClick = { choice = null }, enabled = !busy, modifier = place) { Text(tr("common.cancel", "Cancel")) }
         }
     }
     if (message.isNotEmpty()) Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -218,10 +236,12 @@ internal fun LocalStartReceiptReview(
                 checking = false
             }
         }
-    }) { Text(if (checking) "Checking transfer…" else if (receipt.ticket.kind == ProtocolOperationKind.START)
-        "Check transfer without starting" else if (receipt.ticket.kind == ProtocolOperationKind.FILE_PRIORITIES)
-        "Check transfer without changing files" else if (receipt.ticket.kind == ProtocolOperationKind.FULL_REMOVE_JOB)
-        "Check transfer without removing it" else "Check transfer without changing queue") }
-    if (failed) Text("Could not confirm this registration. Refresh Transfers and check again.",
+    }) { Text(if (checking) tr("local_verified_infohash_review.checking_transfer", "Checking transfer…") else if (receipt.ticket.kind == ProtocolOperationKind.START)
+        tr("local_verified_infohash_review.check_transfer_without_starting", "Check transfer without starting") else if (receipt.ticket.kind == ProtocolOperationKind.FILE_PRIORITIES)
+        tr("local_verified_infohash_review.check_transfer_without_changing_files", "Check transfer without changing files") else if (receipt.ticket.kind == ProtocolOperationKind.FULL_REMOVE_JOB)
+        tr("local_verified_infohash_review.check_transfer_without_removing_it", "Check transfer without removing it") else tr("local_verified_infohash_review.check_transfer_without_changing_queue",
+            "Check transfer without changing queue")) }
+    if (failed) Text(tr("local_verified_infohash_review.could_not_confirm_this_registration_refresh_transfers",
+        "Could not confirm this registration. Refresh Transfers and check again."),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

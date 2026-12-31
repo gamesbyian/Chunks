@@ -24,16 +24,29 @@ import io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-private enum class LocalPieceLayer(val label: String, val detail: String, val role: ColourRole) {
-    VERIFIED("Verified", "Native pieces that passed their hash check.", ColourRole.PIECE_VERIFIED),
-    RECEIVED("Received blocks", "Unverified pieces with at least one block the engine reports received.", ColourRole.PIECE_RECEIVED),
-    REQUESTED("Requested blocks", "Unverified pieces with a block currently requested by the engine.", ColourRole.PIECE_REQUESTED),
-    AVAILABLE("Peer availability", "Pieces reported by at least one currently connected peer.", ColourRole.PIECE_AVAILABLE),
-    ABSENT("Wanted with no peer", "Unverified pieces needed by selected files that no connected peer reported. This can change as peers connect.", ColourRole.PIECE_ABSENT),
-    RARE("Wanted with one peer", "Unverified pieces needed by selected files that just one connected peer reported. Shared boundaries count once.", ColourRole.PIECE_RARE),
-    SKIPPED("Skipped file pieces", "Pieces belonging only to files currently marked Skip.", ColourRole.PIECE_SKIPPED),
-    SHARED("Shared boundaries", "Pieces shared by two or more real files, excluding padding.", ColourRole.PIECE_SHARED);
+private enum class LocalPieceLayer(private val labelMessage: Message, private val detailMessage: Message, val role: ColourRole) {
+    VERIFIED(message("common.verified", "Verified"), message("local_piece_map_panel.native_pieces_that_passed_their_hash_check",
+        "Native pieces that passed their hash check."), ColourRole.PIECE_VERIFIED),
+    RECEIVED(message("local_piece_map_panel.received_blocks", "Received blocks"), message("local_piece_map_panel.unverified_pieces_with_at_least_one_block",
+        "Unverified pieces with at least one block the engine reports received."), ColourRole.PIECE_RECEIVED),
+    REQUESTED(message("local_piece_map_panel.requested_blocks", "Requested blocks"), message("local_piece_map_panel.unverified_pieces_with_a_block_currently_requested",
+        "Unverified pieces with a block currently requested by the engine."), ColourRole.PIECE_REQUESTED),
+    AVAILABLE(message("local_piece_map_panel.peer_availability", "Peer availability"), message("local_piece_map_panel.pieces_reported_by_at_least_one_currently",
+        "Pieces reported by at least one currently connected peer."), ColourRole.PIECE_AVAILABLE),
+    ABSENT(message("local_piece_map_panel.wanted_with_no_peer", "Wanted with no peer"), message("local_piece_map_panel.unverified_pieces_needed_by_selected_files_that",
+        "Unverified pieces needed by selected files that no connected peer reported. This can change as peers connect."), ColourRole.PIECE_ABSENT),
+    RARE(message("local_piece_map_panel.wanted_with_one_peer", "Wanted with one peer"), message("local_piece_map_panel.unverified_pieces_needed_by_selected_files_that_2",
+        "Unverified pieces needed by selected files that just one connected peer reported. Shared boundaries count once."), ColourRole.PIECE_RARE),
+    SKIPPED(message("local_piece_map_panel.skipped_file_pieces", "Skipped file pieces"), message("local_piece_map_panel.pieces_belonging_only_to_files_currently_marked",
+        "Pieces belonging only to files currently marked Skip."), ColourRole.PIECE_SKIPPED),
+    SHARED(message("local_piece_map_panel.shared_boundaries", "Shared boundaries"), message("local_piece_map_panel.pieces_shared_by_two_or_more_real",
+        "Pieces shared by two or more real files, excluding padding."), ColourRole.PIECE_SHARED);
+    val label: String get() = labelMessage.text
+    val detail: String get() = detailMessage.text
 
     fun count(range: LocalVerifiedPieceMap.Range): Int? = when (this) {
         VERIFIED -> range.verified
@@ -83,11 +96,13 @@ private fun LocalPieceMapObservation(status: LocalTransferStatus, engine: () -> 
     }
     InSection(DetailsSection.PIECES) {
         ReadWhenShown { read() }
-        PartRead("Verified pieces", if (observed == null) "Review verified pieces" else "Refresh verified pieces",
+        PartRead(tr("local_piece_map_panel.verified_pieces", "Verified pieces"), if (observed == null) tr("local_piece_map_panel.review_verified_pieces", "Review verified pieces") else tr("local_piece_map_panel.refresh_verified_pieces",
+            "Refresh verified pieces"),
             enabled = !busy, tag = null, onClick = ::read)
-        if (busy) Text("Reading native piece information…")
-        if (failed) Text(if (observed == null) "Current verified-piece information is unavailable."
-            else "Refresh unavailable · showing the last read", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (busy) Text(tr("local_piece_map_panel.reading_native_piece_information", "Reading native piece information…"))
+        if (failed) Text(if (observed == null) tr("local_piece_map_panel.current_verified_piece_information_is_unavailable",
+            "Current verified-piece information is unavailable.")
+            else tr("common.refresh_unavailable_showing_the_last_read", "Refresh unavailable · showing the last read"), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         observed?.let { map ->
             val identity = status.verifiedV2Identity?.toString() ?: status.infoHash
             LocalPieceGrid(map, identity, layer) { layer = it }
@@ -103,7 +118,9 @@ private fun LocalPieceMapObservation(status: LocalTransferStatus, engine: () -> 
 private fun LocalPieceGrid(map: LocalVerifiedPieceMap, identity: String, layer: LocalPieceLayer,
                            select: (LocalPieceLayer) -> Unit) {
     val counts = remember(map, layer) { map.ranges.mapNotNull(layer::count) }
-    Text("${map.verifiedPieces} of ${map.totalPieces} pieces verified · last read",
+    Text(tr("local_piece_map_panel.of_pieces_verified_last_read",
+        "{verifiedPieces} of {totalPieces} pieces verified · last read",
+        map.verifiedPieces, map.totalPieces),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (counts.size == map.ranges.size) {
         val highlight = layer.role.color
@@ -114,11 +131,12 @@ private fun LocalPieceGrid(map: LocalVerifiedPieceMap, identity: String, layer: 
         }
         PieceGrid(identity, cells, ColourRole.PIECE_MISSING.color)
         if (layer != LocalPieceLayer.VERIFIED)
-            Text("${layer.label} · ${counts.sum()} pieces", style = MaterialTheme.typography.bodySmall)
-    } else Text("${layer.label}: unknown for this observation.",
+            Text(tr("local_piece_map_panel.pieces", "{layerLabel} · {countsSum} pieces", layer.label, counts.sum()), style = MaterialTheme.typography.bodySmall)
+    } else Text(tr("local_piece_map_panel.unknown_for_this_observation", "{layerLabel}: unknown for this observation.", layer.label),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     var layers by remember { mutableStateOf(false) }
-    PartDisclosure("Piece map layers", layers, "Piece map layers…", "Hide piece map layers") { layers = !layers }
+    PartDisclosure(tr("local_piece_map_panel.piece_map_layers", "Piece map layers"), layers, tr("local_piece_map_panel.piece_map_layers_2", "Piece map layers…"), tr("local_piece_map_panel.hide_piece_map_layers",
+        "Hide piece map layers")) { layers = !layers }
     if (layers) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LocalPieceLayer.entries.forEach { choice ->
             FilterChip(selected = layer == choice, onClick = { select(choice) },
@@ -133,22 +151,31 @@ private fun LocalPieceDiagnostics(map: LocalVerifiedPieceMap, layer: LocalPieceL
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(layer.detail, style = MaterialTheme.typography.bodySmall)
         map.recovery?.let {
-            Text("${it.verified} verified payload bytes. Selected files · ${it.selectedVerified} verified bytes · " +
-                "${it.selectedMissing} bytes still missing. Includes whole verified pieces only. Padding is excluded.",
+            Text(tr("local_piece_map_panel.verified_payload_bytes_selected_files_verified_bytes",
+                "{verified} verified payload bytes. Selected files · {selectedVerified} verified bytes · {selectedMissing} bytes " +
+                "still missing. Includes whole verified pieces only. Padding is excluded.",
+                it.verified, it.selectedVerified, it.selectedMissing),
                 style = MaterialTheme.typography.bodySmall)
         }
-        Text("Cells follow torrent order. Colours in a mixed cell show counts within its range.",
+        Text(tr("common.cells_follow_torrent_order_colours_in_a",
+            "Cells follow torrent order. Colours in a mixed cell show counts within its range."),
             style = MaterialTheme.typography.bodySmall)
         map.ranges.drop(page * 16).take(16).forEach { range ->
-            val label = if (range.count == 1) "Piece ${range.first + 1}"
-                else "Pieces ${range.first + 1}–${range.first + range.count}"
+            val label = if (range.count == 1) tr("local_piece_map_panel.piece", "Piece {rangeFirst}", range.first + 1)
+                else tr("local_piece_map_panel.pieces_2", "Pieces {rangeFirst}–{rangeFirst2}", range.first + 1, range.first + range.count)
             val measured = layer.count(range)
-            val fact = if (measured == null) "unknown" else "$measured of ${range.count} · ${layer.label}"
+            val fact = if (measured == null) tr("common.unknown", "unknown") else tr("local_piece_map_panel.of",
+                "{measured} of {rangeCount} · {layerLabel}",
+                measured, range.count, layer.label)
             val detail = if (measured == null) "" else when (layer) {
                 LocalPieceLayer.RECEIVED, LocalPieceLayer.REQUESTED ->
-                    " · ${range.blocksRequested} blocks requested · ${range.blocksWriting} writing · ${range.blocksFinished} finished"
+                    tr("local_piece_map_panel.blocks_requested_writing_finished",
+                        " · {blocksRequested} blocks requested · {blocksWriting} writing · {blocksFinished} finished",
+                        range.blocksRequested, range.blocksWriting, range.blocksFinished)
                 LocalPieceLayer.AVAILABLE ->
-                    " · Unverified with no peer ${range.missingWithoutPeer} · with one peer ${range.missingWithOnePeer}"
+                    tr("local_piece_map_panel.unverified_with_no_peer_with_one_peer",
+                        " · Unverified with no peer {missingWithoutPeer} · with one peer {missingWithOnePeer}",
+                        range.missingWithoutPeer, range.missingWithOnePeer)
                 else -> ""
             }
             Text("$label · $fact$detail", style = MaterialTheme.typography.bodySmall)

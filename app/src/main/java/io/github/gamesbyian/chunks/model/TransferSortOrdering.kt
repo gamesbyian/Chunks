@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Shared ordering rules for every Transfers list (local, server and the
  * combined catalog): each sort key reverses, unknown facts stay last in BOTH
@@ -51,20 +53,24 @@ internal object TransferSortOrdering {
     fun label(kind: Kind, direction: UnifiedSortDirection): String {
         val ascending = direction == UnifiedSortDirection.ASCENDING
         return when (kind) {
-            Kind.NAME -> if (ascending) "A–Z" else "Z–A"
-            Kind.SIZE -> if (ascending) "Smallest first" else "Largest first"
-            Kind.PROGRESS -> if (ascending) "Least complete first" else "Most complete first"
-            Kind.SPEED -> if (ascending) "Slowest first" else "Fastest first"
-            Kind.PEERS -> if (ascending) "Fewest peers first" else "Most peers first"
-            Kind.RATIO -> if (ascending) "Lowest ratio first" else "Highest ratio first"
-            Kind.REMAINING -> if (ascending) "Least left first" else "Most left first"
-            Kind.SEEDS -> if (ascending) "Fewest seeds first" else "Most seeds first"
-            Kind.AVAILABILITY -> if (ascending) "Scarcest first" else "Most available first"
-            Kind.TIME_LEFT -> if (ascending) "Soonest first" else "Longest first"
-            Kind.UPLOADED -> if (ascending) "Least sent first" else "Most sent first"
-            Kind.ACTIVE -> if (ascending) "Longest ago first" else "Most recent first"
-            Kind.QUEUE -> if (ascending) "Front of the queue first" else "Back of the queue first"
-            Kind.ADDED -> if (ascending) "Oldest first" else "Newest first"
+            Kind.NAME -> if (ascending) tr("model.transfer_sort_ordering.a_z", "A–Z") else tr("model.transfer_sort_ordering.z_a", "Z–A")
+            Kind.SIZE -> if (ascending) tr("model.transfer_sort_ordering.smallest_first", "Smallest first") else tr("common.largest_first", "Largest first")
+            Kind.PROGRESS -> if (ascending) tr("model.transfer_sort_ordering.least_complete_first", "Least complete first") else tr("model.transfer_sort_ordering.most_complete_first",
+                "Most complete first")
+            Kind.SPEED -> if (ascending) tr("model.transfer_sort_ordering.slowest_first", "Slowest first") else tr("common.fastest_first", "Fastest first")
+            Kind.PEERS -> if (ascending) tr("model.transfer_sort_ordering.fewest_peers_first", "Fewest peers first") else tr("model.transfer_sort_ordering.most_peers_first", "Most peers first")
+            Kind.RATIO -> if (ascending) tr("model.transfer_sort_ordering.lowest_ratio_first", "Lowest ratio first") else tr("model.transfer_sort_ordering.highest_ratio_first",
+                "Highest ratio first")
+            Kind.REMAINING -> if (ascending) tr("model.transfer_sort_ordering.least_left_first", "Least left first") else tr("model.transfer_sort_ordering.most_left_first", "Most left first")
+            Kind.SEEDS -> if (ascending) tr("model.transfer_sort_ordering.fewest_seeds_first", "Fewest seeds first") else tr("model.transfer_sort_ordering.most_seeds_first", "Most seeds first")
+            Kind.AVAILABILITY -> if (ascending) tr("model.transfer_sort_ordering.scarcest_first", "Scarcest first") else tr("model.transfer_sort_ordering.most_available_first",
+                "Most available first")
+            Kind.TIME_LEFT -> if (ascending) tr("model.transfer_sort_ordering.soonest_first", "Soonest first") else tr("model.transfer_sort_ordering.longest_first", "Longest first")
+            Kind.UPLOADED -> if (ascending) tr("model.transfer_sort_ordering.least_sent_first", "Least sent first") else tr("model.transfer_sort_ordering.most_sent_first", "Most sent first")
+            Kind.ACTIVE -> if (ascending) tr("model.transfer_sort_ordering.longest_ago_first", "Longest ago first") else tr("model.transfer_sort_ordering.most_recent_first", "Most recent first")
+            Kind.QUEUE -> if (ascending) tr("model.transfer_sort_ordering.front_of_the_queue_first", "Front of the queue first") else tr("model.transfer_sort_ordering.back_of_the_queue_first",
+                "Back of the queue first")
+            Kind.ADDED -> if (ascending) tr("model.transfer_sort_ordering.oldest_first", "Oldest first") else tr("model.transfer_sort_ordering.newest_first", "Newest first")
         }
     }
 

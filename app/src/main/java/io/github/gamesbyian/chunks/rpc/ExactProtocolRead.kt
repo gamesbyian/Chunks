@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.media.MediaJsonException
 import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * How long a client may take to answer one request. A .torrent of several MB keeps a small server busy before it
@@ -20,7 +21,8 @@ internal fun clientReplyTimeoutMs(sentBytes: Int): Int = 15_000 + (sentBytes / (
 internal fun <T> exactProtocolRow(rows: List<T>, expectedHash: String, hashOf: (T) -> String): T? {
     if (rows.isEmpty()) return null
     if (rows.size != 1 || !hashOf(rows[0]).equals(expectedHash, ignoreCase = true)) {
-        throw IOException("Unexpected or ambiguous exact client identity")
+        throw IOException(tr("rpc.exact_protocol_read.unexpected_or_ambiguous_exact_client_identity",
+            "Unexpected or ambiguous exact client identity"))
     }
     return rows[0]
 }
@@ -30,12 +32,14 @@ internal fun exactIndexedFiles(rows: JSONArray): List<Pair<Int, JSONObject>> {
     val seen = BooleanArray(rows.length())
     val explicit = rows.optJSONObject(0)?.has("index") == true
     return List(rows.length()) { position ->
-        val row = rows.optJSONObject(position) ?: throw IOException("Malformed client file row")
-        if (row.has("index") != explicit) throw IOException("Mixed client file index modes")
+        val row = rows.optJSONObject(position) ?: throw IOException(tr("rpc.exact_protocol_read.malformed_client_file_row",
+            "Malformed client file row"))
+        if (row.has("index") != explicit) throw IOException(tr("rpc.exact_protocol_read.mixed_client_file_index_modes",
+            "Mixed client file index modes"))
         val index = if (explicit) row.exactFileInteger("index")
             ?.takeIf { it in 0L until rows.length().toLong() }?.toInt()
-            ?: throw IOException("Invalid client file index") else position
-        if (seen[index]) throw IOException("Duplicate client file index")
+            ?: throw IOException(tr("rpc.exact_protocol_read.invalid_client_file_index", "Invalid client file index")) else position
+        if (seen[index]) throw IOException(tr("rpc.exact_protocol_read.duplicate_client_file_index", "Duplicate client file index"))
         seen[index] = true
         index to row
     }
@@ -50,7 +54,8 @@ internal fun exactWireInteger(value: Any?): Long? = when (value) {
 }
 
 internal fun JSONObject.exactFilePath(field: String): String =
-    (opt(field) as? String)?.takeIf { it.isNotEmpty() } ?: throw IOException("Invalid client file path")
+    (opt(field) as? String)?.takeIf { it.isNotEmpty() } ?: throw IOException(tr("rpc.exact_protocol_read.invalid_client_file_path",
+        "Invalid client file path"))
 
 /** An exact, finite, non-negative-or-minus-one wire decimal (a ratio), keeping integral spellings integral. */
 internal fun exactWireDecimal(value: Any?): java.math.BigDecimal? = when (value) {
@@ -75,16 +80,17 @@ internal object ExactRpcJson {
 
     fun objectBody(body: String, preserveDecimals: Boolean = false): JSONObject =
         value(body, preserveDecimals) as? JSONObject
-        ?: throw IOException("Expected an exact client object")
+        ?: throw IOException(tr("rpc.exact_protocol_read.expected_an_exact_client_object", "Expected an exact client object"))
 
     fun arrayBody(body: String): JSONArray = value(body) as? JSONArray
-        ?: throw IOException("Expected an exact client array")
+        ?: throw IOException(tr("rpc.exact_protocol_read.expected_an_exact_client_array", "Expected an exact client array"))
 
     private fun value(body: String, preserveDecimals: Boolean = false): Any {
         val parsed = try {
             Json.parseUnique(body, maxChars = CLIENT_REPLY_MAX, maxMembers = MAX_MEMBERS)
         } catch (_: MediaJsonException) {
-            throw IOException("Malformed or ambiguous exact client JSON")
+            throw IOException(tr("rpc.exact_protocol_read.malformed_or_ambiguous_exact_client_json",
+                "Malformed or ambiguous exact client JSON"))
         }
         return convert(parsed, preserveDecimals)
     }
@@ -96,7 +102,7 @@ internal object ExactRpcJson {
         // decimal observations. All other consumers retain the existing types.
         is Json.Num -> value.asLong ?: (if (preserveDecimals) value.raw.toBigDecimalOrNull()
             else value.asDouble?.takeIf { it.isFinite() })
-            ?: throw IOException("Invalid exact client number")
+            ?: throw IOException(tr("rpc.exact_protocol_read.invalid_exact_client_number", "Invalid exact client number"))
         is Json.Str -> value.value
         is Json.Arr -> JSONArray().apply { value.items.forEach { put(convert(it, preserveDecimals)) } }
         is Json.Obj -> JSONObject().apply { value.members.forEach { (key, row) -> put(key, convert(row, preserveDecimals)) } }

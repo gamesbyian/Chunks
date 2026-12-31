@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /** Only non-identifying observations leave the engine. No snapshot bytes or file names. */
 internal data class LocalRecoveryRecord(
     val savedBytes: Int,
@@ -15,24 +17,38 @@ internal data class LocalRecoveryRecord(
     val partial: LocalSavedBlocks?
 ) {
     fun report() = buildList {
-        add("Saved resume data · $savedBytes bytes · full identity and Place match this registration.")
-        add(if (claimed == null) "Saved piece count unavailable." else "Saved piece claims · $claimed of $totalPieces")
-        add(difference?.describe() ?: "Saved and current piece maps could not be compared.")
-        add(partial?.describe() ?: "Unfinished block claims unavailable.")
+        add(tr("engine.local_recovery_record.saved_resume_data_bytes_full_identity_and",
+            "Saved resume data · {savedBytes} bytes · full identity and Place match this registration.",
+            savedBytes))
+        add(if (claimed == null) tr("engine.local_recovery_record.saved_piece_count_unavailable", "Saved piece count unavailable.") else tr("engine.local_recovery_record.saved_piece_claims_of",
+            "Saved piece claims · {claimed} of {totalPieces}",
+            claimed, totalPieces))
+        add(difference?.describe() ?: tr("engine.local_recovery_record.saved_and_current_piece_maps_could_not",
+            "Saved and current piece maps could not be compared."))
+        add(partial?.describe() ?: tr("engine.local_recovery_record.unfinished_block_claims_unavailable",
+            "Unfinished block claims unavailable."))
         add(when {
-            mapped == 0 -> "Recorded layout · original file names"
-            pending -> "Recorded layout · $mapped entries awaiting verification"
-            else -> "Recorded layout · $mapped verified entries"
+            mapped == 0 -> tr("engine.local_recovery_record.recorded_layout_original_file_names", "Recorded layout · original file names")
+            pending -> tr("engine.local_recovery_record.recorded_layout_entries_awaiting_verification",
+                "Recorded layout · {mapped} entries awaiting verification",
+                mapped)
+            else -> tr("engine.local_recovery_record.recorded_layout_verified_entries",
+                "Recorded layout · {mapped} verified entries",
+                mapped)
         })
         add(selection)
         add(rates.describe())
-        if (prior) add("An earlier layout snapshot is retained. Check file recovery before starting.")
+        if (prior) add(tr("engine.local_recovery_record.an_earlier_layout_snapshot_is_retained_check",
+            "An earlier layout snapshot is retained. Check file recovery before starting."))
         when (retainedV2) {
-            true -> add("Retained v2 definition and required piece layers match the saved identity and layout.")
-            false -> add("No separate v2 definition found. Keep the original torrent file for recovery.")
+            true -> add(tr("engine.local_recovery_record.retained_v2_definition_and_required_piece_layers",
+                "Retained v2 definition and required piece layers match the saved identity and layout."))
+            false -> add(tr("engine.local_recovery_record.no_separate_v2_definition_found_keep_the",
+                "No separate v2 definition found. Keep the original torrent file for recovery."))
             null -> Unit
         }
-        add("Piece claims can change. Use Recheck files to verify current payload bytes.")
+        add(tr("engine.local_recovery_record.piece_claims_can_change_use_recheck_files",
+            "Piece claims can change. Use Recheck files to verify current payload bytes."))
     }.joinToString("\n")
 }
 
@@ -45,11 +61,13 @@ internal object LocalSavedSelection {
         val liveShare = live.withBasicNativeStatus { it.runFlags().shareMode }
         val warning = if (savedShare || liveShare) {
             val where = when {
-                savedShare && liveShare -> "saved and live"
-                savedShare -> "saved only"
-                else -> "live only"
+                savedShare && liveShare -> tr("engine.local_recovery_record.saved_and_live", "saved and live")
+                savedShare -> tr("engine.local_recovery_record.saved_only", "saved only")
+                else -> tr("engine.local_recovery_record.live_only", "live only")
             }
-            "Share mode detected ($where). Ignored files may be temporary. This record cannot prove the original file choices.\n"
+            tr("engine.local_recovery_record.share_mode_detected_ignored_files_may_be",
+                "Share mode detected ({where}). Ignored files may be temporary. This record cannot prove the original file choices.\n",
+                where)
         } else ""
         return warning + compare(saved, live)
     }
@@ -81,16 +99,20 @@ internal object LocalSavedSelection {
             }
         }
         val changed = nowSkipped + nowWanted + reprioritized
-        return "Saved file priorities · $ignored of $total skipped. " +
-            if (changed == 0) "All match current priorities." else
-                "Different priorities · $changed of $total.\n" +
-                    "Now skipped · $nowSkipped · Now wanted · $nowWanted · Still wanted at a different priority · $reprioritized\n" +
-                    "File indices from 0 · saved → live (0 skips, 7 highest)\n" +
-                    sample.joinToString("\n") +
-                    if (changed > sample.size) "\n${changed - sample.size} more changes" else ""
+        return tr("engine.local_recovery_record.saved_file_priorities_of_skipped",
+            "Saved file priorities · {ignored} of {total} skipped. {detail}",
+            ignored, total, if (changed == 0) tr("engine.local_recovery_record.all_match_current_priorities", "All match current priorities.") else
+                tr("engine.local_recovery_record.different_priorities_of_now_skipped_now_wanted",
+                    "Different priorities · {changed} of {total}.\nNow skipped · {nowSkipped} · Now wanted · {nowWanted} · Still " +
+                    "wanted at a different priority · {reprioritized}\nFile indices from 0 · saved → live (0 skips, 7 " +
+                    "highest)\n{sample}{detail}",
+                    changed, total, nowSkipped, nowWanted, reprioritized, sample.joinToString("\n"), if (changed > sample.size) tr("engine.local_recovery_record.more_changes",
+                        "\n{changed} more changes",
+                        changed - sample.size) else ""))
     }
 
-    private const val UNAVAILABLE = "A complete priority comparison is unavailable. Review current file choices before starting."
+    private val UNAVAILABLE: String get() = tr("engine.local_recovery_record.a_complete_priority_comparison_is_unavailable_review",
+        "A complete priority comparison is unavailable. Review current file choices before starting.")
 }
 
 internal data class LocalPieceDifference(
@@ -98,16 +120,22 @@ internal data class LocalPieceDifference(
     val savedRanges: List<IntRange>, val liveRanges: List<IntRange>,
     val affectedFiles: String? = null
 ) {
-    fun describe() = if (savedOnly == 0 && liveOnly == 0) "Saved and current piece maps match."
-        else "Pieces claimed only in saved data · $savedOnly${ranges(savedRanges, savedOnly)}\n" +
-            "Pieces held only by the current engine · $liveOnly${ranges(liveRanges, liveOnly)}" +
-                affectedFiles?.let { "\n$it" }.orEmpty()
+    fun describe() = if (savedOnly == 0 && liveOnly == 0) tr("engine.local_recovery_record.saved_and_current_piece_maps_match",
+        "Saved and current piece maps match.")
+        else tr("engine.local_recovery_record.pieces_claimed_only_in_saved_data_pieces",
+            "Pieces claimed only in saved data · {savedOnly}{ranges}\nPieces held only by the current engine · " +
+            "{liveOnly}{ranges2}{affectedFiles}",
+            savedOnly, ranges(savedRanges, savedOnly), liveOnly, ranges(liveRanges, liveOnly), affectedFiles?.let { "\n$it" }.orEmpty())
 
     private fun ranges(sample: List<IntRange>, total: Int): String {
         if (sample.isEmpty()) return ""
         val shown = sample.joinToString { if (it.first == it.last) it.first.toString() else "${it.first}–${it.last}" }
         val more = total - sample.sumOf { it.last - it.first + 1 }
-        return "\nPiece indices (from 0) · $shown" + if (more > 0) " · $more more pieces" else ""
+        return tr("engine.local_recovery_record.piece_indices_from_0",
+            "\nPiece indices (from 0) · {shown}{detail}",
+            shown, if (more > 0) tr("engine.local_recovery_record.more_pieces",
+            " · {more} more pieces",
+            more) else "")
     }
 
     companion object {
@@ -189,14 +217,22 @@ internal data class LocalPieceDifference(
                 affected++
                 saved += before
                 live += now
-                if (lines.size < 8) lines += "Index $file · $before saved only · $now current only"
+                if (lines.size < 8) lines += tr("engine.local_recovery_record.index_saved_only_current_only",
+                    "Index {file} · {before} saved only · {now} current only",
+                    file, before, now)
             }
             if (end <= (changes.size - 1) * width) return null
             return buildList {
-                add("Payload bytes in differing piece claims · $saved saved only · $live current only")
-                add("Affected files · $affected · Native indices from 0, excluding padding")
+                add(tr("engine.local_recovery_record.payload_bytes_in_differing_piece_claims_saved",
+                    "Payload bytes in differing piece claims · {saved} saved only · {live} current only",
+                    saved, live))
+                add(tr("engine.local_recovery_record.affected_files_native_indices_from_0_excluding",
+                    "Affected files · {affected} · Native indices from 0, excluding padding",
+                    affected))
                 addAll(lines)
-                if (affected > lines.size) add("${affected - lines.size} more affected files")
+                if (affected > lines.size) add(tr("engine.local_recovery_record.more_affected_files",
+                    "{affected} more affected files",
+                    affected - lines.size))
             }.joinToString("\n")
         }
     }

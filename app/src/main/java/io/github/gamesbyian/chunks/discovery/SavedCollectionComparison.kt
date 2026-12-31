@@ -13,6 +13,7 @@ import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.*
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One explicitly saved comparison. It cannot produce a source URL, a magnet or an Add draft. */
 internal data class SavedCollectionComparison(val time: Instant, val digest: String, val items: Map<String, String>) {
@@ -31,10 +32,22 @@ internal data class SavedCollectionComparison(val time: Instant, val digest: Str
         val added = keys.indices.filter { keys[it] !in items }.map { it + 1 }
         val revised = keys.indices.filter { keys[it] in items && items[keys[it]] != next.items[keys[it]] }.map { it + 1 }
         return buildString {
-            appendLine(if (digest == next.digest) "Identical collection bytes" else "Collection bytes differ")
-            appendLine("New identities · ${added.size}" + if (added.isEmpty()) "" else " · items ${added.joinToString()}")
-            appendLine("Revised title or description · ${revised.size}" + if (revised.isEmpty()) "" else " · items ${revised.joinToString()}")
-            append("No longer listed · ${items.keys.count { it !in next.items }}")
+            appendLine(if (digest == next.digest) tr("discovery.saved_collection_comparison.identical_collection_bytes",
+                "Identical collection bytes") else tr("discovery.saved_collection_comparison.collection_bytes_differ",
+                "Collection bytes differ"))
+            appendLine(tr("discovery.saved_collection_comparison.new_identities",
+                "New identities · {addedCount}{detail}",
+                added.size, if (added.isEmpty()) "" else tr("discovery.saved_collection_comparison.items",
+                " · items {added}",
+                added.joinToString())))
+            appendLine(tr("discovery.saved_collection_comparison.revised_title_or_description",
+                "Revised title or description · {revisedCount}{detail}",
+                revised.size, if (revised.isEmpty()) "" else tr("discovery.saved_collection_comparison.items_2",
+                " · items {revised}",
+                revised.joinToString())))
+            append(tr("discovery.saved_collection_comparison.no_longer_listed",
+                "No longer listed · {keysCount}",
+                items.keys.count { it !in next.items }))
         }
     }
 
@@ -82,7 +95,8 @@ internal fun CollectionComparisonPanel(entries: PublicShareManifest.CollectionPr
     val epoch = TransferPrivacyRuntime.lifecycleRevision
     var expanded by remember(entries, epoch, accepted) { mutableStateOf(false) }
     OutlinedButton({ if (current()) expanded = !expanded }) {
-        Text(if (expanded) "Close saved comparison" else "Compare across restarts…")
+        Text(if (expanded) tr("discovery.saved_collection_comparison.close_saved_comparison", "Close saved comparison") else tr("discovery.saved_collection_comparison.compare_across_restarts",
+            "Compare across restarts…"))
     }
     if (!expanded) return
     val scope = rememberCoroutineScope()
@@ -100,8 +114,9 @@ internal fun CollectionComparisonPanel(entries: PublicShareManifest.CollectionPr
         catch (_: Exception) { failed = true }
         finally { busy = false }
     }
-    if (failed) { Text("Could not confirm the saved comparison. Close and check again."); return }
-    if (busy) { Text("Checking comparison…"); return }
+    if (failed) { Text(tr("discovery.saved_collection_comparison.could_not_confirm_the_saved_comparison_close",
+        "Could not confirm the saved comparison. Close and check again.")); return }
+    if (busy) { Text(tr("discovery.saved_collection_comparison.checking_comparison", "Checking comparison…")); return }
     val before = saved
     val sample = remember(entries, accepted) {
         entries?.takeIf { accepted }?.let { SavedCollectionComparison.capture(it, Instant.now()) }
@@ -123,18 +138,26 @@ internal fun CollectionComparisonPanel(entries: PublicShareManifest.CollectionPr
             finally { busy = false }
         }
     }
-    Text("Keep one comparison on this device until replaced or forgotten. It stores the time and checksums of the collection, torrent identities and text. Anyone with the same content could match them. No automatic checks.")
+    Text(tr("discovery.saved_collection_comparison.keep_one_comparison_on_this_device_until",
+        "Keep one comparison on this device until replaced or forgotten. It stores the time and checksums of the collection, torrent " +
+        "identities and text. Anyone with the same content could match them. No automatic checks."))
     if (before != null) {
-        Text("Saved ${before.items.size} entries · ${before.time} · ${before.digest}")
+        Text(tr("discovery.saved_collection_comparison.saved_entries",
+            "Saved {itemsCount} entries · {time} · {digest}",
+            before.items.size, before.time, before.digest))
         if (sample != null) {
             Text(before.differences(sample))
-            Text("Numbers refer to the current collection. Dates and order can change the overall checksum. Check that both exports came from the same publisher.")
+            Text(tr("discovery.saved_collection_comparison.numbers_refer_to_the_current_collection_dates",
+                "Numbers refer to the current collection. Dates and order can change the overall checksum. Check that both exports " +
+                "came from the same publisher."))
         }
-        OutlinedButton({ change(null) }) { Text("Forget saved comparison") }
-    } else Text("No comparison saved.")
+        OutlinedButton({ change(null) }) { Text(tr("discovery.saved_collection_comparison.forget_saved_comparison",
+            "Forget saved comparison")) }
+    } else Text(tr("discovery.saved_collection_comparison.no_comparison_saved", "No comparison saved."))
     if (sample != null && sample.digest != before?.digest) {
         OutlinedButton({ change(sample.copy(time = Instant.now())) }) {
-            Text(if (before == null) "Save these checksums" else "Replace saved checksums with this collection")
+            Text(if (before == null) tr("discovery.saved_collection_comparison.save_these_checksums", "Save these checksums") else tr("discovery.saved_collection_comparison.replace_saved_checksums_with_this_collection",
+                "Replace saved checksums with this collection"))
         }
     }
 }

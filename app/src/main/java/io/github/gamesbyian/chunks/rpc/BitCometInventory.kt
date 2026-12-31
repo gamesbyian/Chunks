@@ -12,6 +12,7 @@ import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
 import org.xml.sax.helpers.DefaultHandler
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Vendor WebUI AJAX inventory only. No App Access, saved account, Add or command authority. */
 internal object BitCometInventory {
@@ -30,7 +31,8 @@ internal object BitCometInventory {
     class Report(val tasks: List<Task>, val others: Int)
 
     fun endpoint(raw: String): URI {
-        val root = try { URI(raw) } catch (_: Exception) { throw IOException("Invalid WebUI address") }
+        val root = try { URI(raw) } catch (_: Exception) { throw IOException(tr("rpc.bit_comet_inventory.invalid_webui_address",
+            "Invalid WebUI address")) }
         require(root.rawPath in setOf("", "/") && root.rawQuery == null && root.rawFragment == null &&
             root.rawUserInfo == null && !root.host.isNullOrBlank() && root.port != 0 && root.port <= 65535)
         val loopback = root.host in setOf("127.0.0.1", "localhost", "[::1]")
@@ -60,7 +62,8 @@ internal object BitCometInventory {
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            throw TransportFailure.wrap("Could not confirm BitComet inventory", failure)
+            throw TransportFailure.wrap(tr("rpc.bit_comet_inventory.could_not_confirm_bitcomet_inventory",
+                "Could not confirm BitComet inventory"), failure)
         }
     }
 
@@ -76,7 +79,8 @@ internal object BitCometInventory {
             return handler.report()
         } catch (_: Exception) {
             // Never propagate parser messages containing private text, URLs or field values.
-            throw IOException("Unsupported or incomplete BitComet inventory")
+            throw IOException(tr("rpc.bit_comet_inventory.unsupported_or_incomplete_bitcomet_inventory",
+                "Unsupported or incomplete BitComet inventory"))
         }
     }
 

@@ -27,21 +27,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A cancellable review alongside the existing picker. Never submits an Add. */
 @Composable
 private fun MetadataTrackerChoice(request: LocalPeerDefinition, enabled: Boolean,
                                   choice: Int?, choose: (Int?) -> Unit) {
     if (request.trackerHosts.isEmpty()) return
-    Text("For this lookup only, you can use one tracker with DHT, local discovery and peer exchange off. " +
-        "Add still includes all listed trackers.")
+    Text(tr("local_peer_metadata_review.for_this_lookup_only_you_can_use",
+        "For this lookup only, you can use one tracker with DHT, local discovery and peer exchange off. Add still includes all listed " +
+        "trackers."))
     request.trackerHosts.forEachIndexed { index, host ->
         OutlinedButton(enabled = enabled && choice != index, onClick = { choose(index) }) {
-            Text(if (choice == index) "Selected · ${index + 1} · $host" else "Use only ${index + 1} · $host")
+            Text(if (choice == index) tr("local_peer_metadata_review.selected", "Selected · {index} · {host}", index + 1, host) else tr("local_peer_metadata_review.use_only",
+                "Use only {index} · {host}",
+                index + 1, host))
         }
     }
     if (choice != null) OutlinedButton(enabled = enabled, onClick = { choose(null) }) {
-        Text("Use all tracker tiers and enabled discovery")
+        Text(tr("local_peer_metadata_review.use_all_tracker_tiers_and_enabled_discovery", "Use all tracker tiers and enabled discovery"))
     }
 }
 
@@ -55,7 +59,7 @@ internal fun LocalPeerMetadataReview(
     var open by remember(request) { mutableStateOf(!request.v1Only) }
     if (open) PeerMetadataReview(request, enabled, dht, begin, finish, onReview)
     else OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("See this magnet's files before adding…")
+        Text(tr("local_peer_metadata_review.see_this_magnets_files_before_adding", "See this magnet's files before adding…"))
     }
 }
 
@@ -115,7 +119,8 @@ private fun PeerMetadataReview(
                     } catch (_: Exception) { null }
                 }
                 if (read.isActive) {
-                    if (reviewed == null) problem = "Could not verify the public definition, piece layers or requested file numbers. The magnet is unchanged."
+                    if (reviewed == null) problem = tr("local_peer_metadata_review.could_not_verify_the_public_definition_piece",
+                        "Could not verify the public definition, piece layers or requested file numbers. The magnet is unchanged.")
                     else onReview(read, reviewed)
                 }
             } finally {
@@ -130,7 +135,8 @@ private fun PeerMetadataReview(
         choosingPayload = false
         if (uris.isEmpty() || !enabled || lookup != null) return@rememberLauncherForActivityResult
         val combined = addLayerDocuments(source.orEmpty(), uris)
-        if (combined == null) problem = "Choose up to 32 distinct documents. Your previous selection is unchanged."
+        if (combined == null) problem = tr("common.choose_up_to_32_distinct_documents_your",
+            "Choose up to 32 distinct documents. Your previous selection is unchanged.")
         else source = combined
     }
     var findingDonors by remember(request) { mutableStateOf(false) }
@@ -138,31 +144,46 @@ private fun PeerMetadataReview(
     var tracker by remember(request) { mutableStateOf<Int?>(null) }
     val canDiscover = request.trackerHosts.isNotEmpty() || dht || request.namedPeers.isNotEmpty()
     val discovery = when {
-        request.trackerHosts.isNotEmpty() -> "Tracker tiers · " + request.trackerHosts.joinToString(" → ")
-        dht -> "Find peers using DHT."
-        request.namedPeers.isNotEmpty() -> "No tracker or DHT."
-        else -> "No tracker. Enable DHT in Local options to find peers."
+        request.trackerHosts.isNotEmpty() -> tr("local_peer_metadata_review.tracker_tiers",
+            "Tracker tiers · {trackerHosts}",
+            request.trackerHosts.joinToString(" → "))
+        dht -> tr("local_peer_metadata_review.find_peers_using_dht", "Find peers using DHT.")
+        request.namedPeers.isNotEmpty() -> tr("local_peer_metadata_review.no_tracker_or_dht", "No tracker or DHT.")
+        else -> tr("local_peer_metadata_review.no_tracker_enable_dht_in_local_options",
+            "No tracker. Enable DHT in Local options to find peers.")
     }
     if (!request.v1Only) request.requiredV1?.let { v1 ->
-        Text("Optional hybrid review · v1 $v1\nPeer lookup uses v2 only. Both hashes must match before review.")
+        Text(tr("local_peer_metadata_review.optional_hybrid_review_v1_peer_lookup_uses",
+            "Optional hybrid review · v1 {v1}\nPeer lookup uses v2 only. Both hashes must match before review.",
+            v1))
     }
     request.selected?.let {
-        Text("This magnet proposes ${it.size} files by native index. Check and edit the selection after metadata review. Missing or padding indices prevent review.")
+        Text(tr("local_peer_metadata_review.this_magnet_proposes_files_by_native_index",
+            "This magnet proposes {count} files by native index. Check and edit the selection after metadata review. Missing or " +
+            "padding indices prevent review.",
+            it.size))
     }
-    Text("Public ${if (request.v1Only) "v1" else "v2"} metadata · ${request.digest}\n$discovery")
-    if (request.namedPeers.isNotEmpty()) Text("This magnet names these peers, which are asked too, now and after Add: " +
-        request.namedPeers.joinToString(" · ") { namedPeerText(it) })
+    Text(tr("local_peer_metadata_review.public_v1_metadata",
+        "Public {v1Only, select, yes {v1} other {v2}} metadata · {digest}\n{discovery}",
+        request.v1Only, request.digest, discovery))
+    if (request.namedPeers.isNotEmpty()) Text(tr("local_peer_metadata_review.this_magnet_names_these_peers_which_are",
+        "This magnet names these peers, which are asked too, now and after Add: {namedPeers}",
+        request.namedPeers.joinToString(" · ") { namedPeerText(it) }))
     if (request.mirrorHosts.isNotEmpty()) {
-        Text("Web seeds · " + request.mirrorHosts.joinToString(" · "))
-        Text("These servers can see your IP address and file requests after Start. Metadata review does not contact them.")
+        Text(tr("local_peer_metadata_review.web_seeds", "Web seeds · {mirrorHosts}", request.mirrorHosts.joinToString(" · ")))
+        Text(tr("local_peer_metadata_review.these_servers_can_see_your_ip_address",
+            "These servers can see your IP address and file requests after Start. Metadata review does not contact them."))
     }
-    Text("Peers, trackers and enabled discovery services can see your network address and the requested torrent. " +
-        "This checks metadata and piece hashes for up to ${request.lookupSeconds} seconds without adding a transfer or downloading files. " +
-        if (request.v1Only) "You can still add the magnet as it is." else "If piece layers are missing, choose a .torrent or check matching files.")
+    Text(tr("local_peer_metadata_review.peers_trackers_and_enabled_discovery_services_can",
+        "Peers, trackers and enabled discovery services can see your network address and the requested torrent. This checks metadata " +
+        "and piece hashes for up to {lookupSeconds} seconds without adding a transfer or downloading files. {v1Only, select, yes {You " +
+        "can still add the magnet as it is.} other {If piece layers are missing, choose a .torrent or check matching files.}}",
+        request.lookupSeconds, request.v1Only))
     MetadataTrackerChoice(request, canChoose(), tracker) { tracker = it }
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("To check offline, choose a matching public .torrent. Only trackers and web seeds listed in this magnet are kept. " +
-        "The file’s trackers and web seeds are ignored. The original is kept.")
+    Text(tr("local_peer_metadata_review.to_check_offline_choose_a_matching_public",
+        "To check offline, choose a matching public .torrent. Only trackers and web seeds listed in this magnet are kept. The file’s " +
+        "trackers and web seeds are ignored. The original is kept."))
     if (problem.isNotEmpty()) Text(problem)
     fun chooseDefinition(choices: List<LocalStoppedSwarmReview.Sample>? = null) {
         if (!canChoose()) return
@@ -174,16 +195,19 @@ private fun PeerMetadataReview(
         } catch (_: android.content.ActivityNotFoundException) {
             choosing = false
             offline = null
-            problem = "No document picker is available."
+            problem = tr("common.no_document_picker_is_available", "No document picker is available.")
         }
     }
     OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { chooseDefinition() }) {
-        Text(if (source == null) "Check a .torrent against this magnet"
-            else "Rebuild a .torrent offline with ${source.orEmpty().size} selected files")
+        Text(if (source == null) tr("common.check_a_torrent_against_this_magnet", "Check a .torrent against this magnet")
+            else tr("local_peer_metadata_review.rebuild_a_torrent_offline_with_selected_files",
+                "Rebuild a .torrent offline with {sourceCount} selected files",
+                source.orEmpty().size))
     }
     if (!request.v1Only && source.orEmpty().size < LocalPeerLayers.MAX_COPIES) {
-        Text("To rebuild missing piece layers, select a copy of each file larger than one piece (up to 32 files, 8 MiB total). " +
-            "Chunks reads each copy once, keeps it with its provider and never sends its contents to peers or downloads into it.")
+        Text(tr("local_peer_metadata_review.to_rebuild_missing_piece_layers_select_a",
+            "To rebuild missing piece layers, select a copy of each file larger than one piece (up to 32 files, 8 MiB total). Chunks " +
+            "reads each copy once, keeps it with its provider and never sends its contents to peers or downloads into it."))
         OutlinedButton(enabled = canChoose(), modifier = touch, onClick = {
             if (canChoose()) {
                 problem = ""
@@ -192,14 +216,19 @@ private fun PeerMetadataReview(
                     payloadPicker.launch(arrayOf("*/*"))
                 } catch (_: android.content.ActivityNotFoundException) {
                     choosingPayload = false
-                    problem = "No document picker is available."
+                    problem = tr("common.no_document_picker_is_available", "No document picker is available.")
                 }
             }
-        }) { Text(if (source == null) "Choose matching files" else "Add files from another folder") }
+        }) { Text(if (source == null) tr("common.choose_matching_files", "Choose matching files") else tr("common.add_files_from_another_folder",
+            "Add files from another folder")) }
     }
     if (source != null && lookup == null) {
-        Text("Selected files · ${source?.size}. Choose a matching .torrent above to supply missing layers offline. Existing layers must agree. Offline review never contacts peers or trackers.")
-        OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { source = null; problem = "" }) { Text("Clear selected files") }
+        Text(tr("local_peer_metadata_review.selected_files_choose_a_matching_torrent_above",
+            "Selected files · {sourceCount}. Choose a matching .torrent above to supply missing layers offline. Existing layers must " +
+            "agree. Offline review never contacts peers or trackers.",
+            source?.size))
+        OutlinedButton(enabled = canChoose(), modifier = touch, onClick = { source = null; problem = "" }) { Text(tr("common.clear_selected_files",
+            "Clear selected files")) }
     }
     fun checkPeers(donors: List<LocalStoppedSwarmReview.Sample>?) {
         if (canChoose() && canDiscover && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
@@ -231,9 +260,13 @@ private fun PeerMetadataReview(
                     if (read.isActive) {
                         if (reviewed != null) onReview(read, reviewed)
                         else problem = if (selected == null && donors == null)
-                            "Peers did not provide a complete, verified public definition. " +
-                                if (request.v1Only) "Try again, or add the magnet as it is." else "You can check a matching .torrent or choose matching files."
-                        else "Could not verify the selected files and the public peer metadata. Check the file, size and discovery settings."
+                            tr("local_peer_metadata_review.peers_did_not_provide_a_complete_verified",
+                                "Peers did not provide a complete, verified public definition. {v1Only, select, yes {Try again, or " +
+                                "add the magnet as it is.} other {You can check a matching .torrent or choose matching files.}}",
+                                request.v1Only)
+                        else tr("local_peer_metadata_review.could_not_verify_the_selected_files_and",
+                            "Could not verify the selected files and the public peer metadata. Check the file, size and discovery " +
+                            "settings.")
                     }
                 } finally {
                     source = null
@@ -247,30 +280,39 @@ private fun PeerMetadataReview(
     if (donorEngine != null) {
         androidx.compose.runtime.key(request, donorEngine) {
             LocalLayerSourcePicker(donorEngine, null, canChoose(), { findingDonors = it }) { choices, total, _ ->
-                Text("Choose a .torrent to check these files offline. Only peer metadata lookup contacts peers. " +
-                    "No file contents or source transfer details are sent.")
+                Text(tr("local_peer_metadata_review.choose_a_torrent_to_check_these_files",
+                    "Choose a .torrent to check these files offline. Only peer metadata lookup contacts peers. No file contents or " +
+                    "source transfer details are sent."))
                 val count = source.orEmpty().size
-                val extra = if (count == 0) "" else " and $count selected documents"
+                val extra = if (count == 0) "" else tr("local_peer_metadata_review.and_selected_documents",
+                    " and {count} selected documents",
+                    count)
                 val ready = canChoose() && count + choices.size <= LocalPeerLayers.MAX_COPIES
                 ResponsiveActionGroup(maxColumns = 2) { place ->
                     OutlinedButton(enabled = ready, modifier = place, onClick = { chooseDefinition(choices) }) {
-                        Text("Check $total Local bytes$extra with a .torrent offline")
+                        Text(tr("local_peer_metadata_review.check_local_bytes_with_a_torrent_offline",
+                            "Check {total} Local bytes{extra} with a .torrent offline",
+                            total, extra))
                     }
                     if (canDiscover) OutlinedButton(enabled = ready,
                         modifier = place, onClick = { checkPeers(choices) }) {
-                        Text("Check $total Local bytes$extra with peer metadata")
+                        Text(tr("local_peer_metadata_review.check_local_bytes_with_peer_metadata",
+                            "Check {total} Local bytes{extra} with peer metadata",
+                            total, extra))
                     }
                 }
             }
         }
     }
     if (lookup != null) {
-        OutlinedButton(onClick = { lookup?.cancel() }, modifier = touch) { Text("Cancel metadata check") }
+        OutlinedButton(onClick = { lookup?.cancel() }, modifier = touch) { Text(tr("local_peer_metadata_review.cancel_metadata_check",
+            "Cancel metadata check")) }
     } else OutlinedButton(
         enabled = canChoose() && canDiscover, modifier = touch,
         onClick = {
             checkPeers(null)
-        }) { Text(if (source == null) "Review metadata from peers" else "Check selected documents only with peer metadata") }
+        }) { Text(if (source == null) tr("local_peer_metadata_review.review_metadata_from_peers", "Review metadata from peers") else tr("local_peer_metadata_review.check_selected_documents_only_with_peer_metadata",
+            "Check selected documents only with peer metadata")) }
 }
 
 internal class LocalMagnetFiles(val files: List<DeclaredAddFile>, val skipped: Set<Int>)
@@ -318,6 +360,8 @@ internal fun LocalPendingSelectionNote(draft: MagnetDraftCheck) {
             it.cardinality() to io.github.gamesbyian.chunks.engine.LocalMagnetSelection.describe(it, 12)
         }
     } ?: return
-    Text("File indices requested · ${selection.first}. Numbering starts at 0 and includes padding. " +
-        "Check file choices in Details after metadata arrives.\n${selection.second}")
+    Text(tr("local_peer_metadata_review.file_indices_requested_numbering_starts_at_0",
+        "File indices requested · {selectionFirst}. Numbering starts at 0 and includes padding. Check file choices in Details after " +
+        "metadata arrives.\n{second}",
+        selection.first, selection.second))
 }

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.IOException
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Two native inventory observations, never metainfo proof or permission to write. */
 @ConsistentCopyVisibility
@@ -59,7 +60,8 @@ data class QBittorrentReportedIdentity internal constructor(
             return owners
         }
 
-        private fun invalid(): Nothing = throw IOException("Ambiguous qBittorrent registration")
+        private fun invalid(): Nothing = throw IOException(tr("rpc.q_bittorrent_reported_identity.ambiguous_qbittorrent_registration",
+            "Ambiguous qBittorrent registration"))
     }
 }
 

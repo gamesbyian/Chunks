@@ -1,12 +1,20 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 internal data class LocalRecoveryRates(val saved: LocalRateLimits, val live: LocalRateLimits) {
     fun describe(): String {
-        fun rate(bytes: Int) = if (bytes == 0) "no cap" else "$bytes B/s"
+        fun rate(bytes: Int) = if (bytes == 0) tr("common.no_cap", "no cap") else "$bytes B/s"
         fun limits(value: LocalRateLimits) =
-            "download ${rate(value.downloadBytesPerSecond)}, upload ${rate(value.uploadBytesPerSecond)}"
-        return if (saved == live) "Saved and live transfer limits match · ${limits(saved)}"
-        else "Saved transfer limits · ${limits(saved)}\nLive transfer limits · ${limits(live)}"
+            tr("engine.local_recovery_rates.download_upload",
+                "download {downloadBytesPerSecond}, upload {uploadBytesPerSecond}",
+                rate(value.downloadBytesPerSecond), rate(value.uploadBytesPerSecond))
+        return if (saved == live) tr("engine.local_recovery_rates.saved_and_live_transfer_limits_match",
+            "Saved and live transfer limits match · {limits}",
+            limits(saved))
+        else tr("engine.local_recovery_rates.saved_transfer_limits_live_transfer_limits",
+            "Saved transfer limits · {limits}\nLive transfer limits · {limits2}",
+            limits(saved), limits(live))
     }
 }
 

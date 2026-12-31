@@ -3,6 +3,9 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.model.MediaNameCategory
 import io.github.gamesbyian.chunks.model.MediaNameInterpreter
 import io.github.gamesbyian.chunks.model.MediaNameSpanKind
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only **Fix for Plex** recommendations (docs/PLEX-FILENAME-REPAIR.md).
@@ -18,14 +21,17 @@ object PlexNameAnalyzer {
     /** Bumped whenever a rule changes, so a saved proposal can be told apart from a newer one. */
     const val VERSION = 1
 
-    const val TV_SOURCE = "Plex Support: Naming and organizing your TV show files (last modified 2026-11-30)"
-    const val MOVIE_SOURCE = "Plex Support: Naming and organizing your Movie files"
+    val TV_SOURCE: String get() = tr("media.plex_name_analyzer.plex_support_naming_and_organizing_your_tv",
+        "Plex Support: Naming and organizing your TV show files (last modified 2026-11-30)")
+    val MOVIE_SOURCE: String get() = tr("media.plex_name_analyzer.plex_support_naming_and_organizing_your_movie",
+        "Plex Support: Naming and organizing your Movie files")
 
-    enum class Bucket(val label: String) {
-        SAFE("Safe minimal fix"),
-        REVIEW("Needs review"),
-        COMPATIBLE("Already compatible"),
-        UNSUPPORTED("Unsupported")
+    enum class Bucket(private val labelMessage: Message) {
+        SAFE(message("media.plex_name_analyzer.safe_minimal_fix", "Safe minimal fix")),
+        REVIEW(message("common.needs_review", "Needs review")),
+        COMPATIBLE(message("media.plex_name_analyzer.already_compatible", "Already compatible")),
+        UNSUPPORTED(message("media.plex_name_analyzer.unsupported", "Unsupported"));
+        val label: String get() = labelMessage.text
     }
 
     enum class Kind { MOVIE, TV_EPISODE, TV_DATED, NOT_VIDEO }
@@ -66,11 +72,13 @@ object PlexNameAnalyzer {
         val leaf = raw.substring(leafStart)
         val ext = leaf.substringAfterLast('.', "").lowercase()
         if (ext in subtitleExtensions) return Finding(raw, Kind.NOT_VIDEO, Bucket.UNSUPPORTED, emptyList(), listOf(
-            Reason("sidecar", "Subtitle and other companion files are planned separately from their video, never renamed by matching names.", null)))
+            Reason("sidecar", tr("media.plex_name_analyzer.subtitle_and_other_companion_files_are_planned",
+                "Subtitle and other companion files are planned separately from their video, never renamed by matching names."), null)))
         if (ext !in videoExtensions && interpretation.category != MediaNameCategory.VIDEO &&
             interpretation.category != MediaNameCategory.TV_EPISODE) {
             return Finding(raw, Kind.NOT_VIDEO, Bucket.UNSUPPORTED, emptyList(), listOf(
-                Reason("not-video", "Not a video file. Fix for Plex checks movie and TV video names only.", null)))
+                Reason("not-video", tr("media.plex_name_analyzer.not_a_video_file_fix_for_plex",
+                    "Not a video file. Fix for Plex checks movie and TV video names only."), null)))
         }
         val stem = leaf.substringBeforeLast('.', leaf)
         val episodeSpans = interpretation.spans.filter { it.kind == MediaNameSpanKind.EPISODE }
@@ -80,7 +88,8 @@ object PlexNameAnalyzer {
         }
         if (isoDate.containsMatchIn(stem) || dayFirstDate.containsMatchIn(stem)) {
             return Finding(raw, Kind.TV_DATED, Bucket.COMPATIBLE, emptyList(), listOf(Reason("dated-episode",
-                "A date-based episode (year-month-day or day-month-year with dashes, dots or spaces) is a documented TV form.", TV_SOURCE)))
+                tr("media.plex_name_analyzer.a_date_based_episode_year_month_day",
+                    "A date-based episode (year-month-day or day-month-year with dashes, dots or spaces) is a documented TV form."), TV_SOURCE)))
         }
         return movie(raw, interpretation, ambiguous)
     }
@@ -92,11 +101,13 @@ object PlexNameAnalyzer {
         var review = false
         if ("multiple-episode-markers" in ambiguous) {
             return Finding(raw, Kind.TV_EPISODE, Bucket.REVIEW, emptyList(), listOf(Reason("multiple-episode-markers",
-                "More than one season and episode marker. Chunks will not choose between them.", TV_SOURCE)))
+                tr("media.plex_name_analyzer.more_than_one_season_and_episode_marker",
+                    "More than one season and episode marker. Chunks will not choose between them."), TV_SOURCE)))
         }
         if ("invalid-episode-range" in ambiguous) {
             return Finding(raw, Kind.TV_EPISODE, Bucket.REVIEW, emptyList(), listOf(Reason("invalid-episode-range",
-                "The episode range ends before it starts. Chunks will not guess the intended episodes.", TV_SOURCE)))
+                tr("media.plex_name_analyzer.the_episode_range_ends_before_it_starts",
+                    "The episode range ends before it starts. Chunks will not guess the intended episodes."), TV_SOURCE)))
         }
         val span = interpretation.spans.first { it.kind == MediaNameSpanKind.EPISODE }
         val hint = interpretation.episode!!
@@ -112,12 +123,15 @@ object PlexNameAnalyzer {
                     (if (upper) "S" else "s") + season + (if (upper) "E" else "e") + episode)
                 review = true
                 reasons += Reason("alternate-episode-notation",
-                    "\"${span.literal}\" is not the documented season and episode notation (sXXeXX). Plex may still read it.", TV_SOURCE)
+                    tr("media.plex_name_analyzer.is_not_the_documented_season_and_episode",
+                        "\"{literal}\" is not the documented season and episode notation (sXXeXX). Plex may still read it.",
+                        span.literal), TV_SOURCE)
             }
             std != null && std.groupValues[7].isNotEmpty() -> {
                 if ("episode-range-requires-file-inventory" in ambiguous) {
                     return Finding(raw, Kind.TV_EPISODE, Bucket.REVIEW, emptyList(), listOf(Reason("long-episode-range",
-                        "A range this long may be a season pack label rather than one file's episodes.", TV_SOURCE)))
+                        tr("media.plex_name_analyzer.a_range_this_long_may_be_a",
+                            "A range this long may be a season pack label rather than one file's episodes."), TV_SOURCE)))
                 }
                 // Documented multi-episode form: sXXeYY-eZZ. Insert only the missing "-" and/or "e".
                 val separator = std.groups[5]!!
@@ -131,13 +145,18 @@ object PlexNameAnalyzer {
                     edits += Edit(from, at, "-" + (if (missingE) letter else e.value))
                     review = true
                     reasons += Reason("multi-episode-notation",
-                        "The documented multi-episode form is sXXeYY-eZZ. \"${span.literal}\" may still be read by Plex.", TV_SOURCE)
+                        tr("media.plex_name_analyzer.the_documented_multi_episode_form_is_sxxeyy",
+                            "The documented multi-episode form is sXXeYY-eZZ. \"{literal}\" may still be read by Plex.",
+                            span.literal), TV_SOURCE)
                 } else {
-                    reasons += Reason("multi-episode", "A multi-episode file in the documented sXXeYY-eZZ form. " +
-                        "Apps list each episode, and playing any of them plays the whole file.", TV_SOURCE)
+                    reasons += Reason("multi-episode", tr("media.plex_name_analyzer.a_multi_episode_file_in_the_documented",
+                        "A multi-episode file in the documented sXXeYY-eZZ form. Apps list each episode, and playing any of them " +
+                        "plays the whole file."), TV_SOURCE)
                 }
             }
-            else -> reasons += Reason("episode", "Season ${hint.season}, episode ${hint.firstEpisode} in the documented sXXeXX notation.", TV_SOURCE)
+            else -> reasons += Reason("episode", tr("media.plex_name_analyzer.season_episode_in_the_documented_sxxexx_notation",
+                "Season {season}, episode {firstEpisode} in the documented sXXeXX notation.",
+                hint.season, hint.firstEpisode), TV_SOURCE)
         }
         // Folder topology: the season folder must use the English word "Season" and should agree with the marker.
         val segments = raw.substring(0, leafStart).trimEnd('/', '\\')
@@ -149,12 +168,17 @@ object PlexNameAnalyzer {
         if (foreign != null) {
             edits += Edit(parentStart, parentStart + foreign.groupValues[1].length, "Season")
             reasons += Reason("season-folder-word",
-                "Season folders use the English word \"Season\" even for content in another language. This edit renames the folder \"$parent\".", TV_SOURCE)
+                tr("media.plex_name_analyzer.season_folders_use_the_english_word_season",
+                    "Season folders use the English word \"Season\" even for content in another language. This edit renames the " +
+                    "folder \"{parent}\".",
+                    parent), TV_SOURCE)
         }
         if (folderSeason != null && folderSeason != hint.season) {
             review = true
             reasons += Reason("season-folder-mismatch",
-                "The folder \"$parent\" says season $folderSeason but the file says season ${hint.season}. Chunks will not choose.", TV_SOURCE)
+                tr("media.plex_name_analyzer.the_folder_says_season_but_the_file",
+                    "The folder \"{parent}\" says season {folderSeason} but the file says season {season}. Chunks will not choose.",
+                    parent, folderSeason, hint.season), TV_SOURCE)
         }
         val bucket = when {
             review -> Bucket.REVIEW
@@ -167,27 +191,34 @@ object PlexNameAnalyzer {
     private fun movie(raw: String, interpretation: io.github.gamesbyian.chunks.model.MediaNameInterpretation,
         ambiguous: Set<String>): Finding {
         if ("multiple-release-years" in ambiguous) return Finding(raw, Kind.MOVIE, Bucket.REVIEW, emptyList(), listOf(Reason(
-            "multiple-years", "More than one year-like number. A title can contain a year, so Chunks will not choose the release year.", MOVIE_SOURCE)))
+            "multiple-years", tr("media.plex_name_analyzer.more_than_one_year_like_number_a",
+                "More than one year-like number. A title can contain a year, so Chunks will not choose the release year."), MOVIE_SOURCE)))
         val year = interpretation.spans.firstOrNull { it.kind == MediaNameSpanKind.YEAR }
         if (year == null) return Finding(raw, Kind.MOVIE, Bucket.REVIEW, emptyList(), listOf(Reason("no-year",
-            "If this is a movie, Plex's form is \"MovieName (release year)\". No year is in the name, and Chunks will not invent one.", MOVIE_SOURCE)))
+            tr("media.plex_name_analyzer.if_this_is_a_movie_plexs_form",
+                "If this is a movie, Plex's form is \"MovieName (release year)\". No year is in the name, and Chunks will not invent " +
+                "one."), MOVIE_SOURCE)))
         if (interpretation.titleCandidate == null) return Finding(raw, Kind.MOVIE, Bucket.REVIEW, emptyList(), listOf(Reason("year-only",
-            "The only text before the extension is a year, which may be the title itself.", MOVIE_SOURCE)))
+            tr("media.plex_name_analyzer.the_only_text_before_the_extension_is",
+                "The only text before the extension is a year, which may be the title itself."), MOVIE_SOURCE)))
         val wrapped = year.start > 0 && raw[year.start - 1] == '(' &&
             year.endExclusive < raw.length && raw[year.endExclusive] == ')'
         if (wrapped) return Finding(raw, Kind.MOVIE, Bucket.COMPATIBLE, emptyList(), listOf(Reason("year-in-parentheses",
-            "The release year is in parentheses after the title. Other release details were left as they are.", MOVIE_SOURCE)))
+            tr("media.plex_name_analyzer.the_release_year_is_in_parentheses_after",
+                "The release year is in parentheses after the title. Other release details were left as they are."), MOVIE_SOURCE)))
         // A bare year may already be read correctly; the parenthesized form is a suggestion, not a proven fix.
         return Finding(raw, Kind.MOVIE, Bucket.REVIEW,
             listOf(Edit(year.start, year.start, "("), Edit(year.endExclusive, year.endExclusive, ")")),
-            listOf(Reason("bare-year", "Plex's documented form puts the release year in parentheses. Only the parentheses " +
-                "would be added; Plex may already read this name correctly.", MOVIE_SOURCE)))
+            listOf(Reason("bare-year", tr("media.plex_name_analyzer.plexs_documented_form_puts_the_release_year",
+                "Plex's documented form puts the release year in parentheses. Only the parentheses would be added; Plex may already " +
+                "read this name correctly."), MOVIE_SOURCE)))
     }
 
     /** Applies non-overlapping edits from last to first so earlier offsets stay valid. */
     fun apply(raw: String, edits: List<Edit>): String {
         val sorted = edits.sortedBy { it.start }
-        require(sorted.zipWithNext().all { (a, b) -> a.endExclusive <= b.start }) { "overlapping edits" }
+        require(sorted.zipWithNext().all { (a, b) -> a.endExclusive <= b.start }) { tr("media.plex_name_analyzer.overlapping_edits",
+            "overlapping edits") }
         val out = StringBuilder(raw)
         for (edit in sorted.asReversed()) out.replace(edit.start, edit.endExclusive, edit.replacement)
         return out.toString()

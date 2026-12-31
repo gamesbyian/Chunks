@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 // The reference drawing's units: docs/design/ROOT-HEADERS-AND-CONTROL-GEOMETRY.md.
 internal const val ROCKER_WIDTH = 116f
@@ -50,7 +51,7 @@ internal fun ChunksSwitch(
     val track = remember(seed) { MouldedShapes.track(seed, ROCKER_WIDTH - MouldedShapes.TRACK_INSET) }
     val thumb = remember(seed) { MouldedShapes.block(seed) }
     val top = remember(seed) { MouldedShapes.levelTop(seed, ROCKER_TRACK_TOP) }
-    val on by animateFloatAsState(if (checked) 1f else 0f, label = "switch")
+    val on by animateFloatAsState(if (checked) 1f else 0f, label = tr("chunks_switch.switch", "switch"))
     val act = if (onCheckedChange == null) Modifier else Modifier.minimumInteractiveComponentSize()
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
     val ground = ChunksColors.Muted

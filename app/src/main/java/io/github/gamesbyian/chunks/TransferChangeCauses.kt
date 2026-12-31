@@ -42,7 +42,7 @@ internal object TransferChangeCauses {
         val newest = commands.asSequence().filter { it.kind in rule.deciding &&
             it.result != TransferActionResult.REFUSED && it.at <= change.atEpochMillis &&
             change.atEpochMillis - it.at <= WINDOW_MS }.maxByOrNull { it.at }
-        val seen = "${change.text}, seen ${time(change.atEpochMillis)}"
+        val seen = "${change.shown}, seen ${time(change.atEpochMillis)}"
         return if (newest == null || newest.kind !in rule.causes)
             "$seen: no recorded command explains it. The client itself, another app or device may have done it."
         else "$seen: probably “${newest.kind.label}” at ${time(newest.at)}, requested by ${newest.origin.label}."

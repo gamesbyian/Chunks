@@ -8,6 +8,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet6Address
 import java.util.zip.GZIPInputStream
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F04.12: a peer blocklist the person chose, parsed strictly. IPv4 ranges are kept as unsigned 32-bit bounds and
@@ -113,18 +114,23 @@ internal class LocalPeerBlocklist private constructor(
                     null -> skipped++
                     Entry.Allow -> allow++
                     is Entry.V4 -> {
-                        if (entry.start > entry.end) return "A range in this list ends before it starts."
+                        if (entry.start > entry.end) return tr("engine.local_peer_blocklist.a_range_in_this_list_ends_before",
+                            "A range in this list ends before it starts.")
                         if (entry.end - entry.start + 1 > MAX_V4_SPAN)
-                            return "This list blocks more than 16 million addresses in one range, which looks like a mistake."
+                            return tr("engine.local_peer_blocklist.this_list_blocks_more_than_16_million",
+                                "This list blocks more than 16 million addresses in one range, which looks like a mistake.")
                         v4 += longArrayOf(entry.start, entry.end)
                     }
                     is Entry.V6 -> {
-                        if (compare(entry.start, entry.end) > 0) return "A range in this list ends before it starts."
-                        if (!entry.narrow) return "This list blocks a very wide IPv6 range, which looks like a mistake."
+                        if (compare(entry.start, entry.end) > 0) return tr("engine.local_peer_blocklist.a_range_in_this_list_ends_before",
+                            "A range in this list ends before it starts.")
+                        if (!entry.narrow) return tr("engine.local_peer_blocklist.this_list_blocks_a_very_wide_ipv6",
+                            "This list blocks a very wide IPv6 range, which looks like a mistake.")
                         v6 += entry.start to entry.end
                     }
                 }
-                if (v4.size + v6.size > MAX_RANGES || v6.size > MAX_V6_RANGES) return "This list is larger than Chunks accepts."
+                if (v4.size + v6.size > MAX_RANGES || v6.size > MAX_V6_RANGES) return tr("engine.local_peer_blocklist.this_list_is_larger_than_chunks_accepts",
+                    "This list is larger than Chunks accepts.")
                 return null
             }
             val buffer = ByteArray(16 * 1024)
@@ -132,8 +138,10 @@ internal class LocalPeerBlocklist private constructor(
                 val remaining = MAX_INPUT_BYTES - read
                 val count = stream.read(buffer, 0, minOf(buffer.size.toLong(), remaining + 1).toInt())
                 if (count < 0) break
-                if (count == 0) return Parse.Refused("The blocklist could not be read.")
-                if (count > remaining) return Parse.Refused("This list is larger than Chunks accepts.")
+                if (count == 0) return Parse.Refused(tr("engine.local_peer_blocklist.the_blocklist_could_not_be_read",
+                    "The blocklist could not be read."))
+                if (count > remaining) return Parse.Refused(tr("engine.local_peer_blocklist.this_list_is_larger_than_chunks_accepts",
+                    "This list is larger than Chunks accepts."))
                 read += count
                 for (index in 0 until count) {
                     val byte = buffer[index].toInt() and 255
@@ -141,15 +149,18 @@ internal class LocalPeerBlocklist private constructor(
                         if (line.isNotEmpty()) handle(line.toString())?.let { return Parse.Refused(it) }
                         line.setLength(0)
                     } else {
-                        if (line.length >= MAX_LINE) return Parse.Refused("This file has lines too long for a blocklist.")
+                        if (line.length >= MAX_LINE) return Parse.Refused(tr("engine.local_peer_blocklist.this_file_has_lines_too_long_for",
+                            "This file has lines too long for a blocklist."))
                         line.append(byte.toChar())
                     }
                 }
             }
             handle(line.toString())?.let { return Parse.Refused(it) }
-            if (v4.isEmpty() && v6.isEmpty()) return Parse.Refused("No address ranges were found in this file.")
-            if (skipped * 100L > lines) return Parse.Refused("$skipped of $lines lines are not blocklist entries, " +
-                "so this file was not used.")
+            if (v4.isEmpty() && v6.isEmpty()) return Parse.Refused(tr("engine.local_peer_blocklist.no_address_ranges_were_found_in_this",
+                "No address ranges were found in this file."))
+            if (skipped * 100L > lines) return Parse.Refused(tr("engine.local_peer_blocklist.of_lines_are_not_blocklist_entries_so",
+                "{skipped} of {lines} lines are not blocklist entries, so this file was not used.",
+                skipped, lines))
             return Parse.Ready(LocalPeerBlocklist(merge(v4), mergeV6(v6)), lines, skipped, allow)
         }
 

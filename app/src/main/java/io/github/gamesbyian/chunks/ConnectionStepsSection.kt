@@ -27,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal const val CONNECTION_STEPS_TAG = "chunks.connection.steps"
 
@@ -70,26 +71,29 @@ internal fun ConnectionStepsSection(address: String, name: String, enabled: Bool
                     }
                 }
             }, place.testTag("$CONNECTION_STEPS_TAG.start"), enabled = enabled && target != null && request == null) {
-                Text(if (request == null) "Check the way to this address" else "Checking each step…")
+                Text(if (request == null) tr("connection_steps_section.check_the_way_to_this_address", "Check the way to this address") else tr("connection_steps_section.checking_each_step",
+                    "Checking each step…"))
             }
-            if (request != null) OutlinedButton(::stop, place.testTag("$CONNECTION_STEPS_TAG.stop")) { Text("Stop checking") }
+            if (request != null) OutlinedButton(::stop, place.testTag("$CONNECTION_STEPS_TAG.stop")) { Text(tr("common.stop_checking",
+                "Stop checking")) }
         }
         if (results.isNotEmpty()) Column(Modifier.testTag("$CONNECTION_STEPS_TAG.results").semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (result in results) ConnectionStep(result)
-            if (request == null) Text("No login was sent. Connect checks the login.", style = MaterialTheme.typography.bodySmall)
+            if (request == null) Text(tr("connection_steps_section.no_login_was_sent_connect_checks_the",
+                "No login was sent. Connect checks the login."), style = MaterialTheme.typography.bodySmall)
         }
-        if (failed) Text("The check could not be completed.", color = MaterialTheme.colorScheme.error)
+        if (failed) Text(tr("connection_steps_section.the_check_could_not_be_completed", "The check could not be completed."), color = MaterialTheme.colorScheme.error)
     }
 }
 
 @Composable
 private fun ConnectionStep(result: ClientConnectionSteps.Result) {
     val state = when (result.outcome) {
-        Outcome.PASSED -> "OK · ${result.millis} ms"
-        Outcome.FAILED -> "Failed"
-        Outcome.NOT_NEEDED -> "Not needed"
-        Outcome.NOT_TRIED -> "Not tried"
+        Outcome.PASSED -> tr("connection_steps_section.ok_ms", "OK · {millis} ms", result.millis)
+        Outcome.FAILED -> tr("common.failed", "Failed")
+        Outcome.NOT_NEEDED -> tr("connection_steps_section.not_needed", "Not needed")
+        Outcome.NOT_TRIED -> tr("connection_steps_section.not_tried", "Not tried")
     }
     Text("${result.step.label}: $state", style = MaterialTheme.typography.bodyMedium,
         color = if (result.outcome == Outcome.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)

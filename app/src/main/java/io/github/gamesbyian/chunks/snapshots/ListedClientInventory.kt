@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal data class InventoryEntry(val hash: String, val name: String, val unresolved: Boolean = false)
 
@@ -41,7 +42,8 @@ internal data class InventoryEntry(val hash: String, val name: String, val unres
 internal class InventoryRoster(
     val source: SnapshotManifestV1.Source, val read: suspend () -> List<InventoryEntry>,
     /** What this client's inventory leaves out or cannot tell apart. */
-    val limits: String = "Hybrid, v2 and unconfirmed jobs are left out.",
+    val limits: String = tr("snapshots.listed_client_inventory.hybrid_v2_and_unconfirmed_jobs_are_left",
+        "Hybrid, v2 and unconfirmed jobs are left out."),
     val proven: suspend (List<InventoryEntry>, (Int) -> Unit) -> Set<String>
 ) {
     companion object {
@@ -54,8 +56,9 @@ internal class InventoryRoster(
         fun of(rpc: Aria2Rpc): InventoryRoster {
             suspend fun jobs() = rpc.inspectForCatalog().snapshot.torrents
             return InventoryRoster(SnapshotManifestV1.Source.ARIA2, { jobs().map { InventoryEntry(it.infoHash, it.name, it.metadataPending) } },
-                "aria2 reports only v1 hashes, so a hybrid torrent looks like an ordinary one here. Magnets without metadata " +
-                    "and downloads that are not torrents are left out.") { rows, _ ->
+                tr("snapshots.listed_client_inventory.aria2_reports_only_v1_hashes_so_a",
+                    "aria2 reports only v1 hashes, so a hybrid torrent looks like an ordinary one here. Magnets without metadata and " +
+                    "downloads that are not torrents are left out.")) { rows, _ ->
                 rows.asSequence().filterNot { it.unresolved }.map { it.hash }.toSet()
             }
         }
@@ -65,7 +68,8 @@ internal class InventoryRoster(
     }
 }
 
-internal class TooManyForOneSnapshot(val count: Int) : IllegalArgumentException("Too many transfers for one snapshot")
+internal class TooManyForOneSnapshot(val count: Int) : IllegalArgumentException(tr("snapshots.listed_client_inventory.too_many_transfers_for_one_snapshot",
+    "Too many transfers for one snapshot"))
 
 /**
  * O209: names and proven v1 hashes from one unchanged reading of the client. [chosen] limits it to exactly those
@@ -140,38 +144,46 @@ private fun ListedInventory(roster: InventoryRoster, label: String, guard: Guard
                 throw cancel
             } catch (many: TooManyForOneSnapshot) {
                 ready = null
-                notice = "$label reports ${many.count} transfers. " + SNAPSHOT_PARTS
+                notice = tr("snapshots.listed_client_inventory.reports_transfers",
+                    "{label} reports {manyCount} transfers. {snapshotPARTS}",
+                    label, many.count, SNAPSHOT_PARTS)
             } catch (_: Exception) {
                 ready = null
-                notice = "Could not confirm an unchanged list of up to ${SnapshotInventoryCaptureV1.MAX_LISTED} " +
-                    "transfers. Check $label and try again."
+                notice = tr("snapshots.listed_client_inventory.could_not_confirm_an_unchanged_list_of",
+                    "Could not confirm an unchanged list of up to {maxLISTED} transfers. Check {label} and try again.",
+                    SnapshotInventoryCaptureV1.MAX_LISTED, label)
             } finally { busy = false }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Transfer inventory: names and v1 hashes from a fresh $label read. $label does not give out original " +
-            ".torrent files, so this cannot restore transfers. " + roster.limits)
+        Text(tr("snapshots.listed_client_inventory.transfer_inventory_names_and_v1_hashes_from",
+            "Transfer inventory: names and v1 hashes from a fresh {label} read. {label} does not give out original .torrent files, so " +
+            "this cannot restore transfers. {limits}",
+            label, roster.limits))
         val list = rows
         OutlinedButton(enabled = !busy, modifier = touch, onClick = {
             if (list != null) {
                 rows = null
                 chosen = emptyMap()
                 notice = ""
-            } else run("Reading available transfers…") {
+            } else run(tr("common.reading_available_transfers", "Reading available transfers…")) {
                 val found = roster.read().map { it.hash to it.name }
                 check(owner.current())
                 rows = found
-                notice = if (found.isEmpty()) "No transfers available." else ""
+                notice = if (found.isEmpty()) tr("common.no_transfers_available", "No transfers available.") else ""
             }
-        }) { Text(if (list == null) "Choose transfers for the inventory" else "Return to the whole client") }
+        }) { Text(if (list == null) tr("snapshots.listed_client_inventory.choose_transfers_for_the_inventory",
+            "Choose transfers for the inventory") else tr("snapshots.listed_client_inventory.return_to_the_whole_client",
+            "Return to the whole client")) }
         if (!list.isNullOrEmpty()) SnapshotSelection(list, chosen, !busy, parts = true) { if (!busy) chosen = it }
         OutlinedButton(enabled = !busy && (list == null || chosen.isNotEmpty()), modifier = touch, onClick = {
             val subset = chosen.takeIf { list != null }
-            run("Reading $label transfers…") {
+            run(tr("snapshots.listed_client_inventory.reading_transfers", "Reading {label} transfers…", label)) {
                 val capture = captureListedInventory(roster, subset, Instant.now(), owner::current) { done, total ->
-                    notice = "Checking hashes $done of $total…"
+                    notice = tr("snapshots.listed_client_inventory.checking_hashes_of", "Checking hashes {done} of {total}…", done, total)
                 }
-                if (capture.inventoriedCount == 0) notice = "No transfer had a confirmed v1 hash."
+                if (capture.inventoriedCount == 0) notice = tr("snapshots.listed_client_inventory.no_transfer_had_a_confirmed_v1_hash",
+                    "No transfer had a confirmed v1 hash.")
                 else {
                     val bytes = withContext(Dispatchers.Default) {
                         capture.toArchive().also { check(SnapshotManifestV1.decode(it).manifest == capture.manifest) }
@@ -181,38 +193,45 @@ private fun ListedInventory(roster: InventoryRoster, label: String, guard: Guard
                     notice = ""
                 }
             }
-        }) { Text(if (list == null) "Prepare $label inventory" else "Prepare inventory of ${chosen.size} selected transfers") }
+        }) { Text(if (list == null) tr("snapshots.listed_client_inventory.prepare_inventory", "Prepare {label} inventory", label) else tr("snapshots.listed_client_inventory.prepare_inventory_of_selected_transfers",
+            "Prepare inventory of {chosenCount} selected transfers",
+            chosen.size)) }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
     val file = "chunks-${roster.source.wire}-inventory.chunksnap"
     SaveFileNotice(file)
     ready?.let { review ->
         ReviewableAlertDialog(onDismissRequest = { if (!busy) ready = null },
-            title = { Text("Export $label inventory?") },
+            title = { Text(tr("snapshots.listed_client_inventory.export_inventory", "Export {label} inventory?", label)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Observed ${review.capture.sourceCount} · recorded ${review.capture.inventoriedCount} · " +
-                        "left out ${review.capture.omitted.size} · ${review.bytes.size} bytes")
+                    Text(tr("snapshots.listed_client_inventory.observed_recorded_left_out_bytes",
+                        "Observed {sourceCount} · recorded {inventoriedCount} · left out {omittedCount} · {reviewBytesCount} bytes",
+                        review.capture.sourceCount, review.capture.inventoriedCount, review.capture.omitted.size, review.bytes.size))
                     review.chosen?.forEach { (hash, name) -> Text("$name · $hash") }
-                    Text("Names and hashes can reveal what you transfer. No passwords, addresses, trackers, folders or " +
-                        "payloads are included. You cannot restore transfers from this file.")
-                    Text("Choose a trusted place or app for the file. Older Chunks versions may not open it.")
+                    Text(tr("snapshots.listed_client_inventory.names_and_hashes_can_reveal_what_you",
+                        "Names and hashes can reveal what you transfer. No passwords, addresses, trackers, folders or payloads are " +
+                        "included. You cannot restore transfers from this file."))
+                    Text(tr("snapshots.listed_client_inventory.choose_a_trusted_place_or_app_for",
+                        "Choose a trusted place or app for the file. Older Chunks versions may not open it."))
                 }
             },
             confirmButton = {
                 for (toFile in listOf(true, false)) TextButton(enabled = !busy, modifier = touch, onClick = {
-                    run("Checking $label again…") {
+                    run(tr("snapshots.listed_client_inventory.checking_again", "Checking {label} again…", label)) {
                         fun same() = ready === review && owner.current()
                         val again = captureListedInventory(roster, review.chosen,
                             Instant.parse(review.capture.manifest.createdAtUtc), ::same)
                         check(again == review.capture && same())
                         if (toFile) SaveFile.start(context, file, "application/octet-stream", review.bytes)
-                        else OwnedDiagnosticShare.shareReviewed(context, file, review.bytes, "application/octet-stream", "transfer inventory", ::same)
+                        else OwnedDiagnosticShare.shareReviewed(context, file, review.bytes, "application/octet-stream", tr("common.transfer_inventory",
+                            "transfer inventory"), ::same)
                         ready = null
-                        notice = if (toFile) "" else "Opened sharing for one inventory. Saving depends on the receiving app."
+                        notice = if (toFile) "" else tr("snapshots.listed_client_inventory.opened_sharing_for_one_inventory_saving_depends",
+                            "Opened sharing for one inventory. Saving depends on the receiving app.")
                     }
-                }) { Text(if (toFile) "Save file" else "Share inventory file") }
+                }) { Text(if (toFile) tr("common.save_file", "Save file") else tr("common.share_inventory_file", "Share inventory file")) }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { ready = null }, modifier = touch) { Text("Cancel") } })
+            dismissButton = { TextButton(enabled = !busy, onClick = { ready = null }, modifier = touch) { Text(tr("common.cancel", "Cancel")) } })
     }
 }

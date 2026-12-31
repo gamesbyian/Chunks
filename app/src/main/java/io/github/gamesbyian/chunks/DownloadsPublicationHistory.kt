@@ -40,6 +40,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal object DownloadsPublicationHistory {
     private val receiptName = Regex("[0-9a-f]{32}\\.log")
@@ -123,33 +124,44 @@ internal object DownloadsPublicationHistory {
                     replacement: OwnedReplacement.Result? = null): String? {
         val evidence = row.recorded ?: return null
         if (row.operationId != checked.operationId || evidence.operationId != row.operationId) return null
-        return listOf("Downloads export receipt", "Operation ID: ${row.operationId}",
-            "Recorded name: ${evidence.requestedName}", "Recorded size: ${evidence.expectedSize} bytes",
-            "Recorded SHA-256: ${evidence.expectedSha256}", "Current check: " + statusText(checked.verdict, replacement))
+        return listOf(tr("downloads_publication_history.downloads_export_receipt", "Downloads export receipt"), tr("downloads_publication_history.operation_id",
+            "Operation ID: {operationId}",
+            row.operationId),
+            tr("downloads_publication_history.recorded_name", "Recorded name: {requestedName}", evidence.requestedName), tr("downloads_publication_history.recorded_size_bytes",
+                "Recorded size: {expectedSize} bytes",
+                evidence.expectedSize),
+            tr("downloads_publication_history.recorded_sha_256", "Recorded SHA-256: {expectedSha256}", evidence.expectedSha256), tr("downloads_publication_history.current_check",
+                "Current check: {statusText}",
+                statusText(checked.verdict, replacement)))
             .joinToString("\n")
     }
 
     fun removalReviewText(target: OwnedMediaStoreCopyRemoval.Reviewed): String =
-        "Remove ${target.name} (${target.sizeBytes} bytes) from Downloads/" +
-            "${io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication.EXPORT_FOLDER}? " +
-            "This is a separate copy Chunks made. No transfer on this device saves into that folder, so " +
-            "sharing isn't affected and your transfer's own files stay. " +
-            (target.allocatedBytes?.let { "Android reports $it bytes of storage allocated to it; the space freed can differ. " }
-                ?: "Android doesn't report how much storage it uses. ") +
-            "Chunks can't undo this."
+        tr("downloads_publication_history.remove_bytes_from_downloads_this_is_a",
+            "Remove {targetName} ({sizeBytes} bytes) from Downloads/{exportFOLDER}? This is a separate copy Chunks made. No transfer " +
+            "on this device saves into that folder, so sharing isn't affected and your transfer's own files stay. " +
+            "{allocatedBytes}Chunks can't undo this.",
+            target.name, target.sizeBytes, io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication.EXPORT_FOLDER, (target.allocatedBytes?.let { tr("downloads_publication_history.android_reports_bytes_of_storage_allocated_to",
+                "Android reports {value} bytes of storage allocated to it; the space freed can differ. ",
+                it) }
+                ?: tr("downloads_publication_history.android_doesnt_report_how_much_storage_it",
+                    "Android doesn't report how much storage it uses. ")))
 
     fun statusText(verdict: OwnedMediaStorePublicationJournal.Verdict,
                    replacement: OwnedReplacement.Result? = null): String =
         if (replacement == OwnedReplacement.Result.PREFIX) replacement.label
         else if (replacement == OwnedReplacement.Result.MATCH)
-            "The replacement matches its receipt. The original digest above is historical."
+            tr("downloads_publication_history.the_replacement_matches_its_receipt_the_original",
+                "The replacement matches its receipt. The original digest above is historical.")
         else when (verdict) {
         OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED ->
-            "The published Downloads file matches the verified bytes."
+            tr("downloads_publication_history.the_published_downloads_file_matches_the_verified",
+                "The published Downloads file matches the verified bytes.")
         OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING ->
-            "The verified file is still pending in Downloads."
+            tr("downloads_publication_history.the_verified_file_is_still_pending_in", "The verified file is still pending in Downloads.")
         OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION ->
-            "The current Downloads file could not be confirmed."
+            tr("downloads_publication_history.the_current_downloads_file_could_not_be",
+                "The current Downloads file could not be confirmed.")
     }
 
     private fun receipt(path: Path): Receipt? = try {
@@ -209,17 +221,22 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
         removalResult = null
         loaded = false
     }, enabled = !verifying, modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (open) "Hide Downloads export receipts" else "Review Downloads export receipts")
+        Text(if (open) tr("downloads_publication_history.hide_downloads_export_receipts", "Hide Downloads export receipts") else tr("downloads_publication_history.review_downloads_export_receipts",
+            "Review Downloads export receipts"))
     }
     if (!open) return
     val available = inventory
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
-            !loaded -> Text("Reading saved Downloads export receipts…")
-            available == null -> Text("The saved Downloads export receipts are unavailable.")
-            available.rows.isEmpty() -> Text("No Downloads export receipts were found.")
+            !loaded -> Text(tr("downloads_publication_history.reading_saved_downloads_export_receipts",
+                "Reading saved Downloads export receipts…"))
+            available == null -> Text(tr("common.the_saved_downloads_export_receipts_are_unavailable",
+                "The saved Downloads export receipts are unavailable."))
+            available.rows.isEmpty() -> Text(tr("downloads_publication_history.no_downloads_export_receipts_were_found",
+                "No Downloads export receipts were found."))
             else -> {
-                if (available.limited) Text("Showing up to 12 receipts from the bounded local history.")
+                if (available.limited) Text(tr("downloads_publication_history.showing_up_to_12_receipts_from_the",
+                    "Showing up to 12 receipts from the bounded local history."))
                 var chosen by remember(available, revision, visibility) { mutableStateOf<String?>(null) }
                 val selected = chosen
                 if (selected != null) {
@@ -231,7 +248,8 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                         removalResult = null
                         chosen = null
                     }, enabled = !verifying, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Back to all receipts and new estimate")
+                        Text(tr("downloads_publication_history.back_to_all_receipts_and_new_estimate",
+                            "Back to all receipts and new estimate"))
                     }
                 } else if (!verifying && checked == null && android.os.Build.VERSION.SDK_INT >= 29) {
                     DownloadsCleanupEstimate(available, { chosen = it }) {
@@ -248,10 +266,12 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                         open && canShow() && inventory === available && chosen == selected
                     }
                     SelectableDetailText(owner, row) {
-                        Text(evidence?.let { it.requestedName + " · ${it.expectedSize} bytes" }
-                            ?: "Unrecognized export receipt")
+                        Text(evidence?.let { tr("downloads_publication_history.bytes",
+                            "{requestedName} · {expectedSize} bytes",
+                            it.requestedName, it.expectedSize) }
+                            ?: tr("downloads_publication_history.unrecognized_export_receipt", "Unrecognized export receipt"))
                     }
-                    CopyDetailValue(owner, "Copy export operation ID", row.operationId)
+                    CopyDetailValue(owner, tr("downloads_publication_history.copy_export_operation_id", "Copy export operation ID"), row.operationId)
                     OutlinedButton(onClick = {
                         if (!owner.current() || verifying) return@OutlinedButton
                         verifying = true
@@ -276,10 +296,14 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                             }
                         }
                     }, enabled = !verifying, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Check export " + (evidence?.requestedName ?: row.operationId))
+                        Text(tr("downloads_publication_history.check_export",
+                            "Check export {requestedName}",
+                            (evidence?.requestedName ?: row.operationId)))
                     }
                     val previous = replacement?.takeIf { it.first == row.operationId }?.second
-                    if (previous != null) Text("Replacement · " + previous.label,
+                    if (previous != null) Text(tr("downloads_publication_history.replacement",
+                        "Replacement · {previousLabel}",
+                        previous.label),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     val status = checked?.takeIf { it.operationId == row.operationId }
                     if (status != null) {
@@ -298,7 +322,8 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                             }
-                            CopyDetailValue(checkedOwner, "Copy checked export receipt", receipt)
+                            CopyDetailValue(checkedOwner, tr("downloads_publication_history.copy_checked_export_receipt",
+                                "Copy checked export receipt"), receipt)
                         }
                     }
                     removalResult?.takeIf { it.first == row.operationId }?.let { (_, result) ->
@@ -331,7 +356,8 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                                     }
                                 }
                             }, enabled = !verifying, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                Text("Review removing this Downloads copy")
+                                Text(tr("downloads_publication_history.review_removing_this_downloads_copy",
+                                    "Review removing this Downloads copy"))
                             }
                         } else when (review) {
                             is OwnedMediaStoreCopyRemoval.Review.Blocked ->
@@ -366,11 +392,12 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                                         containerColor = MaterialTheme.colorScheme.error,
                                         contentColor = MaterialTheme.colorScheme.onError),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                    Text("Remove this copy from Downloads")
+                                    Text(tr("downloads_publication_history.remove_this_copy_from_downloads",
+                                        "Remove this copy from Downloads"))
                                 }
                                 OutlinedButton(onClick = { removalReview = null }, enabled = !verifying,
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                    Text("Keep this copy")
+                                    Text(tr("downloads_publication_history.keep_this_copy", "Keep this copy"))
                                 }
                             }
                         }
@@ -404,17 +431,18 @@ private fun ReplacePublishedCopy(
     val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     if (!open) {
         OutlinedButton(onClick = { open = true }, enabled = !busy, modifier = touch) {
-            Text("Review replacing this Downloads copy")
+            Text(tr("downloads_publication_history.review_replacing_this_downloads_copy", "Review replacing this Downloads copy"))
         }
         return
     }
     val review = choice
     val engine = checkedEngine
     if (review == null || engine == null) {
-        Text("Choose another Chunks export in Downloads/Chunks Exports as the source. Only recent copies " +
-            "of the same file type, at least as large as the target and up to 8 MiB, can be checked. No file will change during review.")
-        if (problem) Text("Could not verify both copies and their independence from Local transfers. " +
-            "The Local engine must be running.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Text(tr("downloads_publication_history.choose_another_chunks_export_in_downloads_chunks",
+            "Choose another Chunks export in Downloads/Chunks Exports as the source. Only recent copies of the same file type, at " +
+            "least as large as the target and up to 8 MiB, can be checked. No file will change during review."))
+        if (problem) Text(tr("downloads_publication_history.could_not_verify_both_copies_and_their",
+            "Could not verify both copies and their independence from Local transfers. The Local engine must be running."), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         for (candidate in candidates) {
             OutlinedButton(enabled = !busy, modifier = touch, onClick = {
                 if (busy || !owner.current()) return@OutlinedButton
@@ -433,17 +461,22 @@ private fun ReplacePublishedCopy(
                         }
                     } finally { setBusy(false) }
                 }
-            }) { Text("Check source · ${candidate.requestedName} · ${candidate.expectedSize} bytes") }
+            }) { Text(tr("downloads_publication_history.check_source_bytes",
+                "Check source · {requestedName} · {expectedSize} bytes",
+                candidate.requestedName, candidate.expectedSize)) }
         }
     } else {
-        val details = "Downloads/Chunks Exports\n" +
-            "Keep source · ${review.source.name} · ${review.source.size} bytes\nSHA-256 · ${review.source.sha}\n" +
-            "Replace contents of · ${review.target.name} · ${review.target.size} bytes\nCurrent SHA-256 · ${review.target.sha}"
+        val details = tr("downloads_publication_history.downloads_chunks_exports_keep_source_bytes_sha",
+            "Downloads/Chunks Exports\nKeep source · {sourceName} · {sourceCount} bytes\nSHA-256 · {sha}\nReplace contents of · " +
+            "{targetName} · {targetCount} bytes\nCurrent SHA-256 · {sha2}",
+            review.source.name, review.source.size, review.source.sha, review.target.name, review.target.size, review.target.sha)
         SelectableDetailText(owner, details) { Text(details) }
-        if (review.grow) Text("The target will grow by ${review.source.size - review.target.size} bytes. " +
-            "Running out of space can leave a partial file.")
-        Text("This overwrites the target in place. Other apps can see partial contents. " +
-            "An interruption can leave a damaged file. There is no undo. The source stays unchanged.")
+        if (review.grow) Text(tr("downloads_publication_history.the_target_will_grow_by_bytes_running",
+            "The target will grow by {sourceCount} bytes. Running out of space can leave a partial file.",
+            review.source.size - review.target.size))
+        Text(tr("downloads_publication_history.this_overwrites_the_target_in_place_other",
+            "This overwrites the target in place. Other apps can see partial contents. An interruption can leave a damaged file. " +
+            "There is no undo. The source stays unchanged."))
         Button(enabled = !busy, modifier = touch, colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
             onClick = {
@@ -460,8 +493,10 @@ private fun ReplacePublishedCopy(
                         if (owner.current()) finished(outcome)
                     } finally { setBusy(false) }
                 }
-            }) { Text(if (review.grow) "Replace and enlarge target now" else "Replace target contents now") }
+            }) { Text(if (review.grow) tr("downloads_publication_history.replace_and_enlarge_target_now", "Replace and enlarge target now") else tr("downloads_publication_history.replace_target_contents_now",
+                "Replace target contents now")) }
     }
     OutlinedButton(onClick = { open = false; choice = null; problem = false },
-        enabled = !busy, modifier = touch) { Text("Cancel replacement and keep both") }
+        enabled = !busy, modifier = touch) { Text(tr("downloads_publication_history.cancel_replacement_and_keep_both",
+            "Cancel replacement and keep both")) }
 }

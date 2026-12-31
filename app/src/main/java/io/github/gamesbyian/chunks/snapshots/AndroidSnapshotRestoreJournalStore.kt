@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.snapshots
 
 import android.content.Context
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Android-private, synchronous persistence for the import journal.
@@ -25,7 +26,8 @@ internal class AndroidSnapshotRestoreJournalStore(context: Context) :
         // SnapshotRestoreJournalV1.open() must not initialize a new REVIEW
         // batch and later authorize duplicate Adds over the unknown old state.
         // Preserve the original value for explicit forensic/user recovery.
-        throw IOException("Saved snapshot import journal is unreadable; no Add is authorized")
+        throw IOException(tr("snapshots.android_snapshot_restore_journal_store.saved_snapshot_import_journal_is_unreadable_no",
+            "Saved snapshot import journal is unreadable; no Add is authorized"))
     }
 
     override fun compareAndCommit(

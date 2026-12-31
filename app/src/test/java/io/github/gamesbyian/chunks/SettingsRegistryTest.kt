@@ -55,7 +55,8 @@ class SettingsRegistryTest {
 
     @Test fun everyRegisteredSettingIsBoundOnceToTheStoreThatOwnsIt() {
         val bound = DevicePreferences.all.flatMap { listOfNotNull(it.setting, it.includes) }
-        assertEquals(SettingsRegistry.descriptors.toSet(), bound.toSet())
+        // The language has a store of its own, and its packs are files, so a settings file cannot carry the choice.
+        assertEquals(SettingsRegistry.descriptors.toSet() - SettingsRegistry.language, bound.toSet())
         assertEquals(bound.size, bound.toSet().size)
     }
 

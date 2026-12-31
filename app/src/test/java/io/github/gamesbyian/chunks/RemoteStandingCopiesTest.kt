@@ -178,7 +178,7 @@ class RemoteStandingCopiesTest {
             val waiting = listOf(offer("Two"), offer("Three")).map { RemoteFolderCopies.owner("studio", it) }
             pass(); pass()
             assertEquals(listOf("right"), tried)
-            assertEquals(RemoteStandingCopies.TARGET_REFUSED, RemoteStandingCopies.rules!!.single().note)
+            assertEquals(RemoteStandingCopies.TARGET_REFUSED.english, RemoteStandingCopies.rules!!.single().note)
             assertEquals(null, RemoteStandingCopies.targetPassword(app, rule.id))
             assertEquals(listOf("One"), disk.list()!!.toList())
             assertTrue(RemoteStandingCopies.resume(app, rule.id, null, "new"))
@@ -214,7 +214,7 @@ class RemoteStandingCopiesTest {
         // Away from the server for a day: nothing is given up.
         reachable = false
         repeat(8) { pass() }
-        assertEquals(RemoteStandingCopies.UNREACHABLE, RemoteStandingCopies.rules!!.single().note)
+        assertEquals(RemoteStandingCopies.UNREACHABLE.english, RemoteStandingCopies.rules!!.single().note)
         reachable = true
         pass()
         assertEquals(listOf("New"), card.list()!!.toList())
@@ -265,7 +265,7 @@ class RemoteStandingCopiesTest {
         val reads = client.reads
         pass()
         assertEquals(reads, client.reads)
-        assertEquals(RemoteStandingCopies.CLIENT_CHANGED, RemoteStandingCopies.rules!!.single().note)
+        assertEquals(RemoteStandingCopies.CLIENT_CHANGED.english, RemoteStandingCopies.rules!!.single().note)
         assertTrue(RemoteStandingCopies.remove(app, rule.id))
         for (i in 1..100) if (RemoteFolderCopies.copies.isNotEmpty()) Thread.sleep(20)
         assertTrue(app.contentResolver.persistedUriPermissions.isEmpty())
@@ -317,7 +317,7 @@ class RemoteStandingCopiesTest {
         offer("Third")
         assertTrue(RemotePathRuleStore(app).remove("studio", "/data"))
         pass()
-        assertEquals(RemoteStandingCopies.NOT_MAPPED, RemoteStandingCopies.rules!!.single().note)
+        assertEquals(RemoteStandingCopies.NOT_MAPPED.english, RemoteStandingCopies.rules!!.single().note)
         map("content://server/tree")
         pass()
         assertFalse(File(card, "Third").exists())
@@ -418,7 +418,7 @@ class RemoteStandingCopiesTest {
             pass(); pass()
             offer("Show")
             pass()
-            assertEquals(RemoteStandingCopies.REFUSED, RemoteStandingCopies.rules!!.single().note)
+            assertEquals(RemoteStandingCopies.REFUSED.english, RemoteStandingCopies.rules!!.single().note)
             assertFalse(SftpReadRoutes.signedIn(address))
             assertEquals(null, LocalFolderDeliveries.standingPassword(app, rule.id))
             assertTrue(RemoteFolderCopies.copies.isEmpty())

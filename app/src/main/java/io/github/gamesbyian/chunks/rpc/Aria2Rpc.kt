@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Exact aria2 1.37.0 inspection and explicitly reviewed paused-queue ordering. */
 /** The daemon's default download folder, with every other global option kept for comparison. */
@@ -38,7 +39,8 @@ internal class Aria2Rpc(
     }
 
     init {
-        require(token.length in 1..512 && token.none { it.isISOControl() }) { "Invalid aria2 RPC secret" }
+        require(token.length in 1..512 && token.none { it.isISOControl() }) { tr("rpc.aria2_rpc.invalid_aria2_rpc_secret",
+            "Invalid aria2 RPC secret") }
     }
 
     internal class Reply(val status: Int, val body: String) {
@@ -108,7 +110,7 @@ internal class Aria2Rpc(
 
     /** A missing info dictionary is never an actionable transfer, even after a metadata handoff. */
     internal class MetadataUnavailable internal constructor(internal val gid: String, internal val hash: String) :
-        IOException("aria2 BitTorrent metadata is incomplete")
+        IOException(tr("rpc.aria2_rpc.aria2_bittorrent_metadata_is_incomplete", "aria2 BitTorrent metadata is incomplete"))
 
     internal class MetadataReport internal constructor(val explanation: String) : IOException(explanation)
 
@@ -129,7 +131,9 @@ internal class Aria2Rpc(
             val description = when (parent.opt("status")) {
                 "active", "waiting", "paused" -> {
                     if (parent.has("followedBy")) throw missing
-                    "aria2 reports a job without torrent metadata. Check its peers and tracker in aria2, then read inventory again."
+                    tr("rpc.aria2_rpc.aria2_reports_a_job_without_torrent_metadata",
+                        "aria2 reports a job without torrent metadata. Check its peers and tracker in aria2, then read inventory " +
+                        "again.")
                 }
                 "complete" -> {
                     val next = parent.optJSONArray("followedBy")?.takeIf { it.length() == 1 }?.opt(0) as? String
@@ -140,8 +144,10 @@ internal class Aria2Rpc(
                         child.optJSONObject("bittorrent")?.optJSONObject("info") == null) throw missing
                     val state = State.entries.singleOrNull { it.wire == child.opt("status") && it != State.REMOVED }
                         ?: throw missing
-                    "aria2 reports a completed metadata job and a separate ${state.wire} payload job for the same hash. " +
-                        "Check the payload in aria2. Do not add it again. Chunks cannot use this pair as one registration."
+                    tr("rpc.aria2_rpc.aria2_reports_a_completed_metadata_job_and",
+                        "aria2 reports a completed metadata job and a separate {wire} payload job for the same hash. Check the " +
+                        "payload in aria2. Do not add it again. Chunks cannot use this pair as one registration.",
+                        state.wire)
                 }
                 else -> throw missing
             }
@@ -169,10 +175,11 @@ internal class Aria2Rpc(
             if (fresh.parents != first.parents ||
                 fresh.snapshot.torrents.map { it.stableRegistration() } !=
                     first.snapshot.torrents.map { it.stableRegistration() })
-                throw IOException("The aria2 magnet registration changed")
+                throw IOException(tr("rpc.aria2_rpc.the_aria2_magnet_registration_changed", "The aria2 magnet registration changed"))
             fresh
         }
-        if (sessionId() != process) throw IOException("aria2 restarted during inventory")
+        if (sessionId() != process) throw IOException(tr("rpc.aria2_rpc.aria2_restarted_during_inventory",
+            "aria2 restarted during inventory"))
         val registration = RegistrationRead(process, catalog.snapshot, linked = catalog.parents.values.toSet())
         val caps = RuleCaps(if (ordinary) registration else RegistrationRead(process, catalog.snapshot, catalog.parents), catalog.parents)
         Catalog(catalog.snapshot, registration, caps)
@@ -202,21 +209,24 @@ internal class Aria2Rpc(
         val stopped = jobs(Method.STOPPED, setOf(State.ERROR, State.COMPLETE, State.REMOVED), 0, MAX_JOBS + 1, keys, allowHandoff = allowHandoff)
         val rows = active + waiting + stopped
         if (counts() != before || Counts(active.size, waiting.size, stopped.size) != before ||
-            rows.map(Job::gid).toSet().size != rows.size) throw IOException("The aria2 inventory changed during the read")
+            rows.map(Job::gid).toSet().size != rows.size) throw IOException(tr("rpc.aria2_rpc.the_aria2_inventory_changed_during_the_read",
+                "The aria2 inventory changed during the read"))
         // A count cannot detect a reorder or a same-count replacement. Confirm the native order
         // and each GID's exact BitTorrent identity before attaching any position to a row.
         if (waiting.isNotEmpty()) {
             val confirmed = jobs(Method.WAITING, waitingStates, 0, MAX_JOBS + 1, keys, allowHandoff = allowHandoff)
             if (waiting.map { Triple(it.gid, it.state, it.torrent?.infoHash to (it.parent to it.torrent?.metadataPending)) } !=
                 confirmed.map { Triple(it.gid, it.state, it.torrent?.infoHash to (it.parent to it.torrent?.metadataPending)) }) {
-                throw IOException("The aria2 waiting list changed during the read")
+                throw IOException(tr("rpc.aria2_rpc.the_aria2_waiting_list_changed_during_the",
+                    "The aria2 waiting list changed during the read"))
             }
         }
         val torrents = active.mapNotNull(Job::torrent) + waiting.mapIndexedNotNull { index, job ->
             job.torrent?.copy(waitingPosition = index + 1)
         } + stopped.mapNotNull(Job::torrent)
         if (torrents.map(Torrent::infoHash).toSet().size != torrents.size)
-            throw IOException("The aria2 inventory contains ambiguous BitTorrent identities")
+            throw IOException(tr("rpc.aria2_rpc.the_aria2_inventory_contains_ambiguous_bittorrent_identi",
+                "The aria2 inventory contains ambiguous BitTorrent identities"))
         // Clearing the finished magnet or removing its payload leaves the other one listed alone, as any other job.
         val listed = rows.associateBy(Job::gid)
         val parents = stopped.filter { it.payload != null && listed[it.payload].let { row -> row != null && row.state != State.REMOVED } }
@@ -225,7 +235,8 @@ internal class Aria2Rpc(
         if (parents.size != children.size || children.any { child ->
                 val parent = parents[child.parent]
                 parent == null || parent.payload != child.gid || parent.metadataHash != child.torrent?.infoHash
-            }) throw IOException("The aria2 magnet handoff could not be confirmed")
+            }) throw IOException(tr("rpc.aria2_rpc.the_aria2_magnet_handoff_could_not_be",
+                "The aria2 magnet handoff could not be confirmed"))
         val others = rows.count { it.torrent == null && it.payload == null && it.state != State.REMOVED }
         return Inventory(Snapshot(VERSION, torrents, others, waiting.size),
             parents.mapValues { requireNotNull(it.value.payload) })
@@ -271,27 +282,29 @@ internal class Aria2Rpc(
 
         suspend fun limits(): Aria2GlobalLimits = withTimeout(40_000) {
             verifyEndpoint()
-            if (sessionId() != session) throw IOException("The aria2 process changed")
+            if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.the_aria2_process_changed", "The aria2 process changed"))
             val queue = readWaitingQueue()
-            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("No aria2 settings")
-            if (sessionId() != session) throw IOException("The aria2 process changed")
+            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException(tr("rpc.aria2_rpc.no_aria2_settings",
+                "No aria2 settings"))
+            if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.the_aria2_process_changed", "The aria2 process changed"))
             Aria2GlobalLimits.from(limitsBinding, options, queue)
         }
 
         /** aria2 is usually given a range to choose from and does not say which port it took. */
         suspend fun exactListenPort(): Long? = withTimeout(20_000) {
             verifyEndpoint()
-            if (sessionId() != session) throw IOException("The aria2 process changed")
+            if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.the_aria2_process_changed", "The aria2 process changed"))
             ((result(Method.OPTIONS) as? JSONObject)?.opt("listen-port") as? String)?.toLongOrNull()?.takeIf { it in 1L..65_535L }
         }
 
         suspend fun defaultFolder(): Aria2FolderOption = withTimeout(40_000) {
             verifyEndpoint()
-            if (sessionId() != session) throw IOException("The aria2 process changed")
-            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("No aria2 settings")
+            if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.the_aria2_process_changed", "The aria2 process changed"))
+            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException(tr("rpc.aria2_rpc.no_aria2_settings",
+                "No aria2 settings"))
             val path = options.exactFilePath("dir").takeIf(::posixPath)
-                ?: throw IOException("Unsupported aria2 default folder")
-            if (sessionId() != session) throw IOException("The aria2 process changed")
+                ?: throw IOException(tr("rpc.aria2_rpc.unsupported_aria2_default_folder", "Unsupported aria2 default folder"))
+            if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.the_aria2_process_changed", "The aria2 process changed"))
             Aria2FolderOption(path, limitsBinding,
                 options.keys().asSequence().filter { it != "dir" }.associateWith { options.get(it).toString() })
         }
@@ -302,9 +315,10 @@ internal class Aria2Rpc(
             object : ClientSettingFamily<Aria2FolderOption, Unit, String> {
                 override suspend fun read() = if (current()) defaultFolder() else null
                 override fun representable(reviewed: Aria2FolderOption, field: Unit, target: String) = when {
-                    reviewed.owner !== limitsBinding || !current() -> "Refresh the connected aria2 client"
+                    reviewed.owner !== limitsBinding || !current() -> tr("rpc.aria2_rpc.refresh_the_connected_aria2_client",
+                        "Refresh the connected aria2 client")
                     !ClientDefaultFolderEditor.validDefaultFolder(target) || !posixPath(target) ->
-                        "Enter an absolute folder such as /data/downloads"
+                        tr("common.enter_an_absolute_folder_such_as_data", "Enter an absolute folder such as /data/downloads")
                     else -> null
                 }
                 override fun satisfies(observed: Aria2FolderOption, field: Unit, target: String) =
@@ -314,7 +328,8 @@ internal class Aria2Rpc(
                 override suspend fun write(reviewed: Aria2FolderOption, field: Unit, target: String) {
                     representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
                     val reply = response(Method.CHANGE_OPTIONS, true, JSONObject().put("dir", target))
-                    if (reply.opt("result") != "OK") throw ClientWriteUncertainException("Unconfirmed aria2 setting")
+                    if (reply.opt("result") != "OK") throw ClientWriteUncertainException(tr("rpc.aria2_rpc.unconfirmed_aria2_setting",
+                        "Unconfirmed aria2 setting"))
                 }
             })
 
@@ -326,10 +341,13 @@ internal class Aria2Rpc(
                 override suspend fun read() = if (current()) limits() else null
 
                 override fun representable(reviewed: Aria2GlobalLimits, field: Aria2Limit, target: Long) = when {
-                    !reviewed.belongsTo(limitsBinding) || !current() -> "Refresh the connected aria2 client"
-                    field !in reviewed.available -> "This aria2 client did not report that setting"
-                    field.requiresIdle && !reviewed.idle -> "Pause all jobs before changing this setting"
-                    target !in field.range -> "Choose a supported whole number"
+                    !reviewed.belongsTo(limitsBinding) || !current() -> tr("rpc.aria2_rpc.refresh_the_connected_aria2_client",
+                        "Refresh the connected aria2 client")
+                    field !in reviewed.available -> tr("rpc.aria2_rpc.this_aria2_client_did_not_report_that",
+                        "This aria2 client did not report that setting")
+                    field.requiresIdle && !reviewed.idle -> tr("rpc.aria2_rpc.pause_all_jobs_before_changing_this_setting",
+                        "Pause all jobs before changing this setting")
+                    target !in field.range -> tr("rpc.aria2_rpc.choose_a_supported_whole_number", "Choose a supported whole number")
                     else -> null
                 }
 
@@ -342,7 +360,8 @@ internal class Aria2Rpc(
                 override suspend fun write(reviewed: Aria2GlobalLimits, field: Aria2Limit, target: Long) {
                     representable(reviewed, field, target)?.let { throw ClientRefusedException(it) }
                     val reply = response(Method.CHANGE_OPTIONS, true, JSONObject().put(field.key, field.wire(target)))
-                    if (reply.opt("result") != "OK") throw ClientWriteUncertainException("Unconfirmed aria2 setting")
+                    if (reply.opt("result") != "OK") throw ClientWriteUncertainException(tr("rpc.aria2_rpc.unconfirmed_aria2_setting",
+                        "Unconfirmed aria2 setting"))
                 }
             }
 
@@ -351,7 +370,7 @@ internal class Aria2Rpc(
                 (row.state == State.WAITING && row.waitingPosition != null))
             require(!row.metadataPending)
             verifyReviewedTorrent(row)
-            fun changed(): Nothing = throw IOException("Refresh this aria2 transfer")
+            fun changed(): Nothing = throw IOException(tr("rpc.aria2_rpc.refresh_this_aria2_transfer", "Refresh this aria2 transfer"))
             suspend fun confirmed(): Snapshot {
                 if (policyParents == null) return linked?.confirm() ?: readInventory(allowHandoff = true).snapshot
                 val fresh = readInventory(allowHandoff = true)
@@ -394,14 +413,17 @@ internal class Aria2Rpc(
             val hash = row.infoHash
             val context = currentCoroutineContext()
             if (context[ClientOperationWriteBoundary] == null || context[RemoteWriteOwnerFence] == null)
-                return ClientOperationOutcome.Refused(hash, "Review the transfer again")
+                return ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.review_the_transfer_again", "Review the transfer again"))
             val family = object : ClientSettingFamily<Aria2TransferLimits, Aria2TransferLimit, Long> {
                 override suspend fun read() = transferLimits(row, linked)
                 override fun representable(reviewed: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
                     when {
-                        !reviewed.belongsTo(row, limitsBinding) -> "Refresh this aria2 registration"
-                        field !in reviewed.available -> "This transfer did not report that setting"
-                        target !in field.range -> "Choose a supported transfer setting"
+                        !reviewed.belongsTo(row, limitsBinding) -> tr("rpc.aria2_rpc.refresh_this_aria2_registration",
+                            "Refresh this aria2 registration")
+                        field !in reviewed.available -> tr("rpc.aria2_rpc.this_transfer_did_not_report_that_setting",
+                            "This transfer did not report that setting")
+                        target !in field.range -> tr("rpc.aria2_rpc.choose_a_supported_transfer_setting",
+                            "Choose a supported transfer setting")
                         else -> null
                     }
 
@@ -415,15 +437,17 @@ internal class Aria2Rpc(
                     RemoteWriteOwnerFence.check()
                     val option = JSONObject().put(field.key, field.wire(target))
                     if (response(Method.CHANGE_OPTION, true, row.gid, option).opt("result") != "OK")
-                        throw ClientWriteUncertainException("Unconfirmed aria2 transfer limit")
+                        throw ClientWriteUncertainException(tr("rpc.aria2_rpc.unconfirmed_aria2_transfer_limit",
+                            "Unconfirmed aria2 transfer limit"))
                 }
             }
             return when (val outcome = ClientSettingEdit(family, readbackAttempts = 1).apply(before, field, target)) {
                 is SettingEditOutcome.Verified -> ClientOperationOutcome.Verified(hash, null)
-                is SettingEditOutcome.Unchanged -> ClientOperationOutcome.Refused(hash, "Already set")
+                is SettingEditOutcome.Unchanged -> ClientOperationOutcome.Refused(hash, tr("common.already_set_3", "Already set"))
                 is SettingEditOutcome.Refused -> ClientOperationOutcome.Refused(hash, outcome.reason)
                 is SettingEditOutcome.ChangedSinceReview ->
-                    ClientOperationOutcome.Refused(hash, "Registration or limits changed or could not be confirmed")
+                    ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.registration_or_limits_changed_or_could_not",
+                        "Registration or limits changed or could not be confirmed"))
                 is SettingEditOutcome.Pending -> ClientOperationOutcome.Pending(hash, null, outcome.reason)
                 is SettingEditOutcome.Uncertain -> ClientOperationOutcome.Uncertain(hash, outcome.reason)
             }
@@ -436,7 +460,7 @@ internal class Aria2Rpc(
 
         suspend fun refresh(): Snapshot {
             val latest = inspectForLifecycle()
-            if (latest.session != session) throw IOException("The aria2 process changed")
+            if (latest.session != session) throw IOException(tr("rpc.aria2_rpc.the_aria2_process_changed", "The aria2 process changed"))
             return latest.snapshot
         }
 
@@ -444,11 +468,13 @@ internal class Aria2Rpc(
         fun canReadPieces(row: Torrent) = snapshot.torrents.any { it === row } && canInspectPieces(row)
 
         private suspend fun <T> bound(row: Torrent, inspect: suspend () -> T): T = withTimeout(40_000L) {
-            if (snapshot.torrents.none { it === row }) throw IOException("Select the current aria2 transfer")
+            if (snapshot.torrents.none { it === row }) throw IOException(tr("rpc.aria2_rpc.select_the_current_aria2_transfer",
+                "Select the current aria2 transfer"))
             verifyEndpoint()
-            if (sessionId() != session) throw IOException("The aria2 process changed")
+            if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.the_aria2_process_changed", "The aria2 process changed"))
             val facts = inspect()
-            if (sessionId() != session) throw IOException("The aria2 process changed while reading")
+            if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.the_aria2_process_changed_while_reading",
+                "The aria2 process changed while reading"))
             facts
         }
 
@@ -457,10 +483,12 @@ internal class Aria2Rpc(
         suspend fun peers(row: Torrent) = bound(row) {
             suspend fun confirm() {
                 if (row.state != State.ACTIVE || row.metadataPending ||
-                    selectedStatus(row, keys).first != State.ACTIVE) throw IOException("Refresh the active aria2 job")
+                    selectedStatus(row, keys).first != State.ACTIVE) throw IOException(tr("rpc.aria2_rpc.refresh_the_active_aria2_job",
+                        "Refresh the active aria2 job"))
             }
             confirm()
-            val peers = result(Method.PEERS, row.gid) as? JSONArray ?: throw IOException("Missing aria2 peers")
+            val peers = result(Method.PEERS, row.gid) as? JSONArray ?: throw IOException(tr("rpc.aria2_rpc.missing_aria2_peers",
+                "Missing aria2 peers"))
             val summary = peerActivity(peers)
             confirm()
             summary
@@ -471,16 +499,20 @@ internal class Aria2Rpc(
         /** The tracker tiers, or one web seed address per server, exactly as aria2 reports them. Read-only. */
         suspend fun sources(row: Torrent, kind: ClientSourceKind): List<ClientSource> = bound(row) {
             if (kind == ClientSourceKind.TRACKER) {
-                val status = result(Method.STATUS, row.gid, keys) as? JSONObject ?: throw IOException("Missing aria2 job")
-                if (status.opt("gid") != row.gid || status.opt("infoHash") != row.infoHash) throw IOException("aria2 registration changed")
-                val bt = status.optJSONObject("bittorrent") ?: throw IOException("Missing tracker report")
+                val status = result(Method.STATUS, row.gid, keys) as? JSONObject ?: throw IOException(tr("rpc.aria2_rpc.missing_aria2_job",
+                    "Missing aria2 job"))
+                if (status.opt("gid") != row.gid || status.opt("infoHash") != row.infoHash) throw IOException(tr("common.aria2_registration_changed",
+                    "aria2 registration changed"))
+                val bt = status.optJSONObject("bittorrent") ?: throw IOException(tr("rpc.aria2_rpc.missing_tracker_report",
+                    "Missing tracker report"))
                 if (!bt.has("announceList")) return@bound emptyList()
                 val tiers = bt.getJSONArray("announceList")
                 ClientSourceText.rows(tiers) { it as JSONArray }.flatMapIndexed { tier, urls ->
                     ClientSourceText.rows(urls) { ClientSource(it as String, tier) }
                 }
             } else {
-                val files = result(Method.FILES, row.gid) as? JSONArray ?: throw IOException("Missing aria2 files")
+                val files = result(Method.FILES, row.gid) as? JSONArray ?: throw IOException(tr("rpc.aria2_rpc.missing_aria2_files",
+                    "Missing aria2 files"))
                 val servers = LinkedHashMap<String, ClientSource>()
                 for (i in 0 until files.length()) {
                     val uris = files.getJSONObject(i).getJSONArray("uris")
@@ -488,7 +520,7 @@ internal class Aria2Rpc(
                         val address = uris.getJSONObject(j).getString("uri")
                         val server = ClientSourceText.canonical(address).split('/').take(3).joinToString("/")
                         servers.putIfAbsent(server, ClientSource(address))
-                        if (servers.size > ClientSourceText.MAX) throw IOException("Too many sources")
+                        if (servers.size > ClientSourceText.MAX) throw IOException(tr("common.too_many_sources", "Too many sources"))
                     }
                 }
                 servers.values.toList()
@@ -512,7 +544,8 @@ internal class Aria2Rpc(
             } catch (_: Exception) {
                 false
             }
-            if (!safe) throw ClientRefusedException("Check removal of skipped files in Review transfer limits or in aria2 before continuing")
+            if (!safe) throw ClientRefusedException(tr("rpc.aria2_rpc.check_removal_of_skipped_files_in_review",
+                "Check removal of skipped files in Review transfer limits or in aria2 before continuing"))
         }
 
         suspend fun select(
@@ -522,42 +555,47 @@ internal class Aria2Rpc(
             val files = selection(row)
             if (files.size < 2 || priorities.keys != files.map { it.index }.toSet() ||
                 priorities.values.any { it != ClientFilePriority.NORMAL && it != ClientFilePriority.SKIP } ||
-                !validateSnapshot(files)) throw ClientRefusedException("Review the complete paused file selection again")
+                !validateSnapshot(files)) throw ClientRefusedException(tr("rpc.aria2_rpc.review_the_complete_paused_file_selection_again",
+                    "Review the complete paused file selection again"))
             val wanted = files.filter { priorities[it.index] == ClientFilePriority.NORMAL }
-            if (wanted.isEmpty()) throw ClientRefusedException("Keep at least one file selected")
+            if (wanted.isEmpty()) throw ClientRefusedException(tr("common.keep_at_least_one_file_selected",
+                "Keep at least one file selected"))
             val option = JSONObject().put("select-file", wanted.joinToString(",") { it.index.toString() })
             currentCoroutineContext().ensureActive()
             if (wanted.size != files.size) {
                 requirePreservation(row)
-                if (sessionId() != session) throw ClientRefusedException("Review this aria2 registration again")
+                if (sessionId() != session) throw ClientRefusedException(tr("rpc.aria2_rpc.review_this_aria2_registration_again",
+                    "Review this aria2 registration again"))
             }
             beforeDispatch(files)
             RemoteWriteOwnerFence.check()
             if (response(Method.CHANGE_OPTION, true, row.gid, option).opt("result") != "OK")
-                throw ClientWriteUncertainException("Unconfirmed aria2 file selection")
+                throw ClientWriteUncertainException(tr("rpc.aria2_rpc.unconfirmed_aria2_file_selection", "Unconfirmed aria2 file selection"))
         }
 
         // A paused job can be unregistered without touching its payload. Keep the
         // whole waiting roster and every identified active registration in view.
         private suspend fun activeRegistrations(): Set<Torrent> {
             val active = jobs(Method.ACTIVE, setOf(State.ACTIVE), keys, allowHandoff = true)
-                .map { it.torrent?.stableRegistration() ?: throw IOException("An active aria2 job has no verified identity") }
+                .map { it.torrent?.stableRegistration() ?: throw IOException(tr("rpc.aria2_rpc.an_active_aria2_job_has_no_verified",
+                    "An active aria2 job has no verified identity")) }
             if (active.map(Torrent::gid).toSet().size != active.size ||
                 active.map(Torrent::infoHash).toSet().size != active.size)
-                throw IOException("Ambiguous active aria2 registrations")
+                throw IOException(tr("rpc.aria2_rpc.ambiguous_active_aria2_registrations", "Ambiguous active aria2 registrations"))
             return active.toSet()
         }
 
         private suspend fun removalRoster(expected: Set<Torrent>): Aria2WaitingQueue {
             if (sessionId() != session || activeRegistrations() != expected)
-                throw IOException("The active aria2 registrations changed")
+                throw IOException(tr("rpc.aria2_rpc.the_active_aria2_registrations_changed", "The active aria2 registrations changed"))
             val queue = readWaitingQueue()
             val activeIds = expected.map(Torrent::gid).toSet()
             val activeHashes = expected.map(Torrent::infoHash).toSet()
             if (queue.activeCount != expected.size || queue.rows.any { row ->
                     row.state != State.PAUSED || row.gid in activeIds || row.torrent?.let { it.infoHash in activeHashes } == true
                 } || activeRegistrations() != expected || sessionId() != session)
-                throw IOException("The aria2 queue changed during removal review")
+                throw IOException(tr("rpc.aria2_rpc.the_aria2_queue_changed_during_removal_review",
+                    "The aria2 queue changed during removal review"))
             return queue
         }
 
@@ -574,29 +612,34 @@ internal class Aria2Rpc(
             val before = try {
                 if (row.state != State.PAUSED || snapshot.torrents.none { it === row } ||
                     currentCoroutineContext()[ClientOperationWriteBoundary] == null)
-                    throw ClientRefusedException("Review this paused transfer again")
+                    throw ClientRefusedException(tr("rpc.aria2_rpc.review_this_paused_transfer_again", "Review this paused transfer again"))
                 verifyEndpoint()
                 val queue = removalRoster(active)
                 val place = queue.rows.getOrNull((row.waitingPosition ?: 0) - 1)
                 if (place?.gid != row.gid || !row.metadataPending && place.torrent != row.copy(waitingPosition = null) ||
                     stateNow(row) != State.PAUSED || sessionId() != session)
-                    throw ClientRefusedException("Refresh the paused queue before removing this transfer")
+                    throw ClientRefusedException(tr("rpc.aria2_rpc.refresh_the_paused_queue_before_removing_this",
+                        "Refresh the paused queue before removing this transfer"))
                 queue
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (refused: ClientRefusedException) {
                 throw refused
             } catch (_: Exception) {
-                throw ClientRefusedException("Could not verify the paused aria2 queue")
+                throw ClientRefusedException(tr("rpc.aria2_rpc.could_not_verify_the_paused_aria2_queue",
+                    "Could not verify the paused aria2 queue"))
             }
             RemoteWriteOwnerFence.check()
             if (response(Method.REMOVE, true, row.gid).opt("result") != row.gid)
-                throw ClientWriteUncertainException("Unconfirmed aria2 registration removal")
+                throw ClientWriteUncertainException(tr("rpc.aria2_rpc.unconfirmed_aria2_registration_removal",
+                    "Unconfirmed aria2 registration removal"))
             val expected = before.copy(rows = before.rows.filterNot { it.gid == row.gid })
             val after = try { removalRoster(active) }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { throw ClientPostWritePendingException("The aria2 queue could not be confirmed") }
-            if (after != expected) throw ClientPostWritePendingException("The aria2 queue could not be confirmed")
+                catch (_: Exception) { throw ClientPostWritePendingException(tr("rpc.aria2_rpc.the_aria2_queue_could_not_be_confirmed",
+                    "The aria2 queue could not be confirmed")) }
+            if (after != expected) throw ClientPostWritePendingException(tr("rpc.aria2_rpc.the_aria2_queue_could_not_be_confirmed",
+                "The aria2 queue could not be confirmed"))
         }
 
         /** Takes one finished or failed job off aria2's list. aria2 already stopped using its files. */
@@ -604,20 +647,24 @@ internal class Aria2Rpc(
             try {
                 if (row.state != State.COMPLETE && row.state != State.ERROR || snapshot.torrents.none { it === row } ||
                     currentCoroutineContext()[ClientOperationWriteBoundary] == null)
-                    throw ClientRefusedException("Review this finished transfer again")
+                    throw ClientRefusedException(tr("rpc.aria2_rpc.review_this_finished_transfer_again",
+                        "Review this finished transfer again"))
                 verifyEndpoint()
                 if (stateNow(row) != row.state || sessionId() != session)
-                    throw ClientRefusedException("Refresh this transfer before removing it")
+                    throw ClientRefusedException(tr("rpc.aria2_rpc.refresh_this_transfer_before_removing_it",
+                        "Refresh this transfer before removing it"))
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (refused: ClientRefusedException) {
                 throw refused
             } catch (_: Exception) {
-                throw ClientRefusedException("Could not verify this aria2 transfer")
+                throw ClientRefusedException(tr("rpc.aria2_rpc.could_not_verify_this_aria2_transfer",
+                    "Could not verify this aria2 transfer"))
             }
             RemoteWriteOwnerFence.check()
             if (response(Method.REMOVE_RESULT, true, row.gid).opt("result") != "OK")
-                throw ClientWriteUncertainException("Unconfirmed aria2 registration removal")
+                throw ClientWriteUncertainException(tr("rpc.aria2_rpc.unconfirmed_aria2_registration_removal",
+                    "Unconfirmed aria2 registration removal"))
         }
 
         suspend fun admission(row: Torrent, expected: State = row.state,
@@ -626,7 +673,8 @@ internal class Aria2Rpc(
             verifyEndpoint()
             require(sessionId() == session)
             val queue = readWaitingQueue()
-            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("No aria2 settings")
+            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException(tr("rpc.aria2_rpc.no_aria2_settings",
+                "No aria2 settings"))
             val limit = options.exactCounter(Aria2Limit.CONCURRENT.key)
             val detachSeeds = requireNotNull((options.opt("bt-detach-seed-only") as? String)?.toBooleanStrictOrNull())
             require(options.opt("optimize-concurrent-downloads") == "false" &&
@@ -696,9 +744,12 @@ internal class Aria2Rpc(
                 throw cancel
             } catch (_: Exception) {
                 val outcome = when {
-                    acknowledged -> ClientOperationOutcome.Pending(job.infoHash, null, "Pause awaiting queue confirmation")
-                    sent -> ClientOperationOutcome.Uncertain(job.infoHash, "Pause not acknowledged")
-                    else -> ClientOperationOutcome.Refused(job.infoHash, "Review the aria2 queue again")
+                    acknowledged -> ClientOperationOutcome.Pending(job.infoHash, null, tr("rpc.aria2_rpc.pause_awaiting_queue_confirmation",
+                        "Pause awaiting queue confirmation"))
+                    sent -> ClientOperationOutcome.Uncertain(job.infoHash, tr("rpc.aria2_rpc.pause_not_acknowledged",
+                        "Pause not acknowledged"))
+                    else -> ClientOperationOutcome.Refused(job.infoHash, tr("rpc.aria2_rpc.review_the_aria2_queue_again",
+                        "Review the aria2 queue again"))
                 }
                 return outcome to null
             }
@@ -714,14 +765,16 @@ internal class Aria2Rpc(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                throw ClientRefusedException("The aria2 queue or registration changed. Refresh and review again.")
+                throw ClientRefusedException(tr("rpc.aria2_rpc.the_aria2_queue_or_registration_changed_refresh",
+                    "The aria2 queue or registration changed. Refresh and review again."))
             }
             currentCoroutineContext().ensureActive()
             RemoteWriteOwnerFence.check()
             if (queueing) requireNotNull(currentCoroutineContext()[ClientOperationWriteBoundary]).beforeWrite()
             val method = if (queueing) Method.RESUME else Method.PAUSE
             if (response(method, true, row.gid).opt("result") != row.gid)
-                throw ClientWriteUncertainException("The exact aria2 request was not acknowledged")
+                throw ClientWriteUncertainException(tr("rpc.aria2_rpc.the_exact_aria2_request_was_not_acknowledged",
+                    "The exact aria2 request was not acknowledged"))
             val target = when {
                 !queueing -> State.PAUSED
                 before.startsNow -> State.ACTIVE
@@ -737,7 +790,8 @@ internal class Aria2Rpc(
                 false
             }
             if (!confirmed)
-                throw ClientPostWritePendingException("The aria2 queue could not be confirmed")
+                throw ClientPostWritePendingException(tr("rpc.aria2_rpc.the_aria2_queue_could_not_be_confirmed",
+                    "The aria2 queue could not be confirmed"))
         }
 
         /** [othersMayStart]: the person accepted that aria2 gives this job's place to a waiting one. */
@@ -747,23 +801,27 @@ internal class Aria2Rpc(
                 val queue = readWaitingQueue()
                 if (!(othersMayStart && !start) && queue.rows.any { it.state != State.PAUSED } ||
                     (start && (queue.activeCount != 0 || queue.rows.singleOrNull { it.gid == row.gid }?.torrent?.infoHash != row.infoHash)))
-                    throw ClientRefusedException("Review active transfers and queue admission first")
+                    throw ClientRefusedException(tr("rpc.aria2_rpc.review_active_transfers_and_queue_admission_first",
+                        "Review active transfers and queue admission first"))
                 if (start) requirePreservation(row)
                 if (snapshot.torrents.none { it === row } || row.state != needed ||
                     selectedStatus(row, keys).first != needed || sessionId() != session)
-                    throw ClientRefusedException("The reviewed aria2 registration changed")
+                    throw ClientRefusedException(tr("rpc.aria2_rpc.the_reviewed_aria2_registration_changed",
+                        "The reviewed aria2 registration changed"))
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (refused: ClientRefusedException) {
                 throw refused
             } catch (_: Exception) {
-                throw ClientRefusedException("Refresh this aria2 registration before changing it")
+                throw ClientRefusedException(tr("rpc.aria2_rpc.refresh_this_aria2_registration_before_changing_it",
+                    "Refresh this aria2 registration before changing it"))
             }
             currentCoroutineContext().ensureActive()
             RemoteWriteOwnerFence.check()
             val reply = response(if (start) Method.RESUME else Method.PAUSE, true, row.gid)
             if (reply.opt("result") != row.gid)
-                throw ClientWriteUncertainException("The exact aria2 request was not acknowledged")
+                throw ClientWriteUncertainException(tr("rpc.aria2_rpc.the_exact_aria2_request_was_not_acknowledged",
+                    "The exact aria2 request was not acknowledged"))
         }
 
         override fun toString() = "aria2 registration read (redacted)"
@@ -776,10 +834,12 @@ internal class Aria2Rpc(
      */
     data class HandoffSeeding(val ratio: String?, val minutes: String?, val upload: String?, val sameAsMagnet: Boolean) {
         val text: String get() = listOfNotNull(
-            ratio?.let { if (it.toBigDecimalOrNull()?.signum() == 0) "no ratio limit" else "until ratio $it" },
-            minutes?.let { "for up to $it minutes" },
-            upload?.takeIf { it != "0" }?.let { "upload limit $it B/s" }
-        ).joinToString(", ").ifEmpty { "aria2 reports no seeding limit" }
+            ratio?.let { if (it.toBigDecimalOrNull()?.signum() == 0) tr("rpc.aria2_rpc.no_ratio_limit", "no ratio limit") else tr("rpc.aria2_rpc.until_ratio",
+                "until ratio {value}",
+                it) },
+            minutes?.let { tr("rpc.aria2_rpc.for_up_to_minutes", "for up to {value} minutes", it) },
+            upload?.takeIf { it != "0" }?.let { tr("rpc.aria2_rpc.upload_limit_b_s", "upload limit {value} B/s", it) }
+        ).joinToString(", ").ifEmpty { tr("rpc.aria2_rpc.aria2_reports_no_seeding_limit", "aria2 reports no seeding limit") }
 
         companion object {
             val KEYS = listOf(Aria2Limit.SEED_RATIO.key, Aria2Limit.SEED_TIME.key, Aria2TransferLimit.UPLOAD.key)
@@ -817,7 +877,8 @@ internal class Aria2Rpc(
         override suspend fun transferLimits() = read.transferLimits(row, this)
 
         override suspend fun changeLimit(hash: String, before: Aria2TransferLimits, field: Aria2TransferLimit, target: Long) =
-            if (!supportsLimits(hash) || !ownerCurrent()) ClientOperationOutcome.Refused(hash, "Review the magnet again")
+            if (!supportsLimits(hash) || !ownerCurrent()) ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.review_the_magnet_again",
+                "Review the magnet again"))
             else read.changeTransferLimit(row, before, field, target, this)
 
         internal suspend fun confirm(): Snapshot {
@@ -898,7 +959,8 @@ internal class Aria2Rpc(
         suspend fun changePayload(review: List<ClientFile>?): ClientOperationOutcome {
             val hash = row.infoHash
             val start = review != null
-            fun refused() = ClientOperationOutcome.Refused(hash, "Check the magnet files, safety options and idle queue")
+            fun refused() = ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.check_the_magnet_files_safety_options_and",
+                "Check the magnet files, safety options and idle queue"))
             val context = currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return refused()
             if (context[RemoteWriteOwnerFence] == null || start == running || dispatched.get()) return refused()
@@ -925,7 +987,7 @@ internal class Aria2Rpc(
                     boundary.beforeWrite()
                     sent = true
                     if (result(if (start) Method.RESUME else Method.PAUSE, row.gid) != row.gid)
-                        throw IOException("Unexpected payload reply")
+                        throw IOException(tr("rpc.aria2_rpc.unexpected_payload_reply", "Unexpected payload reply"))
                     repeat(10) {
                         kotlinx.coroutines.delay(500)
                         checkProcessForRead()
@@ -933,7 +995,7 @@ internal class Aria2Rpc(
                         val observed = fresh.snapshot.torrents.single { it.gid == row.gid }
                         if (fresh.parents[parent] != row.gid || observed.infoHash != hash ||
                             observed.name != row.name || observed.reportedDirectory != directory)
-                            throw IOException("The payload changed")
+                            throw IOException(tr("rpc.aria2_rpc.the_payload_changed", "The payload changed"))
                         val desired = if (start) State.ACTIVE else State.PAUSED
                         if (observed.state == desired) {
                             if (completedSelection && (observed.seeder != true || observed.totalBytes != row.totalBytes ||
@@ -943,12 +1005,14 @@ internal class Aria2Rpc(
                             return@withTimeout ClientOperationOutcome.Verified(hash, observed.asClientTorrent())
                         }
                     }
-                    ClientOperationOutcome.Pending(hash, null, "The requested payload state was not confirmed")
+                    ClientOperationOutcome.Pending(hash, null, tr("rpc.aria2_rpc.the_requested_payload_state_was_not_confirmed",
+                        "The requested payload state was not confirmed"))
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                return if (sent) ClientOperationOutcome.Uncertain(hash, "Check the payload without retrying") else refused()
+                return if (sent) ClientOperationOutcome.Uncertain(hash, tr("rpc.aria2_rpc.check_the_payload_without_retrying",
+                    "Check the payload without retrying")) else refused()
             }
         }
 
@@ -957,7 +1021,8 @@ internal class Aria2Rpc(
             if (!ownerCurrent() || sessionId() != process) unsupported()
         }
 
-        private fun unsupported(): Nothing = throw ClientRefusedException("Review the current magnet payload")
+        private fun unsupported(): Nothing = throw ClientRefusedException(tr("rpc.aria2_rpc.review_the_current_magnet_payload",
+            "Review the current magnet payload"))
         override suspend fun torrent(hash: String): ClientTorrent? = unsupported()
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
         override suspend fun add(request: ClientAddRequest): Unit = unsupported()
@@ -980,7 +1045,8 @@ internal class Aria2Rpc(
     /** Add-only authority. A fresh visit never resolves a prior Add by a bare hash. */
     inner class AddClient(val profileId: String, private val ownerCurrent: () -> Boolean) : TorrentClient {
         private fun checkOwner() {
-            if (!ownerCurrent()) throw IOException("Reopen aria2 Add after the account changed")
+            if (!ownerCurrent()) throw IOException(tr("rpc.aria2_rpc.reopen_aria2_add_after_the_account_changed",
+                "Reopen aria2 Add after the account changed"))
         }
 
         override val kind = TorrentClientKind.ARIA2
@@ -990,7 +1056,7 @@ internal class Aria2Rpc(
 
         private suspend fun checkProcess() {
             checkOwner()
-            if (sessionId() != process) throw IOException("aria2 restarted. Reopen Add")
+            if (sessionId() != process) throw IOException(tr("rpc.aria2_rpc.aria2_restarted_reopen_add", "aria2 restarted. Reopen Add"))
             checkOwner()
         }
 
@@ -998,14 +1064,15 @@ internal class Aria2Rpc(
             checkOwner()
             verifyEndpoint()
             val id = sessionId()
-            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException("Missing aria2 settings")
+            val options = result(Method.OPTIONS) as? JSONObject ?: throw IOException(tr("rpc.aria2_rpc.missing_aria2_settings",
+                "Missing aria2 settings"))
             val folder = options.exactFilePath("dir").takeIf(::posixPath)
-                ?: throw IOException("Unsupported aria2 default folder")
+                ?: throw IOException(tr("rpc.aria2_rpc.unsupported_aria2_default_folder", "Unsupported aria2 default folder"))
             if (process == null) {
                 process = id
                 directory = folder
             }
-            if (process != id || directory != folder) throw IOException("Reopen aria2 Add")
+            if (process != id || directory != folder) throw IOException(tr("rpc.aria2_rpc.reopen_aria2_add", "Reopen aria2 Add"))
             checkProcess()
             ClientSessionInfo(kind, VERSION, folder,
                 setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_MAGNET, ClientCapability.ADD_STOPPED,
@@ -1044,7 +1111,7 @@ internal class Aria2Rpc(
 
         // Universal Add uses zero-based metainfo indices, independent of Details' native file numbering.
         override suspend fun files(hash: String): List<ClientFile> = readRegistration(hash).second
-            ?: throw IOException("Review the submitted aria2 registration")
+            ?: throw IOException(tr("rpc.aria2_rpc.review_the_submitted_aria2_registration", "Review the submitted aria2 registration"))
 
         /** The magnet, or the payload aria2 lists in its place as soon as the metadata is here. */
         private suspend fun startedMagnet(sent: Submitted): ClientTorrent? {
@@ -1053,7 +1120,7 @@ internal class Aria2Rpc(
             checkProcess()
             val row = now.snapshot.torrents.singleOrNull { it.infoHash == sent.hash } ?: return null
             if (row.reportedDirectory != sent.directory || row.gid != sent.gid && now.parents[sent.gid] != row.gid)
-                throw IOException("The aria2 registration changed")
+                throw IOException(tr("rpc.aria2_rpc.the_aria2_registration_changed", "The aria2 registration changed"))
             return row.asClientTorrent()
         }
 
@@ -1063,26 +1130,26 @@ internal class Aria2Rpc(
             val inventory = current()
             if (requireIdle && (inventory.nonTorrentCount != 0 || inventory.torrents.any {
                     it.state == State.ACTIVE || it.state == State.WAITING
-                })) throw IOException("Review the aria2 queue")
+                })) throw IOException(tr("rpc.aria2_rpc.review_the_aria2_queue", "Review the aria2 queue"))
             val rows = inventory.torrents
             val row = rows.singleOrNull { it.infoHash == hash }
             val sent = submitted?.takeIf { it.hash == hash }
             if (sent != null && (row != null && row.gid != sent.gid ||
                     rows.any { it.gid == sent.gid && it.infoHash != hash }))
-                throw IOException("The aria2 registration changed")
+                throw IOException(tr("rpc.aria2_rpc.the_aria2_registration_changed", "The aria2 registration changed"))
             if (sent != null && sent.name == null) {
                 if (row == null || !row.metadataPending || row.state != State.PAUSED || row.reportedDirectory != sent.directory)
-                    throw IOException("aria2 did not confirm the paused magnet")
+                    throw IOException(tr("rpc.aria2_rpc.aria2_did_not_confirm_the_paused_magnet", "aria2 did not confirm the paused magnet"))
                 val options = result(Method.JOB_OPTIONS, sent.gid) as? JSONObject
                 if (options == null || magnetOptions.any { (key, value) -> options.opt(key) != value })
-                    throw IOException("aria2 did not confirm metadata settings")
+                    throw IOException(tr("rpc.aria2_rpc.aria2_did_not_confirm_metadata_settings", "aria2 did not confirm metadata settings"))
                 confirmSeeding(sent, options)
                 checkProcess()
                 return@withTimeout row.asClientTorrent() to null
             }
             val verifiedFiles = if (sent != null && row != null) {
                 if (row.metadataPending || row.name != sent.name || row.reportedDirectory != sent.directory)
-                    throw IOException("The aria2 name or folder changed")
+                    throw IOException(tr("rpc.aria2_rpc.the_aria2_name_or_folder_changed", "The aria2 name or folder changed"))
                 if (sent.seeding.isNotEmpty()) confirmSeeding(sent, result(Method.JOB_OPTIONS, sent.gid) as? JSONObject)
                 if (sent.startRequested) {
                     checkProcess()
@@ -1095,7 +1162,8 @@ internal class Aria2Rpc(
                         val observed = files[index]
                         observed.path != "${row.reportedDirectory}/${expected.path}" ||
                             observed.sizeBytes != expected.sizeBytes || observed.wanted != (index !in sent.skipped)
-                    }) throw IOException("aria2 did not confirm all reviewed files")
+                    }) throw IOException(tr("rpc.aria2_rpc.aria2_did_not_confirm_all_reviewed_files",
+                        "aria2 did not confirm all reviewed files"))
                 files.mapIndexed { index, observed ->
                     ClientFile(index, sent.files[index].path, observed.sizeBytes, observed.completedBytes,
                         if (observed.wanted) ClientFilePriority.NORMAL else ClientFilePriority.SKIP)
@@ -1106,7 +1174,7 @@ internal class Aria2Rpc(
 
         private fun confirmSeeding(sent: Submitted, options: JSONObject?) {
             if (sent.seeding.any { (key, value) -> options?.opt(key) != value })
-                throw IOException("aria2 did not confirm the seeding limits")
+                throw IOException(tr("rpc.aria2_rpc.aria2_did_not_confirm_the_seeding_limits", "aria2 did not confirm the seeding limits"))
         }
 
         /** aria2 reports the largest request it reads. It cannot be changed while aria2 runs. */
@@ -1118,9 +1186,11 @@ internal class Aria2Rpc(
             seedingRefusal(limits)?.let { throw ClientRefusedException(it) }
             // aria2 has no "no time limit" value, so a daemon-wide seed time cannot be lifted for one job.
             if (limits.seconds == null) {
-                val defaults = result(Method.OPTIONS) as? JSONObject ?: throw IOException("Missing aria2 settings")
+                val defaults = result(Method.OPTIONS) as? JSONObject ?: throw IOException(tr("rpc.aria2_rpc.missing_aria2_settings",
+                    "Missing aria2 settings"))
                 if (defaults.has(Aria2Limit.SEED_TIME.key)) throw ClientRefusedException(
-                    "aria2 has a seed time for every transfer. Choose a rule with a time limit or change it in aria2")
+                    tr("rpc.aria2_rpc.aria2_has_a_seed_time_for_every",
+                        "aria2 has a seed time for every transfer. Choose a rule with a time limit or change it in aria2"))
             }
             return seedingWire(limits)
         }
@@ -1144,14 +1214,18 @@ internal class Aria2Rpc(
 
         // Bind the complete reported tiers in memory only. Never display paths or retain passkeys.
         private suspend fun metadataTrackers(row: Torrent): Pair<String, List<String>> {
-            val status = result(Method.STATUS, row.gid, keys) as? JSONObject ?: throw IOException("Missing metadata job")
+            val status = result(Method.STATUS, row.gid, keys) as? JSONObject ?: throw IOException(tr("rpc.aria2_rpc.missing_metadata_job",
+                "Missing metadata job"))
             val bt = status.optJSONObject("bittorrent")
             if (bt == null || bt.has("info") || status.opt("gid") != row.gid || status.opt("dir") != row.reportedDirectory ||
                 status.opt("infoHash") != row.infoHash || status.opt("status") != "paused" || status.has("following") ||
                 status.has("followedBy") || status.opt("numPieces") != "0" || status.opt("completedLength") != "0" ||
-                status.opt("totalLength") != "0" || status.opt("seeder") != "false") throw IOException("Check the paused magnet")
-            val tiers = bt.optJSONArray("announceList") ?: throw IOException("Missing tracker report")
-            val hosts = ReportedRuleHosts.aria(tiers) ?: throw IOException("Unsupported tracker report")
+                status.opt("totalLength") != "0" || status.opt("seeder") != "false") throw IOException(tr("rpc.aria2_rpc.check_the_paused_magnet",
+                    "Check the paused magnet"))
+            val tiers = bt.optJSONArray("announceList") ?: throw IOException(tr("rpc.aria2_rpc.missing_tracker_report",
+                "Missing tracker report"))
+            val hosts = ReportedRuleHosts.aria(tiers) ?: throw IOException(tr("rpc.aria2_rpc.unsupported_tracker_report",
+                "Unsupported tracker report"))
             return tiers.toString() to hosts
         }
 
@@ -1171,12 +1245,13 @@ internal class Aria2Rpc(
                 if (!row.metadataPending || row.state !in setOf(State.ACTIVE, State.PAUSED) ||
                     observed.stableRegistration().copy(state = row.state, waitingPosition = row.waitingPosition) != row ||
                     inventory.nonTorrentCount != 0 || inventory.torrents.any { it.state == State.WAITING || !running && it.state == State.ACTIVE })
-                    throw IOException("Check the active magnet and queue")
+                    throw IOException(tr("rpc.aria2_rpc.check_the_active_magnet_and_queue", "Check the active magnet and queue"))
                 val options = result(Method.JOB_OPTIONS, gid) as? JSONObject
                 if (options == null || magnetOptions.any { (key, value) -> options.opt(key) != value })
-                    throw IOException("Check metadata settings")
+                    throw IOException(tr("rpc.aria2_rpc.check_metadata_settings", "Check metadata settings"))
                 if (!running && (observed != row || options.has("bt-tracker") || options.has("bt-exclude-tracker") ||
-                        metadataTrackers(row) != trackers)) throw IOException("Review the paused metadata sources")
+                        metadataTrackers(row) != trackers)) throw IOException(tr("rpc.aria2_rpc.review_the_paused_metadata_sources",
+                            "Review the paused metadata sources"))
                 checkProcess()
                 return observed.state
             }
@@ -1185,7 +1260,8 @@ internal class Aria2Rpc(
                 if (!running) return requestMetadata(Submitted(hash, gid, folder, null, emptyList(), emptySet(), emptyMap(), used)) {
                     available && confirm() == State.PAUSED && confirm() == State.PAUSED
                 }
-                fun refused() = ClientOperationOutcome.Refused(hash, "Review the active metadata job again")
+                fun refused() = ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.review_the_active_metadata_job_again",
+                    "Review the active metadata job again"))
                 val context = currentCoroutineContext()
                 val boundary = context[ClientOperationWriteBoundary] ?: return refused()
                 if (context[RemoteWriteOwnerFence] == null || !available) return refused()
@@ -1198,7 +1274,8 @@ internal class Aria2Rpc(
                         if (!ownerCurrent() || !used.compareAndSet(false, true)) return@withTimeout refused()
                         boundary.beforeWrite()
                         sent = true
-                        if (result(Method.PAUSE, gid) != gid) throw IOException("Unexpected pause reply")
+                        if (result(Method.PAUSE, gid) != gid) throw IOException(tr("rpc.aria2_rpc.unexpected_pause_reply",
+                            "Unexpected pause reply"))
                         repeat(10) {
                             kotlinx.coroutines.delay(500)
                             RemoteWriteOwnerFence.check()
@@ -1207,12 +1284,14 @@ internal class Aria2Rpc(
                                 return@withTimeout ClientOperationOutcome.Verified(hash, null)
                             }
                         }
-                        ClientOperationOutcome.Pending(hash, null, "Metadata pause unconfirmed")
+                        ClientOperationOutcome.Pending(hash, null, tr("rpc.aria2_rpc.metadata_pause_unconfirmed",
+                            "Metadata pause unconfirmed"))
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    if (sent) ClientOperationOutcome.Uncertain(hash, "Check metadata without retrying") else refused()
+                    if (sent) ClientOperationOutcome.Uncertain(hash, tr("rpc.aria2_rpc.check_metadata_without_retrying",
+                        "Check metadata without retrying")) else refused()
                 }
             }
         }
@@ -1230,7 +1309,8 @@ internal class Aria2Rpc(
         /** One explicit continuation of this Add. Never unpause the linked payload or a restored GID. */
         suspend fun resolveMetadata(hash: String): ClientOperationOutcome {
             val sent = submitted?.takeIf { canResolve(hash) && it.hash == hash && it.name == null }
-                ?: return ClientOperationOutcome.Refused(hash, "Check the paused magnet in aria2")
+                ?: return ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.check_the_paused_magnet_in_aria2",
+                    "Check the paused magnet in aria2"))
             return requestMetadata(sent) {
                 readRegistration(hash, requireIdle = true).first?.runState == ClientRunState.STOPPED && submitted === sent
             }
@@ -1238,7 +1318,8 @@ internal class Aria2Rpc(
 
         private suspend fun requestMetadata(sent: Submitted, eligible: suspend () -> Boolean): ClientOperationOutcome {
             val hash = sent.hash
-            fun refused() = ClientOperationOutcome.Refused(hash, "Check the paused magnet in aria2")
+            fun refused() = ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.check_the_paused_magnet_in_aria2",
+                "Check the paused magnet in aria2"))
             val context = currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary] ?: return refused()
             if (sent.used.get() || context[RemoteWriteOwnerFence] == null) return refused()
@@ -1251,7 +1332,8 @@ internal class Aria2Rpc(
                     checkOwner()
                     boundary.beforeWrite()
                     sentRequest = true
-                    if (result(Method.RESUME, sent.gid) != sent.gid) throw IOException("Unconfirmed metadata request")
+                    if (result(Method.RESUME, sent.gid) != sent.gid) throw IOException(tr("rpc.aria2_rpc.unconfirmed_metadata_request",
+                        "Unconfirmed metadata request"))
                     val fields = JSONArray(listOf("gid", "status", "infoHash", "dir"))
                     repeat(24) {
                         kotlinx.coroutines.delay(1_000)
@@ -1259,7 +1341,8 @@ internal class Aria2Rpc(
                         checkOwner()
                         val parent = result(Method.STATUS, sent.gid, fields) as? JSONObject
                         if (parent == null || parent.opt("gid") != sent.gid || parent.opt("infoHash") != hash ||
-                            parent.opt("dir") != sent.directory) throw IOException("The magnet registration changed")
+                            parent.opt("dir") != sent.directory) throw IOException(tr("rpc.aria2_rpc.the_magnet_registration_changed",
+                                "The magnet registration changed"))
                         if (parent.opt("status") in setOf("active", "waiting", "paused")) return@repeat
                         checkProcess()
                         val fresh = readInventory(allowHandoff = true)
@@ -1269,25 +1352,27 @@ internal class Aria2Rpc(
                             val row = fresh.snapshot.torrents.single { it.gid == child }
                             if (row.infoHash != hash || row.state != State.PAUSED || row.metadataPending ||
                                 row.reportedDirectory != sent.directory || row.completedBytes != 0L)
-                                throw IOException("Review the payload in aria2")
+                                throw IOException(tr("rpc.aria2_rpc.review_the_payload_in_aria2", "Review the payload in aria2"))
                             val again = readInventory(allowHandoff = true)
                             checkProcess()
                             val confirmed = again.snapshot.torrents.single { it.gid == child }
                             if (again.parents[sent.gid] != child || confirmed.stableRegistration() != row.stableRegistration() ||
                                 confirmed.completedBytes != 0L)
-                                throw IOException("The payload registration changed")
+                                throw IOException(tr("rpc.aria2_rpc.the_payload_registration_changed", "The payload registration changed"))
                             return@withTimeout ClientOperationOutcome.Verified(hash, row.asClientTorrent())
                         }
                         if (fresh.snapshot.torrents.none { it.gid == sent.gid && it.infoHash == hash &&
                                 it.metadataPending && it.reportedDirectory == sent.directory })
-                            throw IOException("The magnet registration changed")
+                            throw IOException(tr("rpc.aria2_rpc.the_magnet_registration_changed", "The magnet registration changed"))
                     }
-                    ClientOperationOutcome.Pending(hash, null, "Check metadata in Transfers")
+                    ClientOperationOutcome.Pending(hash, null, tr("rpc.aria2_rpc.check_metadata_in_transfers",
+                        "Check metadata in Transfers"))
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                return if (sentRequest) ClientOperationOutcome.Uncertain(hash, "Check metadata in Transfers") else refused()
+                return if (sentRequest) ClientOperationOutcome.Uncertain(hash, tr("rpc.aria2_rpc.check_metadata_in_transfers",
+                    "Check metadata in Transfers")) else refused()
             }
         }
 
@@ -1312,7 +1397,8 @@ internal class Aria2Rpc(
                 val before = current()
                 if (before.torrents.any { it.infoHash == source.infoHash } ||
                     before.torrents.size + before.nonTorrentCount >= MAX_JOBS)
-                    throw ClientRefusedException("aria2 already has this transfer or its inventory is full")
+                    throw ClientRefusedException(tr("rpc.aria2_rpc.aria2_already_has_this_transfer_or_its",
+                        "aria2 already has this transfer or its inventory is full"))
                 val seeding = seedingOptions(request.seeding)
                 val gid = UUID.randomUUID().toString().replace("-", "").take(16)
                 val options = JSONObject(magnetOptions).put("gid", gid).put("pause", "true").put("dir", folder)
@@ -1321,7 +1407,7 @@ internal class Aria2Rpc(
                 checkOwner()
                 submitted = Submitted(source.infoHash, gid, folder, null, emptyList(), emptySet(), seeding)
                 if (result(Method.MAGNET, JSONArray().put(source.uri), options) != gid)
-                    throw IOException("Unexpected aria2 magnet reply")
+                    throw IOException(tr("rpc.aria2_rpc.unexpected_aria2_magnet_reply", "Unexpected aria2 magnet reply"))
                 checkProcess()
                 return@withTimeout
             }
@@ -1332,16 +1418,19 @@ internal class Aria2Rpc(
             val expected = preview.files.ifEmpty { listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
             val skipped = request.skippedFiles.toMap()
             if (!ClientFileLayout.reviewMatches(preview, skipped) || skipped.size >= expected.size)
-                throw ClientRefusedException("Review the file paths and keep at least one file selected")
+                throw ClientRefusedException(tr("rpc.aria2_rpc.review_the_file_paths_and_keep_at",
+                    "Review the file paths and keep at least one file selected"))
             val default = directory ?: unsupported()
             val folder = request.directory ?: default
-            if (!validAddFolder(folder)) throw ClientRefusedException("Enter an exact absolute Unix folder")
+            if (!validAddFolder(folder)) throw ClientRefusedException(tr("rpc.aria2_rpc.enter_an_exact_absolute_unix_folder",
+                "Enter an exact absolute Unix folder"))
             if (expected.any { !posixPath("$folder/${it.path}") }) unsupported()
             session()
             val before = current()
             if (before.torrents.any { it.infoHash == file.infoHash } ||
                 before.torrents.size + before.nonTorrentCount >= MAX_JOBS)
-                throw ClientRefusedException("aria2 already has this transfer or its inventory is full")
+                throw ClientRefusedException(tr("rpc.aria2_rpc.aria2_already_has_this_transfer_or_its",
+                    "aria2 already has this transfer or its inventory is full"))
             val seeding = seedingOptions(request.seeding)
             // Assign the GID before dispatch so a lost reply can never adopt another registration.
             val gid = UUID.randomUUID().toString().replace("-", "").take(16)
@@ -1358,17 +1447,20 @@ internal class Aria2Rpc(
             val sending = encoded.length.toLong() + encoded.count { it == '/' } + options.toString().length + 1_024
             val accepted = requestLimit()
             if (sending > accepted) throw ClientRefusedException(
-                "This .torrent needs a request of ${sending / 1024 + 1} KiB. aria2 takes ${accepted / 1024} KiB. " +
-                    "Raise rpc-max-request-size where aria2 is started")
+                tr("rpc.aria2_rpc.this_torrent_needs_a_request_of_kib",
+                    "This .torrent needs a request of {sending} KiB. aria2 takes {accepted} KiB. Raise rpc-max-request-size where " +
+                    "aria2 is started",
+                    sending / 1024 + 1, accepted / 1024))
             RemoteWriteOwnerFence.check()
             checkOwner()
             submitted = Submitted(file.infoHash, gid, folder, preview.name, expected, skipped.keys, seeding)
             if (result(Method.ADD, encoded, JSONArray(), options) != gid)
-                throw IOException("Unexpected aria2 Add reply")
+                throw IOException(tr("rpc.aria2_rpc.unexpected_aria2_add_reply", "Unexpected aria2 Add reply"))
             checkProcess()
         }
 
-        private fun unsupported(): Nothing = throw ClientRefusedException("Use a paused v1 magnet or document in an absolute aria2 folder")
+        private fun unsupported(): Nothing = throw ClientRefusedException(tr("rpc.aria2_rpc.use_a_paused_v1_magnet_or_document",
+            "Use a paused v1 magnet or document in an absolute aria2 folder"))
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
         override fun startsAfterStoppedAdd(source: ClientAddSource) = true
 
@@ -1384,17 +1476,18 @@ internal class Aria2Rpc(
             val rows = readInventory(allowHandoff = true).snapshot.torrents
             checkProcess()
             if (rows.none { it.gid == sent.gid && it.infoHash == sent.hash && it.metadataPending && it.state == State.PAUSED })
-                throw ClientRefusedException("The aria2 registration changed")
-            if (rows.any { it.state == State.WAITING }) throw ClientRefusedException("Other aria2 jobs are waiting")
+                throw ClientRefusedException(tr("rpc.aria2_rpc.the_aria2_registration_changed", "The aria2 registration changed"))
+            if (rows.any { it.state == State.WAITING }) throw ClientRefusedException(tr("rpc.aria2_rpc.other_aria2_jobs_are_waiting",
+                "Other aria2 jobs are waiting"))
             RemoteWriteOwnerFence.check()
             checkOwner()
             sent.startRequested = true
             if (result(Method.CHANGE_OPTION, sent.gid, JSONObject().put(PAUSE_METADATA, "false")) != "OK" ||
                 (result(Method.JOB_OPTIONS, sent.gid) as? JSONObject)?.opt(PAUSE_METADATA) != "false")
-                throw IOException("aria2 did not confirm metadata settings")
+                throw IOException(tr("rpc.aria2_rpc.aria2_did_not_confirm_metadata_settings", "aria2 did not confirm metadata settings"))
             checkProcess()
             RemoteWriteOwnerFence.check()
-            if (result(Method.RESUME, sent.gid) != sent.gid) throw IOException("Unconfirmed Start")
+            if (result(Method.RESUME, sent.gid) != sent.gid) throw IOException(tr("rpc.aria2_rpc.unconfirmed_start", "Unconfirmed Start"))
         }
 
         override suspend fun setStarted(hash: String, started: Boolean) {
@@ -1406,10 +1499,11 @@ internal class Aria2Rpc(
             val read = RegistrationRead(requireNotNull(process), readInventory(allowHandoff = true).snapshot)
             checkProcess()
             val row = read.snapshot.torrents.singleOrNull { it.gid == sent.gid && it.infoHash == hash && it.state == State.PAUSED }
-                ?: throw ClientRefusedException("The aria2 registration changed")
+                ?: throw ClientRefusedException(tr("rpc.aria2_rpc.the_aria2_registration_changed", "The aria2 registration changed"))
             val admission = if (read.snapshot.torrents.none { it.state == State.ACTIVE }) null else try { read.admission(row) }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { throw ClientRefusedException("Other aria2 jobs are waiting") }
+                catch (_: Exception) { throw ClientRefusedException(tr("rpc.aria2_rpc.other_aria2_jobs_are_waiting",
+                    "Other aria2 jobs are waiting")) }
             sent.startRequested = true
             // The shared workflow already crossed the write boundary for this one request.
             kotlinx.coroutines.withContext(ClientOperationWriteBoundary {}) {
@@ -1424,13 +1518,15 @@ internal class Aria2Rpc(
 
     private suspend fun sessionId(): String =
         ((result(Method.SESSION) as? JSONObject)?.opt("sessionId") as? String)
-            ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: throw IOException("Invalid aria2 session")
+            ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_session",
+                "Invalid aria2 session"))
 
     suspend fun inspectForLifecycle(): RegistrationRead = withTimeout(40_000) {
         verifyEndpoint()
         val before = sessionId()
         val inventory = readInventory(allowHandoff = true)
-        if (sessionId() != before) throw IOException("aria2 restarted during inventory")
+        if (sessionId() != before) throw IOException(tr("rpc.aria2_rpc.aria2_restarted_during_inventory",
+            "aria2 restarted during inventory"))
         RegistrationRead(before, inventory.snapshot, linked = inventory.parents.values.toSet())
     }
 
@@ -1443,7 +1539,7 @@ internal class Aria2Rpc(
         verifyEndpoint()
         val session = sessionId()
         val rows = readInventory(true).snapshot.torrents.filter { !it.metadataPending }
-        if (sessionId() != session) throw IOException("aria2 restarted during the read")
+        if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.aria2_restarted_during_the_read", "aria2 restarted during the read"))
         val run = MessageDigest.getInstance("SHA-256").digest("traffic:$session".encodeToByteArray()).toHexString()
         ClientJobTraffic(run, rows.associate { row ->
             row.gid to row.uploadedBytes.takeUnless { row.state == State.PAUSED || row.state == State.WAITING }
@@ -1465,7 +1561,8 @@ internal class Aria2Rpc(
                 ?.stableRegistration() ?: return null
         }.toSet()
         fun registrations(active: List<Job>) = active.associate { it.gid to it.torrent?.infoHash }
-        if (sessionId() != session) throw IOException("aria2 restarted before queue review")
+        if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.aria2_restarted_before_queue_review",
+            "aria2 restarted before queue review"))
         val first = activeJobs()
         val waiting = readWaitingQueue()
         val second = activeJobs()
@@ -1474,8 +1571,10 @@ internal class Aria2Rpc(
         val verified = first != null && second != null && ids == registrations(second) && ids?.size == waiting.activeCount &&
             hashes.distinct().size == hashes.size &&
             waiting.rows.none { row -> row.gid in ids || row.torrent?.infoHash?.let(hashes::contains) == true }
-        if (sessionId() != session) throw IOException("aria2 restarted during queue review")
-        if (waiting.activeCount == 0 && !verified) throw IOException("aria2 activity changed during queue review")
+        if (sessionId() != session) throw IOException(tr("rpc.aria2_rpc.aria2_restarted_during_queue_review",
+            "aria2 restarted during queue review"))
+        if (waiting.activeCount == 0 && !verified) throw IOException(tr("rpc.aria2_rpc.aria2_activity_changed_during_queue_review",
+            "aria2 activity changed during queue review"))
         if (!verified) return waiting
         val seeding = seeds(requireNotNull(first))?.takeIf { it == seeds(requireNotNull(second)) }
         return waiting.copy(activeSeeds = seeding.orEmpty(), active = ids)
@@ -1489,69 +1588,82 @@ internal class Aria2Rpc(
         target: Int): ClientOperationOutcome {
         val hash = row.torrent?.infoHash.orEmpty()
         if (review.binding !== queueBinding || hash.isEmpty())
-            return ClientOperationOutcome.Refused(hash, "Review this authenticated aria2 waiting queue again.")
+            return ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.review_this_authenticated_aria2_waiting_queue_again",
+                "Review this authenticated aria2 waiting queue again."))
         val reviewed = review.roster
         val position = reviewed.rows.indexOf(row) + 1
         if (!reviewed.mayChange || position == 0 || target !in 1..reviewed.rows.size || position == target)
-            return ClientOperationOutcome.Refused(hash, "Choose a different position in the waiting queue.")
+            return ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.choose_a_different_position_in_the_waiting",
+                "Choose a different position in the waiting queue."))
         val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
-            ?: return ClientOperationOutcome.Refused(hash, "A queue move needs an authorized receipt.")
+            ?: return ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.a_queue_move_needs_an_authorized_receipt",
+                "A queue move needs an authorized receipt."))
         var dispatched = false
         return try {
             verifyEndpoint()
             if (readOrder(review.session) != reviewed)
-                return ClientOperationOutcome.Refused(hash, "The aria2 waiting queue changed. Review it again.")
+                return ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.the_aria2_waiting_queue_changed_review_it",
+                    "The aria2 waiting queue changed. Review it again."))
             val selected = result(Method.STATUS, row.gid, keys) as? JSONObject
             if (selected == null || waitingRow(selected) != row || readOrder(review.session) != reviewed)
-                return ClientOperationOutcome.Refused(hash, "The selected aria2 registration changed.")
+                return ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.the_selected_aria2_registration_changed",
+                    "The selected aria2 registration changed."))
             currentCoroutineContext().ensureActive()
             boundary.beforeWrite()
             dispatched = true
             val moved = response(Method.QUEUE_MOVE, authenticated = true, row.gid, target - 1, "POS_SET")
             if (exactWireInteger(moved.opt("result")) != (target - 1).toLong())
-                return ClientOperationOutcome.Uncertain(hash, "aria2 did not confirm the requested position.")
+                return ClientOperationOutcome.Uncertain(hash, tr("rpc.aria2_rpc.aria2_did_not_confirm_the_requested_position",
+                    "aria2 did not confirm the requested position."))
             if (readOrder(review.session) == reviewed.moved(row, target)) ClientOperationOutcome.Verified(hash, null)
-            else ClientOperationOutcome.Pending(hash, null, "The full aria2 waiting queue differed from the reviewed order.")
+            else ClientOperationOutcome.Pending(hash, null, tr("rpc.aria2_rpc.the_full_aria2_waiting_queue_differed_from",
+                "The full aria2 waiting queue differed from the reviewed order."))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (dispatched) ClientOperationOutcome.Uncertain(hash, "The aria2 queue order could not be verified.")
-            else ClientOperationOutcome.Refused(hash, "Could not confirm the exact aria2 waiting queue.")
+            if (dispatched) ClientOperationOutcome.Uncertain(hash, tr("rpc.aria2_rpc.the_aria2_queue_order_could_not_be",
+                "The aria2 queue order could not be verified."))
+            else ClientOperationOutcome.Refused(hash, tr("rpc.aria2_rpc.could_not_confirm_the_exact_aria2_waiting",
+                "Could not confirm the exact aria2 waiting queue."))
         }
     }
 
     private suspend fun readWaitingQueue(): Aria2WaitingQueue {
         suspend fun rows(): List<Aria2WaitingQueue.Row> {
             val raw = result(Method.WAITING, 0, MAX_JOBS + 1, keys) as? JSONArray
-                ?: throw IOException("The exact aria2 waiting list is unavailable")
-            if (raw.length() > MAX_JOBS) throw IOException("The aria2 waiting list exceeds the review limit")
+                ?: throw IOException(tr("rpc.aria2_rpc.the_exact_aria2_waiting_list_is_unavailable",
+                    "The exact aria2 waiting list is unavailable"))
+            if (raw.length() > MAX_JOBS) throw IOException(tr("rpc.aria2_rpc.the_aria2_waiting_list_exceeds_the_review",
+                "The aria2 waiting list exceeds the review limit"))
             return List(raw.length()) { waitingRow(raw.getJSONObject(it)) }
         }
         val before = counts()
         val waiting = rows()
         if (waiting.size != before.waiting || waiting.map { it.gid }.toSet().size != waiting.size ||
             waiting.mapNotNull { it.torrent?.infoHash }.let { it.toSet().size != it.size } ||
-            waiting != rows() || counts() != before) throw IOException("The aria2 waiting list changed during the read")
+            waiting != rows() || counts() != before) throw IOException(tr("rpc.aria2_rpc.the_aria2_waiting_list_changed_during_the",
+                "The aria2 waiting list changed during the read"))
         return Aria2WaitingQueue(before.active, before.stopped, waiting)
     }
 
     private fun waitingRow(row: JSONObject): Aria2WaitingQueue.Row {
         val gid = (row.opt("gid") as? String)?.takeIf { GID.matches(it) && it != "0000000000000000" }
-            ?: throw IOException("Invalid aria2 waiting GID")
+            ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_waiting_gid", "Invalid aria2 waiting GID"))
         val state = when (row.opt("status")) {
             "waiting" -> State.WAITING
             "paused" -> State.PAUSED
-            else -> throw IOException("Unrecognized aria2 waiting state")
+            else -> throw IOException(tr("rpc.aria2_rpc.unrecognized_aria2_waiting_state", "Unrecognized aria2 waiting state"))
         }
         // A magnet without metadata keeps its place in the list, but nothing here can move or start it.
         val magnet = row.optJSONObject("bittorrent")?.has("info") == false && row.opt("numPieces") == "0" &&
             (row.opt("infoHash") as? String)?.let(INFOHASH::matches) == true
         val torrent = if (!magnet && (row.has("bittorrent") || row.has("infoHash"))) torrent(row, gid, state) else null
         val directory = row.exactFilePath("dir").takeIf { it.length <= 4096 && it.none(Char::isISOControl) }
-            ?: throw IOException("The aria2 waiting directory is unavailable")
+            ?: throw IOException(tr("rpc.aria2_rpc.the_aria2_waiting_directory_is_unavailable",
+                "The aria2 waiting directory is unavailable"))
         val total = row.exactCounter("totalLength")
         val completed = row.exactCounter("completedLength")
-        if (completed > total) throw IOException("Inconsistent aria2 waiting bytes")
+        if (completed > total) throw IOException(tr("rpc.aria2_rpc.inconsistent_aria2_waiting_bytes", "Inconsistent aria2 waiting bytes"))
         return Aria2WaitingQueue.Row(gid, torrent, state, directory, total, completed, row.exactCounter("uploadLength"))
     }
 
@@ -1559,48 +1671,55 @@ internal class Aria2Rpc(
         (torrent.reportedDirectory == "/" || posixPath(torrent.reportedDirectory.removeSuffix("/")))
 
     suspend fun inspectFiles(reviewed: Torrent, pausedOnly: Boolean = false): List<FileFact> = withTimeout(40_000) {
-        if (!canInspectFiles(reviewed)) throw IOException("Select an identified aria2 torrent with a POSIX path")
+        if (!canInspectFiles(reviewed)) throw IOException(tr("rpc.aria2_rpc.select_an_identified_aria2_torrent_with_a",
+            "Select an identified aria2 torrent with a POSIX path"))
         verifyReviewedTorrent(reviewed)
         verifyEndpoint()
         val prefix = reviewed.reportedDirectory.trimEnd('/') + "/"
         suspend fun observe(): Pair<State, List<FileFact>> {
             val (state, status) = selectedStatus(reviewed, fileStatusKeys)
-            if (pausedOnly && state != State.PAUSED) throw ClientRefusedException("Refresh this paused aria2 job")
+            if (pausedOnly && state != State.PAUSED) throw ClientRefusedException(tr("rpc.aria2_rpc.refresh_this_paused_aria2_job",
+                "Refresh this paused aria2 job"))
             return state to fileFacts(status.optJSONArray("files"), prefix)
         }
         val before = observe()
         val files = fileFacts(result(Method.FILES, reviewed.gid) as? JSONArray, prefix)
         val after = observe()
-        if (before != after || files != before.second) throw IOException("The aria2 file report changed during the read")
+        if (before != after || files != before.second) throw IOException(tr("rpc.aria2_rpc.the_aria2_file_report_changed_during_the",
+            "The aria2 file report changed during the read"))
         files
     }
 
     fun canInspectPieces(torrent: Torrent): Boolean = torrent.state != State.REMOVED
 
     suspend fun inspectPieces(reviewed: Torrent): ReportedPieceLayout = withTimeout(40_000) {
-        if (!canInspectPieces(reviewed)) throw IOException("Select a current aria2 torrent")
+        if (!canInspectPieces(reviewed)) throw IOException(tr("rpc.aria2_rpc.select_a_current_aria2_torrent",
+            "Select a current aria2 torrent"))
         verifyReviewedTorrent(reviewed)
         verifyEndpoint()
         val first = pieceFacts(selectedStatus(reviewed, pieceStatusKeys).second)
         val latest = pieceFacts(selectedStatus(reviewed, pieceStatusKeys).second)
         if (first.total != latest.total || first.nominalPieceBytes != latest.nominalPieceBytes)
-            throw IOException("The aria2 piece layout changed during the read")
+            throw IOException(tr("rpc.aria2_rpc.the_aria2_piece_layout_changed_during_the",
+                "The aria2 piece layout changed during the read"))
         latest
     }
 
     private fun pieceFacts(row: JSONObject): ReportedPieceLayout {
         val count = row.exactCounter("numPieces").takeIf { it in 1..MAX_PIECES }
-            ?: throw IOException("The aria2 piece count is unavailable or exceeds its read limit")
+            ?: throw IOException(tr("rpc.aria2_rpc.the_aria2_piece_count_is_unavailable_or",
+                "The aria2 piece count is unavailable or exceeds its read limit"))
         val size = row.exactCounter("pieceLength").takeIf { it > 0 }
-            ?: throw IOException("The aria2 nominal piece length is unavailable")
+            ?: throw IOException(tr("rpc.aria2_rpc.the_aria2_nominal_piece_length_is_unavailable",
+                "The aria2 nominal piece length is unavailable"))
         val field = row.opt("bitfield")
         if (field == null || field == "") return ReportedPieceLayout.unavailable(count.toInt(), size)
         val hex = (field as? String)?.takeIf { it.length.toLong() == 2 * ((count + 7) / 8) && HEX.matches(it) }
-            ?: throw IOException("Invalid aria2 piece field encoding")
+            ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_piece_field_encoding", "Invalid aria2 piece field encoding"))
         val bytes = hex.hexToByteArray()
         val tail = (count % 8).toInt()
         if (tail != 0 && (bytes.last().toInt() and ((1 shl (8 - tail)) - 1)) != 0)
-            throw IOException("Invalid aria2 piece field padding")
+            throw IOException(tr("rpc.aria2_rpc.invalid_aria2_piece_field_padding", "Invalid aria2 piece field padding"))
         // aria2 puts the first piece in each byte's high bit.
         for (index in bytes.indices) bytes[index] = (Integer.reverse(bytes[index].toInt()) ushr 24).toByte()
         return ReportedPieceLayout.fromLowBits(count.toInt(), size, bytes)
@@ -1608,7 +1727,7 @@ internal class Aria2Rpc(
 
     private fun verifyReviewedTorrent(reviewed: Torrent) {
         if (!GID.matches(reviewed.gid) || reviewed.gid == "0000000000000000" || !INFOHASH.matches(reviewed.infoHash))
-            throw IOException("Select an exact aria2 torrent")
+            throw IOException(tr("rpc.aria2_rpc.select_an_exact_aria2_torrent", "Select an exact aria2 torrent"))
     }
 
     // Only the availability bit survives this read. A web seed URI may contain credentials.
@@ -1627,36 +1746,39 @@ internal class Aria2Rpc(
         return false
     }
 
-    private class OversizedReply : IOException("aria2 response exceeded its byte limit")
+    private class OversizedReply : IOException(tr("rpc.aria2_rpc.aria2_response_exceeded_its_byte_limit",
+        "aria2 response exceeded its byte limit"))
 
     private suspend fun selectedStatus(reviewed: Torrent, statusKeys: JSONArray): Pair<State, JSONObject> {
         val status = result(Method.STATUS, reviewed.gid, statusKeys) as? JSONObject
-            ?: throw IOException("The selected aria2 status is unavailable")
+            ?: throw IOException(tr("rpc.aria2_rpc.the_selected_aria2_status_is_unavailable", "The selected aria2 status is unavailable"))
         val state = State.entries.firstOrNull { it.wire == status.opt("status") && it != State.REMOVED }
-            ?: throw IOException("Invalid aria2 selected job state")
+            ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_selected_job_state", "Invalid aria2 selected job state"))
         val current = torrent(status, reviewed.gid, state)
         if (status.opt("gid") != reviewed.gid || current.infoHash != reviewed.infoHash ||
             current.name != reviewed.name || current.reportedDirectory != reviewed.reportedDirectory) {
-            throw IOException("The selected aria2 torrent changed")
+            throw IOException(tr("rpc.aria2_rpc.the_selected_aria2_torrent_changed", "The selected aria2 torrent changed"))
         }
         return state to status
     }
 
     private fun fileFacts(rows: JSONArray?, prefix: String): List<FileFact> {
-        if (rows == null || rows.length() !in 1..MAX_FILES) throw IOException("The aria2 file list exceeds its read limit or is unavailable")
+        if (rows == null || rows.length() !in 1..MAX_FILES) throw IOException(tr("rpc.aria2_rpc.the_aria2_file_list_exceeds_its_read",
+            "The aria2 file list exceeds its read limit or is unavailable"))
         val paths = HashSet<String>(rows.length())
         return List(rows.length()) { position ->
-            val row = rows.optJSONObject(position) ?: throw IOException("Invalid aria2 file")
+            val row = rows.optJSONObject(position) ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_file", "Invalid aria2 file"))
             val path = row.exactFilePath("path")
             val size = row.exactCounter("length")
             val completed = row.exactCounter("completedLength")
             val wanted = when (row.opt("selected")) {
                 "true" -> true
                 "false" -> false
-                else -> throw IOException("Invalid aria2 file selection state")
+                else -> throw IOException(tr("rpc.aria2_rpc.invalid_aria2_file_selection_state", "Invalid aria2 file selection state"))
             }
             if (row.exactCounter("index") != position + 1L || completed > size || !posixPath(path) ||
-                !path.startsWith(prefix) || !paths.add(path)) throw IOException("Invalid or ambiguous aria2 file facts")
+                !path.startsWith(prefix) || !paths.add(path)) throw IOException(tr("rpc.aria2_rpc.invalid_or_ambiguous_aria2_file_facts",
+                    "Invalid or ambiguous aria2 file facts"))
             FileFact(path, size, completed, wanted)
         }
     }
@@ -1666,31 +1788,38 @@ internal class Aria2Rpc(
         val anonymous = response(Method.VERSION, authenticated = false)
         val denial = anonymous.optJSONObject("error")
         if (anonymous.has("result") || exactWireInteger(denial?.opt("code")) != 1L ||
-            denial?.opt("message") != "Unauthorized") throw IOException("aria2 did not require its RPC secret")
-        val version = result(Method.VERSION) as? JSONObject ?: throw IOException("Invalid aria2 version")
+            denial?.opt("message") != "Unauthorized") throw IOException(tr("rpc.aria2_rpc.aria2_did_not_require_its_rpc_secret",
+                "aria2 did not require its RPC secret"))
+        val version = result(Method.VERSION) as? JSONObject ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_version",
+            "Invalid aria2 version"))
         val features = version.optJSONArray("enabledFeatures")
         if (version.opt("version") != VERSION || features == null ||
             !(0 until features.length()).any { features.opt(it) == "BitTorrent" })
-            throw IOException("Verified aria2 1.37.0 with BitTorrent is required")
+            throw IOException(tr("rpc.aria2_rpc.verified_aria2_1_37_0_with_bittorrent", "Verified aria2 1.37.0 with BitTorrent is required"))
     }
 
     private suspend fun counts(): Counts {
-        val observed = result(Method.COUNTS) as? JSONObject ?: throw IOException("Invalid aria2 inventory count")
+        val observed = result(Method.COUNTS) as? JSONObject ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_inventory_count",
+            "Invalid aria2 inventory count"))
         val active = observed.exactCount("numActive")
         val waiting = observed.exactCount("numWaiting")
         val stopped = observed.exactCount("numStopped")
-        if (active + waiting + stopped > MAX_JOBS) throw IOException("The aria2 inventory exceeds its read limit")
+        if (active + waiting + stopped > MAX_JOBS) throw IOException(tr("rpc.aria2_rpc.the_aria2_inventory_exceeds_its_read_limit",
+            "The aria2 inventory exceeds its read limit"))
         return Counts(active, waiting, stopped)
     }
 
     private suspend fun jobs(method: Method, states: Set<State>, vararg args: Any, allowHandoff: Boolean = false): List<Job> {
-        val rows = result(method, *args) as? JSONArray ?: throw IOException("Invalid aria2 inventory")
-        if (rows.length() > MAX_JOBS) throw IOException("The aria2 inventory exceeds its read limit")
+        val rows = result(method, *args) as? JSONArray ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_inventory",
+            "Invalid aria2 inventory"))
+        if (rows.length() > MAX_JOBS) throw IOException(tr("rpc.aria2_rpc.the_aria2_inventory_exceeds_its_read_limit",
+            "The aria2 inventory exceeds its read limit"))
         return List(rows.length()) { position ->
-            val row = rows.optJSONObject(position) ?: throw IOException("Invalid aria2 job")
+            val row = rows.optJSONObject(position) ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_job", "Invalid aria2 job"))
             val gid = (row.opt("gid") as? String)?.takeIf { GID.matches(it) && it != "0000000000000000" }
-                ?: throw IOException("Invalid aria2 GID")
-            val state = states.firstOrNull { it.wire == row.opt("status") } ?: throw IOException("Invalid aria2 job state")
+                ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_gid", "Invalid aria2 GID"))
+            val state = states.firstOrNull { it.wire == row.opt("status") } ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_job_state",
+                "Invalid aria2 job state"))
             val hasTorrentIdentity = row.has("bittorrent") || row.has("infoHash")
             if (state != State.REMOVED && row.optJSONObject("bittorrent")?.has("info") == false) {
                 val hash = row.opt("infoHash") as? String
@@ -1699,7 +1828,8 @@ internal class Aria2Rpc(
                         row.opt("numPieces") == "0" && row.opt("totalLength") == "0" &&
                         row.opt("completedLength") == "0" && row.opt("seeder") == "false") {
                         val directory = row.exactFilePath("dir").takeIf(::validAddFolder) ?: throw MetadataUnavailable(gid, hash)
-                        return@List Job(gid, state, Torrent(gid, hash, "Magnet · metadata pending", directory,
+                        return@List Job(gid, state, Torrent(gid, hash, tr("rpc.aria2_rpc.magnet_metadata_pending",
+                            "Magnet · metadata pending"), directory,
                             state, false, null, 0, 0, 0, 0, metadataPending = true))
                     }
                     val payload = row.optJSONArray("followedBy")?.takeIf { it.length() == 1 }?.opt(0) as? String
@@ -1709,32 +1839,34 @@ internal class Aria2Rpc(
                 }
             }
             val torrent = if (hasTorrentIdentity && state != State.REMOVED) torrent(row, gid, state) else null
-            if (torrent != null && row.has("followedBy")) throw IOException("Unexpected aria2 payload chain")
+            if (torrent != null && row.has("followedBy")) throw IOException(tr("rpc.aria2_rpc.unexpected_aria2_payload_chain",
+                "Unexpected aria2 payload chain"))
             val parent = if (torrent != null && row.has("following")) row.opt("following") as? String
-                ?: throw IOException("Invalid aria2 metadata link") else null
+                ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_metadata_link", "Invalid aria2 metadata link")) else null
             Job(gid, state, torrent, parent)
         }
     }
 
     private fun torrent(row: JSONObject, gid: String, state: State): Torrent {
         val info = row.optJSONObject("bittorrent")?.optJSONObject("info")
-            ?: throw IOException("aria2 BitTorrent metadata is incomplete")
+            ?: throw IOException(tr("rpc.aria2_rpc.aria2_bittorrent_metadata_is_incomplete", "aria2 BitTorrent metadata is incomplete"))
         val hash = (row.opt("infoHash") as? String)?.takeIf(INFOHASH::matches)
-            ?: throw IOException("Invalid aria2 BitTorrent identity")
+            ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_bittorrent_identity", "Invalid aria2 BitTorrent identity"))
         val name = (info.opt("name") as? String)?.takeIf { it.length in 1..1024 && it.none(Char::isISOControl) }
-            ?: throw IOException("Invalid aria2 torrent name")
+            ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_torrent_name", "Invalid aria2 torrent name"))
         val directory = row.exactFilePath("dir").takeIf { it.length <= 4096 && it.none(Char::isISOControl) }
-            ?: throw IOException("Invalid aria2 reported directory")
+            ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_reported_directory", "Invalid aria2 reported directory"))
         val seeder = when (row.opt("seeder")) {
             null -> null
             "true" -> true
             "false" -> false
-            else -> throw IOException("Invalid aria2 seeding state")
+            else -> throw IOException(tr("rpc.aria2_rpc.invalid_aria2_seeding_state", "Invalid aria2 seeding state"))
         }
         // A paused, unallocated Add can advertise zero before the daemon resolves its length.
         val total = row.exactCounter("totalLength").takeIf { it > 0 }
         val completed = row.exactCounter("completedLength")
-        if (completed > 0 && (total == null || completed > total)) throw IOException("Invalid aria2 completed bytes")
+        if (completed > 0 && (total == null || completed > total)) throw IOException(tr("rpc.aria2_rpc.invalid_aria2_completed_bytes",
+            "Invalid aria2 completed bytes"))
         return Torrent(gid, hash, name, directory, state, seeder, total, completed, row.exactCounter("uploadLength"),
             row.exactCounter("downloadSpeed"), row.exactCounter("uploadSpeed"),
             ruleHosts = ReportedRuleHosts.aria(row.optJSONObject("bittorrent")?.optJSONArray("announceList")),
@@ -1748,7 +1880,7 @@ internal class Aria2Rpc(
         fun JSONObject.flag(name: String) = when (opt(name)) {
             "true" -> 1
             "false" -> 0
-            else -> throw IOException("Invalid peer flag")
+            else -> throw IOException(tr("rpc.aria2_rpc.invalid_peer_flag", "Invalid peer flag"))
         }
         var seeds = 0
         var incoming = 0
@@ -1757,9 +1889,9 @@ internal class Aria2Rpc(
         var choking = 0
         var choked = 0
         for (index in 0 until peers.length()) {
-            val peer = peers.optJSONObject(index) ?: throw IOException("Invalid peer")
+            val peer = peers.optJSONObject(index) ?: throw IOException(tr("rpc.aria2_rpc.invalid_peer", "Invalid peer"))
             val port = peer.exactCounter("port")
-            if (port > 65535) throw IOException("Invalid peer port")
+            if (port > 65535) throw IOException(tr("rpc.aria2_rpc.invalid_peer_port", "Invalid peer port"))
             if (port == 0L) incoming++
             seeds += peer.flag("seeder")
             choking += peer.flag("peerChoking")
@@ -1772,14 +1904,15 @@ internal class Aria2Rpc(
 
     private fun JSONObject.exactCounter(field: String): Long =
         (opt(field) as? String)?.takeIf(DECIMAL::matches)?.toLongOrNull()
-            ?: throw IOException("Invalid aria2 counter")
+            ?: throw IOException(tr("rpc.aria2_rpc.invalid_aria2_counter", "Invalid aria2 counter"))
 
     private fun JSONObject.exactCount(field: String): Int = exactCounter(field).takeIf { it <= MAX_JOBS }?.toInt()
-        ?: throw IOException("The aria2 inventory exceeds its read limit")
+        ?: throw IOException(tr("rpc.aria2_rpc.the_aria2_inventory_exceeds_its_read_limit", "The aria2 inventory exceeds its read limit"))
 
     private suspend fun result(method: Method, vararg args: Any): Any {
         val reply = response(method, authenticated = true, *args)
-        if (reply.has("error") || reply.isNull("result")) throw IOException("aria2 refused an authenticated read")
+        if (reply.has("error") || reply.isNull("result")) throw SignInProblem(tr("rpc.aria2_rpc.aria2_refused_an_authenticated_read",
+            "aria2 refused an authenticated read"))
         return reply.get("result")
     }
 
@@ -1792,11 +1925,11 @@ internal class Aria2Rpc(
             .put("method", "aria2.${method.wire}").put("params", params)
         val reply = wire.exchange(endpoint, message.toString().encodeToByteArray())
         if (reply.status !in setOf(200, 400, 401) || reply.body.length > MAX_BODY)
-            throw IOException("Unexpected aria2 HTTP reply")
+            throw IOException(tr("rpc.aria2_rpc.unexpected_aria2_http_reply", "Unexpected aria2 HTTP reply"))
         val json = ExactRpcJson.objectBody(reply.body)
         if (json.opt("jsonrpc") != "2.0" || json.opt("id") != id ||
             json.has("result") == json.has("error") || (json.has("result") && reply.status != 200))
-            throw IOException("Unexpected aria2 reply identity")
+            throw IOException(tr("rpc.aria2_rpc.unexpected_aria2_reply_identity", "Unexpected aria2 reply identity"))
         return json
     }
 
@@ -1816,7 +1949,8 @@ internal class Aria2Rpc(
         } catch (large: OversizedReply) {
             throw large
         } catch (failure: Exception) {
-            throw TransportFailure.wrap("aria2 connection or response could not be verified", failure)
+            throw TransportFailure.wrap(tr("rpc.aria2_rpc.aria2_connection_or_response_could_not_be",
+                "aria2 connection or response could not be verified"), failure)
         }
     }
 
@@ -1831,16 +1965,19 @@ internal class Aria2Rpc(
             return if (source.uri.encodeToByteArray().decodeToString() == source.uri &&
                 source.uri.startsWith("magnet:?") && '#' !in source.uri && parts.count { it == topic } == 1 &&
                 parts.all { it == topic || it.startsWith("dn=") || it.startsWith("tr=") }) null
-            else "Use one v1 magnet with only an optional name and trackers."
+            else tr("rpc.aria2_rpc.use_one_v1_magnet_with_only_an", "Use one v1 magnet with only an optional name and trackers.")
         }
 
         /** Why aria2 cannot hold these limits exactly, or null. */
         fun seedingRefusal(limits: ClientSeedingLimits): String? = when {
-            limits.ratio != null && ratioHundredths(limits.ratio) == null -> "aria2 cannot keep this seed ratio exactly"
+            limits.ratio != null && ratioHundredths(limits.ratio) == null -> tr("rpc.aria2_rpc.aria2_cannot_keep_this_seed_ratio_exactly",
+                "aria2 cannot keep this seed ratio exactly")
             limits.seconds != null && (limits.seconds % 60 != 0L ||
-                limits.seconds / 60 !in 1L..Aria2Limit.SEED_TIME.range.last) -> "aria2 seed times are whole minutes"
+                limits.seconds / 60 !in 1L..Aria2Limit.SEED_TIME.range.last) -> tr("rpc.aria2_rpc.aria2_seed_times_are_whole_minutes",
+                    "aria2 seed times are whole minutes")
             limits.uploadBytesPerSecond != null &&
-                limits.uploadBytesPerSecond !in 1L..Aria2TransferLimit.UPLOAD.maximum -> "aria2 cannot keep this upload limit"
+                limits.uploadBytesPerSecond !in 1L..Aria2TransferLimit.UPLOAD.maximum -> tr("rpc.aria2_rpc.aria2_cannot_keep_this_upload_limit",
+                    "aria2 cannot keep this upload limit")
             else -> null
         }
 
@@ -1859,8 +1996,11 @@ internal class Aria2Rpc(
             path.encodeToByteArray().decodeToString() == path
 
         fun addRefusal(file: ClientAddSource.TorrentFile): String? = when {
-            file.preview.fileCount > MAX_FILES -> "aria2 file verification supports up to $MAX_FILES files."
-            file.preview.files.any { it.padding } -> "aria2 cannot verify this padding layout."
+            file.preview.fileCount > MAX_FILES -> tr("rpc.aria2_rpc.aria2_file_verification_supports_up_to_files",
+                "aria2 file verification supports up to {maxFILES} files.",
+                MAX_FILES)
+            file.preview.files.any { it.padding } -> tr("rpc.aria2_rpc.aria2_cannot_verify_this_padding_layout",
+                "aria2 cannot verify this padding layout.")
             else -> null
         }
 
@@ -1886,14 +2026,18 @@ internal class Aria2Rpc(
             path.substring(1).split('/').none { it.isEmpty() || it == "." || it == ".." }
 
         fun validateEndpoint(value: String): URI {
-            require(value.length in 1..2048 && value.none(Char::isISOControl)) { "Invalid aria2 RPC address" }
+            require(value.length in 1..2048 && value.none(Char::isISOControl)) { tr("rpc.aria2_rpc.invalid_aria2_rpc_address",
+                "Invalid aria2 RPC address") }
             val endpoint = try { URI(value) }
-            catch (_: java.net.URISyntaxException) { throw IllegalArgumentException("Invalid aria2 RPC address") }
+            catch (_: java.net.URISyntaxException) { throw IllegalArgumentException(tr("rpc.aria2_rpc.invalid_aria2_rpc_address",
+                "Invalid aria2 RPC address")) }
             require(endpoint.rawPath == "/jsonrpc" && endpoint.userInfo == null && endpoint.rawQuery == null &&
                 endpoint.rawFragment == null && !endpoint.host.isNullOrEmpty() &&
-                (endpoint.port == -1 || endpoint.port in 1..65535)) { "Use the exact aria2 RPC address" }
+                (endpoint.port == -1 || endpoint.port in 1..65535)) { tr("rpc.aria2_rpc.use_the_exact_aria2_rpc_address",
+                    "Use the exact aria2 RPC address") }
             require(endpoint.scheme.equals("https", true) || (endpoint.scheme.equals("http", true) &&
-                endpoint.host in setOf("127.0.0.1", "[::1]"))) { "aria2 requires HTTPS except literal loopback" }
+                endpoint.host in setOf("127.0.0.1", "[::1]"))) { tr("rpc.aria2_rpc.aria2_requires_https_except_literal_loopback",
+                    "aria2 requires HTTPS except literal loopback") }
             return endpoint
         }
     }

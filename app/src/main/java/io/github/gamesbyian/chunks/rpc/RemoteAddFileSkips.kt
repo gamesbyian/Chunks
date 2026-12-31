@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.DeclaredAddFile
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * What the stopped-first Add hook established before an optional Start.
@@ -35,15 +36,21 @@ internal object RemoteAddFileSkips {
         }
 
     internal fun confirmedNote(count: Int) =
-        "Skipping $count " + (if (count == 1) "file" else "files") + " as chosen; they will not download."
+        tr("rpc.remote_add_file_skips.skipping_file_as_chosen_they_will_not",
+            "Skipping {count} {count, plural, one {file} other {files}} as chosen; they will not download.",
+            count)
 
     internal fun unconfirmedNote(startRequested: Boolean) =
-        if (startRequested) "The file choices you made could not be confirmed, so the transfer " +
-            "was not started. Review its files in Details before starting."
-        else "The file choices you made could not be confirmed. Review its files in Details before starting."
+        if (startRequested) tr("rpc.remote_add_file_skips.the_file_choices_you_made_could_not",
+            "The file choices you made could not be confirmed, so the transfer was not started. Review its files in Details before " +
+            "starting.")
+        else tr("rpc.remote_add_file_skips.the_file_choices_you_made_could_not_2",
+            "The file choices you made could not be confirmed. Review its files in Details before starting.")
 
     internal fun highNote(count: Int) =
-        "Raising $count " + (if (count == 1) "file" else "files") + " to High priority as chosen."
+        tr("rpc.remote_add_file_skips.raising_file_to_high_priority_as_chosen",
+            "Raising {count} {count, plural, one {file} other {files}} to High priority as chosen.",
+            count)
 
     suspend fun apply(
         remote: RTorrentRemote,
@@ -61,7 +68,8 @@ internal object RemoteAddFileSkips {
         high: List<DeclaredAddFile>
     ): RemotePreStartSetup {
         if (skipped.isEmpty() && high.isEmpty()) return RemotePreStartSetup(null)
-        require(high.none { h -> skipped.any { it.index == h.index } }) { "A file is either skipped or High" }
+        require(high.none { h -> skipped.any { it.index == h.index } }) { tr("rpc.remote_add_file_skips.a_file_is_either_skipped_or_high",
+            "A file is either skipped or High") }
         val refused = RemotePreStartSetup(unconfirmedNote(startRequested), startAllowed = false)
         val files = try {
             remote.listFiles(hash)

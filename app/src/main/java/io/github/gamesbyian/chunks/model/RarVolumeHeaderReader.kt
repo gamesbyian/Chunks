@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.BudgetedMediaByteSource
 import java.io.IOException
 import java.util.zip.CRC32
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Conservative structural evidence, not a decoder. See RARLAB's RAR5
@@ -36,7 +37,8 @@ internal object RarVolumeHeaderReader {
 
     private val sig4 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0)
     private val sig5 = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 1, 0)
-    private fun refuse(): Nothing = throw IOException("Unsupported or invalid RAR header chain")
+    private fun refuse(): Nothing = throw IOException(tr("model.rar_volume_header_reader.unsupported_or_invalid_rar_header_chain",
+        "Unsupported or invalid RAR header chain"))
     private fun ByteArray.u8(i: Int): Int = getOrNull(i)?.toInt()?.and(255) ?: refuse()
     private fun ByteArray.u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
     private fun ByteArray.u32(i: Int): Long =

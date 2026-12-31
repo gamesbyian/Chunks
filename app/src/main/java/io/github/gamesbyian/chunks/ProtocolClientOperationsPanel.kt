@@ -65,6 +65,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Another connected client a job may be copied or moved to. */
 internal data class ProtocolMoveTarget(
@@ -97,14 +98,23 @@ private data class FinishInOrderAction(val lease: AutoCloseable, val ownerCurren
 /** Plain-language, credential-free outcome text shared by every protocol. */
 internal object ProtocolOperationText {
     fun describe(action: String, outcome: ClientOperationOutcome, clientLabel: String): String = when (outcome) {
-        is ClientOperationOutcome.Verified -> "$action: confirmed on $clientLabel."
+        is ClientOperationOutcome.Verified -> tr("protocol_client_operations_panel.confirmed_on",
+            "{action}: confirmed on {clientLabel}.",
+            action, clientLabel)
         is ClientOperationOutcome.Pending -> if (outcome.registrationAbsent)
-            "Transfer removed from $clientLabel. Downloaded-file deletion was requested but could not be independently verified. Check the files on the remote client."
-        else "$action: requested, not yet confirmed (" +
-            outcome.reason.lowercase() + "). Refresh to check."
-        is ClientOperationOutcome.Uncertain -> "$action: the reply was lost, so the result is unknown. " +
-            "Refresh before trying again; nothing was retried."
-        is ClientOperationOutcome.Refused -> "$action: not changed. " + outcome.reason + "."
+            tr("protocol_client_operations_panel.transfer_removed_from_downloaded_file_deletion_was",
+                "Transfer removed from {clientLabel}. Downloaded-file deletion was requested but could not be independently verified. " +
+                "Check the files on the remote client.",
+                clientLabel)
+        else tr("protocol_client_operations_panel.requested_not_yet_confirmed_refresh_to_check",
+            "{action}: requested, not yet confirmed ({reason}). Refresh to check.",
+            action, outcome.reason.lowercase())
+        is ClientOperationOutcome.Uncertain -> tr("protocol_client_operations_panel.the_reply_was_lost_so_the_result",
+            "{action}: the reply was lost, so the result is unknown. Refresh before trying again; nothing was retried.",
+            action)
+        is ClientOperationOutcome.Refused -> tr("protocol_client_operations_panel.not_changed",
+            "{action}: not changed. {reason}.",
+            action, outcome.reason)
     }
 }
 
@@ -140,14 +150,15 @@ private fun CopyOrMoveButton(sourceClientId: String, hash: String, open: Boolean
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .then(rowReviewTarget(sourceClientId, hash, TransferRowReview.MOVE, enabled) { onOpen(true) })
             .testTag(ChunksSemantics.PROTOCOL_MOVE)) {
-        GlyphLabel(R.drawable.chunks_glyph_copy, if (open) "Hide copy or move" else "Copy or move job to another client…")
+        GlyphLabel(R.drawable.chunks_glyph_copy, if (open) tr("common.hide_copy_or_move", "Hide copy or move") else tr("common.copy_or_move_job_to_another_client",
+            "Copy or move job to another client…"))
     }
 
 @Composable
 private fun ReviewedRemoveTile(reviewing: Boolean, enabled: Boolean, cell: Modifier, onClick: () -> Unit) = ActionTile(
-    if (reviewing) "Cancel remove" else "Remove…", RemovalColours.Keep, ink = RemovalColours.Ink, onClick = onClick, enabled = enabled,
+    if (reviewing) tr("protocol_client_operations_panel.cancel_remove", "Cancel remove") else tr("common.remove_3", "Remove…"), RemovalColours.Keep, ink = RemovalColours.Ink, onClick = onClick, enabled = enabled,
     modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_REMOVE),
-    icon = if (reviewing) null else R.drawable.chunks_glyph_remove, stacked = false, identity = "Remove")
+    icon = if (reviewing) null else R.drawable.chunks_glyph_remove, stacked = false, identity = tr("common.remove", "Remove"))
 
 /**
  * Details operations for one exact Transmission / qBittorrent / Deluge
@@ -271,7 +282,9 @@ internal fun ProtocolClientOperationsPanel(
     if (completedCopy != null && finishableCopy == null) SideEffect {
         if (copied === completedCopy) {
             copied = null
-            notice = "Job copied to ${completedCopy.target.label}. The destination connection changed. The source job was kept."
+            notice = tr("protocol_client_operations_panel.job_copied_to_the_destination_connection_changed",
+                "Job copied to {targetLabel}. The destination connection changed. The source job was kept.",
+                completedCopy.target.label)
         }
     }
     var draft by remember(hash, sourceClientId, sourceGeneration, fileRegistration) { mutableStateOf<Map<Int, ClientFilePriority>>(emptyMap()) }
@@ -290,7 +303,9 @@ internal fun ProtocolClientOperationsPanel(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            sessionError = "Controls unavailable: " + RemoteProtocolConnect.explain(failure)
+            sessionError = tr("protocol_client_operations_panel.controls_unavailable",
+                "Controls unavailable: {failure}",
+                RemoteProtocolConnect.explain(failure))
         }
     }
 
@@ -313,7 +328,8 @@ internal fun ProtocolClientOperationsPanel(
         val key = receiptKey ?: return
         val ticket = receiptOwner.begin(key, sourceGeneration, kind)
         if (ticket == null) {
-            notice = "A previous request needs checking before another command."
+            notice = tr("protocol_client_operations_panel.a_previous_request_needs_checking_before_another",
+                "A previous request needs checking before another command.")
             return
         }
         val localQueueCommand = kind == ProtocolOperationKind.QUEUE_ORDER && localQueueGeneration != null
@@ -347,7 +363,7 @@ internal fun ProtocolClientOperationsPanel(
                 val outcome = try {
                     withContext(receiptOwner.writeContext(ticket, ownerCurrent)) { block() }
                 } catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "unexpected failure") }
+                    catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, tr("common.unexpected_failure", "unexpected failure")) }
                 receiptOwner.complete(ticket, outcome)
                 fileCheck.settled(kind, outcome)
                 if (kind == ProtocolOperationKind.REMOVE && outcome is ClientOperationOutcome.Verified ||
@@ -362,7 +378,8 @@ internal fun ProtocolClientOperationsPanel(
                 if (isOwnerCurrent() && (moveOnly || currentOwner === operations || currentReadOwner === operations))
                     onChanged()
             } catch (cancel: CancellationException) {
-                if (ownerCurrent() && operationActivity != null) showResult("Command interrupted. Check its receipt before retrying.")
+                if (ownerCurrent() && operationActivity != null) showResult(tr("protocol_client_operations_panel.command_interrupted_check_its_receipt_before_retrying",
+                    "Command interrupted. Check its receipt before retrying."))
                 throw cancel
             } finally {
                 receiptOwner.cancel(ticket)
@@ -392,7 +409,8 @@ internal fun ProtocolClientOperationsPanel(
                     }
                     ProtocolReceiptCheck.SAVE_FAILED -> notice = RECEIPT_SAVE_FAILURE
                     ProtocolReceiptCheck.READ_FAILED ->
-                        notice = "Could not read this transfer. The previous request remains unresolved."
+                        notice = tr("common.could_not_read_this_transfer_the_previous",
+                            "Could not read this transfer. The previous request remains unresolved.")
                     ProtocolReceiptCheck.OWNER_CHANGED, ProtocolReceiptCheck.NOT_CHECKABLE -> Unit
                 }
             } finally {
@@ -426,7 +444,9 @@ internal fun ProtocolClientOperationsPanel(
                 (moveOnly || currentOwner === operations) && isOwnerCurrent() && target.ownerCurrent() &&
                 currentConnections[target.id] == target.connectionWitness
         }
-        run("Remove from $clientLabel after moving to ${target.label}", ProtocolOperationKind.RETIRE_SOURCE) {
+        run(tr("protocol_client_operations_panel.remove_from_after_moving_to",
+            "Remove from {clientLabel} after moving to {targetLabel}",
+            clientLabel, target.label), ProtocolOperationKind.RETIRE_SOURCE) {
             if (record == null) retire({ true }, authorized)
             else retireJournaledClientJob(TransferMoveStore(context), record, sourceClientId, target.id) { retire(it, authorized) }
         }
@@ -441,7 +461,7 @@ internal fun ProtocolClientOperationsPanel(
                 val row = target.createOperations().client.torrent(hash)
                 if (!ownerCurrent()) return@launch
                 if (row != null && !row.hash.equals(hash, ignoreCase = true))
-                    throw java.io.IOException("Wrong transfer identity")
+                    throw java.io.IOException(tr("protocol_client_operations_panel.wrong_transfer_identity", "Wrong transfer identity"))
                 when (receiptOwner.reconcileAfterRead(receipt.ticket, row != null)) {
                     ProtocolReceiptCheck.RELEASED -> {
                         if (notice == RECEIPT_SAVE_FAILURE) notice = null
@@ -453,7 +473,8 @@ internal fun ProtocolClientOperationsPanel(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = "Could not check the destination job. Its previous Copy result remains unresolved."
+                notice = tr("protocol_client_operations_panel.could_not_check_the_destination_job_its",
+                    "Could not check the destination job. Its previous Copy result remains unresolved.")
             } finally {
                 busy = false
             }
@@ -468,7 +489,7 @@ internal fun ProtocolClientOperationsPanel(
             files = try {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { filesOf(operations, hash, fileEvidence) }
             } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) {
-                notice = "Files: " + RemoteProtocolConnect.explain(failure); null
+                notice = tr("protocol_client_operations_panel.files", "Files: {failure}", RemoteProtocolConnect.explain(failure)); null
             }
             draft = files.orEmpty().associate { it.index to it.priority }
             busy = false
@@ -481,16 +502,25 @@ internal fun ProtocolClientOperationsPanel(
     val queueOnDevice = localQueueGeneration != null
     val inDetails = startsOpen()
     DetailsColumn(Modifier.testTag(ChunksSemantics.PROTOCOL_OPERATIONS), 8.dp) {
-        if (!inDetails) Text(if (moveOnly && !queueOnDevice) "Copy or move from $clientLabel" else "Controls on $clientLabel",
+        if (!inDetails) Text(if (moveOnly && !queueOnDevice) tr("protocol_client_operations_panel.copy_or_move_from",
+            "Copy or move from {clientLabel}",
+            clientLabel) else tr("protocol_client_operations_panel.controls_on",
+            "Controls on {clientLabel}",
+            clientLabel),
             style = MaterialTheme.typography.titleSmall)
         ReceiptRestoreWarning(receiptOwner)
         sessionError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow) }
-        if (!current) Text("The transfer list is out of date or locked. Refresh before changing this transfer.",
+        if (!current) Text(tr("protocol_client_operations_panel.the_transfer_list_is_out_of_date",
+            "The transfer list is out of date or locked. Refresh before changing this transfer."),
             style = MaterialTheme.typography.bodySmall)
         if (!current && onRefreshList != null) {
             val refreshStatus = when {
-                listRefreshing -> "Reading the transfer list on $clientLabel…"
-                listRefreshFailed -> "Could not read the transfer list on $clientLabel. Controls stay paused."
+                listRefreshing -> tr("protocol_client_operations_panel.reading_the_transfer_list_on",
+                    "Reading the transfer list on {clientLabel}…",
+                    clientLabel)
+                listRefreshFailed -> tr("protocol_client_operations_panel.could_not_read_the_transfer_list_on",
+                    "Could not read the transfer list on {clientLabel}. Controls stay paused.",
+                    clientLabel)
                 else -> null
             }
             refreshStatus?.let {
@@ -504,10 +534,15 @@ internal fun ProtocolClientOperationsPanel(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .testTag(ChunksSemantics.PROTOCOL_REFRESH_LIST)
                     .semantics {
-                        contentDescription = if (listRefreshing) "Refreshing the transfer list on $clientLabel"
-                            else "Refresh the transfer list on $clientLabel; read only"
+                        contentDescription = if (listRefreshing) tr("protocol_client_operations_panel.refreshing_the_transfer_list_on",
+                            "Refreshing the transfer list on {clientLabel}",
+                            clientLabel)
+                            else tr("protocol_client_operations_panel.refresh_the_transfer_list_on_read_only",
+                                "Refresh the transfer list on {clientLabel}; read only",
+                                clientLabel)
                     }
-            ) { Text(if (listRefreshing) "Refreshing transfer list…" else "Refresh transfer list") }
+            ) { Text(if (listRefreshing) tr("protocol_client_operations_panel.refreshing_transfer_list", "Refreshing transfer list…") else tr("protocol_client_operations_panel.refresh_transfer_list",
+                "Refresh transfer list")) }
         }
         val transmission = operations.client as? TransmissionClient
         if (!moveOnly && current && activeSession != null && transmission != null) InSection(DetailsSection.PRIORITY) {
@@ -519,14 +554,15 @@ internal fun ProtocolClientOperationsPanel(
                 (operations.client is QBittorrentClient && activeSession.version in QBittorrentClient.queueOrderVersions) ||
                 (operations.client is DelugeClient && activeSession.version in delugeQueueOrderVersions))
         if (current && queueClient != null && queueSupported) InSection(DetailsSection.PRIORITY) {
-            if (queueOnDevice) Text("Review the current session’s native download order.",
+            if (queueOnDevice) Text(tr("protocol_client_operations_panel.review_the_current_sessions_native_download_order",
+                "Review the current session’s native download order."),
                 style = MaterialTheme.typography.bodySmall)
             val queueEnabled = !busy && !latched && (!queueOnDevice || !LocalMutationFence.revision.blockingState.value)
             ReviewedQueueOrderActions(queueClient, hash, localQueueGeneration ?: sourceGeneration, queueEnabled,
                 isOwnerCurrent, mayCopy = {
                     !queueOnDevice || !LocalMutationFence.revision.blocksMutations()
                 }) { reviewed, edge ->
-                run("Change queue order", ProtocolOperationKind.QUEUE_ORDER) {
+                run(tr("common.change_queue_order", "Change queue order"), ProtocolOperationKind.QUEUE_ORDER) {
                     when (edge) {
                         is QueueOrderMove -> queueClient.moveInStoppedQueue(hash, reviewed, edge)
                         is QueuePositionTarget -> if (queueClient is LocalTorrentClient)
@@ -563,7 +599,9 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && aria != null && reviewAria && enabled && ClientCapability.START_STOP in caps) OnDetailsDashboard {
             key(aria, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.lifecycleRevision) {
                 Aria2AdmissionActions(aria, clientLabel, isOwnerCurrent) { approval, selected ->
-                    val action = if (approval.startsNow || selected.isNotEmpty()) "Start transfer" else "Queue transfer"
+                    val action = if (approval.startsNow || selected.isNotEmpty()) tr("protocol_client_operations_panel.start_transfer",
+                        "Start transfer") else tr("protocol_client_operations_panel.queue_transfer",
+                        "Queue transfer")
                     run(action, ProtocolOperationKind.START) {
                         applyAria2Admission(operations, hash, approval, selected, sourceClientId, sourceGeneration,
                             receiptOwner) { pauseResults = it }
@@ -577,43 +615,49 @@ internal fun ProtocolClientOperationsPanel(
                 val seedReady = (operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient)?.waitingSeed == true || waitingToSeed
                 val waiting = observedStarted == null && (reviewedStart != null && waitingForDownload || aria?.waiting == true || seedReady)
                 val start = !waiting && observedStarted != true
-                DashboardAction(DetailsAction.START_STOP, cell) { tile -> ActionTile(if (waiting && aria != null) "Pause queued transfer" else if (waiting && seedReady) "Stop waiting seed" else if (waiting) "Stop queued download" else if (start) "Start" else "Stop",
+                DashboardAction(DetailsAction.START_STOP, cell) { tile -> ActionTile(if (waiting && aria != null) tr("protocol_client_operations_panel.pause_queued_transfer",
+                    "Pause queued transfer") else if (waiting && seedReady) tr("protocol_client_operations_panel.stop_waiting_seed",
+                    "Stop waiting seed") else if (waiting) tr("protocol_client_operations_panel.stop_queued_download",
+                    "Stop queued download") else if (start) tr("common.start",
+                    "Start") else tr("common.stop",
+                    "Stop"),
                     if (start) ChunksColors.Green else ChunksColors.Purple,
                     onClick = {
                         if (start && reviewedStart != null) {
                             val approved = java.util.concurrent.atomic.AtomicBoolean()
-                            runWithReceipt("Start", ProtocolOperationKind.START, approved::get) {
+                            runWithReceipt(tr("common.start", "Start"), ProtocolOperationKind.START, approved::get) {
                                 reviewedStart.start(hash, operations, onReviewed = { approved.set(true) })
                             }
-                        } else run(if (start) "Start" else "Stop", if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) {
+                        } else run(if (start) tr("common.start", "Start") else tr("common.stop", "Stop"), if (start) ProtocolOperationKind.START else ProtocolOperationKind.STOP) {
                             if (waiting) operations.stopWaiting(hash) else operations.setStarted(hash, start)
                         }
                     },
                     enabled = enabled && (waiting || observedStarted != null),
                     modifier = tile.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_START_STOP),
                     icon = if (start) R.drawable.chunks_glyph_play else R.drawable.chunks_glyph_stop, stacked = inDetails, compact = inDetails,
-                    identity = "Start/Stop") }
+                    identity = tr("common.start_stop", "Start/Stop")) }
             }
             if (ClientCapability.RECHECK in caps) DashboardAction(DetailsAction.RECHECK, cell) { tile ->
-                val recheck = { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } }
-                if (inDetails) ActionTile("Recheck", ChunksColors.Yellow, onClick = recheck, enabled = enabled, modifier = tile,
+                val recheck = { run(tr("common.recheck", "Recheck"), ProtocolOperationKind.RECHECK) { operations.recheck(hash) } }
+                if (inDetails) ActionTile(tr("common.recheck", "Recheck"), ChunksColors.Yellow, onClick = recheck, enabled = enabled, modifier = tile,
                     icon = R.drawable.chunks_glyph_refresh, compact = true)
                 else OutlinedButton(onClick = recheck, enabled = enabled, modifier = tile.heightIn(min = 56.dp)
-                ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Recheck") }
+                ) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("common.recheck", "Recheck")) }
             }
             if (listsFiles && !inDetails) ActionTile(
-                if (files == null) "Files" else "Hide files", ChunksColors.Cyan,
+                if (files == null) tr("common.files", "Files") else tr("common.hide_files", "Hide files"), ChunksColors.Cyan,
                 onClick = {
                     if (files != null) { files = null; draft = emptyMap() } else readFiles()
                 },
                 enabled = current && !busy, modifier = cell.heightIn(min = 48.dp)
                     .testTag(ChunksSemantics.PROTOCOL_PRIORITY_FILES),
-                icon = R.drawable.chunks_glyph_folder, stacked = false, identity = "Files")
+                icon = R.drawable.chunks_glyph_folder, stacked = false, identity = tr("common.files", "Files"))
             if (ClientCapability.SET_LOCATION in caps && !inDetails) OutlinedButton(
                 onClick = { relocating = !relocating },
                 enabled = enabled, modifier = cell.heightIn(min = 56.dp)
                     .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION), contentPadding = CompactButtonPadding
-            ) { if (relocating) Text("Cancel") else GlyphLabel(R.drawable.chunks_glyph_move, "Change folder…") }
+            ) { if (relocating) Text(tr("common.cancel", "Cancel")) else GlyphLabel(R.drawable.chunks_glyph_move, tr("protocol_client_operations_panel.change_folder",
+                "Change folder…")) }
             if (ClientCapability.REMOVE in caps && !removeHosted) ReviewedRemoveTile(removeReview != null, enabled, cell) {
                 removeReview = if (removeReview != null) null else ProtocolRemoveReview(
                     observedDownloadDirectory?.let { runCatching { ClientHashes.requireDirectory(it) }.getOrNull() })
@@ -658,8 +702,11 @@ internal fun ProtocolClientOperationsPanel(
                 var carryNames by remember(history, routingRegistration) { mutableStateOf(true) }
                 if (localSource) {
                     androidx.compose.material3.FilterChip(carryNames, { carryNames = !carryNames }, enabled = enabled && !busy,
-                        label = { Text("Keep supported Local filename changes for review") })
-                    Text("Manual job copies can keep up to 32 original and preferred filenames on this device in the latest copy record for these accounts. No destination files change.")
+                        label = { Text(tr("protocol_client_operations_panel.keep_supported_local_filename_changes_for_review",
+                            "Keep supported Local filename changes for review")) })
+                    Text(tr("protocol_client_operations_panel.manual_job_copies_can_keep_up_to",
+                        "Manual job copies can keep up to 32 original and preferred filenames on this device in the latest copy " +
+                        "record for these accounts. No destination files change."))
                 }
                 val dispatchCopy: (LateRoute?) -> Unit = send@{ late ->
                     val key = targetKey ?: return@send
@@ -674,7 +721,7 @@ internal fun ProtocolClientOperationsPanel(
                     busy = true
                     copied = null
                     val copyId = "copy:$sourceClientId:${target.id}:$hash"
-                    val starting = "Copying job to ${target.label}…"
+                    val starting = tr("protocol_client_operations_panel.copying_job_to", "Copying job to {targetLabel}…", target.label)
                     notice = if (publishCommand(copyId, starting, running = true, verified = false)) null else starting
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         var terminal = false
@@ -691,7 +738,8 @@ internal fun ProtocolClientOperationsPanel(
                                 })
                             }
                             if (late != null && routeRecord == null) {
-                                if (ownerCurrent()) finish("Automatic copy blocked. Check prior routing history and storage. Nothing sent.", false)
+                                if (ownerCurrent()) finish(tr("protocol_client_operations_panel.automatic_copy_blocked_check_prior_routing_history",
+                                    "Automatic copy blocked. Check prior routing history and storage. Nothing sent."), false)
                                 return@launch
                             }
                             if (!ownerCurrent()) return@launch
@@ -710,9 +758,10 @@ internal fun ProtocolClientOperationsPanel(
                             when (result) {
                                 is ClientJobTransfer.CopyResult.Copied -> {
                                     copied = VerifiedMoveCopy(target, requireNotNull(transfer), result, attempt.record)
-                                    message = "Job copied to ${target.label} (confirmed). Its files download there separately." +
-                                        (if (result.queued) " It is waiting in that client's queue." else "") +
-                                        result.note?.let { " $it." }.orEmpty()
+                                    message = tr("protocol_client_operations_panel.job_copied_to_confirmed_its_files_download",
+                                        "Job copied to {targetLabel} (confirmed). Its files download there separately.{queued, " +
+                                        "select, yes { It is waiting in that client's queue.} other {}}{note}",
+                                        target.label, result.queued, result.note?.let { " $it." }.orEmpty())
                                     // Carry the device-local name only for the still-current pair.
                                     val carriedOver = carryJobPresentation(context, result.hash, sourceClientId, sourceAliasScope,
                                         target, ownerCurrent)
@@ -724,7 +773,8 @@ internal fun ProtocolClientOperationsPanel(
                                             message += " " + art.routingResult()
                                         if (art == CarriedArt.UNCONFIRMED) needsAttention = true
                                         if (carried == TransferAliasStore.MoveAliasCarry.FAILED) {
-                                            message += " Its Chunks display name was not copied."
+                                            message += tr("protocol_client_operations_panel.its_chunks_display_name_was_not_copied",
+                                                " Its Chunks display name was not copied.")
                                             needsAttention = true
                                         }
                                     }
@@ -735,13 +785,14 @@ internal fun ProtocolClientOperationsPanel(
                                             if (!it.carried) needsAttention = true
                                         }
                                 }
-                                else -> message = ProtocolOperationText.describe("Copy to ${target.label}", outcome, target.label)
+                                else -> message = ProtocolOperationText.describe(tr("common.copy_to", "Copy to {targetLabel}", target.label), outcome, target.label)
                             }
                             if (history != null) {
                                 val recorded = settleJobCopyHistory(history, routeRecord, attempt, aliasResult, artResult, rememberNames,
                                     { it == routingRegistration }, ownerCurrent)
                                 if (!recorded && ownerCurrent()) {
-                                    message += " Routing history unavailable."
+                                    message += tr("protocol_client_operations_panel.routing_history_unavailable",
+                                        " Routing history unavailable.")
                                     needsAttention = true
                                 }
                             }
@@ -751,7 +802,8 @@ internal fun ProtocolClientOperationsPanel(
                                 onChanged()
                             }
                         } catch (cancel: CancellationException) {
-                            if (ownerCurrent()) finish("Copy interrupted. Check the destination receipt before retrying.", false)
+                            if (ownerCurrent()) finish(tr("protocol_client_operations_panel.copy_interrupted_check_the_destination_receipt_before",
+                                "Copy interrupted. Check the destination receipt before retrying."), false)
                             throw cancel
                         } finally {
                             if (!terminal) operationActivity?.invoke(null)
@@ -772,7 +824,7 @@ internal fun ProtocolClientOperationsPanel(
                 OutlinedButton(onClick = { dispatchCopy(null) }, enabled = enabled && targetKey != null && targetReceipt?.blocksWrites != true,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.PROTOCOL_MOVE + "." + target.id)) {
-                    Text("Copy job to ${target.label}")
+                    Text(tr("common.copy_job_to", "Copy job to {targetLabel}", target.label))
                 }
                 if (targetReceipt != null) {
                     Text(targetReceipt.description(), style = MaterialTheme.typography.bodySmall)
@@ -780,7 +832,7 @@ internal fun ProtocolClientOperationsPanel(
                         onClick = { reconcileCopyTarget(target, targetReceipt) },
                         enabled = current && !busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Check job on ${target.label}") }
+                    ) { Text(tr("common.check_job_on", "Check job on {targetLabel}", target.label)) }
                 }
             }
             // A verified Copy can still have an unresolved durable destination receipt.
@@ -802,21 +854,28 @@ internal fun ProtocolClientOperationsPanel(
                 copied = null
             }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.PROTOCOL_MOVE_RETIRE)) {
-                Text("Finish move: remove from $clientLabel (keep files)")
+                Text(tr("protocol_client_operations_panel.finish_move_remove_from_keep_files",
+                    "Finish move: remove from {clientLabel} (keep files)",
+                    clientLabel))
             }
         }
         if (!moveOnly && linked?.running == true) OnDetailsDashboard {
-            Text("Stop pauses this payload and can change queue order. Other waiting jobs must be paused. Review paused files again before resuming.")
+            Text(tr("protocol_client_operations_panel.stop_pauses_this_payload_and_can_change",
+                "Stop pauses this payload and can change queue order. Other waiting jobs must be paused. Review paused files again " +
+                "before resuming."))
             OutlinedButton(enabled = enabled, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                run("Stop payload", ProtocolOperationKind.ARIA_PAYLOAD_STOP) { linked.changePayload(null) }
-            }) { Text("Stop payload") }
+                run(tr("common.stop_payload", "Stop payload"), ProtocolOperationKind.ARIA_PAYLOAD_STOP) { linked.changePayload(null) }
+            }) { Text(tr("common.stop_payload", "Stop payload")) }
         }
         if (!moveOnly) InSection(DetailsSection.FILES) { ClientOrderWaiting(hash, FinishInOrderScopes.protocol(sourceClientId)) }
         if (!moveOnly && inDetails && (listsFiles || files != null)) InSection(DetailsSection.FILES) {
             ReadWhenShown(files == null, activeSession, spaced = !readBack, ready = current && !busy) { readBack = false; if (files == null) readFiles() }
-            if (files == null) Text(if (busy) "Reading files on $clientLabel…" else "The file list isn't read yet.",
+            if (files == null) Text(if (busy) tr("protocol_client_operations_panel.reading_files_on",
+                "Reading files on {clientLabel}…",
+                clientLabel) else tr("protocol_client_operations_panel.the_file_list_isnt_read_yet",
+                "The file list isn't read yet."),
                 style = MaterialTheme.typography.bodySmall)
-            PartRead("Files on $clientLabel", "Refresh files", enabled = current && !busy, tag = ChunksSemantics.PROTOCOL_PRIORITY_FILES) { readFiles() }
+            PartRead(tr("protocol_client_operations_panel.files_on", "Files on {clientLabel}", clientLabel), tr("protocol_client_operations_panel.refresh_files", "Refresh files"), enabled = current && !busy, tag = ChunksSemantics.PROTOCOL_PRIORITY_FILES) { readFiles() }
         }
         ProtocolFileReview(if (moveOnly) null else files) { shown ->
             val levels = session?.filePriorities.orEmpty()
@@ -824,10 +883,15 @@ internal fun ProtocolClientOperationsPanel(
             if (bandsOnly) BiglyPriorityNotice(ClientFilePriority.SKIP in levels)
             val selectionOnly = session?.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2
             val fixedSelection = linked?.hasProgress == true || ariaRegistration != null && shown.size < 2
-            if (linked?.completedSelection == true) Text("aria2 reports the selected files complete. Resume can upload them and download repairs. Seed hash checking must be on. File choices are locked.")
-            else if (linked?.hasProgress == true) Text("Partial download. Review the existing selection and reported bytes. File choices are locked.")
-            else if (fixedSelection) Text("aria2 selection requires at least two files. Selection is read only here.")
-            else if (selectionOnly) Text("aria2 replaces the entire paused selection. Keep at least one file wanted. Shared pieces may still download.")
+            if (linked?.completedSelection == true) Text(tr("protocol_client_operations_panel.aria2_reports_the_selected_files_complete_resume",
+                "aria2 reports the selected files complete. Resume can upload them and download repairs. Seed hash checking must be " +
+                "on. File choices are locked."))
+            else if (linked?.hasProgress == true) Text(tr("protocol_client_operations_panel.partial_download_review_the_existing_selection_and",
+                "Partial download. Review the existing selection and reported bytes. File choices are locked."))
+            else if (fixedSelection) Text(tr("protocol_client_operations_panel.aria2_selection_requires_at_least_two_files",
+                "aria2 selection requires at least two files. Selection is read only here."))
+            else if (selectionOnly) Text(tr("protocol_client_operations_panel.aria2_replaces_the_entire_paused_selection_keep",
+                "aria2 replaces the entire paused selection. Keep at least one file wanted. Shared pieces may still download."))
             val selectingText = protocolFileTextMode(copyOwner, shown, current && !busy)
             val changed = shown.mapNotNull { file ->
                 draft[file.index]?.takeIf { it != file.priority }?.let { file.index to it }
@@ -839,21 +903,24 @@ internal fun ProtocolClientOperationsPanel(
                 }
             }
             if (linked != null && !linked.running && !selectingText && changed.isEmpty()) {
-                val action = if (linked.hasProgress) "Resume" else "Start"
-                Text("$action can allocate files, contact peers and share data. Check the folder for existing data in aria2 first. " +
-                    "Requires an idle client, integrity checking on, and overwrite, unverified seeding and unselected file removal off.")
+                val action = if (linked.hasProgress) tr("common.resume", "Resume") else tr("common.start", "Start")
+                Text(tr("protocol_client_operations_panel.can_allocate_files_contact_peers_and_share",
+                    "{action} can allocate files, contact peers and share data. Check the folder for existing data in aria2 first. " +
+                    "Requires an idle client, integrity checking on, and overwrite, unverified seeding and unselected file removal " +
+                    "off.",
+                    action))
                 OutlinedButton(enabled = enabled && shown.any { it.priority == ClientFilePriority.NORMAL },
                     modifier = Modifier.heightIn(min = 48.dp), onClick = {
                         if (files === shown && shown.all { draft[it.index] == it.priority }) {
-                            run("$action payload", ProtocolOperationKind.ARIA_PAYLOAD_START) { linked.changePayload(shown) }
+                            run(tr("protocol_client_operations_panel.payload", "{action} payload", action), ProtocolOperationKind.ARIA_PAYLOAD_START) { linked.changePayload(shown) }
                         }
-                    }) { Text("$action reviewed files") }
+                    }) { Text(tr("protocol_client_operations_panel.reviewed_files", "{action} reviewed files", action)) }
             }
             if (!selectingText && !fixedSelection) Button(
                 onClick = {
                     val action = if (operations.client is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
                         ProtocolOperationKind.ARIA_SELECTION else ProtocolOperationKind.FILE_PRIORITIES
-                    run("File priorities", action) {
+                    run(tr("common.file_priorities", "File priorities"), action) {
                         operations.setReviewedFilePriorities(hash, shown, changed)
                     }
                     files = null
@@ -863,13 +930,15 @@ internal fun ProtocolClientOperationsPanel(
                     (draft[it.index] ?: it.priority) != ClientFilePriority.SKIP
                 }),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text("Apply ${changed.size} priority change" + if (changed.size == 1) "" else "s") }
+            ) { Text(tr("protocol_client_operations_panel.apply_priority_change",
+                "Apply {changedCount} priority change{changedCount, plural, one {} other {s}}",
+                changed.size)) }
             val bigly = operations.client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
             val folders = remember(operations) { bigly?.folders() }
             val named = remember(shown, folders) { folders?.laidOut(shown) ?: shown }
             if (!selectingText) RemoteFileRenameEditor(folders ?: operations.client, named, clientLabel, enabled,
                 RemoteRenameUndo.offer(sourceClientId, hash, named)) { changes ->
-                run("Rename", ProtocolOperationKind.RENAME_FILES) {
+                run(tr("common.rename", "Rename"), ProtocolOperationKind.RENAME_FILES) {
                     (folders?.let(::ClientOperations) ?: operations).rename(hash, named, changes).also { result ->
                         if (result is ClientOperationOutcome.Verified) RemoteRenameUndo.confirmed(sourceClientId, hash, changes)
                     }
@@ -890,10 +959,14 @@ internal fun ProtocolClientOperationsPanel(
                     hash = hash, scope = FinishInOrderScopes.protocol(sourceClientId), asLocal = asLocal,
                     stale = !current || busy || latched,
                     intro = if (ClientFilePriority.LOW in levelsNow)
-                        "On $clientLabel the current file gets High, the next stays Normal and later ones get Low. " +
-                            "It moves on while Chunks is open and connected to this client."
-                    else "On $clientLabel the current file gets High and the rest stay Normal. " +
-                        "It moves on while Chunks is open and connected to this client.",
+                        tr("protocol_client_operations_panel.on_the_current_file_gets_high_the",
+                            "On {clientLabel} the current file gets High, the next stays Normal and later ones get Low. It moves on " +
+                            "while Chunks is open and connected to this client.",
+                            clientLabel)
+                    else tr("common.on_the_current_file_gets_high_and",
+                        "On {clientLabel} the current file gets High and the rest stay Normal. It moves on while Chunks is open and " +
+                        "connected to this client.",
+                        clientLabel),
                     isActive = { index -> shown.firstOrNull { it.index == index }?.priority == ClientFilePriority.HIGH },
                     twoBands = ClientFilePriority.LOW !in levelsNow,
                     step = { store ->
@@ -939,7 +1012,7 @@ internal fun ProtocolClientOperationsPanel(
         if (!moveOnly && (relocating || inDetails && ClientCapability.SET_LOCATION in caps)) InSection(DetailsSection.STORAGE) {
           ChangeFolderForm(placed.client, hash, clientLabel, !busy, enabled) { dir, moveFiles ->
             relocating = false
-            run(if (moveFiles) "Move files to the new folder" else "Change folder",
+            run(if (moveFiles) tr("protocol_client_operations_panel.move_files_to_the_new_folder", "Move files to the new folder") else tr("common.change_folder", "Change folder"),
                 if (moveFiles) ProtocolOperationKind.MOVE_FILES else ProtocolOperationKind.SET_LOCATION) {
                 placed.setLocation(hash, dir, moveFiles)
             }
@@ -947,15 +1020,15 @@ internal fun ProtocolClientOperationsPanel(
         }
         if (!moveOnly) ClientFileCheckPanel(fileCheck, operations.client, hash, clientLabel, ClientCapability.RECHECK in caps, enabled,
             { currentReadOwner === operations && isOwnerCurrent() },
-            { run("Recheck", ProtocolOperationKind.RECHECK) { operations.recheck(hash) } }, onChanged)
+            { run(tr("common.recheck", "Recheck"), ProtocolOperationKind.RECHECK) { operations.recheck(hash) } }, onChanged)
         val removal = removeReview
         if (!moveOnly && removal != null) {
             ProtocolRemoveConfirmation(operations.client, clientLabel, hash, removal.directory, aria = ariaRegistration != null,
                 canDelete = ClientCapability.REMOVE_WITH_DATA in caps, deleteData, { deleteData = it }, enabled) { folder ->
                 removeReview = null
-                if (folder != null) run("Remove and delete files", ProtocolOperationKind.REMOVE_DATA) {
+                if (folder != null) run(tr("common.remove_and_delete_files", "Remove and delete files"), ProtocolOperationKind.REMOVE_DATA) {
                     operations.removeReviewedPayload(hash, folder)
-                } else run("Remove", ProtocolOperationKind.REMOVE) { operations.remove(hash, deleteData = false) }
+                } else run(tr("common.remove", "Remove"), ProtocolOperationKind.REMOVE) { operations.remove(hash, deleteData = false) }
             }
         }
         if (!moveOnly && transmission != null && observedStarted == false && copyOwner != null &&
@@ -996,11 +1069,13 @@ internal fun ProtocolClientOperationsPanel(
                     .testTag(ChunksSemantics.PROTOCOL_OPERATION_STATUS))
         }
         if (retained?.canReconcile == true) {
-            Text("Commands are paused until a read-only check.",
+            Text(tr("protocol_client_operations_panel.commands_are_paused_until_a_read_only",
+                "Commands are paused until a read-only check."),
                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.Yellow)
             OutlinedButton(onClick = ::reconcile, enabled = !busy && canReconcile,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Check this transfer without changing it")
+                Text(tr("protocol_client_operations_panel.check_this_transfer_without_changing_it",
+                    "Check this transfer without changing it"))
             }
         }
     }
@@ -1015,7 +1090,9 @@ private fun TransferChecks(client: TorrentClient, hash: String, clientLabel: Str
         RemotePeerChecks(hash, clientLabel, current = current, client = client, copyOwner = copyOwner)
         if (client.supportsPeerBans || client.supportsPeerAdd)
             RemoteDetailsPeers(hash, clientLabel, current = current, client = client) { TimedSwitchTarget.saved(it, sourceClientId) }
-        else Text("$clientLabel gives Chunks no way to add, disconnect or ban a single peer.",
+        else Text(tr("protocol_client_operations_panel.gives_chunks_no_way_to_add_disconnect",
+            "{clientLabel} gives Chunks no way to add, disconnect or ban a single peer.",
+            clientLabel),
             style = MaterialTheme.typography.bodySmall)
         RemoteAnnounceControl(hash, clientLabel, sourceClientId, enabled, client, ownerCurrent = isOwnerCurrent)
         if (client.reportsTrackerStatus)
@@ -1055,34 +1132,39 @@ private fun ProtocolRemoveConfirmation(
     client: TorrentClient, clientLabel: String, hash: String, folder: String?, aria: Boolean, canDelete: Boolean,
     deleteData: Boolean, choose: (Boolean) -> Unit, enabled: Boolean, confirm: (String?) -> Unit
 ) {
-    Text("Remove this transfer from $clientLabel? By default its downloaded files stay on the remote client.",
+    Text(tr("protocol_client_operations_panel.remove_this_transfer_from_by_default_its",
+        "Remove this transfer from {clientLabel}? By default its downloaded files stay on the remote client.",
+        clientLabel),
         style = MaterialTheme.typography.bodySmall)
-    if (aria) Text("Remove only this paused aria2 job from the running session. Other jobs must be paused. " +
-        "A previous session file can restore the job on restart. Chunks cannot delete aria2 payloads.",
+    if (aria) Text(tr("protocol_client_operations_panel.remove_only_this_paused_aria2_job_from",
+        "Remove only this paused aria2 job from the running session. Other jobs must be paused. A previous session file can restore " +
+        "the job on restart. Chunks cannot delete aria2 payloads."),
         style = MaterialTheme.typography.bodySmall)
     if (client.kind == io.github.gamesbyian.chunks.rpc.TorrentClientKind.BIGLYBT)
-        Text("BiglyBT removes only this stopped job. Chunks cannot verify remote files or BiglyBT's own removal rules.")
+        Text(tr("protocol_client_operations_panel.biglybt_removes_only_this_stopped_job_chunks",
+            "BiglyBT removes only this stopped job. Chunks cannot verify remote files or BiglyBT's own removal rules."))
     if (canDelete && folder != null) Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
             value = deleteData, enabled = enabled, role = Role.Checkbox, onValueChange = choose),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox("ProtocolClientOperationsPanel.1", checked = deleteData, onCheckedChange = null)
-        Text("Also delete its downloaded files on the remote client", modifier = Modifier.padding(start = 8.dp))
+        Text(tr("protocol_client_operations_panel.also_delete_its_downloaded_files_on_the",
+            "Also delete its downloaded files on the remote client"), modifier = Modifier.padding(start = 8.dp))
     }
     if (deleteData && folder != null) {
-        Text("Folder on $clientLabel: $folder", style = MaterialTheme.typography.bodySmall)
+        Text(tr("protocol_client_operations_panel.folder_on", "Folder on {clientLabel}: {folder}", clientLabel, folder), style = MaterialTheme.typography.bodySmall)
         RemoteDeleteSpace(hash, clientLabel, client)
     }
     val confirmSensitive = rememberSensitiveActionGate()
     Button(
         onClick = {
             if (!deleteData) confirm(null)
-            else if (folder != null) confirmSensitive("Delete this transfer's files") { confirm(folder) }
+            else if (folder != null) confirmSensitive(tr("common.delete_this_transfers_files", "Delete this transfer's files")) { confirm(folder) }
         },
         enabled = enabled, colors = RemovalColours.button(files = deleteData),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM)
-    ) { Text(if (deleteData) "Remove and delete files" else "Remove, keep files") }
+    ) { Text(if (deleteData) tr("common.remove_and_delete_files", "Remove and delete files") else tr("common.remove_keep_files", "Remove, keep files")) }
 }
 
 /** Only the draft changes here. Apply always checks the original complete file roster. */
@@ -1099,19 +1181,24 @@ internal fun ProtocolPriorityRows(files: List<ClientFile>, draft: Map<Int, Clien
         sorted.filter { it.path.contains(query.trim(), ignoreCase = true) }
     val page = FilePages.selectLoaded(rows.size, requested)
     if (files.size >= 6) {
-        if (!changesOnly) ClearableTransferSearchField(query, { query = it.take(256) }, "Filter files by path")
-        if (fixed) Text("${rows.size} of ${files.size} files")
+        if (!changesOnly) ClearableTransferSearchField(query, { query = it.take(256) }, tr("protocol_client_operations_panel.filter_files_by_path",
+            "Filter files by path"))
+        if (fixed) Text(tr("protocol_client_operations_panel.of_files", "{rowsCount} of {filesCount} files", rows.size, files.size))
         else {
-            Text("${rows.size} of ${files.size} files · ${changes.size} draft changes across all pages. Apply includes hidden changes.",
+            Text(tr("protocol_client_operations_panel.of_files_draft_changes_across_all_pages",
+                "{rowsCount} of {filesCount} files · {changesCount} draft changes across all pages. Apply includes hidden changes.",
+                rows.size, files.size, changes.size),
                 style = MaterialTheme.typography.bodySmall)
             if (changesOnly || changes.isNotEmpty()) OutlinedButton(
                 onClick = { changesOnly = !changesOnly }, modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text(if (changesOnly) "Back to file list" else "Show all draft changes") }
+            ) { Text(if (changesOnly) tr("protocol_client_operations_panel.back_to_file_list", "Back to file list") else tr("protocol_client_operations_panel.show_all_draft_changes",
+                "Show all draft changes")) }
         }
     }
     if (!fixed && changes.isNotEmpty()) OutlinedButton(enabled = enabled,
         onClick = { edit(files.associate { it.index to it.priority }); changesOnly = false },
-        modifier = Modifier.heightIn(min = 48.dp)) { Text("Discard draft changes") }
+        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("protocol_client_operations_panel.discard_draft_changes",
+            "Discard draft changes")) }
     RemoteFilePagerControls(page, rows.size, { requested = page.number - 1 }, { requested = page.number + 1 })
     for (file in rows.subList(page.firstIndex, page.endExclusive)) {
         if (fixed) {
@@ -1119,7 +1206,9 @@ internal fun ProtocolPriorityRows(files: List<ClientFile>, draft: Map<Int, Clien
                 FileTypeMark(file.path)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(file.path + " · " + priorityLabel(file.priority) +
-                        if (progress) " · ${file.completedBytes} of ${file.sizeBytes} bytes" else "")
+                        if (progress) tr("protocol_client_operations_panel.of_bytes",
+                            " · {completedBytes} of {sizeBytes} bytes",
+                            file.completedBytes, file.sizeBytes) else "")
                     val done = file.completedBytes
                     if (progress && done != null && file.sizeBytes > 0) FileProgressLine(done.toFloat() / file.sizeBytes,
                         file.priority != ClientFilePriority.SKIP, Modifier.fillMaxWidth())
@@ -1149,7 +1238,9 @@ internal fun ProtocolPriorityRows(files: List<ClientFile>, draft: Map<Int, Clien
                 onClick = { edit(draft + (file.index to order[(order.indexOf(chosen) + 1) % order.size])) },
                 enabled = enabled && order.size > 1, contentPadding = CompactButtonPadding,
                 modifier = Modifier.widthIn(min = 84.dp, max = 140.dp).heightIn(min = 48.dp).semantics {
-                    contentDescription = display + ", priority " + chosen.name.lowercase() + ". Tap to change"
+                    contentDescription = tr("protocol_client_operations_panel.priority_tap_to_change",
+                        "{display}, priority {chosenName}. Tap to change",
+                        display, chosen.name.lowercase())
                 }
             ) { Text(before + priorityLabel(chosen)) }
             FileActionsButton(ListedFile(file.index, file.path, file.sizeBytes, file.completedBytes))
@@ -1158,10 +1249,10 @@ internal fun ProtocolPriorityRows(files: List<ClientFile>, draft: Map<Int, Clien
 }
 
 private fun priorityLabel(p: ClientFilePriority) = when (p) {
-    ClientFilePriority.SKIP -> "Skip"
-    ClientFilePriority.LOW -> "Low"
-    ClientFilePriority.NORMAL -> "Normal"
-    ClientFilePriority.HIGH -> "High"
+    ClientFilePriority.SKIP -> tr("common.skip", "Skip")
+    ClientFilePriority.LOW -> tr("common.low", "Low")
+    ClientFilePriority.NORMAL -> tr("common.normal", "Normal")
+    ClientFilePriority.HIGH -> tr("common.high", "High")
 }
 
 private suspend fun filesOf(operations: ClientOperations, hash: String,
@@ -1204,9 +1295,10 @@ private fun Aria2AdmissionActions(
                 }
             }
         }, enabled = !reading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(if (reading) "Checking aria2 queue…" else "Review aria2 queue")
+            Text(if (reading) tr("protocol_client_operations_panel.checking_aria2_queue", "Checking aria2 queue…") else tr("common.review_aria2_queue", "Review aria2 queue"))
         }
-        if (failed) Text("Could not confirm a fixed limit with only BitTorrent jobs active and all waiting jobs paused. Refresh to review again.",
+        if (failed) Text(tr("protocol_client_operations_panel.could_not_confirm_a_fixed_limit_with",
+            "Could not confirm a fixed limit with only BitTorrent jobs active and all waiting jobs paused. Refresh to review again."),
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     } else {
         Aria2AdmissionReview(shown, label, cancel = { review = null }) { chosen ->
@@ -1232,33 +1324,50 @@ internal fun Aria2AdmissionReview(
     }
     val chosen = shown.candidates.filter { it.gid in selected }
     val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    Text("Start · $label · ${shown.target.infoHash}")
+    Text(tr("protocol_client_operations_panel.start", "Start · {label} · {infoHash}", label, shown.target.infoHash))
     if (shown.detached > 0)
-        Text("Active seeds outside the slot limit · ${shown.detached}. Pausing them would not free a slot.")
+        Text(tr("protocol_client_operations_panel.active_seeds_outside_the_slot_limit_pausing",
+            "Active seeds outside the slot limit · {detached}. Pausing them would not free a slot.",
+            shown.detached))
     if (shown.startsNow) {
-        Text("${shown.occupied} of ${shown.limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places relative to each other.")
+        Text(tr("protocol_client_operations_panel.of_slots_are_active_starting_now_can",
+            "{occupied} of {limit} slots are active. Starting now can allocate files immediately. Other jobs will keep their places " +
+            "relative to each other.",
+            shown.occupied, shown.limit))
     } else {
-        Text("All ${shown.limit} slots are active.")
-        if (selected.isEmpty()) Text("This transfer stays at position ${shown.position} of ${shown.size} in the waiting list, including paused jobs. No other job will be paused. It can start and allocate files as soon as a slot opens, even during confirmation.")
+        Text(tr("protocol_client_operations_panel.all_slots_are_active", "All {limit} slots are active.", shown.limit))
+        if (selected.isEmpty()) Text(tr("protocol_client_operations_panel.this_transfer_stays_at_position_of_in",
+            "This transfer stays at position {position} of {shownCount} in the waiting list, including paused jobs. No other job will " +
+            "be paused. It can start and allocate files as soon as a slot opens, even during confirmation.",
+            shown.position, shown.size))
         if (confirming) {
-            Text("Pause ${chosen.size} before starting. Each moves to the front of the waiting list and stays paused until resumed. Earlier pauses remain if a later step fails. Starting can allocate files immediately.")
-            chosen.forEach { Text("Pause · ${display(it)} · ${it.infoHash}") }
-            Text("Active slots after Start · ${shown.occupied - chosen.size + 1} of ${shown.limit}")
-            OutlinedButton(onClick = { confirming = false }, modifier = touch) { Text("Edit choices") }
+            Text(tr("protocol_client_operations_panel.pause_before_starting_each_moves_to_the",
+                "Pause {chosenCount} before starting. Each moves to the front of the waiting list and stays paused until resumed. " +
+                "Earlier pauses remain if a later step fails. Starting can allocate files immediately.",
+                chosen.size))
+            chosen.forEach { Text(tr("protocol_client_operations_panel.pause", "Pause · {value} · {infoHash}", display(it), it.infoHash)) }
+            Text(tr("protocol_client_operations_panel.active_slots_after_start_of",
+                "Active slots after Start · {occupied} of {limit}",
+                shown.occupied - chosen.size + 1, shown.limit))
+            OutlinedButton(onClick = { confirming = false }, modifier = touch) { Text(tr("common.edit_choices", "Edit choices")) }
         } else {
-            Text("Select active transfers to pause and free a slot, or leave all unselected to wait.")
+            Text(tr("protocol_client_operations_panel.select_active_transfers_to_pause_and_free",
+                "Select active transfers to pause and free a slot, or leave all unselected to wait."))
             val matches = shown.candidates.filter { matchesCapacitySearch(filter, display(it), it.infoHash) }
                 .mapTo(mutableSetOf()) { it.gid }
             if (shown.candidates.size > 1) {
-                ClearableTransferSearchField(filter, { filter = it.take(200) }, "Find active transfers by name or hash")
-                Text("${matches.size} matches · ${selected.size} selected · ${excluded.size} excluded. Selected transfers stay visible.")
+                ClearableTransferSearchField(filter, { filter = it.take(200) }, tr("common.find_active_transfers_by_name_or_hash",
+                    "Find active transfers by name or hash"))
+                Text(tr("protocol_client_operations_panel.matches_selected_excluded_selected_transfers_stay_visibl",
+                    "{matchesCount} matches · {selectedCount} selected · {excludedCount} excluded. Selected transfers stay visible.",
+                    matches.size, selected.size, excluded.size))
                 val eligible = matches - excluded
                 ResponsiveActionGroup(maxColumns = 2) { cell ->
                     OutlinedButton(onClick = { selected = selected + eligible }, enabled = eligible.isNotEmpty(), modifier = cell) {
-                        Text("Select eligible matches for Pause")
+                        Text(tr("protocol_client_operations_panel.select_eligible_matches_for_pause", "Select eligible matches for Pause"))
                     }
                     OutlinedButton(onClick = { selected = emptySet() }, enabled = selected.isNotEmpty(), modifier = cell) {
-                        Text("Clear selection")
+                        Text(tr("common.clear_selection", "Clear selection"))
                 }
                 }
             }
@@ -1266,9 +1375,9 @@ internal fun Aria2AdmissionReview(
                 val checked = job.gid in selected
                 val blocked = job.gid in excluded
                 val status = when {
-                    job.metadataPending -> "Fetching metadata"
-                    job.seeder == true -> "Seeding"
-                    else -> "Active"
+                    job.metadataPending -> tr("common.fetching_metadata", "Fetching metadata")
+                    job.seeder == true -> tr("common.seeding", "Seeding")
+                    else -> tr("common.active", "Active")
                 }
                 Text(status + (job.totalBytes?.let { " · ${io.github.gamesbyian.chunks.model.Units.bytes(it)}" } ?: ""))
                 if (shown.candidates.size > 1) {
@@ -1276,14 +1385,16 @@ internal fun Aria2AdmissionReview(
                         selected = selected - job.gid
                         excluded = if (blocked) excluded - job.gid else excluded + job.gid
                     }, modifier = touch) {
-                        Text((if (blocked) "Allow selection" else "Exclude") + " · ${display(job)} · ${job.infoHash}")
+                        Text(tr("protocol_client_operations_panel.allow_selection",
+                            "{blocked, select, yes {Allow selection} other {Exclude}} · {job} · {infoHash}",
+                            blocked, display(job), job.infoHash))
                     }
                 }
                 if (!blocked) Column(touch.toggleable(checked, role = Role.Checkbox, onValueChange = {
                     selected = if (it) selected + job.gid else selected - job.gid
                 })) {
                     Checkbox("ProtocolClientOperationsPanel.2", checked, onCheckedChange = null)
-                    Text("Pause · ${display(job)} · ${job.infoHash}")
+                    Text(tr("protocol_client_operations_panel.pause_2", "Pause · {job} · {infoHash}", display(job), job.infoHash))
                 }
             }
         }
@@ -1294,33 +1405,37 @@ internal fun Aria2AdmissionReview(
             else if (chosen.none { it.gid in excluded }) submit(chosen)
         }, modifier = place) {
             Text(when {
-                confirming -> "Confirm pauses and start"
-                chosen.isNotEmpty() -> "Review pauses and start"
-                shown.startsNow -> "Start in available slot"
-                else -> "Queue when a slot opens"
+                confirming -> tr("protocol_client_operations_panel.confirm_pauses_and_start", "Confirm pauses and start")
+                chosen.isNotEmpty() -> tr("protocol_client_operations_panel.review_pauses_and_start", "Review pauses and start")
+                shown.startsNow -> tr("protocol_client_operations_panel.start_in_available_slot", "Start in available slot")
+                else -> tr("protocol_client_operations_panel.queue_when_a_slot_opens", "Queue when a slot opens")
             })
         }
         OutlinedButton(onClick = cancel, modifier = place) {
-            Text("Keep paused")
+            Text(tr("protocol_client_operations_panel.keep_paused", "Keep paused"))
         }
     }
 }
 
 @Composable
 private fun BiglyPriorityNotice(canSkip: Boolean) {
-    Text("BiglyBT reports Low, Normal or High for wanted files. Applying a change replaces that file’s exact " +
-        "priority, including custom values. A priority does not promise download order.")
-    if (canSkip) Text("Skip is limited to files with no reported bytes. BiglyBT may still create the file or " +
-        "fill shared pieces. Keep at least one file wanted.")
-    else Text("Downloads and seeds have separate queue positions. All files must stay wanted in this review.")
+    Text(tr("protocol_client_operations_panel.biglybt_reports_low_normal_or_high_for",
+        "BiglyBT reports Low, Normal or High for wanted files. Applying a change replaces that file’s exact priority, including " +
+        "custom values. A priority does not promise download order."))
+    if (canSkip) Text(tr("protocol_client_operations_panel.skip_is_limited_to_files_with_no",
+        "Skip is limited to files with no reported bytes. BiglyBT may still create the file or fill shared pieces. Keep at least one " +
+        "file wanted."))
+    else Text(tr("protocol_client_operations_panel.downloads_and_seeds_have_separate_queue_positions",
+        "Downloads and seeds have separate queue positions. All files must stay wanted in this review."))
 }
 
 @Composable
 private fun BiglySequentialPanel(client: io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient,
     hash: String, generation: String, ownerCurrent: () -> Boolean, apply: (Boolean) -> Unit) {
     if (client.rateLimitsBlockSelection(hash)) {
-        Text("Change file selection, priorities and sequential download in BiglyBT. " +
-            "Its web plugin can clear transfer speed limits, and Chunks couldn’t confirm both limits are off.")
+        Text(tr("protocol_client_operations_panel.change_file_selection_priorities_and_sequential_download",
+            "Change file selection, priorities and sequential download in BiglyBT. Its web plugin can clear transfer speed limits, " +
+            "and Chunks couldn’t confirm both limits are off."))
         return
     }
     val current = client.sequential(hash) ?: return
@@ -1349,7 +1464,9 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
             Aria2TransferLimitPanel(limits, clientLabel, isOwnerCurrent, comparison) { before, field, target ->
                 val kind = if (limits is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
                     ProtocolOperationKind.ARIA_MAGNET_LIMIT else ProtocolOperationKind.TRANSFER_LIMIT
-                run("Transfer limit · ${field.label} · ${field.display(target)}", kind) {
+                run(tr("protocol_client_operations_panel.transfer_limit",
+                    "Transfer limit · {fieldLabel} · {fieldDisplay}",
+                    field.label, field.display(target)), kind) {
                     limits.changeLimit(hash, before, field, target)
                 }
             }
@@ -1358,7 +1475,9 @@ private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.Torre
     val bigly = client as? io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
     if (bigly != null) {
         BiglySequentialPanel(bigly, hash, sourceGeneration, isOwnerCurrent) { desired ->
-            run("Turn sequential download " + if (desired) "on" else "off", ProtocolOperationKind.BIGLY_SEQUENTIAL) {
+            run(tr("protocol_client_operations_panel.turn_sequential_download_on",
+                "Turn sequential download {desired, select, yes {on} other {off}}",
+                desired), ProtocolOperationKind.BIGLY_SEQUENTIAL) {
                 bigly.changeSequential(hash, desired)
             }
         }
@@ -1377,25 +1496,33 @@ private fun JobCopyTargets(targets: List<ProtocolMoveTarget>, suggested: String?
 @Composable
 private fun JobCopySummary(clientLabel: String, moveTargets: List<ProtocolMoveTarget>,
     routingSuggestion: Pair<String, String>?, copyHash: String?) {
-    Text("Copies only the torrent job. The other client downloads its files itself; " +
-        "nothing on $clientLabel is changed unless you then remove it here.",
+    Text(tr("protocol_client_operations_panel.copies_only_the_torrent_job_the_other",
+        "Copies only the torrent job. The other client downloads its files itself; nothing on {clientLabel} is changed unless you " +
+        "then remove it here.",
+        clientLabel),
         style = MaterialTheme.typography.bodySmall)
-    Text("Skipped files and priorities go along where the other client can store them. A copy that would lose skipped files stays stopped.",
+    Text(tr("protocol_client_operations_panel.skipped_files_and_priorities_go_along_where",
+        "Skipped files and priorities go along where the other client can store them. A copy that would lose skipped files stays " +
+        "stopped."),
         style = MaterialTheme.typography.bodySmall)
-    Text("If automatic artwork and title lookup is off for this job, Chunks keeps it off at the destination. " +
-        "That preference can remain even if Add is unconfirmed. Copying never turns lookup on. " +
-        "After confirmation Chunks carries supported title choices, imported images and category tiles to an unassigned destination. " +
-        "These stay in Chunks. Automatic matches, provider links and provider images stay separate.",
+    Text(tr("protocol_client_operations_panel.if_automatic_artwork_and_title_lookup_is",
+        "If automatic artwork and title lookup is off for this job, Chunks keeps it off at the destination. That preference can " +
+        "remain even if Add is unconfirmed. Copying never turns lookup on. After confirmation Chunks carries supported title choices, " +
+        "imported images and category tiles to an unassigned destination. These stay in Chunks. Automatic matches, provider links and " +
+        "provider images stay separate."),
         style = MaterialTheme.typography.bodySmall)
     routingSuggestion?.let { (id, why) ->
         moveTargets.firstOrNull { it.id == id }?.let { target ->
-            Text("Smart Routing suggests ${target.label} ($why). Nothing moves until you copy and finish.",
+            Text(tr("protocol_client_operations_panel.smart_routing_suggests_nothing_moves_until_you",
+                "Smart Routing suggests {targetLabel} ({why}). Nothing moves until you copy and finish.",
+                target.label, why),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag(ChunksSemantics.PROTOCOL_MOVE_SUGGESTION))
         }
     }
     if (copyHash == null) {
-        Text("Copying this job requires a v1 transfer identity.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("protocol_client_operations_panel.copying_this_job_requires_a_v1_transfer",
+            "Copying this job requires a v1 transfer identity."), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -1474,11 +1601,13 @@ internal fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: 
     val target = relocateTo.trim()
     val valid = runCatching { io.github.gamesbyian.chunks.rpc.ClientHashes.requireDirectory(target) }.isSuccess &&
         !io.github.gamesbyian.chunks.rpc.ClientHashes.sameDirectory(target, currentFolder)
-    Text("Current folder on $clientLabel: " + (currentFolder ?: "not reported"),
+    Text(tr("protocol_client_operations_panel.current_folder_on",
+        "Current folder on {clientLabel}: {currentFolder}",
+        clientLabel, (currentFolder ?: tr("common.not_reported", "not reported"))),
         style = MaterialTheme.typography.bodySmall)
     OutlinedTextField(
         value = relocateTo, onValueChange = { relocateTo = it }, singleLine = true,
-        label = { Text("New absolute folder on $clientLabel") }, enabled = editable,
+        label = { Text(tr("protocol_client_operations_panel.new_absolute_folder_on", "New absolute folder on {clientLabel}", clientLabel)) }, enabled = editable,
         isError = target.isNotEmpty() && !valid,
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_FOLDER))
     stays?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -1487,15 +1616,19 @@ internal fun ChangeFolderForm(client: TorrentClient, hash: String, clientLabel: 
         .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_MOVE_FILES),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Checkbox("ProtocolClientOperationsPanel.3", checked = moveFiles, onCheckedChange = null)
-        Text("Move the downloaded files there too", modifier = Modifier.padding(start = 8.dp))
+        Text(tr("protocol_client_operations_panel.move_the_downloaded_files_there_too", "Move the downloaded files there too"), modifier = Modifier.padding(start = 8.dp))
     }
-    Text(if (moveFiles) "$clientLabel itself moves this transfer's files into the new folder. " +
-            "Nothing is deleted by Chunks; check the result before removing anything."
-        else "$clientLabel only looks for this transfer's files in the new folder; no files are moved. " +
-            "Use Recheck afterwards if the files are already there.",
+    Text(if (moveFiles) tr("protocol_client_operations_panel.itself_moves_this_transfers_files_into_the",
+        "{clientLabel} itself moves this transfer's files into the new folder. Nothing is deleted by Chunks; check the result before " +
+        "removing anything.",
+        clientLabel)
+        else tr("protocol_client_operations_panel.only_looks_for_this_transfers_files_in",
+            "{clientLabel} only looks for this transfer's files in the new folder; no files are moved. Use Recheck afterwards if the " +
+            "files are already there.",
+            clientLabel),
         style = MaterialTheme.typography.bodySmall)
     Button(onClick = { confirm(target, moveFiles); sent = true }, enabled = enabled && valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .testTag(ChunksSemantics.PROTOCOL_SET_LOCATION_CONFIRM)) {
-        Text(if (moveFiles) "Move files to this folder" else "Use this folder")
+        Text(if (moveFiles) tr("protocol_client_operations_panel.move_files_to_this_folder", "Move files to this folder") else tr("common.use_this_folder", "Use this folder"))
     }
 }

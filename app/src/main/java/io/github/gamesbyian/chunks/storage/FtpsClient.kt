@@ -17,6 +17,7 @@ import java.util.Locale
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One existing folder on a server, with the account and password that open it. */
 internal sealed interface ServerPlace
@@ -60,7 +61,7 @@ internal class FtpsClient(
     enum class Kind { FILE, FOLDER }
 
     /** The server's own answer, without its text, which may name accounts and paths. */
-    class Refused(val code: Int) : IOException("The FTPS server answered $code")
+    class Refused(val code: Int) : IOException(tr("storage.ftps_client.the_ftps_server_answered", "The FTPS server answered {code}", code))
 
     private class Reply(val code: Int, val text: String)
     private class ControlChannel(val socket: SSLSocket) {
@@ -79,8 +80,8 @@ internal class FtpsClient(
     private var replyLine = ByteArray(256)
 
     private fun requireCurrent() {
-        if (!owner()) throw IOException("Delivery paused")
-        if (!lease.current()) throw IOException("Route changed")
+        if (!owner()) throw IOException(tr("common.delivery_paused", "Delivery paused"))
+        if (!lease.current()) throw IOException(tr("common.route_changed", "Route changed"))
     }
 
     private fun socket(ip: InetAddress, port: Int): Socket {
@@ -112,7 +113,9 @@ internal class FtpsClient(
         try { made.startHandshake() } catch (failure: SSLException) {
             made.close()
             if (generateSequence<Throwable>(failure) { it.cause }.take(8).any { it is CertificateException || it is javax.net.ssl.SSLPeerUnverifiedException })
-                throw FolderDelivery.Conflict("Android does not trust the certificate of ${place.host}. Nothing was sent.")
+                throw FolderDelivery.Conflict(tr("storage.ftps_client.android_does_not_trust_the_certificate_of",
+                    "Android does not trust the certificate of {host}. Nothing was sent.",
+                    place.host))
             throw failure
         }
         return made
@@ -124,7 +127,8 @@ internal class FtpsClient(
         if (control != null) return this
         val pinned = resolve(place.host)
         requireCurrent()
-        if (pinned.isEmpty() || !HomeServices.admits(place.uri, pinned, HomeServices.Use.WEBDAV)) throw IOException("The FTPS server is unavailable")
+        if (pinned.isEmpty() || !HomeServices.admits(place.uri, pinned, HomeServices.Use.WEBDAV)) throw IOException(tr("storage.ftps_client.the_ftps_server_is_unavailable",
+            "The FTPS server is unavailable"))
         val ip = pinned.first().also { address = it }
         try {
             val socket = try { encrypted(ip) } catch (_: SSLException) {
@@ -149,9 +153,12 @@ internal class FtpsClient(
             requireCurrent()
             raw.getOutputStream().write("AUTH TLS\r\n".toByteArray())
             if (reply(raw.getInputStream()).code != 234)
-                throw FolderDelivery.Conflict("${place.host} does not offer encryption on port ${place.port}. Nothing was sent.")
+                throw FolderDelivery.Conflict(tr("storage.ftps_client.does_not_offer_encryption_on_port_nothing",
+                    "{host} does not offer encryption on port {port}. Nothing was sent.",
+                    place.host, place.port))
             // Anything already here was not protected and must not be read as if it were.
-            if (raw.getInputStream().available() != 0) throw IOException("Unexpected data before encryption")
+            if (raw.getInputStream().available() != 0) throw IOException(tr("storage.ftps_client.unexpected_data_before_encryption",
+                "Unexpected data before encryption"))
         }
         return secure(raw)
     }
@@ -165,11 +172,13 @@ internal class FtpsClient(
         supportsMlst = MLST_FEATURE.containsMatchIn(features)
         if ("UTF8" in features) ask("OPTS UTF8 ON")
         expect(ask("PBSZ 0"), 200)
-        if (ask("PROT P").code != 200) throw FolderDelivery.Conflict("${place.host} does not encrypt files. Nothing was sent.")
+        if (ask("PROT P").code != 200) throw FolderDelivery.Conflict(tr("storage.ftps_client.does_not_encrypt_files_nothing_was_sent",
+            "{host} does not encrypt files. Nothing was sent.",
+            place.host))
         expect(ask("TYPE I"), 200)
     }
 
-    private fun input() = (control ?: throw IOException("Not connected")).input
+    private fun input() = (control ?: throw IOException(tr("common.not_connected", "Not connected"))).input
 
     /** Parse exactly one reply. Post-TLS input preserves buffered bytes for the next reply. */
     private fun reply(input: InputStream): Reply {
@@ -179,20 +188,23 @@ internal class FtpsClient(
             var length = 0
             while (true) {
                 val byte = input.read()
-                if (byte < 0) throw IOException("The FTPS server ended the connection")
+                if (byte < 0) throw IOException(tr("storage.ftps_client.the_ftps_server_ended_the_connection",
+                    "The FTPS server ended the connection"))
                 if (byte == '\n'.code) break
                 if (length == replyLine.size) {
-                    if (length == MAX_REPLY_LINE_BYTES) throw IOException("The FTPS reply is too long")
+                    if (length == MAX_REPLY_LINE_BYTES) throw IOException(tr("storage.ftps_client.the_ftps_reply_is_too_long",
+                        "The FTPS reply is too long"))
                     replyLine = replyLine.copyOf(minOf(length * 2, MAX_REPLY_LINE_BYTES))
                 }
                 replyLine[length++] = byte.toByte()
             }
             val value = replyLine.decodeToString(endIndex = length).trimEnd('\r')
-            if (text.length + value.length > 65_536) throw IOException("The FTPS reply is too long")
+            if (text.length + value.length > 65_536) throw IOException(tr("storage.ftps_client.the_ftps_reply_is_too_long",
+                "The FTPS reply is too long"))
             text.append(value).append('\n')
             val code = value.take(3)
             if (first == null) {
-                if (!REPLY_START.matches(value)) throw IOException("Not an FTP server")
+                if (!REPLY_START.matches(value)) throw IOException(tr("storage.ftps_client.not_an_ftp_server", "Not an FTP server"))
                 first = code
                 if (value.getOrNull(3) != '-') return done(code, text)
             } else if (code == first && (value.length == 3 || value[3] == ' ')) return done(code, text)
@@ -200,13 +212,14 @@ internal class FtpsClient(
     }
 
     private fun done(code: String, text: StringBuilder): Reply {
-        if (code == "421") throw IOException("The FTPS server ended the connection")
+        if (code == "421") throw IOException(tr("storage.ftps_client.the_ftps_server_ended_the_connection",
+            "The FTPS server ended the connection"))
         return Reply(code.toInt(), text.toString())
     }
 
     private fun ask(command: String): Reply {
         require(command.none { it == '\r' || it == '\n' || it == '\u0000' })
-        val output = (control ?: throw IOException("Not connected")).socket.outputStream
+        val output = (control ?: throw IOException(tr("common.not_connected", "Not connected"))).socket.outputStream
         // Replies already requested still settle on this channel after a route change.
         requireCurrent()
         output.write((command + "\r\n").toByteArray())
@@ -227,7 +240,9 @@ internal class FtpsClient(
                     .split(';').firstOrNull { it.startsWith("type=") }?.substringAfter('=')) {
                     "file" -> return Kind.FILE
                     "dir", "cdir", "pdir" -> return Kind.FOLDER
-                    else -> throw FolderDelivery.Conflict("$path is neither a file nor a folder.")
+                    else -> throw FolderDelivery.Conflict(tr("storage.ftps_client.is_neither_a_file_nor_a_folder",
+                        "{path} is neither a file nor a folder.",
+                        path))
                 }
                 550 -> return null
             }
@@ -239,7 +254,8 @@ internal class FtpsClient(
 
     fun size(path: String): Long {
         open()
-        return expect(ask("SIZE $path"), 213).text.drop(4).trim().toLongOrNull()?.takeIf { it >= 0 } ?: throw IOException("The FTPS server gave no size")
+        return expect(ask("SIZE $path"), 213).text.drop(4).trim().toLongOrNull()?.takeIf { it >= 0 } ?: throw IOException(tr("storage.ftps_client.the_ftps_server_gave_no_size",
+            "The FTPS server gave no size"))
     }
 
     fun makeFolder(path: String) { open(); expect(ask("MKD $path"), 257, 250) }
@@ -286,7 +302,8 @@ internal class FtpsClient(
         val port = if (extended.code == 229) Regex("\\((.)\\1\\1([0-9]{1,5})\\1\\)").find(extended.text)?.groupValues?.get(2)?.toInt()
             else expect(ask("PASV"), 227).text.let { Regex("([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3})").find(it) }
                 ?.groupValues?.let { it[5].toInt() * 256 + it[6].toInt() }
-        return port?.takeIf { it in 1024..65535 } ?: throw IOException("The FTPS server gave no usable port")
+        return port?.takeIf { it in 1024..65535 } ?: throw IOException(tr("storage.ftps_client.the_ftps_server_gave_no_usable_port",
+            "The FTPS server gave no usable port"))
     }
 
     override fun close() {

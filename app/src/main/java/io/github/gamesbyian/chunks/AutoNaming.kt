@@ -48,6 +48,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** When the explanation is shown again: a week without automatic naming having changed a name. */
 internal const val NAMING_FAMILIAR_MS = 168L * 60 * 60 * 1000
@@ -57,8 +58,9 @@ internal const val NAMING_TAP_MS = 260L
 private const val NAMING_UNDO_MS = 10_000L
 private const val NAMING_NOTE_MS = 4_000L
 
-internal const val AUTO_NAME_HELP = "The magic pencil above the transfers gives suggested names to the transfers in the current list. " +
-    "Tap it three times quickly to undo the last time it changed names."
+internal val AUTO_NAME_HELP: String get() = tr("auto_naming.the_magic_pencil_above_the_transfers_gives",
+    "The magic pencil above the transfers gives suggested names to the transfers in the current list. Tap it three times quickly to " +
+    "undo the last time it changed names.")
 
 /** A clock that was set back counts as a long absence, which only means one explanation more. */
 internal fun namingReminderDue(last: Long?, now: Long, wanted: Boolean): Boolean =
@@ -85,21 +87,26 @@ internal fun automaticNames(
     }
 }
 
-private fun names(count: Int) = if (count == 1) "1 transfer" else "$count transfers"
+private fun names(count: Int) = if (count == 1) "1 transfer" else tr("common.transfers_2", "{count} transfers", count)
 
 internal fun namingSummary(considered: Int, result: TransferAliasStore.AutomaticResult): String = when {
-    result.failed -> "Couldn’t save the names. Nothing was changed."
-    result.changed == 0 -> "No transfers here need a suggested name"
-    considered > result.changed -> "Named ${names(result.changed)} · ${considered - result.changed} left as they were"
-    else -> "Named ${names(result.changed)}"
+    result.failed -> tr("auto_naming.couldnt_save_the_names_nothing_was_changed", "Couldn’t save the names. Nothing was changed.")
+    result.changed == 0 -> tr("auto_naming.no_transfers_here_need_a_suggested_name", "No transfers here need a suggested name")
+    considered > result.changed -> tr("auto_naming.named_left_as_they_were",
+        "Named {names} · {considered} left as they were",
+        names(result.changed), considered - result.changed)
+    else -> tr("auto_naming.named", "Named {names}", names(result.changed))
 }
 
 internal fun namingUndoSummary(result: TransferAliasStore.AutomaticResult?): String = when {
-    result == null -> "No automatic naming to undo"
-    result.failed -> "Couldn’t undo the names. Nothing was changed."
-    result.changed == 0 -> "Every one of those names has changed since, so nothing was undone"
-    result.skipped > 0 -> "Restored ${names(result.changed)} · ${result.skipped} changed since and kept"
-    else -> "Restored ${names(result.changed)}"
+    result == null -> tr("auto_naming.no_automatic_naming_to_undo", "No automatic naming to undo")
+    result.failed -> tr("auto_naming.couldnt_undo_the_names_nothing_was_changed", "Couldn’t undo the names. Nothing was changed.")
+    result.changed == 0 -> tr("auto_naming.every_one_of_those_names_has_changed",
+        "Every one of those names has changed since, so nothing was undone")
+    result.skipped > 0 -> tr("auto_naming.restored_changed_since_and_kept",
+        "Restored {names} · {skipped} changed since and kept",
+        names(result.changed), result.skipped)
+    else -> tr("auto_naming.restored", "Restored {names}", names(result.changed))
 }
 
 /** What one run may name, taken together so a later list, account or lock cannot be mixed in. */
@@ -147,7 +154,8 @@ internal class AutoNaming(
     }
 
     private fun name(view: NamingView?, confirmed: Map<MediaTransferKey, TransferMediaAssignment>) = run {
-        if (view == null) return@run StripItem(ID, "The list is still loading. Try again in a moment.", false)
+        if (view == null) return@run StripItem(ID, tr("auto_naming.the_list_is_still_loading_try_again",
+            "The list is still loading. Try again in a moment."), false)
         val result = withContext(Dispatchers.IO) {
             val task = currentCoroutineContext()
             store.saveAutomatic(automaticNames(view.rows, view.scopes, confirmed, store) { task.ensureActive() }, now()) {
@@ -156,7 +164,7 @@ internal class AutoNaming(
         }
         StripItem(ID, namingSummary(view.rows.size, result), false, problem = result.failed, justNow = !result.failed,
             action = if (result.changed == 0) null
-                else StripAction("Undo", "Undo automatic naming", "auto-name-undo") { undo() })
+                else StripAction(tr("auto_naming.undo", "Undo"), tr("auto_naming.undo_automatic_naming", "Undo automatic naming"), "auto-name-undo") { undo() })
     }
 
     fun undo() = run {
@@ -170,7 +178,7 @@ internal class AutoNaming(
         coroutines.launch {
             try {
                 report = try { work() } catch (cancel: CancellationException) { throw cancel } catch (_: RuntimeException) {
-                    StripItem(ID, "Couldn’t change the names.", false, problem = true)
+                    StripItem(ID, tr("auto_naming.couldnt_change_the_names", "Couldn’t change the names."), false, problem = true)
                 }
             } finally { working = false }
         }
@@ -202,21 +210,25 @@ internal fun AutoNameButton(naming: AutoNaming, enabled: Boolean, view: () -> Na
     val latest by rememberUpdatedState(view)
     ToolbarButton("auto-name", R.drawable.chunks_glyph_auto_name, false, enabled,
         Modifier.testTag("transfers-auto-name").semantics {
-            contentDescription = "Auto-name transfers"
-            stateDescription = if (naming.working) "Working" else "Ready"
+            contentDescription = tr("auto_naming.auto_name_transfers", "Auto-name transfers")
+            stateDescription = if (naming.working) tr("auto_naming.working", "Working") else tr("common.ready", "Ready")
             // A triple tap is no gesture a screen reader or switch can make.
-            customActions = listOf(CustomAccessibilityAction("Undo last automatic naming") { naming.undo(); true })
+            customActions = listOf(CustomAccessibilityAction(tr("auto_naming.undo_last_automatic_naming", "Undo last automatic naming")) { naming.undo(); true })
         }) { naming.tap({ latest() }, { confirmed }) }
     if (naming.asking) AutoNameReminder(naming::cancel) { naming.proceed(latest(), confirmed) }
 }
 
 @Composable
-private fun AutoNameReminder(onCancel: () -> Unit, onProceed: () -> Unit) = ChunksModal("Auto-name transfers", onCancel, tall = false,
-    footer = { ModalActions("Cancel", onCancel, "Proceed", true, onProceed) }) { place ->
+private fun AutoNameReminder(onCancel: () -> Unit, onProceed: () -> Unit) = ChunksModal(tr("auto_naming.auto_name_transfers",
+    "Auto-name transfers"), onCancel, tall = false,
+    footer = { ModalActions(tr("common.cancel", "Cancel"), onCancel, tr("auto_naming.proceed", "Proceed"), true, onProceed) }) { place ->
     Column(place.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Transfers in the current list that were never renamed get their suggested name, including those further down.")
-        Text("Names you chose or restored stay as they are. Files and folders are not renamed.")
-        Text("Tap the pencil three times quickly to undo the last time it changed names.")
+        Text(tr("auto_naming.transfers_in_the_current_list_that_were",
+            "Transfers in the current list that were never renamed get their suggested name, including those further down."))
+        Text(tr("auto_naming.names_you_chose_or_restored_stay_as",
+            "Names you chose or restored stay as they are. Files and folders are not renamed."))
+        Text(tr("auto_naming.tap_the_pencil_three_times_quickly_to",
+            "Tap the pencil three times quickly to undo the last time it changed names."))
     }
 }
 
@@ -231,11 +243,12 @@ internal fun NamingOptionsCard() = SettingsCard {
         value = withContext(Dispatchers.IO) { TransferAliasStore(context).hasAutomaticBatch() }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Naming", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        Text(tr("auto_naming.naming", "Naming"), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         DisplayOptionSwitch(DisplayOption.NAMING_REMINDER)
         Text(AUTO_NAME_HELP, style = MaterialTheme.typography.bodySmall)
         if (undoable) OutlinedButton(onClick = naming::undo, enabled = !naming.working,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("naming-undo")) { Text("Undo last automatic naming") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("naming-undo")) { Text(tr("auto_naming.undo_last_automatic_naming",
+                "Undo last automatic naming")) }
         naming.report?.let { SelectableMessage(it.text, style = MaterialTheme.typography.bodySmall) }
     }
 }

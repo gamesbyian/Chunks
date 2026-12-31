@@ -17,14 +17,15 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun TransferTextSelectionButton(active: Boolean, onChange: () -> Unit) {
     OutlinedButton(onClick = onChange,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-            stateDescription = if (active) "Selecting transfer text" else "Inactive"
+            stateDescription = if (active) tr("combined_inventory_text_row.selecting_transfer_text", "Selecting transfer text") else tr("common.inactive", "Inactive")
         }) {
-        Text(if (active) "Done selecting text" else "Select transfer text")
+        Text(if (active) tr("common.done_selecting_text", "Done selecting text") else tr("common.select_transfer_text", "Select transfer text"))
     }
 }
 
@@ -70,11 +71,12 @@ internal fun CombinedInventoryTextRow(
             OutlinedButton(onClick = { clipboard.copy(row.displayName) },
                 modifier = Modifier.heightIn(min = 48.dp)
                     .testTag("transfer-text-copy.${row.key.environment.value}.${row.key.infoHash}")) {
-                Text("Copy full transfer name")
+                Text(tr("combined_inventory_text_row.copy_full_transfer_name", "Copy full transfer name"))
             }
         } else {
             CombinedInventoryTextFacts(row, label, fresh)
-            Text("Connect or refresh this client to copy its transfer information.",
+            Text(tr("combined_inventory_text_row.connect_or_refresh_this_client_to_copy",
+                "Connect or refresh this client to copy its transfer information."),
                 style = MaterialTheme.typography.bodySmall)
         }
     }

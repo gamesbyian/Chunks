@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One client-wide rate a person can change; the unit of a reviewed bandwidth edit. */
 internal enum class BandwidthField { DOWNLOAD, UPLOAD, ALTERNATE_DOWNLOAD, ALTERNATE_UPLOAD }
@@ -61,7 +62,8 @@ internal class ClientBandwidthEditor(
             is SettingEditOutcome.ChangedSinceReview -> BandwidthEditOutcome.ChangedSinceReview(outcome.observed)
             is SettingEditOutcome.Refused -> BandwidthEditOutcome.Refused(outcome.reason)
             is SettingEditOutcome.Pending ->
-                BandwidthEditOutcome.Pending(outcome.observed, "The client does not yet show exactly the requested limit")
+                BandwidthEditOutcome.Pending(outcome.observed, tr("rpc.client_bandwidth_edit.the_client_does_not_yet_show_exactly",
+                    "The client does not yet show exactly the requested limit"))
             is SettingEditOutcome.Uncertain -> BandwidthEditOutcome.Uncertain(outcome.reason)
         }
 
@@ -69,23 +71,28 @@ internal class ClientBandwidthEditor(
         /** Null when the request can be expressed exactly by this observed client, else why not. */
         fun representable(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget): String? {
             val alternate = field == BandwidthField.ALTERNATE_DOWNLOAD || field == BandwidthField.ALTERNATE_UPLOAD
-            if (alternate && reviewed.alternate == null) return "This client has no alternative limits"
+            if (alternate && reviewed.alternate == null) return tr("common.this_client_has_no_alternative_limits",
+                "This client has no alternative limits")
             if (alternate && target == BandwidthTarget.Unlimited && reviewed.alternate?.zeroIsUnlimited != true)
-                return "This client's alternative limits cannot be unlimited"
+                return tr("rpc.client_bandwidth_edit.this_clients_alternative_limits_cannot_be_unlimited",
+                    "This client's alternative limits cannot be unlimited")
             val step = reviewed.nativeStepBytes ?: 1024L
             val bytes = when (target) {
                 BandwidthTarget.Unlimited -> return null
                 is BandwidthTarget.Limit -> target.bytesPerSecond.takeIf { it > 0 }
-                    ?: return "Choose a positive limit"
+                    ?: return tr("rpc.client_bandwidth_edit.choose_a_positive_limit", "Choose a positive limit")
                 is BandwidthTarget.Stored -> {
                     val current = if (field == BandwidthField.DOWNLOAD) reviewed.download else reviewed.upload
                     if (alternate || !reviewed.canStoreDisabledRate || current.enabled || reviewed.nativeStepBytes == null)
-                        return "Only disabled normal limits with a separate saved rate can be restored"
+                        return tr("rpc.client_bandwidth_edit.only_disabled_normal_limits_with_a_separate",
+                            "Only disabled normal limits with a separate saved rate can be restored")
                     target.bytesPerSecond
                 }
             }
             if (step <= 0 || bytes < 0 || bytes % step != 0L || bytes / step > Int.MAX_VALUE)
-                return "Choose a limit in whole steps of $step bytes per second"
+                return tr("rpc.client_bandwidth_edit.choose_a_limit_in_whole_steps_of",
+                    "Choose a limit in whole steps of {step} bytes per second",
+                    step)
             return null
         }
 

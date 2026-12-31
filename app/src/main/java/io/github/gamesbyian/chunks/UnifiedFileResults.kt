@@ -31,6 +31,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Short-lived reported metadata, owned by the current authorized Transfers view. */
 internal class TransferFileInventory {
@@ -43,17 +44,18 @@ internal class TransferFileInventory {
         val read = target.read ?: return target
         return target.copy(read = {
             reads.withLock {
-                if (!target.authorized()) throw java.io.IOException("File list changed")
+                if (!target.authorized()) throw java.io.IOException(tr("unified_file_results.file_list_changed", "File list changed"))
                 val now = SystemClock.elapsedRealtime()
                 val entry = entries[target.key]
                 if (entry?.owner == owner && entry != null && now - entry.at in 0 until 120_000L) {
-                    entry.files ?: throw java.io.IOException("File inventory unavailable")
+                    entry.files ?: throw java.io.IOException(tr("unified_file_results.file_inventory_unavailable",
+                        "File inventory unavailable"))
                 } else {
                     val files = try { read() }
                     catch (cancel: CancellationException) { throw cancel }
                     catch (limited: io.github.gamesbyian.chunks.rpc.FileSearchLimitReached) { throw limited }
                     catch (_: Exception) { null }
-                    if (!target.authorized()) throw java.io.IOException("File list changed")
+                    if (!target.authorized()) throw java.io.IOException(tr("unified_file_results.file_list_changed", "File list changed"))
                     val size = files?.sumOf { it.path.length.toLong() } ?: 0
                     if (size <= SelectedFileSearch.MAX_PATH_CHARS_TOTAL) {
                         entries.remove(target.key)?.let { storedPaths -= it.pathChars }
@@ -64,7 +66,7 @@ internal class TransferFileInventory {
                         entries[target.key] = Entry(owner, now, files, size.toInt())
                         storedPaths += size.toInt()
                     }
-                    files ?: throw java.io.IOException("File inventory unavailable")
+                    files ?: throw java.io.IOException(tr("unified_file_results.file_inventory_unavailable", "File inventory unavailable"))
                 }
             }
         })
@@ -78,7 +80,7 @@ internal fun UnifiedFileResults(
     actions: @Composable (SelectedFileSearch.Match, SelectedFileSearch.Target) -> Unit
 ) {
     if (rawQuery.isBlank()) {
-        Text("Search reported file names or paths on included clients.")
+        Text(tr("unified_file_results.search_reported_file_names_or_paths_on", "Search reported file names or paths on included clients."))
         return
     }
     val available by rememberUpdatedState(targets)
@@ -140,21 +142,28 @@ internal fun UnifiedFileResults(
     if (!current()) return
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val coverage = when {
-            running -> "Checking $consulted of $size transfers…"
-            cancelled -> "Search paused"
-            size == 0 -> "No transfers available to search"
-            else -> "${matches.size} matches · $covered of $size inventories read"
+            running -> tr("unified_file_results.checking_of_transfers", "Checking {consulted} of {size} transfers…", consulted, size)
+            cancelled -> tr("unified_file_results.search_paused", "Search paused")
+            size == 0 -> tr("unified_file_results.no_transfers_available_to_search", "No transfers available to search")
+            else -> tr("unified_file_results.matches_of_inventories_read",
+                "{matchesCount} matches · {covered} of {size} inventories read",
+                matches.size, covered, size)
         }
         Text(coverage, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (unavailableClients || !running && (covered < size || limited))
-            Text("Some file inventories are unavailable or exceeded search limits.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("unified_file_results.some_file_inventories_are_unavailable_or_exceeded",
+                "Some file inventories are unavailable or exceeded search limits."), style = MaterialTheme.typography.bodySmall)
         if ((from until from + size).any { targets[it].requiresDefinition && targets[it].read != null }) {
             TextButton({ includeDefinitions = !includeDefinitions; page = 0 }) {
-                Text(if (includeDefinitions) "Exclude private qBittorrent definitions"
-                    else "Include private qBittorrent definitions for this search")
+                Text(if (includeDefinitions) tr("unified_file_results.exclude_private_qbittorrent_definitions",
+                    "Exclude private qBittorrent definitions")
+                    else tr("unified_file_results.include_private_qbittorrent_definitions_for_this_search",
+                        "Include private qBittorrent definitions for this search"))
             }
         }
-        if (running || cancelled) TextButton({ cancelled = !cancelled }) { Text(if (cancelled) "Continue search" else "Cancel search") }
+        if (running || cancelled) TextButton({ cancelled = !cancelled }) { Text(if (cancelled) tr("unified_file_results.continue_search",
+            "Continue search") else tr("common.cancel_search",
+            "Cancel search")) }
         val owners = remember(targets) { targets.associateBy { it.key } }
         val start = page * pageSize
         for (index in start until minOf(start + pageSize, matches.size)) {
@@ -174,12 +183,15 @@ internal fun UnifiedFileResults(
             }
         }
         if (matches.size > pageSize) ResponsiveActionGroup(maxColumns = 2) { place ->
-            OutlinedButton({ page-- }, modifier = place, enabled = page > 0) { Text("Previous results") }
-            OutlinedButton({ page++ }, modifier = place, enabled = (page + 1) * pageSize < matches.size) { Text("Next results") }
+            OutlinedButton({ page-- }, modifier = place, enabled = page > 0) { Text(tr("common.previous_results", "Previous results")) }
+            OutlinedButton({ page++ }, modifier = place, enabled = (page + 1) * pageSize < matches.size) { Text(tr("common.next_results",
+                "Next results")) }
         }
         if (!running && (from > 0 || from + size < targets.size)) ResponsiveActionGroup(maxColumns = 2) { place ->
-            OutlinedButton({ group-- }, modifier = place, enabled = group > 0) { Text("Previous transfers") }
-            OutlinedButton({ group++ }, modifier = place, enabled = from + size < targets.size) { Text("Search more transfers") }
+            OutlinedButton({ group-- }, modifier = place, enabled = group > 0) { Text(tr("unified_file_results.previous_transfers",
+                "Previous transfers")) }
+            OutlinedButton({ group++ }, modifier = place, enabled = from + size < targets.size) { Text(tr("unified_file_results.search_more_transfers",
+                "Search more transfers")) }
         }
     }
 }

@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.media.inspection
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Only fixed-size header reads. Skip metadata and sample payloads by validated offsets. */
 internal object AudioHeaders {
@@ -131,7 +132,7 @@ internal object AudioHeaders {
         }
         val codec = when {
             encoding == 1 && bits in setOf(8, 16, 24, 32) -> "PCM"
-            encoding == 3 && bits in setOf(32, 64) -> "IEEE float"
+            encoding == 3 && bits in setOf(32, 64) -> tr("inspection.audio_headers.ieee_float", "IEEE float")
             else -> return null
         }
         if (channels !in 1..32 || rate !in 1..768000 || stride != channels * bits / 8 ||

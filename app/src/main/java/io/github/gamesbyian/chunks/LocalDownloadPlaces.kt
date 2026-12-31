@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Real POSIX folders the local device engine can save torrents into, with the
@@ -48,8 +49,9 @@ internal object LocalDownloadPlaces {
     private fun publicPlace(parent: File) = LocalDownloadPlace(
         LocalPlaceKind.PUBLIC_DOWNLOADS, File(parent, PUBLIC_FOLDER_NAME),
         "Downloads/$PUBLIC_FOLDER_NAME",
-        "Visible in the Files app and kept if Chunks is uninstalled. A reinstalled " +
-            "Chunks may not be allowed to reopen these files to keep seeding."
+        tr("local_download_places.visible_in_the_files_app_and_kept",
+            "Visible in the Files app and kept if Chunks is uninstalled. A reinstalled Chunks may not be allowed to reopen these " +
+            "files to keep seeding.")
     )
 
     /** Probe every candidate. Performs small file I/O: call off the main thread. */
@@ -61,8 +63,9 @@ internal object LocalDownloadPlaces {
         LocalPlaceKind.PUBLIC_DOWNLOADS -> publicChoice(context)
         LocalPlaceKind.APP_STORAGE -> appDownloads(context)?.let { root ->
             LocalPlaceChoice(LocalDownloadPlace(kind, root,
-                "Chunks app folder",
-                "Private to Chunks on this device storage. Removed if Chunks is uninstalled."),
+                tr("local_download_places.chunks_app_folder", "Chunks app folder"),
+                tr("local_download_places.private_to_chunks_on_this_device_storage",
+                    "Private to Chunks on this device storage. Removed if Chunks is uninstalled.")),
                 LocalPlaceWriteProbe.verify(root))
         }
         LocalPlaceKind.REMOVABLE_APP_STORAGE -> removableChoice(context)
@@ -78,15 +81,15 @@ internal object LocalDownloadPlaces {
                     context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
                 })
         val failure = when {
-            access != null -> access
+            access != null -> access.text
             Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED ->
-                "Shared storage is not mounted"
+                tr("local_download_places.shared_storage_is_not_mounted", "Shared storage is not mounted")
             // Probe the parent when the public folder has not yet been created.
             place.root.exists() -> LocalPlaceWriteProbe.verify(place.root)
             else -> LocalPlaceWriteProbe.verify(parent)
         }
         return LocalPlaceChoice(place, failure,
-            needsStoragePermission = failure == LocalPublicDownloadsAccess.NEEDS_PERMISSION)
+            needsStoragePermission = access == LocalPublicDownloadsAccess.Refusal.NEEDS_PERMISSION)
     }
 
     private fun removableChoice(context: Context): LocalPlaceChoice? {
@@ -98,10 +101,12 @@ internal object LocalDownloadPlaces {
         val root = removable ?: return null
         val ready = root.isDirectory || root.mkdirs()
         return LocalPlaceChoice(LocalDownloadPlace(LocalPlaceKind.REMOVABLE_APP_STORAGE, root,
-            "SD card (Chunks app folder)",
-            "Chunks' folder on removable storage. Transfers fail while the card is " +
-                "removed, and the folder is deleted if Chunks is uninstalled."),
-            if (ready) LocalPlaceWriteProbe.verify(root) else "SD card folder could not be created")
+            tr("local_download_places.sd_card_chunks_app_folder", "SD card (Chunks app folder)"),
+            tr("local_download_places.chunks_folder_on_removable_storage_transfers_fail",
+                "Chunks' folder on removable storage. Transfers fail while the card is removed, and the folder is deleted if Chunks " +
+                "is uninstalled.")),
+            if (ready) LocalPlaceWriteProbe.verify(root) else tr("local_download_places.sd_card_folder_could_not_be_created",
+                "SD card folder could not be created"))
     }
 
     /**
@@ -203,10 +208,12 @@ internal object LocalDownloadPlaces {
                 !java.nio.file.Files.isDirectory(root.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
             if (folders.none { it.root == root }) folders += StorageFolder(root, label)
         }
-        include(apps.firstOrNull(), "Chunks app folder")
+        include(apps.firstOrNull(), tr("local_download_places.chunks_app_folder", "Chunks app folder"))
         include(shared, "Downloads/$PUBLIC_FOLDER_NAME")
-        apps.drop(1).forEachIndexed { index, root -> include(root, "External app folder ${index + 1}") }
-        include(previous, "Last download folder")
+        apps.drop(1).forEachIndexed { index, root -> include(root, tr("local_download_places.external_app_folder",
+            "External app folder {index}",
+            index + 1)) }
+        include(previous, tr("local_download_places.last_download_folder", "Last download folder"))
         return folders.sortedByDescending { it.root == previous }
     }
 

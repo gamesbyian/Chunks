@@ -16,6 +16,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F10.13 encrypted recovery file (owner-approved design in REMOTE-INTEGRATIONS-AND-PREFERENCES): chosen sign-ins,
@@ -38,10 +39,12 @@ internal object RecoveryFile {
     private const val TAG = 16
     private val HEADER = MAGIC.size + 1 + 4 + SALT + NONCE
 
-    const val NOT_RECOVERY = "This is not a Chunks recovery file."
-    const val OTHER_VERSION = "This recovery file was made by a different Chunks version."
-    const val TOO_LARGE = "This file is too large to be a Chunks recovery file."
-    const val WRONG_OR_DAMAGED = "The passphrase is wrong or the file is damaged. Nothing was changed."
+    val NOT_RECOVERY: String get() = tr("recovery_file.this_is_not_a_chunks_recovery_file", "This is not a Chunks recovery file.")
+    val OTHER_VERSION: String get() = tr("recovery_file.this_recovery_file_was_made_by_a",
+        "This recovery file was made by a different Chunks version.")
+    val TOO_LARGE: String get() = tr("recovery_file.this_file_is_too_large_to_be", "This file is too large to be a Chunks recovery file.")
+    val WRONG_OR_DAMAGED: String get() = tr("recovery_file.the_passphrase_is_wrong_or_the_file",
+        "The passphrase is wrong or the file is damaged. Nothing was changed.")
 
     /** A saved client's sign-in, exactly as the saved connection holds it. */
     data class Client(
@@ -80,9 +83,13 @@ internal object RecoveryFile {
     class Refused(message: String) : Exception(message)
 
     fun passphraseProblem(first: String, second: String): String? = when {
-        first.length < MIN_PASSPHRASE -> "Use at least $MIN_PASSPHRASE characters."
-        first.length > MAX_PASSPHRASE -> "Use at most $MAX_PASSPHRASE characters."
-        first != second -> "The two passphrases are different."
+        first.length < MIN_PASSPHRASE -> tr("recovery_file.use_at_least_characters",
+            "Use at least {minPASSPHRASE} characters.",
+            MIN_PASSPHRASE)
+        first.length > MAX_PASSPHRASE -> tr("recovery_file.use_at_most_characters",
+            "Use at most {maxPASSPHRASE} characters.",
+            MAX_PASSPHRASE)
+        first != second -> tr("recovery_file.the_two_passphrases_are_different", "The two passphrases are different.")
         else -> null
     }
 
@@ -94,7 +101,8 @@ internal object RecoveryFile {
         val header = ByteBuffer.allocate(HEADER).put(MAGIC).put(VERSION).putInt(ROUNDS).put(salt).put(nonce).array()
         val plain = encode(contents).toByteArray(Charsets.UTF_8)
         try {
-            if (plain.size > MAX_BYTES - HEADER - TAG) throw Refused("This is too much for one recovery file. Choose fewer.")
+            if (plain.size > MAX_BYTES - HEADER - TAG) throw Refused(tr("recovery_file.this_is_too_much_for_one_recovery",
+                "This is too much for one recovery file. Choose fewer."))
             return header + cipher(Cipher.ENCRYPT_MODE, passphrase, ROUNDS, salt, nonce, header).doFinal(plain)
         } finally { plain.fill(0) }
     }
@@ -121,7 +129,8 @@ internal object RecoveryFile {
             cipher(Cipher.DECRYPT_MODE, passphrase, rounds, salt, nonce, header).doFinal(file, HEADER, file.size - HEADER)
         } catch (_: Exception) { throw Refused(WRONG_OR_DAMAGED) }
         return try { decode(String(plain, Charsets.UTF_8)) }
-            catch (_: Exception) { throw Refused("This recovery file has contents Chunks cannot use. Nothing was changed.") }
+            catch (_: Exception) { throw Refused(tr("recovery_file.this_recovery_file_has_contents_chunks_cannot",
+                "This recovery file has contents Chunks cannot use. Nothing was changed.")) }
             finally { plain.fill(0) }
     }
 

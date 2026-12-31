@@ -1,0 +1,13 @@
+{
+  "format": "chunks-settings-file",
+  "version": 1,
+  "parts": {
+    "clients": {
+      "format": "chunks-setup",
+      "version": 1,
+      "profiles": [
+        {"client": "transmission", "label": "Living room", "address": "https://torrents.example.org/transmission/rpc"}
+      ]
+    }
+  }
+}

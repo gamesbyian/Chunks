@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.URLDecoder
 import java.net.URLEncoder
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One of the client's own ways to label a transfer: a [single] choice (a category) or a set (tags). */
 internal data class ClientLabelField(
@@ -43,15 +44,21 @@ internal object ClientLabelText {
     private const val MAX_KNOWN = 2_000
 
     fun problem(field: ClientLabelField, label: String): String? = when {
-        label.isBlank() || label != label.trim() -> "Enter a ${field.word}."
-        label.length > MAX_LENGTH || label.any { it.isISOControl() } -> "Use up to $MAX_LENGTH letters and symbols on one line."
-        !field.single && ',' in label -> "A comma would make this more than one ${field.word}."
+        label.isBlank() || label != label.trim() -> tr("rpc.client_labels.enter_a", "Enter a {word}.", field.word)
+        label.length > MAX_LENGTH || label.any { it.isISOControl() } -> tr("rpc.client_labels.use_up_to_letters_and_symbols_on",
+            "Use up to {maxLENGTH} letters and symbols on one line.",
+            MAX_LENGTH)
+        !field.single && ',' in label -> tr("rpc.client_labels.a_comma_would_make_this_more_than",
+            "A comma would make this more than one {word}.",
+            field.word)
         field.plainNames && label !in field.known && !label.all { it in 'a'..'z' || it in '0'..'9' || it in "_-." } ->
-            "This client takes new names of lower-case letters, digits, _, - and dots only."
+            tr("rpc.client_labels.this_client_takes_new_names_of_lower",
+                "This client takes new names of lower-case letters, digits, _, - and dots only.")
         else -> null
     }
 
-    fun strings(rows: JSONArray): List<String> = List(rows.length()) { rows.opt(it) as? String ?: throw IOException("Invalid label row") }
+    fun strings(rows: JSONArray): List<String> = List(rows.length()) { rows.opt(it) as? String ?: throw IOException(tr("rpc.client_labels.invalid_label_row",
+        "Invalid label row")) }
 
     fun known(labels: Collection<String>): List<String> =
         labels.filter { it.isNotBlank() }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER).take(MAX_KNOWN)

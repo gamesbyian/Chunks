@@ -16,6 +16,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalVerifiedQueueOrder(
@@ -58,14 +59,18 @@ private fun VerifiedQueueActions(
             scope.launch {
                 try {
                     notice = when (client.moveVerifiedQueue(local, reviewed, target, owner, allowed)) {
-                        is ClientOperationOutcome.Verified -> "Verified the new download order for this session."
-                        is ClientOperationOutcome.Refused -> "Queue move refused. Review the current order again."
-                        else -> "Queue move unconfirmed. Check the current order before another move."
+                        is ClientOperationOutcome.Verified -> tr("local_verified_queue_order.verified_the_new_download_order_for_this",
+                            "Verified the new download order for this session.")
+                        is ClientOperationOutcome.Refused -> tr("local_verified_queue_order.queue_move_refused_review_the_current_order",
+                            "Queue move refused. Review the current order again.")
+                        else -> tr("local_verified_queue_order.queue_move_unconfirmed_check_the_current_order",
+                            "Queue move unconfirmed. Check the current order before another move.")
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    notice = "Could not verify the queue move. Check the current order."
+                    notice = tr("local_verified_queue_order.could_not_verify_the_queue_move_check",
+                        "Could not verify the queue move. Check the current order.")
                 } finally {
                     busy = false
                 }

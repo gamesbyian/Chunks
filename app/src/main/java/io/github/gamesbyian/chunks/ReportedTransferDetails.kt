@@ -27,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Peers, trackers, web seeds and file names of a v2 or hybrid qBittorrent job: the same panels a v1 job gets. */
 @Composable
@@ -53,10 +54,12 @@ internal fun ReportedTransferDetails(
         val check = { submit(ProtocolOperationKind.QBITTORRENT_RECOVERY) {
             view.checkFiles().also { fileCheck?.settled(ProtocolOperationKind.QBITTORRENT_RECOVERY, it) } } }
         DashboardAction(DetailsAction.RECHECK, Modifier.heightIn(min = 48.dp)) { cell ->
-            if (inDetails) ActionTile("Recheck", ChunksColors.Yellow, onClick = check,
-                modifier = cell.semantics { contentDescription = "Check downloaded files" },
+            if (inDetails) ActionTile(tr("common.recheck", "Recheck"), ChunksColors.Yellow, onClick = check,
+                modifier = cell.semantics { contentDescription = tr("reported_transfer_details.check_downloaded_files",
+                    "Check downloaded files") },
                 icon = R.drawable.chunks_glyph_refresh, compact = true)
-            else OutlinedButton(onClick = check, modifier = cell) { Text("Check downloaded files") }
+            else OutlinedButton(onClick = check, modifier = cell) { Text(tr("reported_transfer_details.check_downloaded_files",
+                "Check downloaded files")) }
         }
         InSection(DetailsSection.SPEED) {
             for (firstLast in listOf(false, true)) QBitSequenceControl(view::reviewSequence, ownerCurrent,
@@ -66,7 +69,8 @@ internal fun ReportedTransferDetails(
     var relocating by remember(view) { mutableStateOf(false) }
     if (current && (writable || relocating)) InSection(DetailsSection.STORAGE) {
         if (writable) OutlinedButton(onClick = { relocating = !relocating }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (relocating) "Cancel folder change" else "Move files to another folder…")
+            Text(if (relocating) tr("common.cancel_folder_change", "Cancel folder change") else tr("reported_transfer_details.move_files_to_another_folder",
+                "Move files to another folder…"))
         }
         if (relocating) ChangeFolderForm(view, hash, profile.label, writable, writable) { directory, _ ->
             relocating = false
@@ -105,14 +109,16 @@ private fun ReportedFileNames(
                 } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { failed = true }
                 finally { reading = false }
             }
-        }) { Text(if (reading) "Reading files…" else "Read files") }
+        }) { Text(if (reading) tr("reported_transfer_details.reading_files", "Reading files…") else tr("reported_transfer_details.read_files", "Read files")) }
         else ReportedFileMenu(view, shown, clientLabel, profileId, enabled, copyOwner)
         if (shown != null) RemoteFileRenameEditor(view, shown, clientLabel, enabled,
             RemoteRenameUndo.offer(profileId, view.registration.receiptHash, shown)) { changes ->
             files = null
             onRename(shown, changes)
         }
-        if (failed) Text("The file names could not be read from $clientLabel.",
+        if (failed) Text(tr("reported_transfer_details.the_file_names_could_not_be_read",
+            "The file names could not be read from {clientLabel}.",
+            clientLabel),
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }

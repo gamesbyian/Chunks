@@ -36,16 +36,22 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private data class HistoryPrompt(val edit: TransferObservationHistoryStore.Edit, val generation: String)
 
 /** Plain-language lines, newest change first. [time] formats an epoch time for display. */
 internal fun changeRecordLines(snapshot: TransferChangeRecord.Snapshot, time: (Long) -> String = ::outcomeTime): List<String> {
-    val since = snapshot.firstSeenAt ?: return listOf("No current read yet, so nothing has been watched.")
-    if (snapshot.changes.isEmpty()) return listOf("No change seen since ${time(since)}.")
-    return snapshot.changes.asReversed().map { "${time(it.atEpochMillis)}: ${it.text}." } +
-        (if (snapshot.dropped > 0) listOf("${snapshot.dropped} older changes are no longer kept.") else emptyList()) +
-        "Watching since ${time(since)}."
+    val since = snapshot.firstSeenAt ?: return listOf(tr("transfer_change_record_section.no_current_read_yet_so_nothing_has",
+        "No current read yet, so nothing has been watched."))
+    if (snapshot.changes.isEmpty()) return listOf(tr("transfer_change_record_section.no_change_seen_since",
+        "No change seen since {time}.",
+        time(since)))
+    return snapshot.changes.asReversed().map { "${time(it.atEpochMillis)}: ${it.shown}." } +
+        (if (snapshot.dropped > 0) listOf(tr("transfer_change_record_section.older_changes_are_no_longer_kept",
+            "{dropped} older changes are no longer kept.",
+            snapshot.dropped)) else emptyList()) +
+        tr("transfer_change_record_section.watching_since", "Watching since {time}.", time(since))
 }
 
 /**
@@ -95,7 +101,7 @@ internal fun TransferChangeRecordSection(
             if (authorized()) {
                 history = null
                 loaded = false
-                notice = "Saved observations could not be read."
+                notice = tr("transfer_change_record_section.saved_observations_could_not_be_read", "Saved observations could not be read.")
             }
         }
     }
@@ -114,14 +120,18 @@ internal fun TransferChangeRecordSection(
                 if (!authorized()) return@launch
                 history = updated
                 notice = when (action) {
-                    TransferObservationHistoryStore.Edit.ENABLE -> "New observations will be saved on this device."
-                    TransferObservationHistoryStore.Edit.CLEAR -> "Saved observations cleared."
-                    TransferObservationHistoryStore.Edit.DISABLE -> "Saving stopped and saved observations cleared."
+                    TransferObservationHistoryStore.Edit.ENABLE -> tr("transfer_change_record_section.new_observations_will_be_saved_on_this",
+                        "New observations will be saved on this device.")
+                    TransferObservationHistoryStore.Edit.CLEAR -> tr("transfer_change_record_section.saved_observations_cleared",
+                        "Saved observations cleared.")
+                    TransferObservationHistoryStore.Edit.DISABLE -> tr("transfer_change_record_section.saving_stopped_and_saved_observations_cleared",
+                        "Saving stopped and saved observations cleared.")
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (authorized()) notice = "The saved history change could not be confirmed."
+                if (authorized()) notice = tr("transfer_change_record_section.the_saved_history_change_could_not_be",
+                    "The saved history change could not be confirmed.")
             } finally {
                 writing = false
             }
@@ -132,8 +142,8 @@ internal fun TransferChangeRecordSection(
     val lines = remember(snapshot, saved) {
         when {
             saved == null -> changeRecordLines(snapshot)
-            saved.changes.isEmpty() -> listOf("No saved observations yet.")
-            else -> saved.changes.asReversed().map { "${outcomeTime(it.atEpochMillis)}: ${it.text}." }
+            saved.changes.isEmpty() -> listOf(tr("transfer_change_record_section.no_saved_observations_yet", "No saved observations yet."))
+            else -> saved.changes.asReversed().map { "${outcomeTime(it.atEpochMillis)}: ${it.shown}." }
         }
     }
     val recordCopy = copyOwner?.takeIf { detail.readState == TransferDetailReadState.CURRENT &&
@@ -150,11 +160,13 @@ internal fun TransferChangeRecordSection(
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Changes seen", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Text("Observed during current reads in Details. Changes between reads can be missed and their cause is unknown.",
+            Text(tr("transfer_change_record_section.changes_seen", "Changes seen"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+            Text(tr("transfer_change_record_section.observed_during_current_reads_in_details_changes",
+                "Observed during current reads in Details. Changes between reads can be missed and their cause is unknown."),
                 style = MaterialTheme.typography.bodySmall)
             if (saved != null) {
-                Text("Keeps up to 50 saved observations for 30 days. Saving expires after 30 days without a new change.",
+                Text(tr("transfer_change_record_section.keeps_up_to_50_saved_observations_for",
+                    "Keeps up to 50 saved observations for 30 days. Saving expires after 30 days without a new change."),
                     style = MaterialTheme.typography.bodySmall)
             }
             SelectableDetailText(recordCopy, lines) {
@@ -171,33 +183,36 @@ internal fun TransferChangeRecordSection(
                     historyGeneration = saved?.generation) { !writing && prompt == null && history == saved }
             }
             if ((saved?.changes ?: snapshot.changes).isNotEmpty()) {
-                CopyDetailValue(recordCopy, "Copy displayed changes", lines.joinToString("\n"))
+                CopyDetailValue(recordCopy, tr("transfer_change_record_section.copy_displayed_changes", "Copy displayed changes"), lines.joinToString("\n"))
             }
             if (loaded && authorized()) {
                 if (saved == null) {
                     OutlinedButton(onClick = { edit(TransferObservationHistoryStore.Edit.ENABLE, null) },
                         enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Save future observations")
+                        Text(tr("transfer_change_record_section.save_future_observations", "Save future observations"))
                     }
                 } else {
                     if (saved.changes.isNotEmpty()) {
                         OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.CLEAR, saved.generation) },
                             enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Clear saved observations…")
+                            Text(tr("transfer_change_record_section.clear_saved_observations", "Clear saved observations…"))
                         }
                     }
                     OutlinedButton(onClick = { prompt = HistoryPrompt(TransferObservationHistoryStore.Edit.DISABLE, saved.generation) },
                         enabled = !writing, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Stop saving observations…")
+                        Text(tr("transfer_change_record_section.stop_saving_observations", "Stop saving observations…"))
                     }
                 }
                 prompt?.let { reviewed ->
                     val stopping = reviewed.edit == TransferObservationHistoryStore.Edit.DISABLE
-                    Text(if (stopping) "Stop saving and erase this transfer's saved observations?"
-                        else "Erase this transfer's saved observations and continue saving new ones?")
+                    Text(if (stopping) tr("transfer_change_record_section.stop_saving_and_erase_this_transfers_saved",
+                        "Stop saving and erase this transfer's saved observations?")
+                        else tr("transfer_change_record_section.erase_this_transfers_saved_observations_and_continue",
+                            "Erase this transfer's saved observations and continue saving new ones?"))
                     LocalTransferConfirmationActions(
-                        confirmLabel = if (stopping) "Stop and clear" else "Clear saved observations",
-                        cancelLabel = "Cancel", enabled = !writing,
+                        confirmLabel = if (stopping) tr("transfer_change_record_section.stop_and_clear", "Stop and clear") else tr("transfer_change_record_section.clear_saved_observations_2",
+                            "Clear saved observations"),
+                        cancelLabel = tr("common.cancel", "Cancel"), enabled = !writing,
                         onConfirm = { edit(reviewed.edit, reviewed.generation) }, onCancel = { prompt = null })
                 }
             }

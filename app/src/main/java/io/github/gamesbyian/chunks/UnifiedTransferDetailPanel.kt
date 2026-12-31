@@ -47,6 +47,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Shared detail surface, independent of engine navigation and command executors.
@@ -127,7 +128,10 @@ internal fun UnifiedTransferDetailPanel(
             modifier = Modifier.fillMaxSize()
                 .verticalScroll(section?.let { sectionScrolls.getOrPut(it) { ScrollState(0) } } ?: dashboardScroll).padding(16.dp)
                 .testTag(ChunksSemantics.DETAILS_SCREEN)
-                .semantics { paneTitle = section?.let { it.label + ", transfer details" } ?: "Transfer details" },
+                .semantics { paneTitle = section?.let { tr("unified_transfer_detail_panel.transfer_details",
+                    "{label}, transfer details",
+                    it.label) } ?: tr("unified_transfer_detail_panel.transfer_details_2",
+                    "Transfer details") },
             spacing = 12.dp
         ) {
             if (section != null) DetailsSectionHeader(section, detail.observation?.displayName, leave)
@@ -140,20 +144,24 @@ internal fun UnifiedTransferDetailPanel(
                 DetailsMoreActions(nav)
                 startStopResult.forEach { Text(it, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-                if (transfer.hasError) Text("An error was reported. Inspect the owning engine for its cause.",
+                if (transfer.hasError) Text(tr("unified_transfer_detail_panel.an_error_was_reported_inspect_the_owning",
+                    "An error was reported. Inspect the owning engine for its cause."),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 if (current && copyOwner != null && transfer.metadataPending == true &&
                     transfer.key.environment == EnvironmentSnapshots.LOCAL) LocalPendingRequestReview(transfer, copyOwner)
             }
             if (hidden) Text(environmentLabel, style = MaterialTheme.typography.titleSmall)
             // Freshness is said where it matters: nothing to add while this is the client's current report.
-            if (!current) Text(detail.readState.explanation + if (transfer == null) "" else " Values may have changed.",
+            if (!current) Text(detail.readState.explanation + if (transfer == null) "" else tr("unified_transfer_detail_panel.values_may_have_changed",
+                " Values may have changed."),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!hidden && !current) OnDetailsDashboard { OwningListActions(environmentLabel, onOpenOwningList, onRefreshOwningList) }
-            if (!hidden && transfer == null) Text("No currently displayable details from this exact client.",
+            if (!hidden && transfer == null) Text(tr("unified_transfer_detail_panel.no_currently_displayable_details_from_this_exact",
+                "No currently displayable details from this exact client."),
                 style = MaterialTheme.typography.bodySmall)
             if (!hidden && onOpenOwningList == null && transfer != null) OnDetailsDashboard {
-                Text("This transfer is listed here for reference. Sign in to its own client to change it.",
+                Text(tr("unified_transfer_detail_panel.this_transfer_is_listed_here_for_reference",
+                    "This transfer is listed here for reference. Sign in to its own client to change it."),
                     style = MaterialTheme.typography.bodyMedium)
             }
             if (transfer != null) TransferDetailRecords(detail, transfer, connection, copyOwner, privateOwnerScope, collections, similar)
@@ -203,11 +211,19 @@ private fun PiecesNotRead(nav: DetailsNav, detail: UnifiedTransferDetail, transf
     // The map itself stands here as another piece of this part.
     if (nav.inline.getValue(DetailsSection.PIECES).size > 1) return
     Text(when {
-        transfer.metadataPending == true -> "The pieces are known once the torrent's details have arrived."
-        detail.readState != TransferDetailReadState.CURRENT -> "Refresh $environmentLabel to read its pieces. An old answer is not shown."
-        !signedIn -> "Connect to $environmentLabel to read its pieces."
+        transfer.metadataPending == true -> tr("unified_transfer_detail_panel.the_pieces_are_known_once_the_torrents",
+            "The pieces are known once the torrent's details have arrived.")
+        detail.readState != TransferDetailReadState.CURRENT -> tr("unified_transfer_detail_panel.refresh_to_read_its_pieces_an_old",
+            "Refresh {environmentLabel} to read its pieces. An old answer is not shown.",
+            environmentLabel)
+        !signedIn -> tr("unified_transfer_detail_panel.connect_to_to_read_its_pieces",
+            "Connect to {environmentLabel} to read its pieces.",
+            environmentLabel)
         // An out-of-date list, or a client that never reports them.
-        else -> "$environmentLabel gave no piece information. Refresh Transfers and look again. For aria2 and BiglyBT, read them under Diagnostics."
+        else -> tr("unified_transfer_detail_panel.gave_no_piece_information_refresh_transfers_and",
+            "{environmentLabel} gave no piece information. Refresh Transfers and look again. For aria2 and BiglyBT, read them under " +
+            "Diagnostics.",
+            environmentLabel)
     }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -221,7 +237,9 @@ private fun TransferDetailHeader(detail: UnifiedTransferDetail, transfer: Unifie
                 Text(transfer.displayName, style = TransferTitleStyle, fontSize = 20.sp, lineHeight = 25.sp,
                     modifier = Modifier.semantics { heading() })
                 if (transfer.displayName != transfer.originalName)
-                    Text("Original torrent name: " + transfer.originalName,
+                    Text(tr("unified_transfer_detail_panel.original_torrent_name",
+                        "Original torrent name: {originalName}",
+                        transfer.originalName),
                         style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -280,10 +298,14 @@ private fun TransferDetailRecords(
 private fun OwningListActions(environmentLabel: String, onOpen: (() -> Unit)?, onRefresh: (() -> Unit)?) {
     if (onOpen != null || onRefresh != null) DetailActions(listOfNotNull(onOpen, onRefresh).size) { cell ->
         if (onOpen != null) OutlinedButton(onClick = onOpen, modifier = cell) {
-            GlyphLabel(R.drawable.chunks_glyph_transfers, "Open " + environmentLabel + " transfers")
+            GlyphLabel(R.drawable.chunks_glyph_transfers, tr("unified_transfer_detail_panel.open_transfers",
+                "Open {environmentLabel} transfers",
+                environmentLabel))
         }
         if (onRefresh != null) OutlinedButton(onClick = onRefresh, modifier = cell) {
-            GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh " + environmentLabel)
+            GlyphLabel(R.drawable.chunks_glyph_refresh, tr("unified_transfer_detail_panel.refresh",
+                "Refresh {environmentLabel}",
+                environmentLabel))
         }
     }
 }
@@ -293,11 +315,15 @@ private fun OwningListActions(environmentLabel: String, onOpen: (() -> Unit)?, o
 private fun TransferStallCheck(detail: UnifiedTransferDetail, environmentLabel: String, copyOwner: DetailCopyOwner?,
                                onInspect: () -> Unit, inProgress: Boolean, report: RemoteStallEvidence?, error: String?) = SettingsCard {
     ReadWhenShown(ready = !inProgress) { onInspect() }
-    PartRead("Why is this transfer inactive?", if (inProgress) "Inspecting this transfer on $environmentLabel without changing it"
-        else "Inspect this transfer on $environmentLabel without changing it", enabled = !inProgress, tag = null, onClick = onInspect)
+    PartRead(tr("unified_transfer_detail_panel.why_is_this_transfer_inactive", "Why is this transfer inactive?"), if (inProgress) tr("unified_transfer_detail_panel.inspecting_this_transfer_on_without_changing_it",
+        "Inspecting this transfer on {environmentLabel} without changing it",
+        environmentLabel)
+        else tr("unified_transfer_detail_panel.inspect_this_transfer_on_without_changing_it",
+            "Inspect this transfer on {environmentLabel} without changing it",
+            environmentLabel), enabled = !inProgress, tag = null, onClick = onInspect)
     Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (inProgress) Text("Inspecting…", style = MaterialTheme.typography.bodySmall)
+        if (inProgress) Text(tr("unified_transfer_detail_panel.inspecting", "Inspecting…"), style = MaterialTheme.typography.bodySmall)
         error?.let {
             SelectableDetailText(copyOwner, it) {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -306,14 +332,16 @@ private fun TransferStallCheck(detail: UnifiedTransferDetail, environmentLabel: 
         report?.takeIf { it.hash.equals(detail.key.infoHash, ignoreCase = true) }?.let { evidence ->
             val values = listOf(
                 evidence.explanation(),
-                "Remote client requested Start: ${evidence.started}; engine active: ${evidence.active}; " +
-                    "torrent open: ${evidence.open}; metadata placeholder: " +
-                    "${evidence.awaitingMetadata?.toString() ?: "unknown"}; " +
-                    "hash checking: ${evidence.hashChecking?.toString() ?: "unknown"}; " +
-                    "hash-check failure: ${evidence.hashCheckFailed?.toString() ?: "unknown"}; " +
-                    "hashing phase: ${evidence.hashingPhase?.toString() ?: "unknown"}.",
-                "Client message classification: ${evidence.messageClass.name}. Raw messages and tracker details are withheld.",
-                "This is a momentary engine observation, not proof of peer bytes or storage writes."
+                tr("unified_transfer_detail_panel.remote_client_requested_start_engine_active_torrent",
+                    "Remote client requested Start: {started}; engine active: {active}; torrent open: {open}; metadata placeholder: " +
+                    "{awaitingMetadata}; hash checking: {hashChecking}; hash-check failure: {hashCheckFailed}; hashing phase: " +
+                    "{hashingPhase}.",
+                    evidence.started, evidence.active, evidence.open, evidence.awaitingMetadata?.toString() ?: tr("common.unknown", "unknown"), evidence.hashChecking?.toString() ?: tr("common.unknown", "unknown"), evidence.hashCheckFailed?.toString() ?: tr("common.unknown", "unknown"), evidence.hashingPhase?.toString() ?: tr("common.unknown", "unknown")),
+                tr("unified_transfer_detail_panel.client_message_classification_raw_messages_and_tracker",
+                    "Client message classification: {messageClassName}. Raw messages and tracker details are withheld.",
+                    evidence.messageClass.name),
+                tr("unified_transfer_detail_panel.this_is_a_momentary_engine_observation_not",
+                    "This is a momentary engine observation, not proof of peer bytes or storage writes.")
             )
             SelectableDetailText(copyOwner, evidence) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -323,7 +351,7 @@ private fun TransferStallCheck(detail: UnifiedTransferDetail, environmentLabel: 
                     }
                 }
             }
-            CopyDetailValue(copyOwner, "Copy transfer state check", values.joinToString("\n"))
+            CopyDetailValue(copyOwner, tr("unified_transfer_detail_panel.copy_transfer_state_check", "Copy transfer state check"), values.joinToString("\n"))
         }
     }
 }
@@ -333,9 +361,11 @@ private fun TransferStallCheck(detail: UnifiedTransferDetail, environmentLabel: 
 private fun TransferTechnicalDetails(detail: UnifiedTransferDetail, environmentLabel: String, exactEnvironmentLabel: String?,
                                      copyOwner: DetailCopyOwner?, onCheckCapabilities: (() -> Unit)?,
                                      capabilityCheckInProgress: Boolean, capabilityCheckError: String?) = SettingsCard {
-    Text("Technical details", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    Text(tr("unified_transfer_detail_panel.technical_details", "Technical details"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     SelectableDetailText(copyOwner, detail.key) {
-        val label = if (detail.key.environment == EnvironmentSnapshots.LOCAL) "Local transfer ID" else "Exact infohash"
+        val label = if (detail.key.environment == EnvironmentSnapshots.LOCAL) tr("unified_transfer_detail_panel.local_transfer_id",
+            "Local transfer ID") else tr("unified_transfer_detail_panel.exact_infohash",
+            "Exact infohash")
         Text("$label: ${detail.key.displayedClientId}", style = MaterialTheme.typography.bodySmall)
     }
     val observation = detail.observation
@@ -344,12 +374,12 @@ private fun TransferTechnicalDetails(detail: UnifiedTransferDetail, environmentL
     // Two instances on one host share a short name only if unique; technical
     // details still prove exactly which client this observation belongs to.
     exactEnvironmentLabel?.takeIf { it != environmentLabel }?.let {
-        Text("Exact client: $it", style = MaterialTheme.typography.bodySmall)
+        Text(tr("unified_transfer_detail_panel.exact_client", "Exact client: {value}", it), style = MaterialTheme.typography.bodySmall)
     }
     val dates = listOfNotNull(
-        observation?.addedAtEpochMillis?.let { "Added" to it },
-        observation?.finishedAtEpochMillis?.let { "Finished" to it },
-        detail.observedAtEpochMillis?.let { "Last observed" to it }
+        observation?.addedAtEpochMillis?.let { tr("common.added", "Added") to it },
+        observation?.finishedAtEpochMillis?.let { tr("common.finished", "Finished") to it },
+        detail.observedAtEpochMillis?.let { tr("unified_transfer_detail_panel.last_observed", "Last observed") to it }
     )
     if (dates.isNotEmpty()) SelectableDetailText(copyOwner, dates) {
         Column {
@@ -362,12 +392,15 @@ private fun TransferTechnicalDetails(detail: UnifiedTransferDetail, environmentL
     }
     if (onCheckCapabilities != null) {
         ReadWhenShown(ready = !capabilityCheckInProgress) { onCheckCapabilities() }
-        PartRead("Capabilities in this client", if (capabilityCheckInProgress) "Checking capabilities for $environmentLabel"
-            else "Check capabilities for $environmentLabel", enabled = !capabilityCheckInProgress, tag = null, onClick = onCheckCapabilities)
-        if (capabilityCheckInProgress) Text("Checking capabilities…", style = MaterialTheme.typography.bodySmall)
-    } else Text("Capabilities in this client", style = MaterialTheme.typography.titleSmall,
+        PartRead(tr("unified_transfer_detail_panel.capabilities_in_this_client", "Capabilities in this client"), if (capabilityCheckInProgress) tr("unified_transfer_detail_panel.checking_capabilities_for",
+            "Checking capabilities for {environmentLabel}",
+            environmentLabel)
+            else tr("unified_transfer_detail_panel.check_capabilities_for", "Check capabilities for {environmentLabel}", environmentLabel), enabled = !capabilityCheckInProgress, tag = null, onClick = onCheckCapabilities)
+        if (capabilityCheckInProgress) Text(tr("unified_transfer_detail_panel.checking_capabilities", "Checking capabilities…"), style = MaterialTheme.typography.bodySmall)
+    } else Text(tr("unified_transfer_detail_panel.capabilities_in_this_client", "Capabilities in this client"), style = MaterialTheme.typography.titleSmall,
         modifier = Modifier.semantics { heading() })
-    Text("Read-only evidence. An advertised or built-in capability does not prove a command succeeded.",
+    Text(tr("unified_transfer_detail_panel.read_only_evidence_an_advertised_or_built",
+        "Read-only evidence. An advertised or built-in capability does not prove a command succeeded."),
         style = MaterialTheme.typography.bodySmall)
     // The container stays mounted while a probe is in flight. TalkBack
     // receives the replacement evidence/failure; stale prior probe
@@ -376,7 +409,9 @@ private fun TransferTechnicalDetails(detail: UnifiedTransferDetail, environmentL
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         capabilityCheckError?.let { error ->
             SelectableDetailText(copyOwner, error) {
-                Text("Capability check could not be completed: $error",
+                Text(tr("unified_transfer_detail_panel.capability_check_could_not_be_completed",
+                    "Capability check could not be completed: {error}",
+                    error),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -406,13 +441,17 @@ private fun TransferDetailStatus(transfer: UnifiedTransferObservation, fresh: Bo
     }
     // Only what the bar can't say itself. The full reported state is with the facts below.
     val note = listOfNotNull(when {
-        transfer.hasError -> "Error reported"
-        transfer.metadataPending == true -> if (transfer.started == false) "Stopped, waiting for metadata" else "Waiting for metadata"
-        transfer.started == false -> "Stopped"
-        transfer.progressPpm == null -> "Progress unknown"
+        transfer.hasError -> tr("unified_transfer_detail_panel.error_reported", "Error reported")
+        transfer.metadataPending == true -> if (transfer.started == false) tr("unified_transfer_detail_panel.stopped_waiting_for_metadata",
+            "Stopped, waiting for metadata") else tr("common.waiting_for_metadata",
+            "Waiting for metadata")
+        transfer.started == false -> tr("common.stopped_2", "Stopped")
+        transfer.progressPpm == null -> tr("common.progress_unknown", "Progress unknown")
         else -> null
-    }, transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }, transfer.finishedIn?.let { "Finished in $it" },
-        if (fresh) null else "Last known").joinToString(" · ")
+    }, transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }, transfer.finishedIn?.let { tr("common.finished_in",
+        "Finished in {value}",
+        it) },
+        if (fresh) null else tr("unified_transfer_detail_panel.last_known", "Last known")).joinToString(" · ")
     if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall,
         color = if (transfer.hasError) MaterialTheme.colorScheme.error else ChunksColors.TextSecondary)
     if (transfer.downloadBytesPerSecond != null || transfer.uploadBytesPerSecond != null)
@@ -425,29 +464,30 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(transferAtAGlance(transfer), style = MaterialTheme.typography.bodyMedium)
         val state = when (transfer.started) {
-            true -> "Start state set; peer activity has not been verified."
-            false -> "Stopped in the last observed list."
-            null -> "Start/Stop state unknown."
+            true -> tr("unified_transfer_detail_panel.start_state_set_peer_activity_has_not",
+                "Start state set; peer activity has not been verified.")
+            false -> tr("unified_transfer_detail_panel.stopped_in_the_last_observed_list", "Stopped in the last observed list.")
+            null -> tr("unified_transfer_detail_panel.start_stop_state_unknown", "Start/Stop state unknown.")
         }
         Text(state, style = MaterialTheme.typography.bodyMedium)
         val progress = transfer.progressPpm?.let {
             String.format(Locale.ROOT, "%.1f%%", it / 10_000.0)
         } ?: "unknown"
-        Text(detailFact("Progress: ", progress), style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.exactValues { percent("Progress", transfer.progressPpm) })
-        Text(detailFact("Download rate: ", (transfer.downloadBytesPerSecond?.let {
+        Text(detailFact(tr("unified_transfer_detail_panel.progress", "Progress: "), progress), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.exactValues { percent(tr("common.progress", "Progress"), transfer.progressPpm) })
+        Text(detailFact(tr("unified_transfer_detail_panel.download_rate", "Download rate: "), (transfer.downloadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
-        } ?: "not reported")), style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.exactValues { rate("Download rate", transfer.downloadBytesPerSecond) })
-        Text(detailFact("Upload rate: ", (transfer.uploadBytesPerSecond?.let {
+        } ?: tr("common.not_reported", "not reported"))), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.exactValues { rate(tr("unified_transfer_detail_panel.download_rate_2", "Download rate"), transfer.downloadBytesPerSecond) })
+        Text(detailFact(tr("unified_transfer_detail_panel.upload_rate", "Upload rate: "), (transfer.uploadBytesPerSecond?.let {
             io.github.gamesbyian.chunks.model.Units.bytes(it) + "/s"
-        } ?: "not reported")), style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.exactValues { rate("Upload rate", transfer.uploadBytesPerSecond) })
-        Text(detailFact("Peers: ", (transfer.peers?.toString() ?: "not reported")),
+        } ?: tr("common.not_reported", "not reported"))), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.exactValues { rate(tr("unified_transfer_detail_panel.upload_rate_2", "Upload rate"), transfer.uploadBytesPerSecond) })
+        Text(detailFact(tr("unified_transfer_detail_panel.peers", "Peers: "), (transfer.peers?.toString() ?: tr("common.not_reported", "not reported"))),
             style = MaterialTheme.typography.bodyMedium)
-        val exactRatio = Modifier.exactValues { ratio("Share ratio", transfer.ratioThousandths?.toLong()) }
-        transfer.ratioThousandths?.let { RatioBadge(it, exactRatio, "Share ratio: ") }
-            ?: Text(detailFact("Share ratio: ", "not reported"), exactRatio, style = MaterialTheme.typography.bodyMedium)
+        val exactRatio = Modifier.exactValues { ratio(tr("unified_transfer_detail_panel.share_ratio", "Share ratio"), transfer.ratioThousandths?.toLong()) }
+        transfer.ratioThousandths?.let { RatioBadge(it, exactRatio, tr("unified_transfer_detail_panel.share_ratio_2", "Share ratio: ")) }
+            ?: Text(detailFact(tr("unified_transfer_detail_panel.share_ratio_2", "Share ratio: "), tr("common.not_reported", "not reported")), exactRatio, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -455,12 +495,12 @@ private fun TransferDetailFacts(transfer: UnifiedTransferObservation) {
 @Composable
 private fun TransferStorageFacts(transfer: UnifiedTransferObservation) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(detailFact("Size: ", (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
+        Text(detailFact(tr("unified_transfer_detail_panel.size", "Size: "), (transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }
             ?: "unknown")), style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.exactValues { bytes("Size", transfer.sizeBytes) })
-        WithHelp("the save folder", "This is where the client says the files are. Chunks has not checked that they are there, " +
-            "can be read or may be deleted.") {
-            Text(detailFact("Save folder: ", (transfer.reportedSaveFolder ?: "not reported")), style = MaterialTheme.typography.bodyMedium)
+            modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), transfer.sizeBytes) })
+        WithHelp(tr("unified_transfer_detail_panel.the_save_folder", "the save folder"), tr("unified_transfer_detail_panel.this_is_where_the_client_says_the",
+            "This is where the client says the files are. Chunks has not checked that they are there, can be read or may be deleted.")) {
+            Text(detailFact(tr("unified_transfer_detail_panel.save_folder", "Save folder: "), (transfer.reportedSaveFolder ?: tr("common.not_reported", "not reported"))), style = MaterialTheme.typography.bodyMedium)
         }
         // A remote client's own completed payload can be handed to a Sonarr or Radarr that is set up, as a Copy-only scan.
         val reportedFolder = transfer.reportedSaveFolder?.takeIf { it.isNotBlank() }
@@ -494,17 +534,23 @@ private fun DetailActions(count: Int, content: @Composable (Modifier) -> Unit) =
  * a started flag never establishes seeding or successful download.
  */
 internal fun transferAtAGlance(transfer: UnifiedTransferObservation): String = when {
-    transfer.hasError -> "Needs attention: an error was reported."
-    transfer.metadataPending == true && transfer.started == false -> "Stopped; magnet metadata pending."
-    transfer.metadataPending == true -> "Fetching magnet metadata; payload progress unknown."
+    transfer.hasError -> tr("unified_transfer_detail_panel.needs_attention_an_error_was_reported",
+        "Needs attention: an error was reported.")
+    transfer.metadataPending == true && transfer.started == false -> tr("unified_transfer_detail_panel.stopped_magnet_metadata_pending",
+        "Stopped; magnet metadata pending.")
+    transfer.metadataPending == true -> tr("unified_transfer_detail_panel.fetching_magnet_metadata_payload_progress_unknown",
+        "Fetching magnet metadata; payload progress unknown.")
     transfer.progressPpm == 1_000_000 && transfer.started == false ->
-        "Download complete; stopped in the last report."
-    transfer.started == false -> "Stopped in the last report."
+        tr("unified_transfer_detail_panel.download_complete_stopped_in_the_last_report", "Download complete; stopped in the last report.")
+    transfer.started == false -> tr("unified_transfer_detail_panel.stopped_in_the_last_report", "Stopped in the last report.")
     transfer.progressPpm == 1_000_000 && (transfer.uploadBytesPerSecond ?: 0L) > 0L ->
-        "Download complete; upload activity reported."
+        tr("unified_transfer_detail_panel.download_complete_upload_activity_reported", "Download complete; upload activity reported.")
     transfer.progressPpm == 1_000_000 ->
-        "Download complete; sharing activity not confirmed."
-    (transfer.downloadBytesPerSecond ?: 0L) > 0L -> "Download activity reported."
-    transfer.started == true -> "Started; download activity not confirmed."
-    else -> "Current activity unknown."
+        tr("unified_transfer_detail_panel.download_complete_sharing_activity_not_confirmed",
+            "Download complete; sharing activity not confirmed.")
+    (transfer.downloadBytesPerSecond ?: 0L) > 0L -> tr("unified_transfer_detail_panel.download_activity_reported",
+        "Download activity reported.")
+    transfer.started == true -> tr("unified_transfer_detail_panel.started_download_activity_not_confirmed",
+        "Started; download activity not confirmed.")
+    else -> tr("unified_transfer_detail_panel.current_activity_unknown", "Current activity unknown.")
 }

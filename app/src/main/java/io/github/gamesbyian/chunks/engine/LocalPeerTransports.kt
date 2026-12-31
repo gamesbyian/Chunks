@@ -8,11 +8,14 @@ import org.libtorrent4j.swig.settings_pack.bool_types
 import org.libtorrent4j.swig.settings_pack.enc_level
 import org.libtorrent4j.swig.settings_pack.enc_policy
 import org.libtorrent4j.swig.settings_pack.int_types
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
-enum class LocalHandshake(val label: String) {
-    ALLOW("Allow plaintext or MSE"),
-    PREFER("Prefer RC4 when negotiating MSE"),
-    REQUIRE("Require MSE with RC4 payloads");
+enum class LocalHandshake(private val labelMessage: Message) {
+    ALLOW(message("engine.local_peer_transports.allow_plaintext_or_mse", "Allow plaintext or MSE")),
+    PREFER(message("engine.local_peer_transports.prefer_rc4_when_negotiating_mse", "Prefer RC4 when negotiating MSE")),
+    REQUIRE(message("engine.local_peer_transports.require_mse_with_rc4_payloads", "Require MSE with RC4 payloads"));
+    val label: String get() = labelMessage.text
 
     fun applyTo(pack: SettingsPack) {
         val policy = if (this == REQUIRE) enc_policy.pe_forced else enc_policy.pe_enabled
@@ -81,8 +84,10 @@ internal data class LocalTransportStatus(
     val verified get() = effective == startup.constrained(proxied)
 }
 
-enum class LocalPeerSocket(val label: String) {
-    TCP("TCP"), UTP("uTP"), MIRROR("Web seed"), I2P("I2P"), PENDING("Connecting"), UNKNOWN("Transport unknown");
+enum class LocalPeerSocket(private val labelMessage: Message) {
+    TCP(Message { "TCP" }), UTP(Message { "uTP" }), MIRROR(message("engine.local_peer_transports.web_seed", "Web seed")), I2P(Message { "I2P" }), PENDING(message("engine.local_peer_transports.connecting", "Connecting")), UNKNOWN(message("engine.local_peer_transports.transport_unknown",
+        "Transport unknown"));
+    val label: String get() = labelMessage.text
 
     companion object {
         // PeerInfo.ip() renders even a uTP endpoint via TcpEndpoint.
@@ -106,12 +111,13 @@ enum class LocalPeerSocket(val label: String) {
 }
 
 /** Native peer flags only. A completed protocol handshake does not authenticate the peer. */
-enum class LocalPeerProtection(val label: String) {
-    UNKNOWN("Peer encryption unknown"),
-    UNREPORTED("No peer encryption reported"),
-    HEADER("MSE handshake · plaintext payload"),
-    STREAM("MSE · RC4 payload"),
-    TLS("TLS socket reported");
+enum class LocalPeerProtection(private val labelMessage: Message) {
+    UNKNOWN(message("engine.local_peer_transports.peer_encryption_unknown", "Peer encryption unknown")),
+    UNREPORTED(message("engine.local_peer_transports.no_peer_encryption_reported", "No peer encryption reported")),
+    HEADER(message("engine.local_peer_transports.mse_handshake_plaintext_payload", "MSE handshake · plaintext payload")),
+    STREAM(message("engine.local_peer_transports.mse_rc4_payload", "MSE · RC4 payload")),
+    TLS(message("engine.local_peer_transports.tls_socket_reported", "TLS socket reported"));
+    val label: String get() = labelMessage.text
 
     companion object {
         @JvmStatic fun observe(peer: PeerInfo): LocalPeerProtection {

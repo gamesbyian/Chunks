@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.model.UniversalAddPlace
 import io.github.gamesbyian.chunks.model.UniversalAddSource
 import io.github.gamesbyian.chunks.model.UniversalAddTarget
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A known refusal before RTorrentRemote could issue any non-idempotent load.
@@ -14,22 +15,27 @@ import io.github.gamesbyian.chunks.model.Units
  */
 internal class RemotePreWriteRefusal(val artworkPreferenceFailed: Boolean = false, val needsTracker: Boolean = false,
                                      val tooLarge: String? = null) : IllegalStateException(
-    "rTorrent preflight failed before any Add command"
+    tr("rpc.remote_universal_add_adapter.rtorrent_preflight_failed_before_any_add_command",
+        "rTorrent preflight failed before any Add command")
 )
 
 /** rTorrent with DHT disabled discards a job that names no tracker. Thrown before any load command. */
 internal class RTorrentNeedsTrackerException : ClientRefusedException(
-    "rTorrent has DHT turned off, so it cannot keep a job without trackers. Nothing was added")
+    tr("rpc.remote_universal_add_adapter.rtorrent_has_dht_turned_off_so_it",
+        "rTorrent has DHT turned off, so it cannot keep a job without trackers. Nothing was added"))
 
 /** rTorrent answers a request over its own limit with a fault, so a larger .torrent file is refused before it is sent. */
 internal class RTorrentRequestTooLargeException private constructor(message: String) : ClientRefusedException(message) {
     constructor(accepted: Long, needed: Long) : this(
-        "This .torrent file needs a request of ${Units.bytes(needed)}, and this rTorrent accepts up to ${Units.bytes(accepted)}. " +
-            "Raise \"${AdvancedSetting.LARGEST_REQUEST}\" in its advanced settings, or use the magnet link. Nothing was added")
+        tr("rpc.remote_universal_add_adapter.this_torrent_file_needs_a_request_of",
+            "This .torrent file needs a request of {needed}, and this rTorrent accepts up to {accepted}. Raise \"{largestREQUEST}\" " +
+            "in its advanced settings, or use the magnet link. Nothing was added",
+            Units.bytes(needed), Units.bytes(accepted), AdvancedSetting.LARGEST_REQUEST))
     companion object {
         /** HTTP 413: the web server refused the request by its size and passed nothing on. */
-        fun byWebServer() = RTorrentRequestTooLargeException("This .torrent file is larger than the web server in front of rTorrent accepts. " +
-            "Raise the request size limit of that web server, or use the magnet link. Nothing was added")
+        fun byWebServer() = RTorrentRequestTooLargeException(tr("rpc.remote_universal_add_adapter.this_torrent_file_is_larger_than_the",
+            "This .torrent file is larger than the web server in front of rTorrent accepts. Raise the request size limit of that web " +
+            "server, or use the magnet link. Nothing was added"))
     }
 }
 
@@ -56,27 +62,30 @@ internal class RemoteUniversalAddAdapter(private val remote: RTorrentRemote) {
     fun planFor(ticket: UniversalAddCoordinator.Ticket): StoppedRemoteAddPlan {
         val intent = ticket.intent
         val account = intent.target as? UniversalAddTarget.AuthenticatedRemoteClient
-            ?: throw IllegalArgumentException("Remote Add requires an authenticated remote client")
+            ?: throw IllegalArgumentException(tr("rpc.remote_universal_add_adapter.remote_add_requires_an_authenticated_remote_client",
+                "Remote Add requires an authenticated remote client"))
         check(account.accountScope == remote.addAccountScope()) {
-            "The rTorrent account or exact numbered route changed; reconnect before Add or readback"
+            tr("rpc.remote_universal_add_adapter.the_rtorrent_account_or_exact_numbered_route",
+                "The rTorrent account or exact numbered route changed; reconnect before Add or readback")
         }
         val (destination, serverDefault) = when (val place = intent.place) {
             is UniversalAddPlace.RemoteCustom -> place.absolutePath to false
             is UniversalAddPlace.RemoteDefault -> place.observedDefaultPath to true
-            else -> throw IllegalArgumentException("Remote Add requires a Place on that client")
+            else -> throw IllegalArgumentException(tr("rpc.remote_universal_add_adapter.remote_add_requires_a_place_on_that",
+                "Remote Add requires a Place on that client"))
         }
         val source = intent.source
         val link = when (source.kind) {
             UniversalAddSource.Kind.MAGNET -> requireNotNull(source.magnetForSubmission()) {
-                "Expected reviewed magnet source"
+                tr("rpc.remote_universal_add_adapter.expected_reviewed_magnet_source", "Expected reviewed magnet source")
             }
             UniversalAddSource.Kind.TORRENT_METAINFO -> {
                 val bytes = requireNotNull(source.metainfoForSubmission()) {
-                    "Expected reviewed torrent bytes"
+                    tr("rpc.remote_universal_add_adapter.expected_reviewed_torrent_bytes", "Expected reviewed torrent bytes")
                 }
                 val actualHash = TorrentMetainfoReader.preview(bytes).infoHashV1
                 require(actualHash.equals(source.expectedInfoHash, ignoreCase = true)) {
-                    "Reviewed metainfo changed identity"
+                    tr("rpc.remote_universal_add_adapter.reviewed_metainfo_changed_identity", "Reviewed metainfo changed identity")
                 }
                 "magnet:?xt=urn:btih:$actualHash"
             }
@@ -85,7 +94,8 @@ internal class RemoteUniversalAddAdapter(private val remote: RTorrentRemote) {
             StoppedRemoteAddPlan.fromMagnetAtRemoteDefault(link, destination)
         else StoppedRemoteAddPlan.fromMagnet(link, destination)
         require(plan.expectedInfoHash.equals(source.expectedInfoHash, ignoreCase = true)) {
-            "Reviewed source and target identity disagree"
+            tr("rpc.remote_universal_add_adapter.reviewed_source_and_target_identity_disagree",
+                "Reviewed source and target identity disagree")
         }
         return plan
     }

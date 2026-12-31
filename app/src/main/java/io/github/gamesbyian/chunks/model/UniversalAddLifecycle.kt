@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The one engine-neutral execution and observation lifecycle for an
@@ -133,7 +134,8 @@ internal object UniversalAddLifecycle {
     ): UniversalAddRun<R> {
         require(coordinator.retainedTicket === ticket &&
             coordinator.phase == UniversalAddCoordinator.Phase.WRITE_ATTEMPTED) {
-            "Only a freshly minted ticket can be executed, and only once"
+            tr("model.universal_add_lifecycle.only_a_freshly_minted_ticket_can_be",
+                "Only a freshly minted ticket can be executed, and only once")
         }
         val result = try {
             executor.execute(ticket, boundary)

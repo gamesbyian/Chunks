@@ -22,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One selected row of a reviewed batch, on one saved client. It is the same Start/Stop
@@ -83,8 +84,9 @@ private fun typedLifecycleAdapter(
             } catch (_: TimeoutCancellationException) { noReply(key.hash, sent) }
               catch (cancel: CancellationException) { throw cancel }
               catch (_: Exception) {
-                if (sent) ClientOperationOutcome.Uncertain(key.hash, "unexpected failure")
-                else ClientOperationOutcome.Refused(key.hash, "The client could not be read; nothing was sent")
+                if (sent) ClientOperationOutcome.Uncertain(key.hash, tr("common.unexpected_failure", "unexpected failure"))
+                else ClientOperationOutcome.Refused(key.hash, tr("combined_typed_lifecycle.the_client_could_not_be_read_nothing",
+                    "The client could not be read; nothing was sent"))
               }
             receipts.complete(ticket, outcome)
             when (outcome) {
@@ -99,8 +101,9 @@ private fun typedLifecycleAdapter(
 
 /** Only a request that may have left this device is uncertain. Before that, a silent client changed nothing. */
 internal fun noReply(hash: String, sent: Boolean): ClientOperationOutcome =
-    if (sent) ClientOperationOutcome.Uncertain(hash, "no reply in time")
-    else ClientOperationOutcome.Refused(hash, "The client did not answer in time; nothing was sent")
+    if (sent) ClientOperationOutcome.Uncertain(hash, tr("combined_typed_lifecycle.no_reply_in_time", "no reply in time"))
+    else ClientOperationOutcome.Refused(hash, tr("combined_typed_lifecycle.the_client_did_not_answer_in_time",
+        "The client did not answer in time; nothing was sent"))
 
 /** A read before any write: its answer, or that the client could not be read at all. */
 internal class ClientRead<T : Any>(val value: T?, val failed: Boolean)

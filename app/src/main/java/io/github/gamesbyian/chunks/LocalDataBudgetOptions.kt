@@ -42,10 +42,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal object LocalDataBudgetText {
     const val NOTIFICATION_ID = 4104
-    const val TITLE = "Transfers paused: data limit reached"
+    val TITLE: String get() = tr("local_data_budget_options.transfers_paused_data_limit_reached", "Transfers paused: data limit reached")
 
     fun size(bytes: Long): String = if (bytes >= LocalDataBudgetPolicy.GIB)
         String.format(java.util.Locale.ROOT, "%.1f GiB", bytes.toDouble() / LocalDataBudgetPolicy.GIB)
@@ -55,18 +56,24 @@ internal object LocalDataBudgetText {
         DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).format(Instant.ofEpochMilli(millis).atZone(zone))
 
     fun notice(held: Int, used: Long?, limit: Long): String =
-        (if (held == 1) "1 transfer on this device was paused" else "$held transfers on this device were paused") +
-            " because ${used?.let(::size) ?: "the data"} counted this period reached your ${size(limit)} limit. " +
-            "Chunks will not resume them by itself, not even when the period resets."
+        tr("local_data_budget_options.because_counted_this_period_reached_your_limit",
+            "{detail} because {used} counted this period reached your {limit} limit. Chunks will not resume them by itself, not even " +
+            "when the period resets.",
+            (if (held == 1) tr("local_data_budget_options.1_transfer_on_this_device_was_paused", "1 transfer on this device was paused") else tr("local_data_budget_options.transfers_on_this_device_were_paused",
+            "{held} transfers on this device were paused",
+            held)), used?.let(::size) ?: tr("local_data_budget_options.the_data", "the data"), size(limit))
 
     fun usage(state: LocalDataBudgetStore.State, zone: ZoneId = ZoneId.systemDefault()): String? {
         if (!state.settings.enabled) return null
-        val u = state.usage ?: return "Counting starts with the next status check while transfers run."
+        val u = state.usage ?: return tr("local_data_budget_options.counting_starts_with_the_next_status_check",
+            "Counting starts with the next status check while transfers run.")
         val next = LocalDataBudgetPolicy.nextReset(u.periodStartMillis, zone)
-        return "Used ${size(u.usedBytes)} of ${size(state.settings.limitBytes)}" +
-            (if (u.countingSinceMillis > u.periodStartMillis) " since counting began on ${date(u.countingSinceMillis, zone)}"
-                else " since ${date(u.periodStartMillis, zone)}") +
-            ". Resets ${date(next, zone)}."
+        return tr("local_data_budget_options.used_of_resets",
+            "Used {usedBytes} of {limitBytes}{detail}. Resets {date}.",
+            size(u.usedBytes), size(state.settings.limitBytes), (if (u.countingSinceMillis > u.periodStartMillis) tr("local_data_budget_options.since_counting_began_on",
+                " since counting began on {date}",
+                date(u.countingSinceMillis, zone))
+                else tr("local_data_budget_options.since", " since {date}", date(u.periodStartMillis, zone))), date(next, zone))
     }
 
     fun approachingLimit(state: LocalDataBudgetStore.State, now: Long, zone: ZoneId): Boolean {
@@ -83,12 +90,19 @@ internal object LocalDataBudgetText {
         val pending = state.unconfirmed
         val confirmed = state.held - pending
         val heldText = if (confirmed > 0) {
-            (if (confirmed == 1) "1 transfer is paused for the data limit" else "$confirmed transfers are paused for the data limit") +
-                ". Chunks will not resume them by itself. Resume each in Transfers when you are ready."
+            tr("common.chunks_will_not_resume_them_by_itself",
+                "{detail}. Chunks will not resume them by itself. Resume each in Transfers when you are ready.",
+                (if (confirmed == 1) tr("local_data_budget_options.1_transfer_is_paused_for_the_data",
+                "1 transfer is paused for the data limit") else tr("local_data_budget_options.transfers_are_paused_for_the_data_limit",
+                "{confirmed} transfers are paused for the data limit",
+                confirmed)))
         } else null
         val pendingText = if (pending > 0) {
-            if (pending == 1) "1 data-limit pause request is unconfirmed. Check Transfers."
-            else "$pending data-limit pause requests are unconfirmed. Check Transfers."
+            if (pending == 1) tr("local_data_budget_options.1_data_limit_pause_request_is_unconfirmed",
+                "1 data-limit pause request is unconfirmed. Check Transfers.")
+            else tr("local_data_budget_options.data_limit_pause_requests_are_unconfirmed_check",
+                "{pending} data-limit pause requests are unconfirmed. Check Transfers.",
+                pending)
         } else null
         return listOfNotNull(heldText, pendingText).joinToString(" ").takeIf(String::isNotEmpty)
     }
@@ -99,17 +113,25 @@ internal object LocalDataBudgetText {
         val sampled = usage.lastObservedMillis ?: return null
         if (!settings.enabled) return null
         return buildList {
-            add("Local monthly data usage")
-            if (usage.incomplete) add("Incomplete period · some payload readings were unavailable")
-            add("Recorded payload · ${usage.usedBytes} bytes")
-            add("Monthly limit · ${settings.limitBytes} bytes")
-            add("Scope · " + if (settings.meteredOnly) "Android metered and unknown-metering readings" else "All networks")
-            add("Counting began · ${Instant.ofEpochMilli(usage.countingSinceMillis)}")
-            add("Last reading · ${Instant.ofEpochMilli(sampled)}")
-            if (approachingLimit(state, sampled, zone)) add("Recorded usage was at least 80% of the data limit.")
+            add(tr("local_data_budget_options.local_monthly_data_usage", "Local monthly data usage"))
+            if (usage.incomplete) add(tr("local_data_budget_options.incomplete_period_some_payload_readings_were_unavailable",
+                "Incomplete period · some payload readings were unavailable"))
+            add(tr("local_data_budget_options.recorded_payload_bytes", "Recorded payload · {usedBytes} bytes", usage.usedBytes))
+            add(tr("local_data_budget_options.monthly_limit_bytes", "Monthly limit · {limitBytes} bytes", settings.limitBytes))
+            add(tr("local_data_budget_options.scope_android_metered_and_unknown_metering_readings",
+                "Scope · {meteredOnly, select, yes {Android metered and unknown-metering readings} other {All networks}}",
+                settings.meteredOnly))
+            add(tr("local_data_budget_options.counting_began",
+                "Counting began · {countingSinceMillis}",
+                Instant.ofEpochMilli(usage.countingSinceMillis)))
+            add(tr("local_data_budget_options.last_reading", "Last reading · {sampled}", Instant.ofEpochMilli(sampled)))
+            if (approachingLimit(state, sampled, zone)) add(tr("local_data_budget_options.recorded_usage_was_at_least_80_of",
+                "Recorded usage was at least 80% of the data limit."))
             if (LocalDataBudgetPolicy.periodStart(sampled, settings.resetDay, zone) == usage.periodStartMillis) {
                 val reset = Instant.ofEpochMilli(LocalDataBudgetPolicy.nextReset(usage.periodStartMillis, zone))
-                add("Next reset · ${reset.atZone(zone).toOffsetDateTime()} (${zone.id})")
+                add(tr("local_data_budget_options.next_reset",
+                    "Next reset · {toOffsetDateTime} ({id})",
+                    reset.atZone(zone).toOffsetDateTime(), zone.id))
             }
         }.joinToString("\n")
     }
@@ -155,7 +177,8 @@ internal fun LocalDataBudgetOptions(
                 lock.withLock {
                     val (ok, updated) = withContext(Dispatchers.IO) { s.updateSettings(change) to s.read() }
                     state = updated
-                    notice = if (ok) null else "The data limit setting could not be saved."
+                    notice = if (ok) null else tr("local_data_budget_options.the_data_limit_setting_could_not_be",
+                        "The data limit setting could not be saved.")
                 }
             } finally {
                 writesPending--
@@ -163,7 +186,7 @@ internal fun LocalDataBudgetOptions(
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Data limit", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+        Text(tr("local_data_budget_options.data_limit", "Data limit"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
             modifier = Modifier.semantics { heading() })
         val current = state
         val settings = current?.settings ?: LocalDataBudgetPolicy.Settings()
@@ -171,28 +194,34 @@ internal fun LocalDataBudgetOptions(
             value = settings.enabled, enabled = current != null, role = Role.Switch,
             onValueChange = { on -> save { it.copy(enabled = on) } }
         ).testTag(TAG), verticalAlignment = Alignment.CenterVertically) {
-            Text("Pause transfers at a monthly data limit", Modifier.weight(1f))
+            Text(tr("common.pause_transfers_at_a_monthly_data_limit", "Pause transfers at a monthly data limit"), Modifier.weight(1f))
             ChunksSwitch(identity = "monthly-limit", checked = settings.enabled, onCheckedChange = null)
         }
-        Text("Chunks counts the torrent data that transfers on this device download and upload, while it runs " +
-            "them. Network overhead and other apps are not included, so your carrier may count more. When the " +
-            "limit is reached, running transfers are paused once. Chunks never resumes them by itself, even " +
-            "after the monthly reset. Turning this on starts a new count.",
+        Text(tr("local_data_budget_options.chunks_counts_the_torrent_data_that_transfers",
+            "Chunks counts the torrent data that transfers on this device download and upload, while it runs them. Network overhead " +
+            "and other apps are not included, so your carrier may count more. When the limit is reached, running transfers are paused " +
+            "once. Chunks never resumes them by itself, even after the monthly reset. Turning this on starts a new count."),
             style = MaterialTheme.typography.bodySmall)
         if (current != null && settings.enabled) {
             if (current.usage?.incomplete == true)
-                Text("Some payload readings were unavailable. This period’s total may be low. Counting resumes from the next valid reading.")
-            Text("Download and upload counters reset separately. A lower counter contributes its new value. Readings can lag behind traffic.")
-            val networkLabel = if (settings.meteredOnly) "Mobile and other metered data" else "All networks"
+                Text(tr("local_data_budget_options.some_payload_readings_were_unavailable_this_periods",
+                    "Some payload readings were unavailable. This period’s total may be low. Counting resumes from the next valid " +
+                    "reading."))
+            Text(tr("local_data_budget_options.download_and_upload_counters_reset_separately_a",
+                "Download and upload counters reset separately. A lower counter contributes its new value. Readings can lag behind " +
+                "traffic."))
+            val networkLabel = if (settings.meteredOnly) tr("common.mobile_and_other_metered_data", "Mobile and other metered data") else tr("common.all_networks", "All networks")
             val confirmed = buildList {
-                add("Monthly data limit · ${settings.limitBytes} B")
+                add(tr("local_data_budget_options.monthly_data_limit_b", "Monthly data limit · {limitBytes} B", settings.limitBytes))
                 add(networkLabel)
-                add("Resets on day ${settings.resetDay} of each month")
-                current.usage?.let { add("Counted payload · ${it.usedBytes} B") }
+                add(tr("local_data_budget_options.resets_on_day_of_each_month", "Resets on day {resetDay} of each month", settings.resetDay))
+                current.usage?.let { add(tr("local_data_budget_options.counted_payload_b", "Counted payload · {usedBytes} B", it.usedBytes)) }
             }
             CopyableClientSettingValues(
-                owner = current, displayed = listOf("Monthly limit · ${LocalDataBudgetText.size(settings.limitBytes)}"),
-                complete = confirmed, copyLabel = "Copy saved data limit",
+                owner = current, displayed = listOf(tr("local_data_budget_options.monthly_limit",
+                    "Monthly limit · {limitBytes}",
+                    LocalDataBudgetText.size(settings.limitBytes))),
+                complete = confirmed, copyLabel = tr("local_data_budget_options.copy_saved_data_limit", "Copy saved data limit"),
                 current = { state == current && writesPending == 0 }
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -202,33 +231,37 @@ internal fun LocalDataBudgetOptions(
                         modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.limit"))
                 }
             }
-            Text("Count:", style = MaterialTheme.typography.bodyMedium)
+            Text(tr("local_data_budget_options.count", "Count:"), style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = settings.meteredOnly, onClick = { save { it.copy(meteredOnly = true) } },
-                    label = { Text("Mobile and other metered data") },
+                    label = { Text(tr("common.mobile_and_other_metered_data", "Mobile and other metered data")) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.metered"))
                 FilterChip(selected = !settings.meteredOnly, onClick = { save { it.copy(meteredOnly = false) } },
-                    label = { Text("All networks") }, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.all"))
+                    label = { Text(tr("common.all_networks", "All networks")) }, modifier = Modifier.heightIn(min = 48.dp).testTag("$TAG.all"))
             }
-            if (settings.meteredOnly) Text("Chunks uses Android's network classification at each payload reading. " +
-                "Readings with unknown metering count toward the limit. Transfers are paused only on a confirmed metered network.",
+            if (settings.meteredOnly) Text(tr("local_data_budget_options.chunks_uses_androids_network_classification_at_each",
+                "Chunks uses Android's network classification at each payload reading. Readings with unknown metering count toward " +
+                "the limit. Transfers are paused only on a confirmed metered network."),
                 style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { save { it.copy(resetDay = (it.resetDay - 1).coerceAtLeast(1)) } },
                     enabled = settings.resetDay > 1, modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Earlier reset day" }) { Text("−") }
-                Text("Resets on day ${settings.resetDay} of each month", Modifier.weight(1f).testTag("$TAG.reset_day"),
+                        .semantics { contentDescription = tr("local_data_budget_options.earlier_reset_day", "Earlier reset day") }) { Text("−") }
+                Text(tr("local_data_budget_options.resets_on_day_of_each_month",
+                    "Resets on day {resetDay} of each month",
+                    settings.resetDay), Modifier.weight(1f).testTag("$TAG.reset_day"),
                     style = MaterialTheme.typography.bodyMedium)
                 OutlinedButton(onClick = { save { it.copy(resetDay = (it.resetDay + 1).coerceAtMost(28)) } },
                     enabled = settings.resetDay < 28, modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Later reset day" }) { Text("+") }
+                        .semantics { contentDescription = tr("local_data_budget_options.later_reset_day", "Later reset day") }) { Text("+") }
             }
         }
         current?.let { LocalDataBudgetText.usage(it) }?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$TAG.usage"))
         }
         if (current != null && LocalDataBudgetText.approachingLimit(current, reportClock, ZoneId.systemDefault())) {
-            Text("Recorded usage for this period is at least 80% of the data limit.",
+            Text(tr("local_data_budget_options.recorded_usage_for_this_period_is_at",
+                "Recorded usage for this period is at least 80% of the data limit."),
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         current?.let(LocalDataBudgetText::status)?.let {
@@ -266,15 +299,17 @@ internal fun LocalDataBudgetOptions(
                             copying = false
                         }
                     }
-                }, enabled = !copying, modifier = place) { Text("Copy recorded data usage") }
+                }, enabled = !copying, modifier = place) { Text(tr("local_data_budget_options.copy_recorded_data_usage",
+                    "Copy recorded data usage")) }
                 OutlinedButton(onClick = { review = null }, modifier = place) {
-                    Text("Done reviewing data usage")
+                    Text(tr("local_data_budget_options.done_reviewing_data_usage", "Done reviewing data usage"))
                 }
             }
         } else if (settings.enabled && current?.usage?.lastObservedMillis != null) {
             OutlinedButton(onClick = {
                 if (reviewVisible() && state === current) review = current to ZoneId.systemDefault()
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review exact data usage") }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_data_budget_options.review_exact_data_usage",
+                "Review exact data usage")) }
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         RollingWarningOptions(reportClock, visible)
@@ -310,43 +345,50 @@ private fun RollingWarningOptions(now: Long, visible: Boolean) {
             } finally { saving = false }
         }
     }
-    if (error) Text("Could not save the rolling warning.", color = MaterialTheme.colorScheme.error)
+    if (error) Text(tr("local_data_budget_options.could_not_save_the_rolling_warning", "Could not save the rolling warning."), color = MaterialTheme.colorScheme.error)
     val (settings, history) = snapshot ?: return
     OutlinedButton(onClick = { save { it.copy(enabled = !settings.enabled) } },
         enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (settings.enabled) "Turn off rolling warning and clear history" else "Show a rolling data warning in Options")
+        Text(if (settings.enabled) tr("local_data_budget_options.turn_off_rolling_warning_and_clear_history",
+            "Turn off rolling warning and clear history") else tr("local_data_budget_options.show_a_rolling_data_warning_in_options",
+            "Show a rolling data warning in Options"))
     }
     if (!settings.enabled) return
-    Text("Counts downloaded and uploaded torrent payload by reading date. Includes today and the preceding UTC days. " +
-        "This warning never pauses transfers. Changing networks below clears the rolling history.")
+    Text(tr("local_data_budget_options.counts_downloaded_and_uploaded_torrent_payload_by",
+        "Counts downloaded and uploaded torrent payload by reading date. Includes today and the preceding UTC days. This warning " +
+        "never pauses transfers. Changing networks below clears the rolling history."))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (days in LocalRollingBudget.WINDOWS) FilterChip(selected = days == settings.days,
-            onClick = { save { it.copy(days = days) } }, label = { Text("$days days") },
+            onClick = { save { it.copy(days = days) } }, label = { Text(tr("local_data_budget_options.days", "{days} days", days)) },
             modifier = Modifier.heightIn(min = 48.dp))
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (limit in LocalDataBudgetPolicy.LIMITS) FilterChip(selected = limit == settings.limit,
-            onClick = { save { it.copy(limit = limit) } }, label = { Text("Warn at " + LocalDataBudgetText.size(limit)) },
+            onClick = { save { it.copy(limit = limit) } }, label = { Text(tr("local_data_budget_options.warn_at",
+                "Warn at {limit}",
+                LocalDataBudgetText.size(limit))) },
             modifier = Modifier.heightIn(min = 48.dp))
     }
     for (metered in listOf(true, false)) FilterChip(selected = metered == settings.metered,
         onClick = { save { it.copy(metered = metered) } },
-        label = { Text(if (metered) "Metered and unknown readings" else "Every network") },
+        label = { Text(if (metered) tr("local_data_budget_options.metered_and_unknown_readings", "Metered and unknown readings") else tr("common.every_network", "Every network")) },
         modifier = Modifier.heightIn(min = 48.dp))
     val used = history?.total(now, settings.days)
     if (history == null || used == null) {
-        Text("Waiting for a reading in this window.")
+        Text(tr("local_data_budget_options.waiting_for_a_reading_in_this_window", "Waiting for a reading in this window."))
         return
     }
     val start = now / LocalRollingBudget.DAY - settings.days + 1
     val warning = when {
-        used >= settings.limit -> "Warning threshold reached. "
-        used >= settings.limit - settings.limit / 5 -> "At least 80% used. "
+        used >= settings.limit -> tr("local_data_budget_options.warning_threshold_reached", "Warning threshold reached. ")
+        used >= settings.limit - settings.limit / 5 -> tr("local_data_budget_options.at_least_80_used", "At least 80% used. ")
         else -> ""
     }
-    Text("$warning$used of ${settings.limit} bytes · last reading " +
-        Instant.ofEpochMilli(requireNotNull(history.baseline.lastObservedMillis)),
+    Text(tr("local_data_budget_options.of_bytes_last_reading",
+        "{warning}{used} of {limit} bytes · last reading {requireNotNull}",
+        warning, used, settings.limit, Instant.ofEpochMilli(requireNotNull(history.baseline.lastObservedMillis))),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (history.baseline.countingSinceMillis > start * LocalRollingBudget.DAY ||
-        (history.lastGap ?: -1) >= start) Text("Partial window or gaps in readings. Recorded bytes may be incomplete.")
+        (history.lastGap ?: -1) >= start) Text(tr("local_data_budget_options.partial_window_or_gaps_in_readings_recorded",
+            "Partial window or gaps in readings. Recorded bytes may be incomplete."))
 }

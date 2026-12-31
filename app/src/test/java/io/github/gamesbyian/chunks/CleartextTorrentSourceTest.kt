@@ -23,9 +23,9 @@ class CleartextTorrentSourceTest {
             "http://seed.example/rss/k=abc/a.torrent", "http://seed.example/d/aB3dEf9hJk2mNp5q/a.torrent",
             "http://seed.example/auth-key/a.torrent"))
             assertEquals(text, TorrentLinkCheck.Problem(TorrentLinkCheck.PRIVATE_HTTP), check(text))
-        assertEquals(TorrentLinkCheck.Problem(TorrentLinkCheck.CREDENTIALS), check("http://u:p@seed.example/a.torrent"))
+        assertEquals(TorrentLinkCheck.Problem(TorrentLinkCheck.CREDENTIALS, TorrentLinkCheck.Problem.Kind.CREDENTIALS), check("http://u:p@seed.example/a.torrent"))
         // Feeds, clipboard prefill and every other caller keep HTTPS.
-        assertEquals(TorrentLinkCheck.Problem(TorrentLinkCheck.PLAIN_HTTP),
+        assertEquals(TorrentLinkCheck.Problem(TorrentLinkCheck.PLAIN_HTTP, TorrentLinkCheck.Problem.Kind.PLAIN_HTTP),
             TorrentLinkCheck.inspect("http://seed.example/linux.torrent"))
     }
 

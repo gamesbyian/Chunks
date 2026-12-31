@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.storage.SftpSeedUpload
 import java.io.IOException
 import java.io.InputStream
 import net.schmizz.sshj.SSHClient
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One pinned account held in memory. Each connection follows the current SFTP routing choice; a changed choice ends it. */
 internal class SftpSession(
@@ -38,7 +39,7 @@ internal class SftpSession(
         val proxy = lease.route() ?: return@Route null
         val ip = proxy.resolve(host).single()
         SftpDelivery.Tunnel(ip, PinnedTorrentSocketFactory(setOf(ip), port, proxy) {
-            if (!lease.current() || !current.asBoolean) throw IOException("Route changed")
+            if (!lease.current() || !current.asBoolean) throw IOException(tr("common.route_changed", "Route changed"))
         })
     }
     val login = SftpDelivery.Login { ssh, user ->
@@ -84,7 +85,7 @@ internal object SftpReadRoutes {
 
     /** A separate connection as this sign-in. It ends with the sign-in. */
     fun connect(value: String, current: () -> Boolean): SSHClient {
-        val entry = signIns[value] ?: throw IOException("Sign in first")
+        val entry = signIns[value] ?: throw IOException(tr("common.sign_in_first", "Sign in first"))
         return entry.session.connect(current)
     }
 
@@ -116,16 +117,17 @@ internal object SftpReadRoutes {
 
     /** Separately confirmed: one new folder under this route's root, on its own connection. The read tree never writes. */
     fun upload(value: String, name: String, current: () -> Boolean): SftpSeedUpload {
-        val place = place(value) ?: throw IOException("Not an SFTP folder")
-        val entry = signIns[value] ?: throw IOException("Sign in first")
+        val place = place(value) ?: throw IOException(tr("sftp_read_routes.not_an_sftp_folder", "Not an SFTP folder"))
+        val entry = signIns[value] ?: throw IOException(tr("common.sign_in_first", "Sign in first"))
         return SftpSeedUpload({ entry.session.connect(current) }, place.root, name) { entry.session.live() && current() }
     }
 
     private object SignedOut : MappedTree {
         override fun root(): MappedTree.Node? = null
         override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing =
-            throw IOException("Sign in first")
-        override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream = throw IOException("Sign in first")
+            throw IOException(tr("common.sign_in_first", "Sign in first"))
+        override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream = throw IOException(tr("common.sign_in_first",
+            "Sign in first"))
     }
 }
 
@@ -135,7 +137,8 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
     var open by remember { mutableStateOf(saved != null) }
     if (!open) {
         OutlinedButton(onClick = { open = true }, enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp")) { Text("Use SFTP…") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp")) { Text(tr("sftp_read_routes.use_sftp",
+                "Use SFTP…")) }
         return
     }
     var server by remember { mutableStateOf(saved?.let { "${it.host}:${it.port}" } ?: suggested?.server.orEmpty()) }
@@ -148,24 +151,25 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("SFTP", style = MaterialTheme.typography.titleSmall)
         Text(if (saved == null && suggested?.needsPort == true)
-            "Enter the server port and host fingerprint shown by your provider."
-        else "Get the host fingerprint from your provider.", style = MaterialTheme.typography.bodySmall)
+            tr("sftp_read_routes.enter_the_server_port_and_host_fingerprint",
+                "Enter the server port and host fingerprint shown by your provider.")
+        else tr("sftp_read_routes.get_the_host_fingerprint_from_your_provider", "Get the host fingerprint from your provider."), style = MaterialTheme.typography.bodySmall)
         RestoredServerChoice(webDav = false, enabled) { restored ->
             SftpReadRoutes.place(restored.route)?.let {
                 server = "${it.host}:${it.port}"; user = it.user; pin = it.pin; folder = it.root; secret.useSaved(restored.password) }
         }
-        SftpField("Server or server:port", "server", server, enabled) { secret.moved(); server = it }
-        SftpField("SFTP account", "user", user, enabled) { secret.moved(); user = it }
-        SftpField("Host fingerprint (SHA256:…)", "pin", pin, enabled) { secret.moved(); pin = it }
-        SftpField("The same folder as SFTP shows it", "folder", folder, enabled) { folder = it }
-        SecretInput(secret, Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"), enabled, "SFTP password", 512)
+        SftpField(tr("common.server_or_server_port", "Server or server:port"), "server", server, enabled) { secret.moved(); server = it }
+        SftpField(tr("common.sftp_account", "SFTP account"), "user", user, enabled) { secret.moved(); user = it }
+        SftpField(tr("common.host_fingerprint_sha256", "Host fingerprint (SHA256:…)"), "pin", pin, enabled) { secret.moved(); pin = it }
+        SftpField(tr("sftp_read_routes.the_same_folder_as_sftp_shows_it", "The same folder as SFTP shows it"), "folder", folder, enabled) { folder = it }
+        SecretInput(secret, Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"), enabled, tr("common.sftp_password", "SFTP password"), 512)
         OutlinedButton(onClick = {
             val route = place?.let(SftpReadRoutes::encode)
             if (route != null && SftpReadRoutes.signIn(route, secret.use())) test(route, secret.use())
             secret.clear()
         }, enabled = enabled && place != null && !secret.isEmpty && remoteRoot.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp.test")) {
-            Text("Test & save")
+            Text(tr("common.test_save", "Test & save"))
         }
     }
 }

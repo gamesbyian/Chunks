@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.rpc.readTorrentDefinition
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * External Android .torrent entry point, separate from magnet URL handling.
@@ -81,8 +82,9 @@ internal object SharedTorrentDocument {
     }
 
     /** Remote clients keep their qualified v1 contract; a verified hybrid is refused before any request. */
-    const val REMOTE_HYBRID_REFUSED = "This client cannot add a BitTorrent v2 or hybrid document. " +
-        "Choose This device or a supported qBittorrent client. Nothing was sent."
+    val REMOTE_HYBRID_REFUSED: String get() = tr("shared_torrent_document.this_client_cannot_add_a_bittorrent_v2",
+        "This client cannot add a BitTorrent v2 or hybrid document. Choose This device or a supported qBittorrent client. Nothing was " +
+        "sent.")
 
     /** Legacy remote Add keeps the same strict v1 parser used by the stream fixtures. */
     suspend fun read(resolver: ContentResolver, uri: Uri): Reviewed {
@@ -103,7 +105,7 @@ internal object SharedTorrentDocument {
     ): PendingLocalAdd {
         val bytes = readPickedCandidate(resolver, uri, current)
         return withContext(Dispatchers.Default) {
-            if (!current()) throw IOException("Document review expired")
+            if (!current()) throw IOException(tr("shared_torrent_document.document_review_expired", "Document review expired"))
             prepare(TorrentMetainfoReader.reviewLocalFile(bytes), bytes)
         }
     }
@@ -112,13 +114,14 @@ internal object SharedTorrentDocument {
     suspend fun readPickedCandidate(
         resolver: ContentResolver, uri: Uri, current: () -> Boolean = { true }
     ): ByteArray {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only Android content documents are accepted" }
-        if (!current()) throw IOException("Document review expired")
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { tr("common.only_android_content_documents_are_accepted",
+            "Only Android content documents are accepted") }
+        if (!current()) throw IOException(tr("shared_torrent_document.document_review_expired", "Document review expired"))
         val bytes = ProviderDocumentRead.read<ByteArray?>(
             resolver, uri, unavailable = { null }, busy = { null }
         ) { input, read -> input.readTorrentDefinition(checkActive = read.checkActive) }
-            ?: throw IOException("The selected document is unavailable")
-        if (!current()) throw IOException("Document review expired")
+            ?: throw IOException(tr("shared_torrent_document.the_selected_document_is_unavailable", "The selected document is unavailable"))
+        if (!current()) throw IOException(tr("shared_torrent_document.document_review_expired", "Document review expired"))
         return bytes
     }
 

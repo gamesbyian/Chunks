@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.net.URI
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Some installations put secrets in a path. A clipboard origin has only the scheme, host and port. */
 internal fun connectionClipboardOrigin(endpoint: String): String? = try {
@@ -32,6 +33,6 @@ internal fun ConnectionOriginCopy(profileId: String, endpoint: String, authorize
         Text(origin, style = MaterialTheme.typography.bodySmall)
     }
     OutlinedButton(onClick = { clipboard.copy(origin) }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Copy connection origin")
+        Text(tr("connection_origin_copy.copy_connection_origin", "Copy connection origin"))
     }
 }

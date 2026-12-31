@@ -5,6 +5,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Finds files among many by any part of their paths. */
 internal object DeliveryFileFinder {
@@ -27,6 +28,6 @@ internal object DeliveryFileFinder {
     fun Field(count: Int, query: String, enabled: Boolean, change: (String) -> Unit) {
         if (!offered(count)) return
         OutlinedTextField(query, { change(it.take(MAX_QUERY)) }, enabled = enabled, singleLine = true,
-            label = { Text("Find in $count files") }, modifier = Modifier.fillMaxWidth().testTag("delivery.find"))
+            label = { Text(tr("delivery_file_finder.find_in_files", "Find in {count} files", count)) }, modifier = Modifier.fillMaxWidth().testTag("delivery.find"))
     }
 }

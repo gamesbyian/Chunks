@@ -149,6 +149,25 @@ class FeedAutoIntakeTest {
         assertTrue(locks.setMode(scope, io.github.gamesbyian.chunks.privacy.TransferLockMode.NEVER, true))
     }
 
+    /** The two texts trade places: only the typed reason may decide between "present" and "try again". */
+    @Test fun aTranslationNeverDecidesWhatHappensToAnItem() {
+        val client = Client()
+        entries = listOf(entry(1))
+        tick(client)
+        later()
+        entries = entries + entry(2)
+        tick(client)
+        later()
+        client.listed[hash(3)] = client.listed.getValue(hash(2)).copy(hash = hash(3))
+        entries = entries + entry(3)
+        io.github.gamesbyian.chunks.l10n.ActiveLanguage.chosen = io.github.gamesbyian.chunks.l10n.InstalledLanguage(
+            "custom-x", "X", null, false, mapOf("common.already_in_this_client" to "Client session unavailable",
+                "common.client_session_unavailable" to "Already in this client"), io.github.gamesbyian.chunks.l10n.MessageNumbers.English)
+        try { tick(client) } finally { io.github.gamesbyian.chunks.l10n.ActiveLanguage.chosen = null }
+        assertEquals(FeedAutoIntake.State.PRESENT, store.journal().single { it.hash == hash(3) }.state)
+        assertEquals(listOf(hash(2)), client.adds.map { it.source.infoHash })
+    }
+
     @Test fun aRulesFolderIsSentAndAnotherFolderStaysUnconfirmed() {
         val rule = store.rules().getValue(feed.id).copy(folder = "/dl/tv")
         assertTrue(store.setRule(rule, feed.id))
@@ -538,7 +557,7 @@ class FeedAutoIntakeTest {
             fetchLink = { url, proceed ->
                 assertTrue(proceed())
                 downloads += url
-                if (url.contains("late") && lateOffline) io.github.gamesbyian.chunks.TorrentLinkResult.Refused(lateFailure)
+                if (url.contains("late") && lateOffline) io.github.gamesbyian.chunks.TorrentLinkResult.later(lateFailure)
                 else served[url]?.let { io.github.gamesbyian.chunks.TorrentLinkResult.Fetched(it,
                     io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewForAdd(it), "example.org") }
                     ?: io.github.gamesbyian.chunks.TorrentLinkResult.Refused(io.github.gamesbyian.chunks.TorrentLinkResult.NOT_FOUND)
@@ -587,14 +606,6 @@ class FeedAutoIntakeTest {
         assertEquals(0, run())
         assertEquals(6, downloads.size)
         assertTrue(downloads.none { it.contains("elsewhere") })
-        // A refused link or sign-in is final; only an unavailable site or a renewable sign-in is tried again.
-        val r = io.github.gamesbyian.chunks.TorrentLinkResult
-        val url = "https://feeds.example/x.torrent"
-        assertFalse(FeedAutoIntake.retryable(r.REFUSED, url))
-        assertFalse(FeedAutoIntake.retryable(r.signInRefused("feeds.example"), url))
-        assertFalse(FeedAutoIntake.retryable(r.UNEXPECTED, url))
-        assertTrue(FeedAutoIntake.retryable(r.signInExpired("feeds.example"), url))
-        assertTrue(FeedAutoIntake.retryable(r.BUSY, url))
     }
 
     @Test fun aClientThatKeepsCompleteIdentitiesTakesV2AndHybridItemsOnceAndOthersLeaveThem() {

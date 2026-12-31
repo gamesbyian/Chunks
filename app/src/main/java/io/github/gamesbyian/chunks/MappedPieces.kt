@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
 import io.github.gamesbyian.chunks.rpc.TorrentV2Piece
 import java.io.IOException
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One piece at a time: name it, feed its bytes in order, then ask whether they are the torrent's. */
 internal interface PieceSum {
@@ -163,7 +164,8 @@ internal fun MappedPieces.checkedReader(
                 val length = minOf(pieceLength, (count - at).toLong()).toInt()
                 sum.begin(((start + at) / pieceLength).toInt())
                 sum.update(bytes, at, length)
-                if (!sum.matches() && !unproven(((start + at) / pieceLength).toInt())) throw IOException("Mapped piece changed")
+                if (!sum.matches() && !unproven(((start + at) / pieceLength).toInt())) throw IOException(tr("common.mapped_piece_changed",
+                    "Mapped piece changed"))
                 at += length
             }
         } else {
@@ -186,11 +188,12 @@ internal fun MappedPieces.checkedReader(
                     }
                 }, null, check)
                 if (position % block != 0L) fresh[position - position % block] = sha.digest()
-                if (!sum.matches() && !unproven(piece.toInt())) throw IOException("Mapped piece changed")
+                if (!sum.matches() && !unproven(piece.toInt())) throw IOException(tr("common.mapped_piece_changed", "Mapped piece changed"))
                 witnesses += fresh
             }
             read(start, count.toLong(), null, bytes, check)
-            if (!sha.digest(bytes).contentEquals(witnesses[start])) throw IOException("Mapped piece changed")
+            if (!sha.digest(bytes).contentEquals(witnesses[start])) throw IOException(tr("common.mapped_piece_changed",
+                "Mapped piece changed"))
         }
         bytes
     }

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 import io.github.gamesbyian.chunks.model.PieceGridRanges
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A bounded grouping of the client's native piece statuses, in exact piece order. */
 internal data class ReportedPieceMap(
@@ -51,7 +52,8 @@ internal data class ReportedPieceMap(
         }
 
         fun group(pieceCount: Int, reportsAvailability: Boolean = false, read: (Int) -> Int): ReportedPieceMap {
-            if (pieceCount !in 1..MAX_PIECES) throw IOException("Native piece count exceeds the review bounds")
+            if (pieceCount !in 1..MAX_PIECES) throw IOException(tr("rpc.reported_piece_map.native_piece_count_exceeds_the_review_bounds",
+                "Native piece count exceeds the review bounds"))
             val ranges = List(PieceGridRanges.count(pieceCount)) { cell ->
                 val start = PieceGridRanges.boundary(pieceCount, cell)
                 val end = PieceGridRanges.boundary(pieceCount, cell + 1)
@@ -59,7 +61,8 @@ internal data class ReportedPieceMap(
                 for (index in start until end) {
                     val state = read(index)
                     if (state !in 0..2 && !(reportsAvailability && state == 3))
-                        throw IOException("The client returned an unknown piece state")
+                        throw IOException(tr("rpc.reported_piece_map.the_client_returned_an_unknown_piece_state",
+                            "The client returned an unknown piece state"))
                     counts[state]++
                 }
                 Range(start, end - start, counts[0] + counts[3], counts[1], counts[2], counts[3])

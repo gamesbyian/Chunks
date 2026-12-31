@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A list-only view of a client that has no typed command client (aria2), built from the same authenticated, identity-checked
@@ -42,7 +43,8 @@ internal class InventoryReadClient(
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean): Unit = refuse()
     override suspend fun recheck(hash: String): Unit = refuse()
 
-    private fun refuse(): Nothing = throw ClientRefusedException("This client is read here only")
+    private fun refuse(): Nothing = throw ClientRefusedException(tr("media.inventory_read_client.this_client_is_read_here_only",
+        "This client is read here only"))
 
     companion object {
         /** A transfer still waiting for its metadata is left out: its name, size and files are not known yet. */

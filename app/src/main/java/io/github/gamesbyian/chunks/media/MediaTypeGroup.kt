@@ -1,13 +1,17 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+
 /**
  * The broad kinds a person browses transfers by. Adult content has no group of its own: it is only
  * ever shown under "Any type", never counted or offered as a choice.
  */
-enum class MediaTypeGroup(val label: String) {
-    MOVIES("Movies"), TV("TV"), VIDEO("Other video"), MUSIC("Music"), AUDIOBOOKS("Audiobooks"),
-    BOOKS("Books"), COMICS("Comics"), MAGAZINES("Magazines"), GAMES("Games"), SOFTWARE("Software"),
-    DISC_IMAGES("Disc images"), ARCHIVES("Archives"), DOCUMENTS("Documents"), IMAGES("Images"), OTHER("Other");
+enum class MediaTypeGroup(private val labelMessage: Message) {
+    MOVIES(message("common.movies", "Movies")), TV(Message { "TV" }), VIDEO(message("media.media_type_group.other_video", "Other video")), MUSIC(message("common.music", "Music")), AUDIOBOOKS(message("media.media_type_group.audiobooks", "Audiobooks")),
+    BOOKS(message("common.books", "Books")), COMICS(message("common.comics", "Comics")), MAGAZINES(message("common.magazines", "Magazines")), GAMES(message("common.games", "Games")), SOFTWARE(message("common.software", "Software")),
+    DISC_IMAGES(message("media.media_type_group.disc_images", "Disc images")), ARCHIVES(message("media.media_type_group.archives", "Archives")), DOCUMENTS(message("media.media_type_group.documents", "Documents")), IMAGES(message("common.images", "Images")), OTHER(message("common.other", "Other"));
+    val label: String get() = labelMessage.text
 
     companion object {
         fun of(kind: MediaKind): MediaTypeGroup? = when (kind) {

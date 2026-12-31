@@ -30,6 +30,7 @@ import io.github.gamesbyian.chunks.rpc.ProxySignInSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Sign-ins for proxies, each sealed on this device and readable only for the exact proxy it was saved for. */
 internal class ProxySignInStore internal constructor(context: Context, private val keys: SealingKeys) : ProxySignInSource {
@@ -80,8 +81,12 @@ internal fun ProxySignInSection(endpoints: List<String>, enabled: Boolean,
     LaunchedEffect(store, endpoints, revision) {
         saved = withContext(Dispatchers.IO) {
             store.endpoints().associateWith { endpoint -> when (val found = store.lookup(endpoint)) {
-                is ProxySignInLookup.Saved -> "Signs in to $endpoint as ${found.signIn.user}."
-                else -> "The sign-in for $endpoint cannot be read, so that proxy is not used. Remove it or save a new one."
+                is ProxySignInLookup.Saved -> tr("proxy_sign_in_store.signs_in_to_as",
+                    "Signs in to {endpoint} as {user}.",
+                    endpoint, found.signIn.user)
+                else -> tr("proxy_sign_in_store.the_sign_in_for_cannot_be_read",
+                    "The sign-in for {endpoint} cannot be read, so that proxy is not used. Remove it or save a new one.",
+                    endpoint)
             } }
         }
     }
@@ -100,8 +105,10 @@ internal fun ProxySignInSection(endpoints: List<String>, enabled: Boolean,
 private fun RemoveProxySignIn(endpoint: String, enabled: Boolean, store: ProxySignInStore, changed: () -> Unit) {
     val scope = rememberCoroutineScope()
     val confirmSensitive = rememberSensitiveActionGate()
-    TextButton(onClick = { confirmSensitive("Remove a saved sign-in") { scope.launch { withContext(Dispatchers.IO) { store.remove(endpoint) }; changed() } } },
-        enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove the saved sign-in for $endpoint") }
+    TextButton(onClick = { confirmSensitive(tr("common.remove_a_saved_sign_in", "Remove a saved sign-in")) { scope.launch { withContext(Dispatchers.IO) { store.remove(endpoint) }; changed() } } },
+        enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("proxy_sign_in_store.remove_the_saved_sign_in_for",
+            "Remove the saved sign-in for {endpoint}",
+            endpoint)) }
 }
 
 @Composable
@@ -116,32 +123,43 @@ private fun ProxySignInRow(endpoint: String, saved: String?, enabled: Boolean, s
     if (saved != null) RemoveProxySignIn(endpoint, enabled && !busy, store) { message = null; changed() }
     val confirmSensitive = rememberSensitiveActionGate()
     val toggle = { open = !open; password = ""; message = null }
-    TextButton(onClick = { if (!open && saved != null) confirmSensitive("Change a saved sign-in", toggle) else toggle() }, enabled = enabled && !busy,
+    TextButton(onClick = { if (!open && saved != null) confirmSensitive(tr("common.change_a_saved_sign_in", "Change a saved sign-in"), toggle) else toggle() }, enabled = enabled && !busy,
         modifier = Modifier.heightIn(min = 48.dp).testTag("$PROXY_SIGN_IN_TAG.open")) {
-        Text(when { open -> "Close sign-in"; saved != null -> "Change the sign-in for $endpoint"; else -> "$endpoint needs a sign-in" })
+        Text(when { open -> tr("proxy_sign_in_store.close_sign_in", "Close sign-in"); saved != null -> tr("proxy_sign_in_store.change_the_sign_in_for",
+            "Change the sign-in for {endpoint}",
+            endpoint); else -> tr("proxy_sign_in_store.needs_a_sign_in",
+            "{endpoint} needs a sign-in",
+            endpoint) })
     }
     if (open) {
-        Text("Saved encrypted on this device and sent only to this proxy. It reaches the proxy without encryption, so use a " +
-            "network you trust between this device and the proxy.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(user, { user = it.take(255); message = null }, label = { Text("Proxy user name") }, singleLine = true,
+        Text(tr("proxy_sign_in_store.saved_encrypted_on_this_device_and_sent",
+            "Saved encrypted on this device and sent only to this proxy. It reaches the proxy without encryption, so use a network " +
+            "you trust between this device and the proxy."), style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(user, { user = it.take(255); message = null }, label = { Text(tr("proxy_sign_in_store.proxy_user_name",
+            "Proxy user name")) }, singleLine = true,
             enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().testTag("$PROXY_SIGN_IN_TAG.user"))
-        SecurePasswordInput(password, { password = it.take(255); message = null }, label = "Proxy password", enabled = enabled && !busy,
+        SecurePasswordInput(password, { password = it.take(255); message = null }, label = tr("proxy_sign_in_store.proxy_password",
+            "Proxy password"), enabled = enabled && !busy,
             modifier = Modifier.testTag("$PROXY_SIGN_IN_TAG.password"))
         OutlinedButton(onClick = {
             val signIn = ProxySignIn.of(user, password)
-            if (signIn == null) message = "Enter a user name without a colon, and a password. Each can be up to 255 bytes."
+            if (signIn == null) message = tr("proxy_sign_in_store.enter_a_user_name_without_a_colon",
+                "Enter a user name without a colon, and a password. Each can be up to 255 bytes.")
             else {
                 busy = true
                 scope.launch {
                     val done = withContext(Dispatchers.IO) { store.save(endpoint, signIn) }
-                    message = if (done) "Sign-in saved. Check the proxy to confirm it is accepted." else "The sign-in could not be saved."
+                    message = if (done) tr("proxy_sign_in_store.sign_in_saved_check_the_proxy_to",
+                        "Sign-in saved. Check the proxy to confirm it is accepted.") else tr("proxy_sign_in_store.the_sign_in_could_not_be_saved",
+                        "The sign-in could not be saved.")
                     if (done) { open = false; user = ""; password = "" }
                     busy = false
                     changed()
                 }
             }
         }, enabled = enabled && !busy && user.isNotEmpty() && password.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROXY_SIGN_IN_TAG.save")) { Text("Save sign-in for this proxy") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROXY_SIGN_IN_TAG.save")) { Text(tr("proxy_sign_in_store.save_sign_in_for_this_proxy",
+                "Save sign-in for this proxy")) }
     }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }

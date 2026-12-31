@@ -7,20 +7,25 @@ import io.github.gamesbyian.chunks.storage.writeVerifiedRecord
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** The on-disk delivery receipt shared by Local delivery and remote folder copies. */
 internal object FolderDeliveryRecord {
-    enum class Phase(val label: String) {
-        WAITING("Waiting for the download to finish"), SENDING("Delivering"), RETRY("Will try again"),
-        SIGN_IN("Enter the password to continue"), DONE("Delivered and read back"), REVIEW("Needs review"),
-        ENDING("Removing the unfinished file")
+    enum class Phase(private val labelMessage: Message) {
+        WAITING(message("folder_delivery_record.waiting_for_the_download_to_finish", "Waiting for the download to finish")), SENDING(message("folder_delivery_record.delivering", "Delivering")), RETRY(message("folder_delivery_record.will_try_again",
+            "Will try again")),
+        SIGN_IN(message("folder_delivery_record.enter_the_password_to_continue", "Enter the password to continue")), DONE(message("folder_delivery_record.delivered_and_read_back", "Delivered and read back")), REVIEW(message("common.needs_review", "Needs review")),
+        ENDING(message("folder_delivery_record.removing_the_unfinished_file", "Removing the unfinished file"));
+        val label: String get() = labelMessage.text
     }
 
     /** Which of a transfer's wanted files are sent, by file name ending only. */
-    enum class Files(val label: String, private val endings: Set<String>?) {
-        ALL("All wanted files", null),
-        VIDEO("Only videos and subtitles", PlexNameAnalyzer.videoExtensions + PlexNameAnalyzer.subtitleExtensions),
-        MUSIC("Only music", setOf("mp3", "flac", "m4a", "m4b", "aac", "ogg", "oga", "opus", "wav", "aif", "aiff", "alac", "ape", "wv", "wma", "dsf", "dff"));
+    enum class Files(private val labelMessage: Message, private val endings: Set<String>?) {
+        ALL(message("folder_delivery_record.all_wanted_files", "All wanted files"), null),
+        VIDEO(message("folder_delivery_record.only_videos_and_subtitles", "Only videos and subtitles"), PlexNameAnalyzer.videoExtensions + PlexNameAnalyzer.subtitleExtensions),
+        MUSIC(message("folder_delivery_record.only_music", "Only music"), setOf("mp3", "flac", "m4a", "m4b", "aac", "ogg", "oga", "opus", "wav", "aif", "aiff", "alac", "ape", "wv", "wma", "dsf", "dff"));
+        val label: String get() = labelMessage.text
 
         fun takes(path: String) = endings == null || path.substringAfterLast('/').substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in endings
     }

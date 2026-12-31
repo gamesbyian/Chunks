@@ -28,6 +28,7 @@ import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Read-only 7z inspection from the exact current Local torrent and pieces. */
 internal object LocalSevenZipInventory {
@@ -102,17 +103,20 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                     }
                 }
             }
-        }) { GlyphLabel(R.drawable.chunks_glyph_archive, if (open) "Hide 7z archive review" else "Review 7z archive volumes…") }
+        }) { GlyphLabel(R.drawable.chunks_glyph_archive, if (open) tr("local_seven_zip_inventory_panel.hide_7z_archive_review",
+            "Hide 7z archive review") else tr("local_seven_zip_inventory_panel.review_7z_archive_volumes",
+            "Review 7z archive volumes…")) }
         val current = review
         if (!open) return@Column
         if (current == null) {
-            Text(if (busy) "Reading the transfer inventory…" else "Could not confirm a bounded, complete 7z inventory.",
+            Text(if (busy) tr("common.reading_the_transfer_inventory", "Reading the transfer inventory…") else tr("local_seven_zip_inventory_panel.could_not_confirm_a_bounded_complete_7z",
+                "Could not confirm a bounded, complete 7z inventory."),
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             return@Column
         }
         val candidate = current.groups.getOrNull(group)
         if (candidate == null) {
-            Text("No 7z archive names found.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("local_seven_zip_inventory_panel.no_7z_archive_names_found", "No 7z archive names found."), style = MaterialTheme.typography.bodySmall)
             return@Column
         }
         val reviewedSelection = selection
@@ -130,15 +134,21 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                 Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
             }
             OutlinedButton(onClick = { clipboard.copy(candidate.path) },
-                modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_copy, "Copy archive name") }
+                modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_copy, tr("local_seven_zip_inventory_panel.copy_archive_name",
+                    "Copy archive name")) }
         } else Text(candidate.path, style = MaterialTheme.typography.titleSmall, modifier = archiveName)
-        val volumes = "${candidate.files.size} verified volume" + if (candidate.files.size == 1) "" else "s"
+        val volumes = tr("local_seven_zip_inventory_panel.verified_volume",
+            "{filesCount} verified volume{filesCount, plural, one {} other {s}}",
+            candidate.files.size)
         // Large sets skip the in-memory header check; the isolated contents check decodes the whole archive.
         val large = candidate.canExtract && !candidate.canInspect
-        Text(if (!candidate.consecutive) "The listed names do not identify a consecutive set of up to 256 volumes."
-            else if (!candidate.canExtract) "Contents checks need wanted, completely verified volumes totalling at most 64 GiB."
-            else if (large) "$volumes · ${io.github.gamesbyian.chunks.model.Units.bytes(candidate.files.sumOf { it.sizeBytes })}. " +
-                "The contents check decodes the whole archive privately and can take several minutes."
+        Text(if (!candidate.consecutive) tr("local_seven_zip_inventory_panel.the_listed_names_do_not_identify_a",
+            "The listed names do not identify a consecutive set of up to 256 volumes.")
+            else if (!candidate.canExtract) tr("local_seven_zip_inventory_panel.contents_checks_need_wanted_completely_verified_volumes",
+                "Contents checks need wanted, completely verified volumes totalling at most 64 GiB.")
+            else if (large) tr("local_seven_zip_inventory_panel.the_contents_check_decodes_the_whole_archive",
+                "{volumes} · {unitsBytes}. The contents check decodes the whole archive privately and can take several minutes.",
+                volumes, io.github.gamesbyian.chunks.model.Units.bytes(candidate.files.sumOf { it.sizeBytes }))
             else volumes,
             style = MaterialTheme.typography.bodySmall)
         if (candidate.canInspect) OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
@@ -153,12 +163,18 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
                     busy = false
                 }
             }
-        }) { GlyphLabel(R.drawable.chunks_glyph_scan, if (busy) "Checking the 7z headers…" else "Check 7z headers") }
+        }) { GlyphLabel(R.drawable.chunks_glyph_scan, if (busy) tr("local_seven_zip_inventory_panel.checking_the_7z_headers",
+            "Checking the 7z headers…") else tr("local_seven_zip_inventory_panel.check_7z_headers",
+            "Check 7z headers")) }
         val status = when (headers) {
-            SevenZipVolumeReview.Header.CHECKED -> "Both header checksums match. Entry contents and passwords remain unverified."
-            SevenZipVolumeReview.Header.INCOMPLETE -> "The recorded header needs bytes beyond the listed volumes."
-            SevenZipVolumeReview.Header.INVALID -> "The 7z signature or a header checksum did not match."
-            SevenZipVolumeReview.Header.UNAVAILABLE -> "The exact source bytes or a supported header could not be confirmed."
+            SevenZipVolumeReview.Header.CHECKED -> tr("local_seven_zip_inventory_panel.both_header_checksums_match_entry_contents_and",
+                "Both header checksums match. Entry contents and passwords remain unverified.")
+            SevenZipVolumeReview.Header.INCOMPLETE -> tr("local_seven_zip_inventory_panel.the_recorded_header_needs_bytes_beyond_the",
+                "The recorded header needs bytes beyond the listed volumes.")
+            SevenZipVolumeReview.Header.INVALID -> tr("local_seven_zip_inventory_panel.the_7z_signature_or_a_header_checksum",
+                "The 7z signature or a header checksum did not match.")
+            SevenZipVolumeReview.Header.UNAVAILABLE -> tr("local_seven_zip_inventory_panel.the_exact_source_bytes_or_a_supported",
+                "The exact source bytes or a supported header could not be confirmed.")
             null -> null
         }
         status?.let {
@@ -174,24 +190,26 @@ internal fun LocalSevenZipInventoryPanel(infoHash: String, engine: () -> LocalDe
         }
         androidx.compose.runtime.key(current) {
             LocalArchiveAutomaticApproval(current.hash, current.place, current.token, current.full, engine,
-                "Automatic extraction verifies each complete 7z set that needs no password and saves the supported files " +
-                    "at its top level, under their exact names, when Auto-extract archives is on.")
+                tr("local_seven_zip_inventory_panel.automatic_extraction_verifies_each_complete_7z_set",
+                    "Automatic extraction verifies each complete 7z set that needs no password and saves the supported files at its " +
+                    "top level, under their exact names, when Auto-extract archives is on."))
         }
         if (candidate.canExtract)
             LocalArchiveSourceCleanupAction(LocalArchiveSourceCleanup.Origin.SevenZip(current, candidate), engine)
         if (current.groups.size > 1) {
-            Text("Archive ${group + 1} of ${current.groups.size}", style = MaterialTheme.typography.bodySmall)
+            Text(tr("local_seven_zip_inventory_panel.archive_of", "Archive {group} of {groupsCount}", group + 1, current.groups.size), style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy && group > 0, onClick = {
                     selection = Any()
                     group--
                 },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous archive") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_seven_zip_inventory_panel.previous_archive",
+                        "Previous archive")) }
                 OutlinedButton(enabled = !busy && group < current.groups.lastIndex, onClick = {
                     selection = Any()
                     group++
                 },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Next archive") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_seven_zip_inventory_panel.next_archive", "Next archive")) }
             }
         }
     }

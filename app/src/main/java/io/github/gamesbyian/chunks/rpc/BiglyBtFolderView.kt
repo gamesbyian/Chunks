@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One BiglyBT job for the shared rename and folder workflows. For a job with several files BiglyBT reports the folder
@@ -33,7 +34,8 @@ internal class BiglyBtFolderView(
         return row(job, if (own(job, now.reportedFiles(job)) == null) folder else folder?.trimEnd('/')?.substringBeforeLast('/'))
     }
 
-    private fun mine(hash: String) { if (hash != this.hash) throw ClientRefusedException("Unavailable for this BiglyBT registration") }
+    private fun mine(hash: String) { if (hash != this.hash) throw ClientRefusedException(tr("common.unavailable_for_this_biglybt_registration",
+        "Unavailable for this BiglyBT registration")) }
 
     override suspend fun torrent(hash: String): ClientTorrent? {
         mine(hash)
@@ -54,7 +56,8 @@ internal class BiglyBtFolderView(
     override val renamesFiles get() = true
     override val renamesInnerFolders get() = false
     override suspend fun renameProblem(): String? =
-        if (target.bothRateLimitsOff) null else "BiglyBT would clear this transfer's own speed limits. Turn them off first"
+        if (target.bothRateLimitsOff) null else tr("rpc.bigly_bt_folder_view.biglybt_would_clear_this_transfers_own_speed",
+            "BiglyBT would clear this transfer's own speed limits. Turn them off first")
 
     /** The plugin cannot list a folder. Both rename requests below leave a file that already has the new name alone. */
     override suspend fun showsOnlyFirst(existing: String, absent: String): Boolean {
@@ -79,7 +82,8 @@ internal class BiglyBtFolderView(
             return
         }
         val folder = own(target, client.reportedFiles(hash))
-        if (folder == null || folder != change.from) throw ClientRefusedException("BiglyBT can rename only the folder of the whole transfer")
+        if (folder == null || folder != change.from) throw ClientRefusedException(tr("rpc.bigly_bt_folder_view.biglybt_can_rename_only_the_folder_of",
+            "BiglyBT can rename only the folder of the whole transfer"))
         val lost = try { reports.renameFolder(target, change.name); return }
             catch (cancel: CancellationException) { throw cancel }
             catch (refused: ClientRefusedException) { throw refused }
@@ -93,21 +97,24 @@ internal class BiglyBtFolderView(
     }
 
     private fun kept(): Nothing =
-        throw ClientRefusedException("BiglyBT kept the old name. Something may already have the new one")
+        throw ClientRefusedException(tr("rpc.bigly_bt_folder_view.biglybt_kept_the_old_name_something_may",
+            "BiglyBT kept the old name. Something may already have the new one"))
 
     override suspend fun moveFilesProblem(hash: String): String? = if (own(target, client.reportedFiles(hash)) != null) null
         else SINGLE_FILE_MOVE_REFUSAL
 
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) {
         mine(hash)
-        if (!moveData && !target.notRunning) throw ClientRefusedException("Stop the transfer before you choose its folder")
+        if (!moveData && !target.notRunning) throw ClientRefusedException(tr("rpc.bigly_bt_folder_view.stop_the_transfer_before_you_choose_its",
+            "Stop the transfer before you choose its folder"))
         val folder = own(target, client.reportedFiles(hash))
         if (moveData && folder == null) throw ClientRefusedException(SINGLE_FILE_MOVE_REFUSAL)
         reports.setFolder(target, if (folder == null) directory else directory.trimEnd('/') + "/" + folder, moveData)
     }
     private companion object {
-        const val SINGLE_FILE_MOVE_REFUSAL =
-            "For a transfer of one file, BiglyBT can lose the file when the new folder already has one with that name, " +
-                "so Chunks does not ask it to move one."
+        val SINGLE_FILE_MOVE_REFUSAL: String get() =
+            tr("rpc.bigly_bt_folder_view.for_a_transfer_of_one_file_biglybt",
+                "For a transfer of one file, BiglyBT can lose the file when the new folder already has one with that name, so Chunks " +
+                "does not ask it to move one.")
     }
 }

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.seeding
 
 import io.github.gamesbyian.chunks.seeding.SeedingRuleEngine.TrackerChoice
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * MF31 "Check conflicts" against current transfers: what a draft rule would do to the transfers one
@@ -71,26 +72,46 @@ object SeedingRuleDryRun {
     /** Plain summary; counts only, never torrent names, tracker URLs or passkeys. */
     fun describe(result: Result, environmentLabel: String): List<String> {
         fun n(count: Int, one: String, many: String = one + "s") = "$count ${if (count == 1) one else many}"
-        val lines = mutableListOf("Checked ${n(result.checked, "transfer")} on $environmentLabel now.")
-        if (result.matching == 0) lines += "None of them match this rule."
+        val lines = mutableListOf(tr("seeding.seeding_rule_dry_run.checked_on_now",
+            "Checked {n} on {environmentLabel} now.",
+            n(result.checked, "transfer"), environmentLabel))
+        if (result.matching == 0) lines += tr("seeding.seeding_rule_dry_run.none_of_them_match_this_rule", "None of them match this rule.")
         else {
-            lines += "${n(result.matching, "transfer")} ${if (result.matching == 1) "matches" else "match"} this rule."
+            lines += tr("seeding.seeding_rule_dry_run.matches_this_rule",
+                "{n} {matching, plural, one {matches} other {match}} this rule.",
+                n(result.matching, "transfer"), result.matching)
             if (result.wouldApply > 0) {
                 val parts = listOfNotNull(
-                    result.differentLimits.takeIf { it > 0 }?.let { "$it currently ${if (it == 1) "has" else "have"} different limits" },
-                    result.sameLimits.takeIf { it > 0 }?.let { "$it already ${if (it == 1) "has" else "have"} these limits" },
-                    result.unmanaged.takeIf { it > 0 }?.let { "$it ${if (it == 1) "was" else "were"} added before seeding rules were on, so Chunks doesn't manage ${if (it == 1) "it" else "them"}" },
-                    result.notYetAssigned.takeIf { it > 0 }?.let { "$it ${if (it == 1) "has" else "have"} no limits recorded yet" })
-                lines += "This rule would apply to ${result.wouldApply} if ${if (result.wouldApply == 1) "it were" else "they were"} added after saving" +
-                    (if (parts.isEmpty()) "." else ": " + parts.joinToString("; ") + ".")
+                    result.differentLimits.takeIf { it > 0 }?.let { tr("seeding.seeding_rule_dry_run.currently_has_different_limits",
+                        "{value} currently {value, plural, one {has} other {have}} different limits",
+                        it) },
+                    result.sameLimits.takeIf { it > 0 }?.let { tr("seeding.seeding_rule_dry_run.already_has_these_limits",
+                        "{value} already {value, plural, one {has} other {have}} these limits",
+                        it) },
+                    result.unmanaged.takeIf { it > 0 }?.let { tr("seeding.seeding_rule_dry_run.was_added_before_seeding_rules_were_on",
+                        "{value} {value, plural, one {was} other {were}} added before seeding rules were on, so Chunks doesn't manage " +
+                        "{value, plural, one {it} other {them}}",
+                        it) },
+                    result.notYetAssigned.takeIf { it > 0 }?.let { tr("seeding.seeding_rule_dry_run.has_no_limits_recorded_yet",
+                        "{value} {value, plural, one {has} other {have}} no limits recorded yet",
+                        it) })
+                lines += tr("seeding.seeding_rule_dry_run.this_rule_would_apply_to_if_it",
+                    "This rule would apply to {wouldApply} if {wouldApply, plural, one {it were} other {they were}} added after " +
+                    "saving{detail}",
+                    result.wouldApply, (if (parts.isEmpty()) "." else ": " + parts.joinToString("; ") + "."))
             }
             result.takenBy.forEach { (name, count) ->
-                lines += "“$name” is earlier in your saved order, so it would apply to $count of them instead."
+                lines += tr("seeding.seeding_rule_dry_run.is_earlier_in_your_saved_order_so",
+                    "“{name}” is earlier in your saved order, so it would apply to {count} of them instead.",
+                    name, count)
             }
         }
-        if (result.pending > 0) lines += "${n(result.pending, "transfer")} ${if (result.pending == 1) "is" else "are"} still " +
-            "fetching tracker details, so ${if (result.pending == 1) "it" else "they"} can't be checked yet."
-        lines += "Nothing was changed. Existing transfers keep the limits they were given."
+        if (result.pending > 0) lines += tr("seeding.seeding_rule_dry_run.is_still_fetching_tracker_details_so_it",
+            "{n} {pending, plural, one {is} other {are}} still fetching tracker details, so {pending, plural, one {it} other {they}} " +
+            "can't be checked yet.",
+            n(result.pending, "transfer"), result.pending)
+        lines += tr("seeding.seeding_rule_dry_run.nothing_was_changed_existing_transfers_keep_the",
+            "Nothing was changed. Existing transfers keep the limits they were given.")
         return lines
     }
 }

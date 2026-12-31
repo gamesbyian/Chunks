@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Process-memory only: a lost request after process death simply keeps the original. */
 internal class OriginalDeletionRequest(
@@ -29,11 +30,16 @@ internal enum class OriginalDeletionOutcome { DELETED, CHANGED, REFUSED, UNCONFI
 
 internal fun originalDeletionMessage(outcome: OriginalDeletionOutcome, archived: Boolean = false): String = when (outcome) {
     OriginalDeletionOutcome.DELETED -> if (archived)
-        "The original .torrent file was moved into Chunks: its archived copy stays and the original was removed."
-        else "The original .torrent file was deleted. The transfer and its downloaded files are unchanged."
-    OriginalDeletionOutcome.CHANGED -> "The original .torrent changed or couldn't be read, so Chunks kept it."
-    OriginalDeletionOutcome.REFUSED -> "Android didn't allow Chunks to delete the original .torrent. It was kept."
-    OriginalDeletionOutcome.UNCONFIRMED -> "Chunks couldn't confirm deletion. Check your Files app; Chunks won't retry automatically."
+        tr("original_torrent_documents.the_original_torrent_file_was_moved_into",
+            "The original .torrent file was moved into Chunks: its archived copy stays and the original was removed.")
+        else tr("original_torrent_documents.the_original_torrent_file_was_deleted_the",
+            "The original .torrent file was deleted. The transfer and its downloaded files are unchanged.")
+    OriginalDeletionOutcome.CHANGED -> tr("original_torrent_documents.the_original_torrent_changed_or_couldnt_be",
+        "The original .torrent changed or couldn't be read, so Chunks kept it.")
+    OriginalDeletionOutcome.REFUSED -> tr("original_torrent_documents.android_didnt_allow_chunks_to_delete_the",
+        "Android didn't allow Chunks to delete the original .torrent. It was kept.")
+    OriginalDeletionOutcome.UNCONFIRMED -> tr("original_torrent_documents.chunks_couldnt_confirm_deletion_check_your_files",
+        "Chunks couldn't confirm deletion. Check your Files app; Chunks won't retry automatically.")
 }
 
 internal object OriginalTorrentDocuments {
@@ -55,7 +61,8 @@ internal object OriginalTorrentDocuments {
     /** Display name only, for the confirmation; never logged or persisted. */
     fun displayName(resolver: ContentResolver, document: Uri): String = try {
         resolver.openableDocumentName(document)
-    } catch (_: Exception) { null }?.takeIf { it.isNotBlank() }?.take(160) ?: "this .torrent file"
+    } catch (_: Exception) { null }?.takeIf { it.isNotBlank() }?.take(160) ?: tr("original_torrent_documents.this_torrent_file",
+        "this .torrent file")
 
     /**
      * Deletes exactly the reviewed document, only after its bytes still match the

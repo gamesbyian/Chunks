@@ -27,6 +27,9 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O093 / F12.08: opt-in automatic handoff of completed transfers on one saved typed client to one Sonarr or Radarr.
@@ -112,21 +115,28 @@ internal object CompletionHandoff {
         override fun toString() = "Transfer match (redacted)"
     }
 
-    enum class State(val wire: String, val description: String, val open: Boolean = false) {
-        SENDING("sending", "Sending", open = true),
-        ACCEPTED("accepted", "Scan accepted, not yet finished"),
-        COMPLETED("completed", "Scan finished"),
-        FAILED("failed", "Scan failed. Not sent again"),
-        REFUSED("refused", "Refused by the manager. Not sent again"),
-        DELIVERED("delivered", "Receiver acknowledged"),
-        UNACKNOWLEDGED("unacknowledged", "Receiver did not acknowledge. Not sent again"),
-        EARLIER("earlier", "Already requested earlier for this folder"),
-        UNMAPPED("unmapped", "Not sent: outside the mapped folder"),
-        CONDITIONS("conditions", "Not sent: the conditions were not met"),
-        UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the manager", open = true),
-        NOTIFIED("notified", "Notified on this device"),
-        COLLECTED("collected", "Added to the Collection"),
-        PLEX_ACCEPTED("plex_accepted", "Plex accepted the scan request. Plex does not report its result")
+    enum class State(val wire: String, private val descriptionMessage: Message, val open: Boolean = false) {
+        SENDING("sending", message("media.completion_handoff.sending", "Sending"), open = true),
+        ACCEPTED("accepted", message("media.completion_handoff.scan_accepted_not_yet_finished", "Scan accepted, not yet finished")),
+        COMPLETED("completed", message("media.completion_handoff.scan_finished", "Scan finished")),
+        FAILED("failed", message("media.completion_handoff.scan_failed_not_sent_again", "Scan failed. Not sent again")),
+        REFUSED("refused", message("media.completion_handoff.refused_by_the_manager_not_sent_again",
+            "Refused by the manager. Not sent again")),
+        DELIVERED("delivered", message("media.completion_handoff.receiver_acknowledged", "Receiver acknowledged")),
+        UNACKNOWLEDGED("unacknowledged", message("media.completion_handoff.receiver_did_not_acknowledge_not_sent_again",
+            "Receiver did not acknowledge. Not sent again")),
+        EARLIER("earlier", message("media.completion_handoff.already_requested_earlier_for_this_folder",
+            "Already requested earlier for this folder")),
+        UNMAPPED("unmapped", message("media.completion_handoff.not_sent_outside_the_mapped_folder", "Not sent: outside the mapped folder")),
+        CONDITIONS("conditions", message("media.completion_handoff.not_sent_the_conditions_were_not_met",
+            "Not sent: the conditions were not met")),
+        UNCERTAIN("uncertain", message("media.completion_handoff.not_confirmed_not_sent_again_check_the",
+            "Not confirmed. Not sent again; check the manager"), open = true),
+        NOTIFIED("notified", message("media.completion_handoff.notified_on_this_device", "Notified on this device")),
+        COLLECTED("collected", message("media.completion_handoff.added_to_the_collection", "Added to the Collection")),
+        PLEX_ACCEPTED("plex_accepted", message("media.completion_handoff.plex_accepted_the_scan_request_plex_does",
+            "Plex accepted the scan request. Plex does not report its result"));
+        val description: String get() = descriptionMessage.text
     }
 
     data class Record(val key: String, val ruleId: String, val hash: String, val state: State, val atMillis: Long,
@@ -606,7 +616,8 @@ internal object CompletionHandoff {
                 if (known == null) {
                     // First check: what is complete now is recorded, not handed off.
                     store.advance(rule, if (initialKnown.size <= MAX_KNOWN) rule.copy(known = initialKnown)
-                        else rule.copy(lastIssue = "This client lists too many completed transfers.", nextDueMillis = clock() + MAX_RETRY_MS))
+                        else rule.copy(lastIssue = tr("media.completion_handoff.this_client_lists_too_many_completed_transfers",
+                            "This client lists too many completed transfers."), nextDueMillis = clock() + MAX_RETRY_MS))
                     continue
                 }
                 val handled = mutableSetOf<String>()
@@ -627,7 +638,8 @@ internal object CompletionHandoff {
                     }
                     // The client did not report a folder: nothing is known yet, so nothing is recorded.
                     if (t.downloadDirectory == null && rule.clientRoot.isNotEmpty()) continue
-                    if (matched == null) { issue = "The client did not report labels, so nothing was done. Chunks tries again later."; break }
+                    if (matched == null) { issue = tr("media.completion_handoff.the_client_did_not_report_labels_so",
+                        "The client did not report labels, so nothing was done. Chunks tries again later."); break }
                     if (!matched) { handled += t.recordId; continue }
                     val at = clock()
                     val initial = Record(recordKey(rule.id, t.recordId), rule.id, t.recordId, State.SENDING, at,
@@ -644,7 +656,8 @@ internal object CompletionHandoff {
                         continue
                     }
                     val apiKey = secretOf(rule)
-                    if (apiKey == null) { issue = "The saved API key cannot be opened. Change this rule and enter it again."; break }
+                    if (apiKey == null) { issue = tr("media.completion_handoff.the_saved_api_key_cannot_be_opened",
+                        "The saved API key cannot be opened. Change this rule and enter it again."); break }
                     // Zero is outside the command ID space. This only permits comparing an unacknowledged path.
                     val record = if (rule.kind == null) initial else initial.copy(
                         scanBinding = scanBinding(rule, initial.key, 0, path))
@@ -724,7 +737,8 @@ internal object CompletionHandoff {
                 val secret = secretOf(rule)
                 if (secret == null) {
                     known -= row.hash
-                    save(known, "The saved signing secret cannot be opened. Change this webhook and enter it again.")
+                    save(known, tr("media.completion_handoff.the_saved_signing_secret_cannot_be_opened",
+                        "The saved signing secret cannot be opened. Change this webhook and enter it again."))
                     return attempted
                 }
                 if (!save(known)) return attempted
@@ -803,7 +817,8 @@ internal object CompletionHandoff {
                         continue
                     }
                     val secret = secretOf(rule)
-                    if (secret == null) { issue = "The saved signing secret cannot be opened. Change this webhook and enter it again."; break }
+                    if (secret == null) { issue = tr("media.completion_handoff.the_saved_signing_secret_cannot_be_opened",
+                        "The saved signing secret cannot be opened. Change this webhook and enter it again."); break }
                     if (!inFlight.add(record.key)) continue
                     try {
                         if (!store.begin(record)) { issue = OPEN_LIMIT; break }
@@ -882,7 +897,8 @@ internal object CompletionHandoff {
                 if (dispatched) store.settle(record.key, State.UNCERTAIN, clock(), null) else store.withdraw(record)
                 throw cancel
             } catch (_: Exception) {
-                if (!dispatched) { store.withdraw(record); return "The handoff could not be prepared." }
+                if (!dispatched) { store.withdraw(record); return tr("media.completion_handoff.the_handoff_could_not_be_prepared",
+                    "The handoff could not be prepared.") }
                 MediaManagerImport.Outcome.Uncertain
             }
             when (outcome) {
@@ -934,7 +950,8 @@ internal object CompletionHandoff {
                 if (dispatched) store.settle(record.key, State.UNCERTAIN, clock(), null) else store.withdraw(record)
                 throw cancel
             } catch (_: Exception) {
-                if (!dispatched) { store.withdraw(record); return "The handoff could not be prepared." }
+                if (!dispatched) { store.withdraw(record); return tr("media.completion_handoff.the_handoff_could_not_be_prepared",
+                    "The handoff could not be prepared.") }
                 PlexLibraryScan.Outcome.Uncertain
             }
             when (outcome) {
@@ -995,13 +1012,20 @@ internal object CompletionHandoff {
     }
 
     private const val STOPPED = "\u0000stopped"
-    private const val NOTICE_BLOCKED = "Android is not showing Chunks notifications now. Allow them in Options, Notifications."
-    private const val COLLECTION_FAILED = "The Collection could not be saved. Chunks tries again later."
-    private const val NO_ANSWER = "The receiver's address could not be resolved now. Chunks tries again later."
-    private const val BLOCKED = "The request was blocked before sending. Chunks tries again later."
-    private const val ADDRESS_CHANGED = "The receiver's address changed or is no longer public. Remove and set up this webhook again."
-    private const val CLIENT_CHANGED = "The saved client now points at a different address or account. Change this rule to confirm it, or remove it."
-    private const val OPEN_LIMIT = "Could not reserve a handoff. Check unconfirmed records and the history limit."
+    private val NOTICE_BLOCKED: String get() = tr("media.completion_handoff.android_is_not_showing_chunks_notifications_now",
+        "Android is not showing Chunks notifications now. Allow them in Options, Notifications.")
+    private val COLLECTION_FAILED: String get() = tr("media.completion_handoff.the_collection_could_not_be_saved_chunks",
+        "The Collection could not be saved. Chunks tries again later.")
+    private val NO_ANSWER: String get() = tr("media.completion_handoff.the_receivers_address_could_not_be_resolved",
+        "The receiver's address could not be resolved now. Chunks tries again later.")
+    private val BLOCKED: String get() = tr("media.completion_handoff.the_request_was_blocked_before_sending_chunks",
+        "The request was blocked before sending. Chunks tries again later.")
+    private val ADDRESS_CHANGED: String get() = tr("media.completion_handoff.the_receivers_address_changed_or_is_no",
+        "The receiver's address changed or is no longer public. Remove and set up this webhook again.")
+    private val CLIENT_CHANGED: String get() = tr("media.completion_handoff.the_saved_client_now_points_at_a",
+        "The saved client now points at a different address or account. Change this rule to confirm it, or remove it.")
+    private val OPEN_LIMIT: String get() = tr("media.completion_handoff.could_not_reserve_a_handoff_check_unconfirmed",
+        "Could not reserve a handoff. Check unconfirmed records and the history limit.")
 
     fun runner(context: Context) = Runner(Store(context), { kind ->
         MediaManagerImport(kind, receipts = MediaManagerImport.Receipts.forApp(context))

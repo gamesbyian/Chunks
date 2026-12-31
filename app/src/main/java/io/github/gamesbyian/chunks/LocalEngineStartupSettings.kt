@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.engine.LocalRateLimits
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * An engine is not publishable until both saved network preferences have been
@@ -25,10 +26,12 @@ internal object LocalEngineStartupSettings {
         try {
             start(candidate)
             check(setDht(candidate, savedDht) == savedDht) {
-                "Saved DHT setting could not be verified on the local engine"
+                tr("local_engine_startup_settings.saved_dht_setting_could_not_be_verified",
+                    "Saved DHT setting could not be verified on the local engine")
             }
             check(setLimits(candidate, savedLimits) == savedLimits) {
-                "Saved speed limits could not be verified on the local engine"
+                tr("local_engine_startup_settings.saved_speed_limits_could_not_be_verified",
+                    "Saved speed limits could not be verified on the local engine")
             }
             return candidate
         } catch (failure: Exception) {

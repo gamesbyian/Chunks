@@ -4,6 +4,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The source, journal state and readback evidence shared by folder delivery providers. */
 internal object FolderDelivery {
@@ -41,7 +42,8 @@ internal object FolderDelivery {
                 while (count < size) {
                     checkActive()
                     val limit = minOf(size - count, buffer.size.toLong()).toInt()
-                    if (read(buffer, 0, limit) !in 1..limit) throw IOException("The file was not read completely")
+                    if (read(buffer, 0, limit) !in 1..limit) throw IOException(tr("common.the_file_was_not_read_completely",
+                        "The file was not read completely"))
                 }
                 checkActive()
             }
@@ -50,7 +52,7 @@ internal object FolderDelivery {
 
         fun sha256(): String {
             val learned = digest ?: return known
-            if (count != size) throw IOException("The file was not read completely")
+            if (count != size) throw IOException(tr("common.the_file_was_not_read_completely", "The file was not read completely"))
             return (learned.clone() as MessageDigest).digest().toHexString()
         }
     }
@@ -117,7 +119,8 @@ internal object FolderDelivery {
             var filled = 0
             while (filled < count) {
                 val read = source.read(ours, filled, count - filled)
-                if (read !in 1..(count - filled)) throw IOException("The file on this device changed")
+                if (read !in 1..(count - filled)) throw IOException(tr("common.the_file_on_this_device_changed",
+                    "The file on this device changed"))
                 filled += read
             }
             for (index in 0 until count) if (ours[index] != theirs[index]) return Prefix.MISMATCH
@@ -137,7 +140,7 @@ internal object FolderDelivery {
             checkActive()
             val requested = minOf(size - written, buffer.size.toLong()).toInt()
             val read = input.read(buffer, 0, requested)
-            if (read !in 1..requested) throw IOException("The file on this device changed")
+            if (read !in 1..requested) throw IOException(tr("common.the_file_on_this_device_changed", "The file on this device changed"))
             output.write(buffer, 0, read)
             written += read
             progress(written)
@@ -153,7 +156,7 @@ internal object FolderDelivery {
             checkActive()
             val read = input.read(buffer)
             if (read < 0) break
-            if (read == 0) throw IOException("The file read stalled")
+            if (read == 0) throw IOException(tr("storage.folder_delivery.the_file_read_stalled", "The file read stalled"))
             digest.update(buffer, 0, read)
             size = Math.addExact(size, read.toLong())
         }

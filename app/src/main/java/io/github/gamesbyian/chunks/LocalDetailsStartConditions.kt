@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalDetailsStartConditions(owner: DetailCopyOwner) = key(owner.generation) {
@@ -44,18 +45,21 @@ internal fun LocalDetailsStartConditions(owner: DetailCopyOwner) = key(owner.gen
                         val now = Instant.now()
                         if (saved == store.read()) localStartConditionReport(saved, observed, now) else null
                     }
-                    if (active()) report = observation ?: "The saved Local conditions changed. Check again."
+                    if (active()) report = observation ?: tr("local_details_start_conditions.the_saved_local_conditions_changed_check_again",
+                        "The saved Local conditions changed. Check again.")
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    if (active()) report = "The saved Local conditions could not be read."
+                    if (active()) report = tr("local_details_start_conditions.the_saved_local_conditions_could_not_be",
+                        "The saved Local conditions could not be read.")
                 } finally {
                     pending = false
                 }
             }
         }
     }, enabled = !pending && active(), modifier = action.pairInDetails()) {
-        Text(if (pending) "Checking Local start conditions…" else "Check Local start conditions")
+        Text(if (pending) tr("local_details_start_conditions.checking_local_start_conditions", "Checking Local start conditions…") else tr("local_details_start_conditions.check_local_start_conditions",
+            "Check Local start conditions"))
     }
     val shown = report
     if (shown != null && active()) {
@@ -64,7 +68,7 @@ internal fun LocalDetailsStartConditions(owner: DetailCopyOwner) = key(owner.gen
             Text(shown, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         OutlinedButton(onClick = { clipboard.copy(shown) }, modifier = action) {
-            Text("Copy Local start conditions")
+            Text(tr("local_details_start_conditions.copy_local_start_conditions", "Copy Local start conditions"))
         }
     }
 }
@@ -73,16 +77,16 @@ internal fun localStartConditionReport(
     rules: LocalTransferConditions, device: DeviceTransferConditions, now: Instant
 ): String {
     val checks = rules.checks(device, now)
-    if (checks.isEmpty()) return "Local start conditions are off."
+    if (checks.isEmpty()) return tr("local_details_start_conditions.local_start_conditions_are_off", "Local start conditions are off.")
     return buildString {
-        appendLine("Local start conditions checked $now")
+        appendLine(tr("local_details_start_conditions.local_start_conditions_checked", "Local start conditions checked {now}", now))
         for (check in checks) {
             append(check.requirement.replaceFirstChar { it.uppercaseChar() })
             append(" · ")
             append(when (check.meets) {
-                true -> "Met"
-                false -> "Unmet"
-                null -> "Android report unavailable"
+                true -> tr("local_details_start_conditions.met", "Met")
+                false -> tr("local_details_start_conditions.unmet", "Unmet")
+                null -> tr("local_details_start_conditions.android_report_unavailable", "Android report unavailable")
             })
             check.observedValue?.let { append(" · $it") }
             appendLine()
@@ -90,10 +94,13 @@ internal fun localStartConditionReport(
         rules.activityWindow?.let { window ->
             window.nextBoundary(now)?.let { next ->
                 val boundary = next.at.atZone(window.zone).toOffsetDateTime()
-                val transition = if (next.opens) "opens" else "closes"
-                appendLine("Local activity window $transition $boundary (${window.zone.id}).")
+                val transition = if (next.opens) tr("local_details_start_conditions.opens", "opens") else tr("local_details_start_conditions.closes", "closes")
+                appendLine(tr("local_details_start_conditions.local_activity_window",
+                    "Local activity window {transition} {boundary} ({id}).",
+                    transition, boundary, window.zone.id))
             }
         }
-        append("For a fresh reading, check again. Starting a transfer is a separate action.")
+        append(tr("local_details_start_conditions.for_a_fresh_reading_check_again_starting",
+            "For a fresh reading, check again. Starting a transfer is a separate action."))
     }
 }

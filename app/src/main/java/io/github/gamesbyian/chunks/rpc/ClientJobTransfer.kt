@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Job-only Copy / Move of one exact torrent JOB between two remote clients
@@ -28,9 +29,10 @@ internal class ClientJobTransfer(
     private val targetClient get() = target.client
 
     init {
-        require(sourceClient !== targetClient) { "Choose two different clients" }
+        require(sourceClient !== targetClient) { tr("common.choose_two_different_clients", "Choose two different clients") }
         require(sourceClientId.isNotBlank() && targetClientId.isNotBlank() &&
-            sourceClientId != targetClientId) { "Choose two distinct authenticated clients" }
+            sourceClientId != targetClientId) { tr("rpc.client_job_transfer.choose_two_distinct_authenticated_clients",
+                "Choose two distinct authenticated clients") }
     }
 
     sealed interface CopyResult {
@@ -68,47 +70,58 @@ internal class ClientJobTransfer(
         // A newer attempt supersedes any earlier authority, even if refused or uncertain.
         pendingRetirement = null
         val exact = ClientHashes.requireHash(hash)
-        val changed = "The selected connection changed"
+        val changed = tr("common.the_selected_connection_changed", "The selected connection changed")
         if (!stillAuthorized()) return@withLock CopyResult.Refused(exact, changed)
         val caps = try { source.session().capabilities }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { return@withLock CopyResult.Refused(exact, "Source client unavailable") }
+            catch (_: Exception) { return@withLock CopyResult.Refused(exact, tr("rpc.client_job_transfer.source_client_unavailable",
+                "Source client unavailable")) }
         if (ClientCapability.EXPORT_JOB !in caps)
-            return@withLock CopyResult.Refused(exact, "Source cannot export this job")
+            return@withLock CopyResult.Refused(exact, tr("rpc.client_job_transfer.source_cannot_export_this_job",
+                "Source cannot export this job"))
         val present = try { sourceClient.torrent(exact) }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { return@withLock CopyResult.Refused(exact, "Could not read the source first") }
-            ?: return@withLock CopyResult.Refused(exact, "Transfer is not in the source client")
+            catch (_: Exception) { return@withLock CopyResult.Refused(exact, tr("common.could_not_read_the_source_first",
+                "Could not read the source first")) }
+            ?: return@withLock CopyResult.Refused(exact, tr("common.transfer_is_not_in_the_source_client",
+                "Transfer is not in the source client"))
         if (!present.hash.equals(exact, ignoreCase = true))
-            return@withLock CopyResult.Refused(exact, "Source returned a different transfer")
+            return@withLock CopyResult.Refused(exact, tr("rpc.client_job_transfer.source_returned_a_different_transfer",
+                "Source returned a different transfer"))
         if (!stillAuthorized()) return@withLock CopyResult.Refused(exact, changed)
         val recreate = try { sourceClient.transferSource(exact) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
             ?: return@withLock CopyResult.Refused(exact,
-                "This job cannot be re-created faithfully (private or no metainfo)")
+                tr("rpc.client_job_transfer.this_job_cannot_be_re_created_faithfully",
+                    "This job cannot be re-created faithfully (private or no metainfo)"))
         if (recreate.infoHash != exact)
-            return@withLock CopyResult.Refused(exact, "Source exported a different identity")
+            return@withLock CopyResult.Refused(exact, tr("rpc.client_job_transfer.source_exported_a_different_identity",
+                "Source exported a different identity"))
         var layout: List<TorrentMetainfoFile>? = null
         val approved = if (late == null) recreate else {
             if (startOnTarget || targetDirectory != late.directory || !stillAuthorized() || !late.current())
                 return@withLock CopyResult.Refused(exact, changed)
             val match = late.prepare(present, recreate, targetClientId, target.session(refresh = true))
-                ?: return@withLock CopyResult.Refused(exact, "No eligible stopped public job matched the approved rule")
+                ?: return@withLock CopyResult.Refused(exact, tr("rpc.client_job_transfer.no_eligible_stopped_public_job_matched_the",
+                    "No eligible stopped public job matched the approved rule"))
             if (!stillAuthorized() || !late.current() || !recordMatch(match.evidence) ||
                 !stillAuthorized() || !late.current())
-                return@withLock CopyResult.Refused(exact, "The routing decision could not be recorded or changed")
+                return@withLock CopyResult.Refused(exact, tr("rpc.client_job_transfer.the_routing_decision_could_not_be_recorded",
+                    "The routing decision could not be recorded or changed"))
             layout = match.files
             match.source
         }
         val choices = if (late == null) choicesFor(exact, approved, present) else JobFileChoices.Plan()
         if (approved is ClientAddSource.Magnet && ClientCapability.ADD_MAGNET !in choices.capabilities.orEmpty() && choices.capabilities != null)
             return@withLock CopyResult.Refused(exact,
-                "The destination needs the .torrent file, and this client shares only a link")
+                tr("rpc.client_job_transfer.the_destination_needs_the_torrent_file_and",
+                    "The destination needs the .torrent file, and this client shares only a link"))
         // A job never starts there with files the person had skipped.
         val start = startOnTarget && !choices.skipsLost
         val directory = targetDirectory ?: choices.directory.takeIf { targetClient.kind == TorrentClientKind.BIGLYBT }
-        val note = listOfNotNull(choices.note, "It was added stopped. Start it there".takeIf { startOnTarget && !start })
+        val note = listOfNotNull(choices.note, tr("rpc.client_job_transfer.it_was_added_stopped_start_it_there",
+            "It was added stopped. Start it there").takeIf { startOnTarget && !start })
             .joinToString(". ").ifEmpty { null }
         val outcome = target.add(ClientAddRequest(approved, directory, start, choices.skipped, choices.levels),
             beforeAdd = {
@@ -118,11 +131,14 @@ internal class ClientJobTransfer(
                     late != null && (!late.current() ||
                         (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
                             ?.stoppedRouteOwner(exact, late.registration, layout) != true) -> changed
-                    late == null && !prepareManualLookup(exact) -> "Could not preserve the automatic lookup exclusion"
-                    late != null && !late.prepareLookup() -> "Could not preserve the automatic lookup exclusion"
+                    late == null && !prepareManualLookup(exact) -> tr("rpc.client_job_transfer.could_not_preserve_the_automatic_lookup_exclusion",
+                        "Could not preserve the automatic lookup exclusion")
+                    late != null && !late.prepareLookup() -> tr("rpc.client_job_transfer.could_not_preserve_the_automatic_lookup_exclusion",
+                        "Could not preserve the automatic lookup exclusion")
                     late != null && (sourceClient as? io.github.gamesbyian.chunks.LocalTorrentClient)
                         ?.stoppedRouteOwner(exact, late.registration, layout) != true -> changed
-                    late == null && owner != null && !sameSource(exact, owner) -> "Local source changed before Copy"
+                    late == null && owner != null && !sameSource(exact, owner) -> tr("rpc.client_job_transfer.local_source_changed_before_copy",
+                        "Local source changed before Copy")
                     !stillAuthorized() || late?.current?.invoke() == false -> changed
                     else -> null
                 }
@@ -137,7 +153,8 @@ internal class ClientJobTransfer(
         }
         if (!stillAuthorized())
             return@withLock CopyResult.NotCopied(exact, ClientOperationOutcome.Pending(exact, null,
-                "Connection changed after registration. Check the original destination. The source job was kept"))
+                tr("common.connection_changed_after_registration_check_the_original",
+                    "Connection changed after registration. Check the original destination. The source job was kept")))
 
         CopyResult.Copied(exact, recreate is ClientAddSource.TorrentFile, queued, note).also {
             pendingRetirement = Retirement(it, present, observed?.localRegistration)
@@ -179,7 +196,8 @@ internal class ClientJobTransfer(
         val receipt = pendingRetirement
         if (receipt == null || receipt.receipt !== confirmedCopy || confirmedCopy.hash != exact)
             return@withLock ClientOperationOutcome.Refused(exact,
-                "No verified Copy for this exact client and transfer; source kept")
+                tr("rpc.client_job_transfer.no_verified_copy_for_this_exact_client",
+                    "No verified Copy for this exact client and transfer; source kept"))
         pendingRetirement = null
         retire(exact, receipt.job, { it.localRegistration == receipt.target }, journal, stillAuthorized)
     }
@@ -206,8 +224,10 @@ internal class ClientJobTransfer(
         journal: () -> Boolean, stillAuthorized: () -> Boolean
     ): ClientOperationOutcome {
         if (!reviewed.hash.equals(exact, ignoreCase = true) || reviewed.reportedBep52 != null)
-            return ClientOperationOutcome.Refused(exact, "This job cannot be identified exactly; source kept")
-        val connectionChanged = "The selected connection changed; source job kept"
+            return ClientOperationOutcome.Refused(exact, tr("rpc.client_job_transfer.this_job_cannot_be_identified_exactly_source",
+                "This job cannot be identified exactly; source kept"))
+        val connectionChanged = tr("common.the_selected_connection_changed_source_job_kept",
+            "The selected connection changed; source job kept")
         if (!stillAuthorized()) return ClientOperationOutcome.Refused(exact, connectionChanged)
         val stillOnTarget = try { targetClient.torrent(exact) }
             catch (e: CancellationException) { throw e }
@@ -215,7 +235,7 @@ internal class ClientJobTransfer(
         if (stillOnTarget?.hash?.equals(exact, ignoreCase = true) != true ||
             stillOnTarget.reportedBep52 != null || !targetReviewed(stillOnTarget))
             return ClientOperationOutcome.Refused(exact,
-                "The target no longer shows this job; source kept")
+                tr("common.the_target_no_longer_shows_this_job", "The target no longer shows this job; source kept"))
         var journaled = false
         return source.removeJob(exact, reviewed.localRegistration, reviewed = { row ->
             row.reportedBep52 == null && row.name == reviewed.name &&
@@ -223,7 +243,8 @@ internal class ClientJobTransfer(
         }) {
             if (!stillAuthorized()) throw ClientRefusedException(connectionChanged)
             // A protocol challenge can dispatch twice; the durable record is written once.
-            if (!journaled && !journal().also { journaled = it }) throw ClientRefusedException("The move could not be saved on this device; source job kept")
+            if (!journaled && !journal().also { journaled = it }) throw ClientRefusedException(tr("common.the_move_could_not_be_saved_on",
+                "The move could not be saved on this device; source job kept"))
         }
     }
 }

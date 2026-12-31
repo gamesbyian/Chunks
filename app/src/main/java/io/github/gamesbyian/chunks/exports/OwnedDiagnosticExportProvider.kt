@@ -23,6 +23,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Shares independently created diagnostic/snapshot bytes from app-private cache.
@@ -52,7 +53,7 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
 
         internal fun prepare(context: Context, name: String, bytes: ByteArray): PreparedExport {
             require(VALID_NAME.matches(name) && bytes.isNotEmpty() && bytes.size <= MAX_BYTES) {
-                "Invalid diagnostic export"
+                tr("exports.owned_diagnostic_export_provider.invalid_diagnostic_export", "Invalid diagnostic export")
             }
             val root = PrivateShareFiles.prepare(folder(context))
             // The random suffix prevents misleading reuse across simultaneous
@@ -65,7 +66,8 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
             for (attempt in 0 until 16) {
                 val unique = "${stem}-" + UUID.randomUUID().toString().replace("-", "") +
                     "." + extension
-                check(VALID_NAME.matches(unique)) { "Export name is not round-trip safe" }
+                check(VALID_NAME.matches(unique)) { tr("exports.owned_diagnostic_export_provider.export_name_is_not_round_trip_safe",
+                    "Export name is not round-trip safe") }
                 val file = root.resolve(unique)
                 val channel = try {
                     FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
@@ -82,7 +84,8 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
                         // The channel belongs to this block. Read the exact
                         // written bytes and EOF from the same pinned object.
                         if (!IndependentReadbackWitness.matchesBytes(Channels.newInputStream(out), bytes))
-                            throw IOException("Export bytes failed independent descriptor readback")
+                            throw IOException(tr("exports.owned_diagnostic_export_provider.export_bytes_failed_independent_descriptor_readback",
+                                "Export bytes failed independent descriptor readback"))
                     }
                     syncDirectory(root)
                     return requireNotNull(prepared)
@@ -91,7 +94,8 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
                     throw failure
                 }
             }
-            throw IOException("Could not exclusively create export output")
+            throw IOException(tr("exports.owned_diagnostic_export_provider.could_not_exclusively_create_export_output",
+                "Could not exclusively create export output"))
         }
     }
 
@@ -118,7 +122,8 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
             val current = try { Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }
                 catch (_: java.nio.file.NoSuchFileException) { return }
             if (key == null || !current.isRegularFile || current.fileKey() != key)
-                throw IOException("Pending export identity could not be confirmed")
+                throw IOException(tr("exports.owned_diagnostic_export_provider.pending_export_identity_could_not_be_confirmed",
+                    "Pending export identity could not be confirmed"))
             Files.delete(file)
         }
     }
@@ -133,7 +138,8 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
     override fun onCreate() = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (mode != "r") throw SecurityException("Export documents are read-only")
+        if (mode != "r") throw SecurityException(tr("exports.owned_diagnostic_export_provider.export_documents_are_read_only",
+            "Export documents are read-only"))
         return PinnedReadOnlyShare.open(ownedFile(uri))
     }
 

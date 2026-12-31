@@ -4,6 +4,7 @@ import android.content.Context
 import java.util.Collections
 import java.util.UUID
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O109: the only device-local owner of explicitly saved public share entries.
@@ -146,10 +147,12 @@ internal class PublicShareCollectionStore internal constructor(
         val json = JSONObject(raw)
         check(json.keys().asSequence().toSet() == setOf("schema", "revision", "manifest"))
         check(json.opt("schema") == 1)
-        val revision = json.opt("revision") as? String ?: error("Invalid collection revision")
+        val revision = json.opt("revision") as? String ?: error(tr("create.public_share_collection_store.invalid_collection_revision",
+            "Invalid collection revision"))
         check(UUID.fromString(revision).toString() == revision)
         return PublicShareManifest.decodeStoredCollection(
-            json.opt("manifest") as? JSONObject ?: error("Invalid public collection")
+            json.opt("manifest") as? JSONObject ?: error(tr("create.public_share_collection_store.invalid_public_collection",
+                "Invalid public collection"))
         )
     }
 
@@ -168,12 +171,19 @@ internal class PublicShareCollectionStore internal constructor(
 }
 
 internal fun publicShareSaveMessage(result: PublicShareCollectionStore.Result): String = when (result) {
-    PublicShareCollectionStore.Result.VERIFIED -> "Saved on this device. Nothing was published."
-    PublicShareCollectionStore.Result.CONFLICT -> "The saved collection changed. Reload and review again."
-    PublicShareCollectionStore.Result.DUPLICATE -> "This torrent already has a saved entry. Review its revision in saved public shares."
-    PublicShareCollectionStore.Result.FULL -> "The saved collection is full (32 entries). Review and remove an entry first."
-    PublicShareCollectionStore.Result.REFUSED -> "The review is no longer current. Nothing was authorized."
-    PublicShareCollectionStore.Result.UNAVAILABLE -> "The saved collection could not be verified. Reload or restart Chunks before further changes."
+    PublicShareCollectionStore.Result.VERIFIED -> tr("create.public_share_collection_store.saved_on_this_device_nothing_was_published",
+        "Saved on this device. Nothing was published.")
+    PublicShareCollectionStore.Result.CONFLICT -> tr("common.the_saved_collection_changed_reload_and_review",
+        "The saved collection changed. Reload and review again.")
+    PublicShareCollectionStore.Result.DUPLICATE -> tr("create.public_share_collection_store.this_torrent_already_has_a_saved_entry",
+        "This torrent already has a saved entry. Review its revision in saved public shares.")
+    PublicShareCollectionStore.Result.FULL -> tr("create.public_share_collection_store.the_saved_collection_is_full_32_entries",
+        "The saved collection is full (32 entries). Review and remove an entry first.")
+    PublicShareCollectionStore.Result.REFUSED -> tr("create.public_share_collection_store.the_review_is_no_longer_current_nothing",
+        "The review is no longer current. Nothing was authorized.")
+    PublicShareCollectionStore.Result.UNAVAILABLE -> tr("create.public_share_collection_store.the_saved_collection_could_not_be_verified",
+        "The saved collection could not be verified. Reload or restart Chunks before further changes.")
     PublicShareCollectionStore.Result.UNVERIFIED ->
-        "The saved change could not be verified. Restart Chunks to inspect persisted entries. No automatic retry or export."
+        tr("create.public_share_collection_store.the_saved_change_could_not_be_verified",
+            "The saved change could not be verified. Restart Chunks to inspect persisted entries. No automatic retry or export.")
 }

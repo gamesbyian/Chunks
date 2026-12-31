@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Condition-only portability: never include client, identity, order, fallback or activation. */
 internal object SmartRoutingTemplate {
@@ -67,16 +68,19 @@ internal fun ExportSmartRoutingTemplate(rule: SmartRoutingPreview.Rule) {
     val credential = RemoteCredentialLock.capture()
     var open by remember(rule, privacy, TransferPrivacyRuntime.visibilityRevision, credential) { mutableStateOf(false) }
     OutlinedButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (open) "Hide routing template" else "Review routing template")
+        Text(if (open) tr("smart_routing_template.hide_routing_template", "Hide routing template") else tr("smart_routing_template.review_routing_template", "Review routing template"))
     }
     if (!open) return
-    Text("Includes your condition text and confidence threshold. Condition text can be private. No target client, saved rule identity or activation preferences.")
+    Text(tr("smart_routing_template.includes_your_condition_text_and_confidence_threshold",
+        "Includes your condition text and confidence threshold. Condition text can be private. No target client, saved rule identity " +
+        "or activation preferences."))
     val clipboard = rememberInformationClipboard(listOf(rule.id, document, privacy, lifecycle, credential), sensitive = true) {
         open && privacy == TransferPrivacyPolicyStore.revision &&
             lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(credential)
     }
     SelectableInformation(clipboard) { Text(document) }
-    OutlinedButton(onClick = { clipboard.copy(document) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy routing template") }
+    OutlinedButton(onClick = { clipboard.copy(document) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("smart_routing_template.copy_routing_template",
+        "Copy routing template")) }
 }
 
 @Composable
@@ -86,16 +90,18 @@ internal fun PasteSmartRoutingTemplate(enabled: Boolean, review: (SmartRoutingTe
     var invalid by remember(enabled) { mutableStateOf(false) }
     OutlinedButton(enabled = enabled, onClick = { open = !open; input = ""; invalid = false },
         modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(if (open) "Cancel routing template import" else "Import routing template")
+        Text(if (open) tr("smart_routing_template.cancel_routing_template_import", "Cancel routing template import") else tr("smart_routing_template.import_routing_template", "Import routing template"))
     }
     if (!open) return
-    Text("Choose the destination client yourself and review before adding this rule.")
+    Text(tr("smart_routing_template.choose_the_destination_client_yourself_and_review",
+        "Choose the destination client yourself and review before adding this rule."))
     OutlinedTextField(input, { input = it.take(SmartRoutingTemplate.MAX_CHARS + 1); invalid = false },
-        enabled = enabled, maxLines = 6, isError = invalid, label = { Text("Routing template text") })
-    if (invalid) Text("Invalid or unsupported routing template.")
+        enabled = enabled, maxLines = 6, isError = invalid, label = { Text(tr("smart_routing_template.routing_template_text",
+            "Routing template text")) })
+    if (invalid) Text(tr("smart_routing_template.invalid_or_unsupported_routing_template", "Invalid or unsupported routing template."))
     OutlinedButton(enabled = enabled && input.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp),
         onClick = {
             val template = SmartRoutingTemplate.decode(input)
             if (template == null) invalid = true else { input = ""; open = false; review(template) }
-        }) { Text("Review imported routing template") }
+        }) { Text(tr("smart_routing_template.review_imported_routing_template", "Review imported routing template")) }
 }

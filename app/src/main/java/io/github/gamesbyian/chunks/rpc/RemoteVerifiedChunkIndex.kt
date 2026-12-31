@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Read-only prefix index for rTorrent's most-significant-bit-first hex piece
  * bitfield. At most 10 million pieces, with O(pieces / 4) indexing and O(1)
@@ -12,13 +14,14 @@ internal class RemoteVerifiedChunkIndex(private val hex: String, private val pie
     private val prefix: IntArray
 
     init {
-        require(pieceCount in 0L..10_000_000L) { "Invalid chunk count" }
-        require(hex.length.toLong() * 4 >= pieceCount) { "Incomplete chunk bitfield" }
+        require(pieceCount in 0L..10_000_000L) { tr("common.invalid_chunk_count", "Invalid chunk count") }
+        require(hex.length.toLong() * 4 >= pieceCount) { tr("rpc.remote_verified_chunk_index.incomplete_chunk_bitfield",
+            "Incomplete chunk bitfield") }
         val nibbleCount = ((pieceCount + 3) / 4).toInt()
         prefix = IntArray(nibbleCount + 1)
         for (nibble in 0 until nibbleCount) {
             val value = Character.digit(hex[nibble], 16)
-            require(value >= 0) { "Invalid chunk bitfield digit" }
+            require(value >= 0) { tr("rpc.remote_verified_chunk_index.invalid_chunk_bitfield_digit", "Invalid chunk bitfield digit") }
             val validBits = minOf(4L, pieceCount - nibble.toLong() * 4).toInt()
             val mask = (0xF shl (4 - validBits)) and 0xF
             prefix[nibble + 1] = prefix[nibble] + Integer.bitCount(value and mask)
@@ -39,7 +42,7 @@ internal class RemoteVerifiedChunkIndex(private val hex: String, private val pie
 
     fun completedIn(first: Long, exclusiveEnd: Long): Long {
         require(first in 0..pieceCount && exclusiveEnd in first..pieceCount) {
-            "Invalid file chunk range"
+            tr("common.invalid_file_chunk_range", "Invalid file chunk range")
         }
         return (completedBefore(exclusiveEnd) - completedBefore(first)).toLong()
     }

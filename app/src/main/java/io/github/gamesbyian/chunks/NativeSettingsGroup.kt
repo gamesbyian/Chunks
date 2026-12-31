@@ -18,13 +18,15 @@ import io.github.gamesbyian.chunks.exports.SaveFile
 import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Every section is still a standalone, allowlisted numeric report. No profiles or transfer overrides. */
 internal object NativeSettingsGroup {
     private const val HEADER = "CHUNKS-NATIVE-GROUP-V1\n"
     enum class Category { BANDWIDTH, QUEUE, SEEDING, NETWORK, SCHEDULE, DOWNLOADS, DISK, ADVANCED }
 
-    private val catalog = mapOf(
+    private val catalog by localized { mapOf(
         "rTorrent" to mapOf(
             Category.BANDWIDTH to Client.RTORRENT_BANDWIDTH,
             Category.NETWORK to Client.RTORRENT_NETWORK,
@@ -61,11 +63,11 @@ internal object NativeSettingsGroup {
             Category.DISK to Client.DELUGE_DISK,
             Category.ADVANCED to Client.DELUGE_ADVANCED
         ),
-        "This device" to mapOf(
+        tr("common.this_device_2", "This device") to mapOf(
             Category.QUEUE to Client.LOCAL_QUEUE
         )
-    )
-    private val orderedSections = catalog.mapValues { (_, sections) -> sections.values.toList() }
+    ) }
+    private val orderedSections by localized { catalog.mapValues { (_, sections) -> sections.values.toList() } }
 
     fun section(kind: String, category: Category): Client? = catalog[kind]?.get(category)
 
@@ -162,7 +164,7 @@ private fun GroupDocumentPicker(group: GroupState) {
         if (group.current()) {
             group.open = true
             group.reading = true
-            group.notice = "Reading settings…"
+            group.notice = tr("common.reading_settings", "Reading settings…")
             group.imported = emptyMap()
             try {
                 val reports = SettingsReportInput.readDocument(resolver, document) {
@@ -170,12 +172,14 @@ private fun GroupDocumentPicker(group: GroupState) {
                 }
                 if (group.current()) {
                     group.imported = reports.orEmpty()
-                    group.notice = if (reports == null) "Choose a complete ${group.kind} grouped settings file." else ""
+                    group.notice = if (reports == null) tr("native_settings_group.choose_a_complete_grouped_settings_file",
+                        "Choose a complete {kind} grouped settings file.",
+                        group.kind) else ""
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                group.notice = "Could not open this settings file."
+                group.notice = tr("native_settings_group.could_not_open_this_settings_file", "Could not open this settings file.")
             } finally {
                 group.reading = false
                 selected = null
@@ -194,7 +198,7 @@ private fun GroupDocumentPicker(group: GroupState) {
                 try { picker.launch(arrayOf("text/plain", "application/octet-stream")) }
                 catch (_: android.content.ActivityNotFoundException) {
                     awaiting = false
-                    group.notice = "No document picker available."
+                    group.notice = tr("common.no_document_picker_available", "No document picker available.")
                 }
             }
         }
@@ -217,27 +221,32 @@ private fun GroupControls(group: GroupState, choose: () -> Unit) {
             invalid = false
         }
     }, modifier = target) {
-        Text(if (open) "Hide grouped settings" else "Transfer several settings sections · ${group.kind}")
+        Text(if (open) tr("native_settings_group.hide_grouped_settings", "Hide grouped settings") else tr("native_settings_group.transfer_several_settings_sections",
+            "Transfer several settings sections · {kind}",
+            group.kind))
     }
     if (!open) return
     if (group.notice.isNotEmpty()) Text(group.notice)
     if (group.reading) return
     val readings = group.readings.toMap()
-    Text("Only currently reported sections are included. Each is read separately. No addresses, credentials, paths or torrent identifiers.")
+    Text(tr("native_settings_group.only_currently_reported_sections_are_included_each",
+        "Only currently reported sections are included. Each is read separately. No addresses, credentials, paths or torrent " +
+        "identifiers."))
     val exact = try {
         NativeSettingsGroup.encode(group.kind, readings.mapValues { it.value.values })
     } catch (_: IllegalArgumentException) { null }
-    if (exact == null) Text("No complete report available. Check individual sections below.")
+    if (exact == null) Text(tr("native_settings_group.no_complete_report_available_check_individual_sections",
+        "No complete report available. Check individual sections below."))
     else {
         fun unchanged() = group.open && group.current() && group.readings == readings && readings.values.all { it.current() }
         val clipboard = rememberInformationClipboard(listOf(group, exact), sensitive = true) { unchanged() }
         SelectableInformation(clipboard) { Text(exact) }
         OutlinedButton(onClick = { clipboard.copy(exact) }, modifier = target) {
-            Text("Copy ${readings.size} settings sections")
+            Text(tr("native_settings_group.copy_settings_sections", "Copy {readingsCount} settings sections", readings.size))
         }
         val file = "chunks-${group.kind}-settings.txt"
         OutlinedButton(onClick = { if (unchanged()) SaveFile.start(context, file, "text/plain", exact.toByteArray(Charsets.UTF_8)) },
-            enabled = !sharing, modifier = target) { Text("Save file") }
+            enabled = !sharing, modifier = target) { Text(tr("common.save_file", "Save file")) }
         SaveFileNotice(file)
         OutlinedButton(onClick = {
             if (!sharing && unchanged()) {
@@ -247,26 +256,29 @@ private fun GroupControls(group: GroupState, choose: () -> Unit) {
                         val bytes = exact.toByteArray(Charsets.UTF_8)
                         check(NativeSettingsGroup.read(group.kind, bytes.inputStream()) == readings.mapValues { it.value.values })
                         OwnedDiagnosticShare.shareReviewed(context, file, bytes,
-                            "text/plain", "grouped settings", ::unchanged)
-                        group.notice = "Opened sharing. Saving depends on the receiving app."
+                            "text/plain", tr("native_settings_group.grouped_settings", "grouped settings"), ::unchanged)
+                        group.notice = tr("common.opened_sharing_saving_depends_on_the_receiving",
+                            "Opened sharing. Saving depends on the receiving app.")
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        group.notice = "Could not share the current settings. Review again."
+                        group.notice = tr("native_settings_group.could_not_share_the_current_settings_review",
+                            "Could not share the current settings. Review again.")
                     } finally { sharing = false }
                 }
             }
-        }, enabled = !sharing, modifier = target) { Text("Share grouped settings file") }
+        }, enabled = !sharing, modifier = target) { Text(tr("native_settings_group.share_grouped_settings_file",
+            "Share grouped settings file")) }
     }
     OutlinedButton(onClick = {
         input = ""
         invalid = false
         choose()
-    }, enabled = !sharing, modifier = target) { Text("Open grouped settings file") }
+    }, enabled = !sharing, modifier = target) { Text(tr("native_settings_group.open_grouped_settings_file", "Open grouped settings file")) }
     OutlinedTextField(value = input, onValueChange = {
         input = it.take(PortableNativeSettings.MAX_CHARS + 1)
         invalid = false
-    }, label = { Text("Paste grouped settings") }, modifier = Modifier.fillMaxWidth())
+    }, label = { Text(tr("native_settings_group.paste_grouped_settings", "Paste grouped settings")) }, modifier = Modifier.fillMaxWidth())
     OutlinedButton(onClick = {
         if (group.current()) {
             group.notice = ""
@@ -274,25 +286,32 @@ private fun GroupControls(group: GroupState, choose: () -> Unit) {
             invalid = group.imported.isEmpty()
             input = ""
         }
-    }, enabled = input.isNotBlank(), modifier = target) { Text("Load sections for comparison") }
-    if (invalid) Text("Use a complete grouped report from ${group.kind}.")
+    }, enabled = input.isNotBlank(), modifier = target) { Text(tr("native_settings_group.load_sections_for_comparison",
+        "Load sections for comparison")) }
+    if (invalid) Text(tr("native_settings_group.use_a_complete_grouped_report_from",
+        "Use a complete grouped report from {kind}.",
+        group.kind))
     if (group.imported.isNotEmpty()) {
-        Text("Choose a comparison. Each change still needs its own review.")
+        Text(tr("native_settings_group.choose_a_comparison_each_change_still_needs",
+            "Choose a comparison. Each change still needs its own review."))
         group.imported.forEach { (client, report) ->
             val reading = readings[client]
-            if (reading == null) Text("${client.title} · unavailable now")
+            if (reading == null) Text(tr("native_settings_group.unavailable_now", "{clientTitle} · unavailable now", client.title))
             else {
                 val differences = report.count { (key, value) -> key in reading.values && reading.values[key] != value }
                 val missing = report.keys.count { it !in reading.values }
-                Text("${client.title} · ${report.size - differences - missing} matching · $differences different · $missing unavailable")
+                Text(tr("native_settings_group.matching_different_unavailable",
+                    "{clientTitle} · {reportCount} matching · {differences} different · {missing} unavailable",
+                    client.title, report.size - differences - missing, differences, missing))
                 OutlinedButton(onClick = {
                     if (group.open && group.current() && group.imported[client] === report &&
                         group.readings[client] === reading && reading.current()) reading.compare(report)
-                }, modifier = target) { Text("Open comparison · ${client.title}") }
+                }, modifier = target) { Text(tr("native_settings_group.open_comparison", "Open comparison · {clientTitle}", client.title)) }
             }
         }
         OutlinedButton(onClick = { group.imported = emptyMap() }, modifier = target) {
-            Text("Clear loaded sections and keep individual reviews")
+            Text(tr("native_settings_group.clear_loaded_sections_and_keep_individual_reviews",
+                "Clear loaded sections and keep individual reviews"))
         }
     }
 }

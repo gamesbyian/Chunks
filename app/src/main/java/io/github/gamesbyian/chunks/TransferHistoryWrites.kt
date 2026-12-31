@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.SharedPreferences
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Caller holds its history store's lock. A failed commit can still replace the process cache. */
 internal fun <T : Any> SharedPreferences.commitTransferHistory(
@@ -16,7 +17,7 @@ internal fun <T : Any> SharedPreferences.commitTransferHistory(
         if (history == null) editor.remove(key) else editor.putString(key, encode(history))
     }
     check(editor.commit() && updates.all { (key, expected) -> decode(getString(key, null)) == expected }) {
-        "History write could not be confirmed"
+        tr("transfer_history_writes.history_write_could_not_be_confirmed", "History write could not be confirmed")
     }
     unconfirmed.removeAll(updates.keys)
 }
@@ -29,7 +30,7 @@ internal fun <T : Any> SharedPreferences.pruneTransferHistories(
     retain: (T) -> T?
 ): Int {
     val stored = all
-    check(stored.size <= limit) { "History store exceeds capacity" }
+    check(stored.size <= limit) { tr("transfer_history_writes.history_store_exceeds_capacity", "History store exceeds capacity") }
     val changes = mutableMapOf<String, T?>()
     var remaining = stored.size
     for ((key, value) in stored) {

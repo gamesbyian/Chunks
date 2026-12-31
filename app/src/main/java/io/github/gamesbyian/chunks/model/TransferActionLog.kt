@@ -5,37 +5,53 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** F13.14: what Chunks asked one exact client to do. Fixed words only; never a name, path, address or reply. */
-enum class TransferActionKind(val label: String) {
-    ADD("Add"), START("Start"), STOP("Stop"), RECHECK("Recheck"), REMOVE("Remove, keep files"),
-    REMOVE_DATA("Remove and delete files"), DELETE_FILES("Delete files"), FILE_PRIORITY("File priorities"),
-    LOCATION("Change folder"), MOVE_FILES("Move files"), RENAME_FILE("Rename a file"),
-    TRACKERS("Edit trackers"), WEB_SEEDS("Edit web seeds"), ANNOUNCE("Ask trackers for peers"),
-    LIMIT("Transfer limit"), QUEUE("Queue order"), COPY_JOB("Copy job"), RETIRE_SOURCE("Finish job move"),
-    OPTION("Transfer option"), METADATA("Fetch metadata"), SMART_SEEDING("Smart Seeding"), FINISH_IN_ORDER("Finish in Order"),
-    PEERS("Transfer peers"), PEER_BAN("Peer ban"),
-    CLIENT_SPEED("Client speed limits"), CLIENT_SCHEDULE("Client speed schedule"), CLIENT_QUEUE("Client queue"),
-    CLIENT_SEEDING("Client seeding limits"), CLIENT_CONNECTION("Client connection settings"),
-    CLIENT_FILES("Client folders and file settings"),
-    DELIVER("Deliver files"), PUBLISH("Copy files to Downloads"), EXTRACT("Extract archive files"),
-    LABELS("Change labels"), PIECES("Reuse verified pieces"),
-    RELEASE("Publish, change or withdraw a release")
+enum class TransferActionKind(private val labelMessage: Message) {
+    ADD(message("common.add", "Add")), START(message("common.start", "Start")), STOP(message("common.stop", "Stop")), RECHECK(message("common.recheck", "Recheck")), REMOVE(message("common.remove_keep_files", "Remove, keep files")),
+    REMOVE_DATA(message("common.remove_and_delete_files", "Remove and delete files")), DELETE_FILES(message("model.transfer_action_log.delete_files", "Delete files")), FILE_PRIORITY(message("common.file_priorities", "File priorities")),
+    LOCATION(message("common.change_folder", "Change folder")), MOVE_FILES(message("common.move_files", "Move files")), RENAME_FILE(message("model.transfer_action_log.rename_a_file", "Rename a file")),
+    TRACKERS(message("model.transfer_action_log.edit_trackers", "Edit trackers")), WEB_SEEDS(message("model.transfer_action_log.edit_web_seeds", "Edit web seeds")), ANNOUNCE(message("common.ask_trackers_for_peers", "Ask trackers for peers")),
+    LIMIT(message("common.transfer_limit", "Transfer limit")), QUEUE(message("model.transfer_action_log.queue_order", "Queue order")), COPY_JOB(message("common.copy_job", "Copy job")), RETIRE_SOURCE(message("model.transfer_action_log.finish_job_move",
+        "Finish job move")),
+    OPTION(message("model.transfer_action_log.transfer_option", "Transfer option")), METADATA(message("common.fetch_metadata", "Fetch metadata")), SMART_SEEDING(message("common.smart_seeding", "Smart Seeding")), FINISH_IN_ORDER(message("common.finish_in_order_2",
+        "Finish in Order")),
+    PEERS(message("model.transfer_action_log.transfer_peers", "Transfer peers")), PEER_BAN(message("model.transfer_action_log.peer_ban", "Peer ban")),
+    CLIENT_SPEED(message("model.transfer_action_log.client_speed_limits", "Client speed limits")), CLIENT_SCHEDULE(message("model.transfer_action_log.client_speed_schedule", "Client speed schedule")), CLIENT_QUEUE(message("model.transfer_action_log.client_queue",
+        "Client queue")),
+    CLIENT_SEEDING(message("model.transfer_action_log.client_seeding_limits", "Client seeding limits")), CLIENT_CONNECTION(message("model.transfer_action_log.client_connection_settings",
+        "Client connection settings")),
+    CLIENT_FILES(message("model.transfer_action_log.client_folders_and_file_settings", "Client folders and file settings")),
+    DELIVER(message("model.transfer_action_log.deliver_files", "Deliver files")), PUBLISH(message("model.transfer_action_log.copy_files_to_downloads", "Copy files to Downloads")), EXTRACT(message("model.transfer_action_log.extract_archive_files",
+        "Extract archive files")),
+    LABELS(message("model.transfer_action_log.change_labels", "Change labels")), PIECES(message("model.transfer_action_log.reuse_verified_pieces", "Reuse verified pieces")),
+    RELEASE(message("model.transfer_action_log.publish_change_or_withdraw_a_release", "Publish, change or withdraw a release"));
+    val label: String get() = labelMessage.text
 }
 
 /** Verified means a fresh read showed the effect. Accepted means only that the client took the request. */
-enum class TransferActionResult(val label: String) {
-    REQUESTED("requested, result not recorded"), VERIFIED("confirmed"), ACCEPTED("accepted, effect not confirmed"),
-    REFUSED("refused, nothing changed"), UNCERTAIN("may have been applied, not confirmed"),
-    FOUND_PRESENT("later check found the transfer"), FOUND_ABSENT("later check did not find the transfer")
+enum class TransferActionResult(private val labelMessage: Message) {
+    REQUESTED(message("model.transfer_action_log.requested_result_not_recorded", "requested, result not recorded")), VERIFIED(message("model.transfer_action_log.confirmed", "confirmed")), ACCEPTED(message("model.transfer_action_log.accepted_effect_not_confirmed",
+        "accepted, effect not confirmed")),
+    REFUSED(message("model.transfer_action_log.refused_nothing_changed", "refused, nothing changed")), UNCERTAIN(message("model.transfer_action_log.may_have_been_applied_not_confirmed",
+        "may have been applied, not confirmed")),
+    FOUND_PRESENT(message("model.transfer_action_log.later_check_found_the_transfer", "later check found the transfer")), FOUND_ABSENT(message("model.transfer_action_log.later_check_did_not_find_the_transfer",
+        "later check did not find the transfer"));
+    val label: String get() = labelMessage.text
 }
 
 /** Who asked. Anything that is not a named rule came from a person's own command. */
-enum class TransferActionOrigin(val label: String) {
-    PERSON("you"), RETRY("retry after an error"), STALL("stall watch"), CONDITIONS("transfer conditions"),
-    STORAGE("storage hold"), DATA_LIMIT("data limit"), SEEDING("Smart Seeding"), ORDER("Finish in Order"),
-    SERVICE("engine service"), FEED("automatic intake"), DELIVERY("folder delivery"), ARCHIVES("automatic extraction"),
-    ROUTING("Smart Routing"), TIMER("a time you set"), PHONE("device rule")
+enum class TransferActionOrigin(private val labelMessage: Message) {
+    PERSON(message("model.transfer_action_log.you", "you")), RETRY(message("model.transfer_action_log.retry_after_an_error", "retry after an error")), STALL(message("model.transfer_action_log.stall_watch", "stall watch")), CONDITIONS(message("model.transfer_action_log.transfer_conditions",
+        "transfer conditions")),
+    STORAGE(message("model.transfer_action_log.storage_hold", "storage hold")), DATA_LIMIT(message("model.transfer_action_log.data_limit", "data limit")), SEEDING(message("common.smart_seeding", "Smart Seeding")), ORDER(message("common.finish_in_order_2",
+        "Finish in Order")),
+    SERVICE(message("model.transfer_action_log.engine_service", "engine service")), FEED(message("model.transfer_action_log.automatic_intake", "automatic intake")), DELIVERY(message("model.transfer_action_log.folder_delivery", "folder delivery")), ARCHIVES(message("model.transfer_action_log.automatic_extraction",
+        "automatic extraction")),
+    ROUTING(message("common.smart_routing", "Smart Routing")), TIMER(message("model.transfer_action_log.a_time_you_set", "a time you set")), PHONE(message("model.transfer_action_log.device_rule", "device rule"));
+    val label: String get() = labelMessage.text
 }
 
 /** Names the rule behind the commands a coroutine sends. */

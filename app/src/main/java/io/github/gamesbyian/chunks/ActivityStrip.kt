@@ -53,6 +53,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One thing under way, or its brief result. [done] of [total] only when both are really known. */
 internal data class StripItem(
@@ -100,7 +101,7 @@ private fun StripContent(items: List<StripItem>) {
                 }
             }
             val toggle = if (!more) Modifier else Modifier.clickable(role = Role.Button) { open = !open }
-                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+                .semantics { stateDescription = if (open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }
             Row(Modifier.fillMaxWidth().then(toggle).heightIn(min = if (more) 48.dp else 36.dp).padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(lead.summary(), Modifier.weight(1f).then(lead.tag?.let { Modifier.testTag(it) } ?: Modifier)
@@ -124,12 +125,12 @@ private fun stripActionModifier(action: StripAction) =
 @Composable
 private fun StripDismiss(item: StripItem) {
     val dismiss = item.dismiss ?: return
-    IconButton(dismiss, Modifier.semantics { contentDescription = "Dismiss ${item.text}" }) { Text("×") }
+    IconButton(dismiss, Modifier.semantics { contentDescription = tr("activity_strip.dismiss", "Dismiss {itemText}", item.text) }) { Text("×") }
 }
 
 private fun StripItem.summary() = text + when {
-    done != null && total != null -> " · $done of $total"
-    done != null && done > 0 -> " · $done done"
+    done != null && total != null -> tr("activity_strip.of", " · {done} of {total}", done, total)
+    done != null && done > 0 -> tr("activity_strip.done", " · {done} done", done)
     else -> ""
 }
 
@@ -185,20 +186,26 @@ internal fun artworkStripItem(shown: Map<MediaTransferKey, MediaActivityStep>, n
     val active = shown.values.any { it.active }
     val count = shown.values.groupingBy { it }.eachCount()
     val details = shown.entries.sortedByDescending { it.value.active }.take(30).map { (key, step) -> "${names[key]}: " + when (step) {
-        MediaActivityStep.QUEUED -> "waiting for its turn"
+        MediaActivityStep.QUEUED -> tr("activity_strip.waiting_for_its_turn", "waiting for its turn")
         MediaActivityStep.IDENTIFYING -> "identifying"
-        MediaActivityStep.RETRIEVING -> "getting artwork"
-        MediaActivityStep.FOUND -> "artwork found"
-        MediaActivityStep.UNAVAILABLE -> "no artwork available"
-        MediaActivityStep.FAILED -> "failed, will be tried again"
-        MediaActivityStep.DEFERRED -> "waiting until it's possible"
+        MediaActivityStep.RETRIEVING -> tr("activity_strip.getting_artwork", "getting artwork")
+        MediaActivityStep.FOUND -> tr("activity_strip.artwork_found", "artwork found")
+        MediaActivityStep.UNAVAILABLE -> tr("activity_strip.no_artwork_available", "no artwork available")
+        MediaActivityStep.FAILED -> tr("activity_strip.failed_will_be_tried_again", "failed, will be tried again")
+        MediaActivityStep.DEFERRED -> tr("activity_strip.waiting_until_its_possible", "waiting until it's possible")
     } }
     // New transfers can join while this runs, so there is no total to promise.
-    if (active) return StripItem("artwork", if (count.keys.any { it == MediaActivityStep.RETRIEVING }) "Getting artwork" else "Identifying artwork",
+    if (active) return StripItem("artwork", if (count.keys.any { it == MediaActivityStep.RETRIEVING }) tr("activity_strip.getting_artwork_2",
+        "Getting artwork") else tr("activity_strip.identifying_artwork",
+        "Identifying artwork"),
         true, done = shown.values.count { !it.active }, details = details)
-    val parts = listOfNotNull(count[MediaActivityStep.FOUND]?.let { "$it found" }, count[MediaActivityStep.UNAVAILABLE]?.let { "$it unavailable" },
-        count[MediaActivityStep.FAILED]?.let { "$it failed" }, count[MediaActivityStep.DEFERRED]?.let { "$it to try later" })
-    return StripItem("artwork", "Artwork: " + parts.joinToString(", "), false, problem = MediaActivityStep.FAILED in count, details = details)
+    val parts = listOfNotNull(count[MediaActivityStep.FOUND]?.let { tr("activity_strip.found", "{value} found", it) }, count[MediaActivityStep.UNAVAILABLE]?.let { tr("activity_strip.unavailable",
+        "{value} unavailable",
+        it) },
+        count[MediaActivityStep.FAILED]?.let { tr("activity_strip.failed", "{value} failed", it) }, count[MediaActivityStep.DEFERRED]?.let { tr("activity_strip.to_try_later",
+            "{value} to try later",
+            it) })
+    return StripItem("artwork", tr("activity_strip.artwork", "Artwork: {parts}", parts.joinToString(", ")), false, problem = MediaActivityStep.FAILED in count, details = details)
 }
 
 /** The Transfers screen's own operations, from the state each of them already keeps. */
@@ -212,34 +219,41 @@ internal fun transferActivity(
     val removing = removals.filter { visible(it.key.environment) }
     return buildList {
         removing.forEach { add(removalStripItem(it, refresh::start)) }
-        if (priority.running) add(StripItem("priority", "Setting file priority", true, priority.results.size, priority.files.size))
-        else if (batchRunning) add(StripItem("batch", "Changing the selected transfers", true))
-        if (quickName != null) add(StripItem("quick", "Changing $quickName", true))
-        if (localChange && none { it.id.startsWith("remove") }) add(StripItem("local", "Changing a transfer on this device", true))
-        if (refresh.active) add(StripItem("refresh", "Refreshing the list", true))
+        if (priority.running) add(StripItem("priority", tr("activity_strip.setting_file_priority", "Setting file priority"), true, priority.results.size, priority.files.size))
+        else if (batchRunning) add(StripItem("batch", tr("activity_strip.changing_the_selected_transfers",
+            "Changing the selected transfers"), true))
+        if (quickName != null) add(StripItem("quick", tr("activity_strip.changing", "Changing {quickName}", quickName), true))
+        if (localChange && none { it.id.startsWith("remove") }) add(StripItem("local", tr("activity_strip.changing_a_transfer_on_this_device",
+            "Changing a transfer on this device"), true))
+        if (refresh.active) add(StripItem("refresh", tr("activity_strip.refreshing_the_list", "Refreshing the list"), true))
         artwork?.let(::add)
-        refresh.failed?.let { add(if (it == 0) StripItem("refresh", "List refreshed", false)
-            else StripItem("refresh", if (it == 1) "1 list could not be refreshed" else "$it lists could not be refreshed", false, problem = true)) }
+        refresh.failed?.let { add(if (it == 0) StripItem("refresh", tr("activity_strip.list_refreshed", "List refreshed"), false)
+            else StripItem("refresh", if (it == 1) tr("activity_strip.1_list_could_not_be_refreshed", "1 list could not be refreshed") else tr("activity_strip.lists_could_not_be_refreshed",
+                "{value} lists could not be refreshed",
+                it), false, problem = true)) }
     }
 }
 
 private fun removalStripItem(run: RemovalRun, refresh: () -> Unit): StripItem {
     val name = run.name.take(48)
-    val id = "remove " + rowKeyText(run.key)
+    val id = tr("activity_strip.remove", "remove {rowKeyText}", rowKeyText(run.key))
     val text = when (run.phase) {
-        RemovalPhase.RUNNING -> "Removing $name"
-        RemovalPhase.REMOVED -> "Removed $name"
-        RemovalPhase.REMOVED_WITH_FILES -> "Removed $name and deleted its files"
-        RemovalPhase.REMOVED_FILES_UNCONFIRMED -> "Removed $name · file deletion unconfirmed"
-        RemovalPhase.NOT_REMOVED -> "Couldn’t remove $name"
-        RemovalPhase.UNCONFIRMED -> "Removal unconfirmed · $name"
+        RemovalPhase.RUNNING -> tr("activity_strip.removing", "Removing {name}", name)
+        RemovalPhase.REMOVED -> tr("activity_strip.removed", "Removed {name}", name)
+        RemovalPhase.REMOVED_WITH_FILES -> tr("activity_strip.removed_and_deleted_its_files", "Removed {name} and deleted its files", name)
+        RemovalPhase.REMOVED_FILES_UNCONFIRMED -> tr("activity_strip.removed_file_deletion_unconfirmed",
+            "Removed {name} · file deletion unconfirmed",
+            name)
+        RemovalPhase.NOT_REMOVED -> tr("activity_strip.couldnt_remove", "Couldn’t remove {name}", name)
+        RemovalPhase.UNCONFIRMED -> tr("activity_strip.removal_unconfirmed", "Removal unconfirmed · {name}", name)
     }
     val problem = run.phase == RemovalPhase.REMOVED_FILES_UNCONFIRMED ||
         run.phase == RemovalPhase.NOT_REMOVED || run.phase == RemovalPhase.UNCONFIRMED
     if (run.phase == RemovalPhase.RUNNING) return StripItem(id, text, true)
     return StripItem(id, text, false, problem = problem, details = listOf(run.name, run.text, run.key.storedIdentity()),
         justNow = !problem,
-        action = if (!problem) null else StripAction("Refresh", "Refresh transfers after removal") { refresh() },
+        action = if (!problem) null else StripAction(tr("common.refresh", "Refresh"), tr("activity_strip.refresh_transfers_after_removal",
+            "Refresh transfers after removal")) { refresh() },
         dismiss = if (!problem) null else ({ TransferRemovals.dismiss(run.key) }))
 }
 
@@ -249,9 +263,9 @@ internal fun addStripItem(receipt: UniversalAddTransferReceipt, review: (Environ
     val running = stage == UniversalAddDisplayStage.SUBMITTING || stage == UniversalAddDisplayStage.REGISTERED_CHECKING
     var dismissed by remember(receipt.key, receipt.display) { mutableStateOf(false) }
     if (dismissed || stage == UniversalAddDisplayStage.VERIFIED) return null
-    return StripItem("add " + rowKeyText(receipt.key), receipt.display.title, running, problem = !running,
+    return StripItem(tr("activity_strip.add", "add {rowKeyText}", rowKeyText(receipt.key)), receipt.display.title, running, problem = !running,
         details = listOf(receipt.display.explanation, receipt.key.storedIdentity()),
-        action = StripAction("Review", "Review Add on ${receipt.clientLabel}",
+        action = StripAction(tr("common.review", "Review"), tr("activity_strip.review_add_on", "Review Add on {clientLabel}", receipt.clientLabel),
             ChunksSemantics.TRANSFERS_ADD_REVIEW + "." + receipt.key.environment.value) { review(receipt.key.environment) },
         dismiss = if (running) null else ({ dismissed = true }), tag = ChunksSemantics.TRANSFERS_ADD_RECEIPT)
 }
@@ -276,7 +290,7 @@ internal fun collectRootAddReceipts(
     return buildList {
         val localSubmitting = controller.isSubmitting(local)
         controller.observationRevision(local)
-        localAttempt.coordinator.transferReceipt(local, "Local", localSubmitting,
+        localAttempt.coordinator.transferReceipt(local, tr("common.local", "Local"), localSubmitting,
             localAttempt.registrationFromThisSubmission)?.let(::add)
         if (remote != null) owner.remoteSessions.existingForAccount(aliasScope)?.let { attempt ->
             controller.observationRevision(remote)
@@ -390,7 +404,8 @@ internal fun RootTransferActivity(
                 val localScope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
                 val localUnlockedByPolicy = canShow(localScope)
                 val labels = buildMap {
-                    if (localUnlockedByPolicy) put(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "this device")
+                    if (localUnlockedByPolicy) put(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, tr("common.this_device",
+                        "this device"))
                     if (remote != null && canShow(io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
                             .fromAuthenticatedAliasScope(aliasScope))) put(remote, "rTorrent")
                     for (profile in profiles)

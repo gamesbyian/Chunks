@@ -17,6 +17,7 @@ import io.github.gamesbyian.chunks.model.UniversalAddDisplayStage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UniversalAddDisplay
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One Add receipt for Local, rTorrent, and future clients. The pure projector
@@ -39,13 +40,14 @@ internal fun UniversalAddReceiptCard(
         modifier = modifier.fillMaxWidth().semantics {
             liveRegion = LiveRegionMode.Polite
             stateDescription = when (receipt.stage) {
-                UniversalAddDisplayStage.SUBMITTING -> "Adding"
-                UniversalAddDisplayStage.REGISTERED_CHECKING -> "Added, checking"
-                UniversalAddDisplayStage.VERIFIED -> "Verified"
-                UniversalAddDisplayStage.SESSION_CONFIRMED -> "Present, origin unverified"
-                UniversalAddDisplayStage.START_UNVERIFIED -> "Start unverified"
-                UniversalAddDisplayStage.UNCONFIRMED -> "Add unverified"
-                UniversalAddDisplayStage.NO_NEW_ADD -> "Not added"
+                UniversalAddDisplayStage.SUBMITTING -> tr("universal_add_receipt_card.adding", "Adding")
+                UniversalAddDisplayStage.REGISTERED_CHECKING -> tr("universal_add_receipt_card.added_checking", "Added, checking")
+                UniversalAddDisplayStage.VERIFIED -> tr("common.verified", "Verified")
+                UniversalAddDisplayStage.SESSION_CONFIRMED -> tr("universal_add_receipt_card.present_origin_unverified",
+                    "Present, origin unverified")
+                UniversalAddDisplayStage.START_UNVERIFIED -> tr("universal_add_receipt_card.start_unverified", "Start unverified")
+                UniversalAddDisplayStage.UNCONFIRMED -> tr("universal_add_receipt_card.add_unverified", "Add unverified")
+                UniversalAddDisplayStage.NO_NEW_ADD -> tr("universal_add_receipt_card.not_added", "Not added")
             }
         },
         colors = CardDefaults.cardColors(

@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferFilter
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The primary rTorrent queue filters, using the same existing TransferCatalog
@@ -51,15 +52,21 @@ internal fun RemoteTransferFilterChoices(
 internal fun remoteFilterEvidenceText(filter: TransferFilter): String? = when (filter) {
     TransferFilter.ALL -> null
     TransferFilter.ACTIVE ->
-        "Start set means rTorrent reports this transfer as started. It does not promise active traffic."
+        tr("remote_transfer_filter_choices.start_set_means_rtorrent_reports_this_transfer",
+            "Start set means rTorrent reports this transfer as started. It does not promise active traffic.")
     TransferFilter.TRANSFERRING ->
-        "Traffic now requires an observed positive upload or download rate. Missing rates are unknown."
+        tr("remote_transfer_filter_choices.traffic_now_requires_an_observed_positive_upload",
+            "Traffic now requires an observed positive upload or download rate. Missing rates are unknown.")
     TransferFilter.ZERO_DOWNLOAD ->
-        "0 B/s down means an incomplete, started transfer with an observed zero download rate; it does not diagnose why."
+        tr("remote_transfer_filter_choices.0_b_s_down_means_an_incomplete",
+            "0 B/s down means an incomplete, started transfer with an observed zero download rate; it does not diagnose why.")
     TransferFilter.COMPLETE ->
-        "Complete means rTorrent reports a known size with all bytes downloaded; the transfer may still seed."
+        tr("remote_transfer_filter_choices.complete_means_rtorrent_reports_a_known_size",
+            "Complete means rTorrent reports a known size with all bytes downloaded; the transfer may still seed.")
     TransferFilter.STOPPED ->
-        "Stopped means rTorrent reports Start disabled. The downloaded files are unchanged."
+        tr("remote_transfer_filter_choices.stopped_means_rtorrent_reports_start_disabled_the",
+            "Stopped means rTorrent reports Start disabled. The downloaded files are unchanged.")
     TransferFilter.NEEDS_SORTING ->
-        "Needs sorting is a Chunks filename suggestion, not a category reported by rTorrent."
+        tr("remote_transfer_filter_choices.needs_sorting_is_a_chunks_filename_suggestion",
+            "Needs sorting is a Chunks filename suggestion, not a category reported by rTorrent.")
 }
