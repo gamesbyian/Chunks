@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
-import io.github.gamesbyian.chunks.rpc.StoppedRemoteAddPlan
+import io.github.gamesbyian.chunks.rpc.rTorrentAddDestinationProblem
 import java.security.MessageDigest
 import org.json.JSONArray
 
@@ -16,19 +16,13 @@ import org.json.JSONArray
  */
 internal class RecentRemotePlaceStore(
     context: Context,
-    private val validParent: (String) -> Boolean = { isValidParent(it) }
+    private val validParent: (String) -> Boolean = { rTorrentAddDestinationProblem(it) == null }
 ) {
     companion object {
         const val MAX_RECENT = 8
         private val lock = Any()
         private val failedPinCommits = mutableMapOf<String, String?>()
         private const val PREFS = "chunks_recent_remote_places_v1"
-        private const val VALIDATION_MAGNET =
-            "magnet:?xt=urn:btih:0000000000000000000000000000000000000000"
-
-        /** The one rule for an acceptable remote parent folder (recent, saved default, typed). */
-        fun isValidParent(value: String): Boolean =
-            runCatching { StoppedRemoteAddPlan.fromMagnet(VALIDATION_MAGNET, value) }.isSuccess
     }
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

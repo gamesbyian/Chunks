@@ -63,6 +63,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteAddAndStart
 import io.github.gamesbyian.chunks.rpc.StoppedRemoteAddPlan
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.rpc.rTorrentAddDestinationProblem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -728,7 +729,7 @@ internal fun VerifiedAddScreen(
                 maxLines = 3
             )
             val typedValid = destination.isNotBlank() && destination != savedDefaultPlace &&
-                RecentRemotePlaceStore.isValidParent(destination)
+                (rTorrentAddDestinationProblem(destination) == null)
             var defaultSaveProblem by remember { mutableStateOf<String?>(null) }
             ResponsiveActionGroup(maxColumns = 2) { cell ->
                 OutlinedButton(onClick = { showServerFolderPicker = true },

@@ -40,6 +40,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteFolderCreateOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteFolderReadback
 import io.github.gamesbyian.chunks.rpc.RuTorrentFileManager
 import io.github.gamesbyian.chunks.rpc.RuTorrentDirectoryListing
+import io.github.gamesbyian.chunks.rpc.rTorrentAddDestinationProblem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -156,7 +157,7 @@ internal fun RemoteFolderPicker(
     val parent = currentPage?.path?.substringBeforeLast('/', "").orEmpty().ifBlank { "/" }
     val canGoUp = currentPage != null && root != null &&
         currentPage.path != root && RuTorrentDirectoryListing.contains(root, parent)
-    val manualValid = RecentRemotePlaceStore.isValidParent(manualPath)
+    val manualValid = rTorrentAddDestinationProblem(manualPath) == null
 
     Dialog(onDismissRequest = { if (!creating && !reconciling) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)) {

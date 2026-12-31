@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
-import io.github.gamesbyian.chunks.rpc.StoppedRemoteAddPlan
+import io.github.gamesbyian.chunks.rpc.rTorrentAddDestinationProblem
 
 /**
  * Read-only hints from the CURRENT authenticated server's fresh transfer list.
@@ -14,8 +14,6 @@ import io.github.gamesbyian.chunks.rpc.StoppedRemoteAddPlan
  */
 internal object RemoteObservedAddPlaces {
     private const val LIMIT = 8
-    private const val VALIDATION_MAGNET =
-        "magnet:?xt=urn:btih:0000000000000000000000000000000000000000"
 
     fun from(transfers: List<RemoteTransfer>): List<String> {
         val counts = linkedMapOf<String, Int>()
@@ -27,9 +25,7 @@ internal object RemoteObservedAddPlaces {
                 directory.dropLast(suffix.length)
             else directory
             // Only offer paths that the existing ordinary Add validator accepts.
-            if (runCatching {
-                    StoppedRemoteAddPlan.fromMagnet(VALIDATION_MAGNET, parent)
-                }.isFailure) continue
+            if (rTorrentAddDestinationProblem(parent) != null) continue
             counts[parent] = (counts[parent] ?: 0) + 1
         }
         return counts.entries.sortedWith(
