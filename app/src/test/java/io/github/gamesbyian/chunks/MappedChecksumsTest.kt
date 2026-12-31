@@ -21,6 +21,22 @@ class MappedChecksumsTest {
         assertTrue(MappedChecksums.compare(files, "$a  one/a b\n$b  one/a b").single().contains("repeats"))
     }
 
+    @Test fun reviewedPathsRemainExactAndOnlyUniqueNativeRowsCanBeRead() {
+        val proof = requireNotNull(PayloadChecksums.review(files.map { LocalChecksumComparison.Row(it.path, a) }))
+        assertTrue(proof.compare(proof.text).single().contains("2 of 2"))
+
+        val requested = LocalChecksumComparison.Row("picked/file", a)
+        val absent = LocalChecksumComparison.Row("picked/absent", a)
+        val exact = io.github.gamesbyian.chunks.engine.LocalTransferFile(12, requested.path, 1, 1, true)
+        val unrelated = exact.copy(index = 10, path = "other/file")
+        val algorithm = LocalChecksumComparison.Algorithm.SHA256
+        val expected = listOf(requested, absent)
+        assertEquals(listOf(exact, null),
+            LocalChecksumManifest.plan(algorithm, expected, listOf(unrelated, exact)).entries.map { it.file })
+        assertEquals(listOf(null, null), LocalChecksumManifest.plan(algorithm, expected,
+            listOf(exact, exact.copy(index = 20), unrelated, exact.copy(index = 21))).entries.map { it.file })
+    }
+
     @Test fun noPartialUnsafeOrOversizedExports() {
         for (bad in listOf(one, two.copy(payloadSha256 = null), two.copy(path = "../x"),
             two.copy(path = "line\nbreak"), two.copy(path = "c:/escape"), two.copy(path = "x".repeat(4096)))) {

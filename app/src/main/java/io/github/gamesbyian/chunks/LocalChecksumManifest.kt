@@ -75,8 +75,17 @@ internal object LocalChecksumManifest {
 
     fun plan(algorithm: LocalChecksumComparison.Algorithm, rows: Collection<LocalChecksumComparison.Row>,
         inventory: List<LocalTransferFile>): Plan {
-        val byPath = inventory.groupBy { it.path }
-        return Plan(algorithm, rows.map { row -> Entry(row, byPath[row.path]?.singleOrNull()) })
+        if (inventory.isEmpty() || rows.isEmpty())
+            return Plan(algorithm, rows.map { Entry(it, null) })
+        val requested = rows.mapTo(HashSet(rows.size)) { it.path }
+        val unique = HashMap<String, LocalTransferFile>()
+        for (file in inventory) {
+            if (file.path in requested && unique.putIfAbsent(file.path, file) != null) {
+                unique.remove(file.path)
+                requested.remove(file.path)
+            }
+        }
+        return Plan(algorithm, rows.map { row -> Entry(row, unique[row.path]) })
     }
 
     private val drivePrefix = Regex("^[A-Za-z]:")
