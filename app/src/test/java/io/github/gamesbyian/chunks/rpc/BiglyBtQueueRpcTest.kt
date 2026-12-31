@@ -211,11 +211,12 @@ class BiglyBtQueueRpcTest {
     @Test fun blockingRowsExplainOnlyMissingEvidenceWithoutPaths() {
         val fixture = Fixture()
         val raw = fixture.row('A', 1)
-        assertTrue(BiglyBtQueueRoster.readRow(raw, 1).second.blockers().isEmpty())
+        fun row() = BiglyBtQueueRoster.read(JSONArray().put(raw)).rows.single()
+        assertTrue(row().blockers().isEmpty())
         raw.put("isForced", true).put("metadataPercentComplete", 0.5)
         raw.remove("downloadDir")
         raw.remove("addedDate")
-        val blocked = BiglyBtQueueRoster.readRow(raw, 1).second
+        val blocked = row()
         assertTrue(!blocked.stoppedAndKnown)
         assertEquals(listOf("Clean stop unconfirmed", "Metadata incomplete", "Missing location information",
             "Missing registration time or counters"), blocked.blockers())
