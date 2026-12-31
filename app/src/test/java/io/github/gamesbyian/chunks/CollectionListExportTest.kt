@@ -31,6 +31,45 @@ import org.robolectric.annotation.GraphicsMode
 class CollectionListExportTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun failedNameWriteRestoresTheLastConfirmedList() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val registry = CollectionNameRegistry(context)
+        val scope = "collection-name-durable"
+        assertTrue(registry.create(scope, "Saved"))
+        val failing = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val prefs = context.getSharedPreferences(name, mode)
+                return object : SharedPreferences by prefs {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = prefs.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun commit(): Boolean {
+                                editor.commit()
+                                return false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertFalse(CollectionNameRegistry(failing).create(scope, "Unconfirmed"))
+        assertEquals(listOf("Saved"), registry.names(scope))
+        assertFalse(registry.create(scope, "Another"))
+    }
+
+    @Test fun malformedStoredNamesAreNotOverwrittenByAnEdit() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = "collection-name-malformed"
+        val key = "scope_" + java.security.MessageDigest.getInstance("SHA-256")
+            .digest(scope.toByteArray()).toHexString()
+        val prefs = context.getSharedPreferences("chunks_collection_names_v1", Context.MODE_PRIVATE)
+        prefs.edit().putString(key, "different type").commit()
+        val registry = CollectionNameRegistry(context)
+        assertFalse(registry.create(scope, "Would replace the unreadable record"))
+        assertEquals("different type", prefs.getString(key, null))
+    }
+
     @Test fun confirmedMembershipsRegisterInOneWriteAndStopAtCapacity() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val commits = AtomicInteger()
