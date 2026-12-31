@@ -15,6 +15,8 @@ internal class LocalResumeSaveRequests<H : Any> {
     internal class Request<H : Any>(val handle: H, val promotion: LocalRetainedFileMap.Record? = null) {
         private val latch = CountDownLatch(1)
         @Volatile private var confirmed = false
+        /** Used on the alert dispatcher when completion needs a fresh native snapshot. */
+        var saveAgainAfterCompletion = false
 
         fun resolve(success: Boolean) {
             confirmed = success
@@ -58,8 +60,13 @@ internal class LocalResumeSaveRequests<H : Any> {
 
     fun complete(key: String, handle: H, persisted: Boolean) {
         val request = outstanding[key] ?: return
-        if (request.handle != handle) return
-        if (outstanding.remove(key, request)) request.resolve(persisted)
+        if (request.handle == handle) completeRequest(key, request, persisted)
+    }
+
+    fun completeRequest(key: String, request: Request<H>, persisted: Boolean): Boolean {
+        if (!outstanding.remove(key, request)) return false
+        request.resolve(persisted)
+        return true
     }
 
     fun cancel(key: String, handle: H) {
