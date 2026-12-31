@@ -688,7 +688,8 @@ class CompletionHandoffTest {
     @Test fun anErrorWebhookAnnouncesEachFailureOnceUntilTheTransferWorksAgain() {
         val receiver = Receiver()
         var dns = listOf(java.net.InetAddress.getByName("93.184.216.34"))
-        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ dns }, receiver)
+        var resolutions = 0
+        val webhook = io.github.gamesbyian.chunks.CompletionWebhook({ resolutions++; dns }, receiver)
         val review = requireNotNull(webhook.review("Home", "https://hooks.example/chunks"))
         assertTrue(runCatching { rule.copy(onError = true) }.isFailure)
         assertTrue(store.remove(rule.id))
@@ -705,7 +706,9 @@ class CompletionHandoffTest {
         confirmed = false
         assertEquals("The fresh check shows no error", 0, pass(setOf(1, 2), setOf(3)))
         confirmed = true
+        val before = resolutions
         assertEquals(1, pass(setOf(1, 2), setOf(3)))
+        assertEquals("one fresh pinned lookup for delivery", before + 1, resolutions)
         assertEquals(0, pass(setOf(1, 2), setOf(3)))
         assertEquals("The engine is still loading", 0, pass(emptySet()))
         assertEquals(0, pass(setOf(1, 2), setOf(3)))
