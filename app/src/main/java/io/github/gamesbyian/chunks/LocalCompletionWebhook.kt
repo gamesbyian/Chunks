@@ -28,6 +28,20 @@ internal class CompletionWebhook(
         override fun toString() = "Completion webhook review"
     }
 
+    sealed interface Delivery {
+        val outcome: Outcome
+
+        data object NoAddress : Delivery {
+            override val outcome = Outcome.WEBHOOK_BLOCKED
+        }
+
+        data object AddressChanged : Delivery {
+            override val outcome = Outcome.WEBHOOK_BLOCKED
+        }
+
+        data class Result(override val outcome: Outcome) : Delivery
+    }
+
     fun review(label: String, url: String, omitTime: Boolean = false): Review? {
         val name = label.trim()
         if (!LocalCompletionWatches.Rule.validName(name) || name.any { Character.getType(it) == Character.FORMAT.toInt() })
@@ -36,21 +50,25 @@ internal class CompletionWebhook(
         if (!uri.scheme.equals("https", true) || uri.rawQuery != null || uri.rawFragment != null ||
             uri.rawPath.orEmpty().length > 1_024 || uri.normalize() != uri) return null
         if (uri.host == null) return null
-        val pins = addresses(uri) ?: return null
+        val pins = admittedAddresses(uri, lookup(uri)) ?: return null
         return Review(name, uri, pins, omitTime)
     }
 
     fun deliver(review: Review, receipt: Receipt, secret: String, current: () -> Boolean): Outcome {
         val id = eventId(receipt)
         val body = payload(receipt, review.omitTime, id).toByteArray(Charsets.UTF_8)
-        return post(review, id, body, secret, current)
+        return post(review, id, body, secret, current).outcome
     }
 
-    /** One POST of [body] with [eventId] as its idempotency key. BLOCKED means nothing was sent. */
-    fun post(review: Review, eventId: String, body: ByteArray, secret: String, current: () -> Boolean): Outcome {
-        if (secret.length > 128 || secret.any { it.code !in 33..126 } || !current()) return Outcome.WEBHOOK_BLOCKED
-        // Fresh DNS may reorder answers. Any actual new answer requires fresh review, even when it looks public.
-        if (addresses(review.uri) != review.pins || !current()) return Outcome.WEBHOOK_BLOCKED
+    /** One pinned POST after an exact, fresh address observation. */
+    fun post(review: Review, eventId: String, body: ByteArray, secret: String, current: () -> Boolean): Delivery {
+        val blocked = Delivery.Result(Outcome.WEBHOOK_BLOCKED)
+        if (secret.length > 128 || secret.any { it.code !in 33..126 } || !current()) return blocked
+        val answer = lookup(review.uri)
+        if (!current()) return blocked
+        if (answer.isEmpty()) return Delivery.NoAddress
+        // DNS may reorder answers. An actual address change always requires a fresh review.
+        if (admittedAddresses(review.uri, answer) != review.pins) return Delivery.AddressChanged
         val headers = buildMap {
             put("Accept", "application/json")
             put("Idempotency-Key", eventId)
@@ -62,34 +80,22 @@ internal class CompletionWebhook(
         }
         return try {
             route.transport.postJsonSigned(review.uri, review.pins.toList(), 8_000, headers, body, current).use { response ->
-                if (response.status in 200..299) Outcome.WEBHOOK_ACKNOWLEDGED else Outcome.WEBHOOK_UNACKNOWLEDGED
+                Delivery.Result(if (response.status in 200..299) Outcome.WEBHOOK_ACKNOWLEDGED
+                    else Outcome.WEBHOOK_UNACKNOWLEDGED)
             }
         } catch (_: TorrentLinkTransportRefusal) {
-            Outcome.WEBHOOK_BLOCKED
+            blocked
         } catch (_: IOException) {
-            Outcome.WEBHOOK_UNCERTAIN
+            Delivery.Result(Outcome.WEBHOOK_UNCERTAIN)
         }
     }
 
-    /** Fresh resolution of [review]'s host: true = the reviewed answer, false = changed or not public, null = no answer. */
-    fun recheck(review: Review): Boolean? = try {
-        val answer = route.resolve(review.uri.host)
-        when {
-            answer.isEmpty() -> null
-            else -> admittedAddresses(review.uri, answer) == review.pins
-        }
+    private fun lookup(uri: URI): List<InetAddress> = try {
+        route.resolve(uri.host)
     } catch (_: UnknownHostException) {
-        null
+        emptyList()
     } catch (_: SecurityException) {
-        null
-    }
-
-    private fun addresses(uri: URI): Set<InetAddress>? = try {
-        admittedAddresses(uri, route.resolve(uri.host))
-    } catch (_: UnknownHostException) {
-        null
-    } catch (_: SecurityException) {
-        null
+        emptyList()
     }
 
     private fun admittedAddresses(uri: URI, answer: List<InetAddress>): Set<InetAddress>? =

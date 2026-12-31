@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.CompletionWebhook.Delivery
 import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.fullDispatchHistories
@@ -959,20 +960,20 @@ internal object CompletionHandoff {
                         java.net.InetAddress.getByName(pin)
                     }.toSet())
             } catch (_: Exception) { store.withdraw(record); return ADDRESS_CHANGED }
-            when (webhook.recheck(review)) {
-                null -> { store.withdraw(record); return NO_ANSWER }
-                false -> { store.withdraw(record); return ADDRESS_CHANGED }
-                true -> Unit
-            }
             val body = requireNotNull(record.reservedBody()).toByteArray(Charsets.UTF_8)
-            val outcome = webhook.post(review, eventId(rule.id, record.hash), body, secret, current)
-            val state = when (outcome) {
+            val delivery = webhook.post(review, eventId(rule.id, record.hash), body, secret, current)
+            val state = when (delivery.outcome) {
                 io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_ACKNOWLEDGED -> State.DELIVERED
                 io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_UNACKNOWLEDGED -> State.UNACKNOWLEDGED
                 io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome.WEBHOOK_UNCERTAIN -> State.UNCERTAIN
                 else -> {
                     // Nothing was sent: stopped, or refused before the request (a changed answer, proxy or network).
-                    val reason = if (current()) BLOCKED else STOPPED
+                    val reason = when {
+                        !current() -> STOPPED
+                        delivery == Delivery.NoAddress -> NO_ANSWER
+                        delivery == Delivery.AddressChanged -> ADDRESS_CHANGED
+                        else -> BLOCKED
+                    }
                     store.withdraw(record)
                     return reason
                 }
