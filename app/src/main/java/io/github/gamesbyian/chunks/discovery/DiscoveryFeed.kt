@@ -283,47 +283,53 @@ object FeedParser {
     }
 
     private fun finish(d: Draft): FeedEntry? {
-        val candidates = buildList {
-            d.magnetUris.forEach { add(it to null) }
-            addAll(d.links)
-            d.ids.forEach { add(it to null) }
-        }
-        // Preserve the selected listing verbatim. Parsing must never fetch an exact
-        // source or start peer discovery. Only Local Add can review these v2 sources.
-        val magnets = candidates.map { it.first }.filter { it.startsWith("magnet:?", true) }
-        val topics = magnets.mapNotNull { raw ->
-            val magnet = magnetOf(raw) ?: return@mapNotNull null
-            val parsed = discoveryMagnetTopics(magnet) ?: return@mapNotNull null
-            val accepted = if (parsed.btih != null) MagnetDraftCheck.inspect(magnet) is MagnetDraftCheck.Valid
-                else LocalPeerDefinition.parse(magnet) != null || LocalTorrentLink.inspect(magnet) is TorrentLinkCheck.Fetchable
-            parsed.takeIf { accepted }
-        }
+        val title = d.title?.takeIf { it.isNotBlank() } ?: return null
+        var topic: TorrentMagnetTopics? = null
+        var firstMagnet: String? = null
+        var link: String? = null
         var insecure = false
-        val link = candidates.firstNotNullOfOrNull { (url, type) ->
-            val torrentish = type.equals("application/x-bittorrent", ignoreCase = true) ||
-                url.substringBefore('?').lowercase(Locale.ROOT).endsWith(".torrent")
-            if (!torrentish) return@firstNotNullOfOrNull null
+        var invalidMagnet = false
+        fun examine(url: String, type: String?) {
+            if (url.startsWith("magnet:?", true)) {
+                if (firstMagnet == null) firstMagnet = url
+                val magnet = magnetOf(url)
+                val parsed = magnet?.let(::discoveryMagnetTopics)
+                // Preserve the original URI. This proves eligibility for a later explicit Add review.
+                val admitted = if (magnet == null || parsed == null) false
+                    else if (parsed.btih != null) MagnetDraftCheck.inspect(magnet) is MagnetDraftCheck.Valid
+                    else LocalPeerDefinition.parse(magnet) != null || LocalTorrentLink.inspect(magnet) is TorrentLinkCheck.Fetchable
+                if (!admitted || parsed == null) invalidMagnet = true
+                else {
+                    val previous = topic
+                    if (previous != null && (previous.btih != parsed.btih || previous.btmh != parsed.btmh))
+                        invalidMagnet = true
+                    topic = parsed
+                    parsed.btih?.let(d.reportedHashes::add)
+                }
+            }
+            if (link != null || !type.equals("application/x-bittorrent", ignoreCase = true) &&
+                !url.substringBefore('?').lowercase(Locale.ROOT).endsWith(".torrent")) return
             when (val check = TorrentLinkCheck.inspect(url)) {
-                is TorrentLinkCheck.Fetchable -> "https://" + url.trim().substring("https://".length)
-                is TorrentLinkCheck.Problem -> { if (check.message == TorrentLinkCheck.PLAIN_HTTP) insecure = true; null }
-                TorrentLinkCheck.NotALink -> null
+                is TorrentLinkCheck.Fetchable -> link = "https://" + url.trim().substring("https://".length)
+                is TorrentLinkCheck.Problem -> if (check.message == TorrentLinkCheck.PLAIN_HTTP) insecure = true
+                TorrentLinkCheck.NotALink -> Unit
             }
         }
-        val hashes = d.reportedHashes + topics.mapNotNull { it.btih }
-        val exactTopics = topics.map { it.btih to it.btmh }.toSet()
-        val onlyV2 = exactTopics.singleOrNull()?.takeIf { it.first == null }?.second
+        for (url in d.magnetUris) examine(url, null)
+        for ((url, type) in d.links) examine(url, type)
+        for (url in d.ids) examine(url, null)
+        val onlyV2 = topic?.takeIf { it.btih == null }?.btmh
         // A separately reported v1 digest cannot establish that a btmh belongs to a hybrid.
-        // Never silently substitute an enclosure for an unusable or ambiguous magnet.
-        val conflictingIdentity = hashes.size > 1 || exactTopics.size > 1 ||
-            onlyV2 != null && hashes.isNotEmpty() || topics.size != magnets.size
-        val hash = if (conflictingIdentity) null else hashes.singleOrNull()
-        val title = d.title?.takeIf { it.isNotBlank() } ?: return null
+        // An unusable or contradictory magnet withholds both sources.
+        val conflictingIdentity = invalidMagnet || d.reportedHashes.size > 1 ||
+            onlyV2 != null && d.reportedHashes.isNotEmpty()
+        val hash = if (conflictingIdentity) null else d.reportedHashes.singleOrNull()
         val key = hash?.let { "btih:$it" }
             ?: onlyV2?.takeUnless { conflictingIdentity }?.let { "btmh:$it" }
             ?: d.ids.lastOrNull { it.isNotBlank() }?.let { "id:" + it.take(512) }
             ?: (link ?: d.links.firstOrNull()?.first)?.let { "link:" + it.take(512) }
             ?: ("title:" + title)
-        val magnet = magnets.firstOrNull().takeUnless { conflictingIdentity }
+        val magnet = firstMagnet.takeUnless { conflictingIdentity }
         return FeedEntry(key, title, magnet, link.takeUnless { conflictingIdentity }, hash, d.size, d.published, d.category,
             insecureLinkOnly = magnet == null && link == null && insecure && !conflictingIdentity,
             seeders = d.seeders, peers = d.peers, conflictingIdentity = conflictingIdentity, categoryCodes = d.categoryCodes,
