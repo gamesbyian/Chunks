@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
@@ -263,17 +264,41 @@ internal object RemotePathMapper {
                       directoryBudgetMillis: Long = DIRECTORY_BUDGET_MILLIS, allPieces: Boolean = false,
                       selected: MappingCheck.Found? = null, registered: io.github.gamesbyian.chunks.model.TorrentIdentity? = null,
                       files: List<ClientFile>? = null, only: Int? = null, allPiecesLimit: Long = MAX_SAMPLE_BYTES,
-                      current: () -> Boolean = { true }): MappingCheck {
+                      current: () -> Boolean = { true }): MappingCheck =
+        checkDeclared(remoteRoot, tree, torrent, directoryBudgetMillis, allPieces, selected, files, only,
+            allPiecesLimit, current, metainfo?.let { bytes -> { parseDefinition(bytes, torrent.hash, registered) } })
+
+    private fun parseDefinition(
+        bytes: ByteArray, hash: String, registered: io.github.gamesbyian.chunks.model.TorrentIdentity?
+    ): MappedPieces? = try {
+        if (registered == null) MappedPieces.v1(bytes, hash)
+        else TorrentMetainfoReader.inspectV2(bytes).takeIf { it.identity == registered }?.let(MappedPieces::v2)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: IllegalArgumentException) { null }
+      catch (_: IllegalStateException) { null }
+      catch (_: ArithmeticException) { null }
+
+    suspend fun checkRecovery(
+        remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, definition: MappedPieces.V1Review,
+        allPieces: Boolean = false, selected: MappingCheck.Found? = null, files: List<ClientFile>? = null,
+        only: Int? = null, allPiecesLimit: Long = MAX_SAMPLE_BYTES, current: () -> Boolean
+    ): MappingCheck =
+        checkDeclared(remoteRoot, tree, torrent, DIRECTORY_BUDGET_MILLIS, allPieces, selected,
+            files, only, allPiecesLimit, current) { definition.forTopic(torrent.hash) }
+
+    private suspend fun checkDeclared(
+        remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, directoryBudgetMillis: Long,
+        allPieces: Boolean, selected: MappingCheck.Found?, files: List<ClientFile>?, only: Int?,
+        allPiecesLimit: Long, current: () -> Boolean, declare: (() -> MappedPieces?)?
+    ): MappingCheck {
         val root = RemotePaths.normalRoot(remoteRoot) ?: return refuse(MappingCheck.Reason.BAD_ROOT)
         if (torrent.runState == ClientRunState.CHECKING || torrent.totalBytes == null ||
             files == null && torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)
         val directory = torrent.downloadDirectory ?: return refuse(MappingCheck.Reason.NO_FOLDER_REPORTED)
         val below = RemotePaths.below(root, directory) ?: return refuse(MappingCheck.Reason.NOT_UNDER_ROOT, directory)
-        val bytes = metainfo ?: return refuse(MappingCheck.Reason.NO_METAINFO)
-        val declared = try {
-            if (registered == null) MappedPieces.v1(bytes, torrent.hash)
-            else TorrentMetainfoReader.inspectV2(bytes).takeIf { it.identity == registered }?.let(MappedPieces::v2)
-        } catch (_: IllegalArgumentException) { null } catch (_: IllegalStateException) { null } catch (_: ArithmeticException) { null }
+        if (declare == null) return refuse(MappingCheck.Reason.NO_METAINFO)
+        val declared = declare()
         val finished = declared != null && declared.payload == torrent.totalBytes && torrent.completedBytes == torrent.totalBytes
         if (declared == null || !finished && files == null) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
         val listed = clientFiles(declared.layout, files.orEmpty().map { it.copy(path = it.path.removePrefix(directory.trimEnd('/') + "/")) })

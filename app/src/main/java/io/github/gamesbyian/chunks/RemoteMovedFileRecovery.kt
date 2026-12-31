@@ -7,7 +7,6 @@ import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.storage.SftpReadTree
 import java.io.IOException
 import java.util.UUID
@@ -76,7 +75,7 @@ internal class RemoteMovedFileRecovery(
             }
             progress("Screening folder ${at + 1} of ${candidates.size}")
             proofBudget -= sampleCost
-            val sample = verify(stopped, definition, folder, full = false)
+            val sample = verify(stopped, reviewed.pieces, folder, full = false)
             if (sample is MappingCheck.Refused && sample.reason == MappingCheck.Reason.HASH_DIFFERS) continue
             if (sizeBytes > proofBudget) {
                 exhausted = true
@@ -84,7 +83,7 @@ internal class RemoteMovedFileRecovery(
             }
             proofBudget -= sizeBytes
             progress("Verifying folder ${at + 1} of ${candidates.size} over SFTP")
-            val check = verify(stopped, definition, folder, full = true) as? MappingCheck.Verified ?: continue
+            val check = verify(stopped, reviewed.pieces, folder, full = true) as? MappingCheck.Verified ?: continue
             plans += Plan(stopped, folder, check.pieces, check.files.size, definition)
         }
         val limitNotice = "The search reached its limits. Some possible matches remain unchecked."
@@ -112,7 +111,7 @@ internal class RemoteMovedFileRecovery(
                     continue
                 }
                 proofBudget -= size
-                val proof = verifyIndependentMember(stopped, definition, member) ?: continue
+                val proof = verifyIndependentMember(stopped, reviewed.pieces, member) ?: continue
                 pieces += proof.pieces
                 good += member
             }
@@ -130,12 +129,12 @@ internal class RemoteMovedFileRecovery(
             if (sampleCost > proofBudget) return@searchCandidates null
             progress("Screening file combination ${++attempt}")
             proofBudget -= sampleCost
-            val sample = verifyMembers(stopped, definition, members, full = false)
+            val sample = verifyMembers(stopped, reviewed.pieces, members, full = false)
             if (sample is MappingCheck.Refused && sample.reason == MappingCheck.Reason.HASH_DIFFERS) return@searchCandidates false
             if (proofBudget < sizeBytes) return@searchCandidates null
             proofBudget -= sizeBytes
             progress("Verifying file combination $attempt over SFTP")
-            val proof = verifyMembers(stopped, definition, members) as? MappingCheck.Verified
+            val proof = verifyMembers(stopped, reviewed.pieces, members) as? MappingCheck.Verified
             if (proof != null) verifiedPieces = proof.pieces
             proof != null
         }
@@ -155,57 +154,62 @@ internal class RemoteMovedFileRecovery(
     }
 
     private data class DefinitionReview(val layout: List<Pair<List<String>, Long>>, val multiFile: Boolean,
-                                        val pieceLength: Long)
+                                        val pieces: MappedPieces.V1Review) {
+        val pieceLength: Long get() = pieces.preview.pieceLength
+    }
 
     private fun reviewDefinition(definition: ByteArray): DefinitionReview? {
-        val preview = TorrentMetainfoReader.preview(definition)
-        if (!preview.infoHashV1.equals(hash, true) || preview.name != name ||
+        val pieces = MappedPieces.V1Review.read(definition, hash) ?: return null
+        val preview = pieces.preview
+        if (preview.name != name ||
             preview.sizeBytes != sizeBytes || preview.sizeBytes !in 1..budget.bytes) return null
         if (preview.files.isEmpty())
-            return DefinitionReview(listOf(listOf(preview.name) to preview.sizeBytes), false, preview.pieceLength)
+            return DefinitionReview(listOf(listOf(preview.name) to preview.sizeBytes), false, pieces)
         val layout = preview.files.filterNot { it.padding }.map {
             it.path.substringAfter('/').split('/') to it.sizeBytes
         }
         if (layout.size !in 1..512 || layout.any { (parts, _) -> !parts.all(RemotePaths::safeSegment) }) return null
-        return DefinitionReview(layout, true, preview.pieceLength)
+        return DefinitionReview(layout, true, pieces)
     }
 
     /** The exact definition describes the completed layout to prove, regardless of the broken job's counter. */
-    private suspend fun verify(stopped: RecoveryRegistration, definition: ByteArray, folder: String, full: Boolean): MappingCheck {
+    private suspend fun verify(stopped: RecoveryRegistration, definition: MappedPieces.V1Review, folder: String, full: Boolean): MappingCheck {
         val base = if (stopped.multiFile) folder.substringBeforeLast('/') else folder
-        return RemotePathMapper.check(root, tree, expected(base), definition, allPieces = full,
+        return RemotePathMapper.checkRecovery(root, tree, expected(base), definition, allPieces = full,
             allPiecesLimit = budget.bytes, current = authorized)
     }
 
     private fun expected(base: String) = ClientTorrent(hash, name, ClientRunState.STOPPED,
         sizeBytes, sizeBytes, null, null, base)
 
-    private suspend fun verifyMembers(stopped: RecoveryRegistration, definition: ByteArray, members: List<RecoveryMember>,
+    private suspend fun verifyMembers(stopped: RecoveryRegistration, definition: MappedPieces.V1Review, members: List<RecoveryMember>,
                                       full: Boolean = true): MappingCheck {
         val virtual = RecoveryMemberTree(root, tree, members, name.takeIf { stopped.multiFile })
-        return RemotePathMapper.check(root, virtual, expected(root), definition, allPieces = full,
+        return RemotePathMapper.checkRecovery(root, virtual, expected(root), definition, allPieces = full,
             allPiecesLimit = budget.bytes, current = authorized)
     }
 
     /** A partial repair only stages files whose every byte can be verified without absent neighbours. */
-    private suspend fun verifyIndependentMember(stopped: RecoveryRegistration, definition: ByteArray,
+    private suspend fun verifyIndependentMember(stopped: RecoveryRegistration, definition: MappedPieces.V1Review,
                                                 member: RecoveryMember): MappingCheck.Verified? {
         val size = member.source.size ?: return null
         val path = (listOfNotNull(name.takeIf { stopped.multiFile }) + member.relative).joinToString("/")
         val files = listOf(ClientFile(0, path, size, size, ClientFilePriority.NORMAL))
         val virtual = RecoveryMemberTree(root, tree, listOf(member), name.takeIf { stopped.multiFile })
         val expected = expected(root).copy(completedBytes = 0)
-        val initial = RemotePathMapper.check(root, virtual, expected, definition, only = 0, files = files, current = authorized)
+        val initial = RemotePathMapper.checkRecovery(root, virtual, expected, definition, only = 0, files = files, current = authorized)
         val found = (initial as? MappingCheck.Verified)?.files?.singleOrNull()?.takeIf { it.unproven == 0L } ?: return null
-        return RemotePathMapper.check(root, virtual, expected, definition, only = 0, selected = found,
+        return RemotePathMapper.checkRecovery(root, virtual, expected, definition, only = 0, selected = found,
             files = files, allPiecesLimit = budget.bytes, current = authorized) as? MappingCheck.Verified
     }
 
-    private suspend fun copyMembers(plan: Plan, copy: MemberCopy, progress: (String) -> Unit): Boolean {
+    private suspend fun copyMembers(
+        plan: Plan, copy: MemberCopy, definition: MappedPieces.V1Review, progress: (String) -> Unit
+    ): Boolean {
         val sftp = tree as? SftpReadTree ?: return false
         if (!sftp.supportsRecoveryCopy() ||
-            (if (plan.missingFiles.isEmpty()) verifyMembers(plan.old, plan.definition, copy.members) !is MappingCheck.Verified
-             else copy.members.any { verifyIndependentMember(plan.old, plan.definition, it) == null }) ||
+            (if (plan.missingFiles.isEmpty()) verifyMembers(plan.old, definition, copy.members) !is MappingCheck.Verified
+             else copy.members.any { verifyIndependentMember(plan.old, definition, it) == null }) ||
             !authorized() || binding.stopped(plan.old.multiFile, name) != plan.old) return false
         // Copy into one new private directory. No replacement, deletion or retry on uncertain writes.
         val coroutine = currentCoroutineContext()
@@ -228,9 +232,9 @@ internal class RemoteMovedFileRecovery(
             sftp.copyRecoveryMember(member.source, target, copy.stagingRoot, requireNotNull(member.source.size), mayWrite)
             staged += member.copy(source = member.source.copy(id = target))
         }
-        if (plan.missingFiles.isEmpty()) return verify(plan.old, plan.definition, plan.folder, full = true) is MappingCheck.Verified
+        if (plan.missingFiles.isEmpty()) return verify(plan.old, definition, plan.folder, full = true) is MappingCheck.Verified
         progress("Verifying copied files before updating the transfer")
-        return staged.all { verifyIndependentMember(plan.old, plan.definition, it) != null }
+        return staged.all { verifyIndependentMember(plan.old, definition, it) != null }
     }
 
     /** Never Start on acknowledgement, timeout, a changed registration or partial verification. */
@@ -255,12 +259,12 @@ internal class RemoteMovedFileRecovery(
         val copy = plan.copy
         val missing = if (authorized()) RecoveryDirectoryScan(tree, root, authorized).missingOriginalCount(plan.old.directory, layout) else 0
         if (!authorized() || binding.stopped(plan.old.multiFile, name) != plan.old || missing == 0 ||
-            copy == null && (missing != layout.size || verify(plan.old, plan.definition, plan.folder, full = false) !is MappingCheck.Verified))
+            copy == null && (missing != layout.size || verify(plan.old, reviewed.pieces, plan.folder, full = false) !is MappingCheck.Verified))
             return "The original location or candidate changed. Search again."
         if (!authorized() || !beginWrite()) return "Permission to restore ended. Search again."
         if (copy != null) {
             try {
-                if (!copyMembers(plan, copy, progress))
+                if (!copyMembers(plan, copy, reviewed.pieces, progress))
                     return "Could not verify a complete copied layout. The transfer stayed in its original location. Check ${copy.stagingRoot} for any copies."
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
