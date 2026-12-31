@@ -25,7 +25,7 @@ internal class ReviewedClientSetting<S : Any, F : Any, T : Any>(
     val noun: String,
     /** Null when this client does not have the setting at all; a failure throws. */
     val read: suspend () -> S?,
-    val apply: suspend (S, F, T) -> SettingEditOutcome<*>,
+    val apply: suspend (S, F, T) -> SettingEditOutcome<Any>,
     val status: (S) -> String,
     val values: @Composable (S, current: () -> Boolean) -> Unit,
     val actions: @Composable (S, edit: (F) -> Unit) -> Unit,
