@@ -46,7 +46,7 @@ const ICONS = {
   chunks_glyph_broadcast: solid("icons/connectivity/broadcast.svg", { line: 8 }),
   chunks_glyph_privacy: solid("new-variants/missing-glyph-icons/shield-with-check.svg", { cut: 7 }),
   chunks_glyph_info: solid("icons/system/info.svg", { cut: 7 }),
-  chunks_glyph_chevron: solid("icons/system/chevron-right.svg", { line: 8 }),
+  chunks_glyph_chevron: solid("icons/system/chevron-right.svg", { line: 8, autoMirrored: true }),
   chunks_glyph_refresh: solid("icons/transfers/refresh.svg", { line: 7 }),
   chunks_glyph_save: solid("new-variants/missing-glyph-icons/save-snapshot.svg", { outline: [0], line: 5.5 }),
   chunks_glyph_restore: solid("new-variants/missing-glyph-icons/restore-snapshot.svg", { outline: [0], line: 5.5 }),
@@ -224,7 +224,8 @@ function buildSolid(svg, source, o) {
   return `<?xml version="1.0" encoding="utf-8"?>\n` +
     `<!-- GENERATED from ${source} (solid) by tools/generate_icon_vectors.cjs (sha256 ${hash}); edit the SVG, then regenerate. -->\n` +
     `<vector xmlns:android="http://schemas.android.com/apk/res/android"\n` +
-    `    android:width="24dp" android:height="24dp" android:viewportWidth="${crop[2]}" android:viewportHeight="${crop[2]}">\n` +
+    `    android:width="24dp" android:height="24dp" android:viewportWidth="${crop[2]}" android:viewportHeight="${crop[2]}"` +
+    (o.autoMirrored ? ' android:autoMirrored="true"' : "") + `>\n` +
     `<group android:translateX="${-crop[0]}" android:translateY="${-crop[1]}">\n` + out.join("\n") + `\n</group>\n</vector>\n`;
 }
 
