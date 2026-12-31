@@ -373,7 +373,7 @@ internal class BiglyBtRpc(
         if (review.binding !== queueBinding)
             return@withContext ClientOperationOutcome.Refused(hash, "Review this authenticated BiglyBT queue again")
         val reviewed = review.roster
-        val expected = reviewed.move(row, move)?
+        val expected = reviewed.move(row, move)
             ?: return@withContext ClientOperationOutcome.Refused(hash, "Review a complete BiglyBT queue first")
         val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
             ?: return@withContext ClientOperationOutcome.Refused(hash, "A queue move needs an authorized receipt")
