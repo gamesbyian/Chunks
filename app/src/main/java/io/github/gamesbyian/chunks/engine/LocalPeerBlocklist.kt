@@ -32,7 +32,18 @@ internal class LocalPeerBlocklist private constructor(
         val n = parseV4(text)
         if (n == null) {
             val a = parseV6(text) ?: return false
-            return v6.any { (s, e) -> compare(s, a) <= 0 && compare(a, e) <= 0 }
+            var lo = 0
+            var hi = v6.lastIndex
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val (start, end) = v6[mid]
+                when {
+                    compare(a, start) < 0 -> hi = mid - 1
+                    compare(a, end) > 0 -> lo = mid + 1
+                    else -> return true
+                }
+            }
+            return false
         }
         var lo = 0; var hi = v4.size / 2 - 1
         while (lo <= hi) {
@@ -81,13 +92,15 @@ internal class LocalPeerBlocklist private constructor(
 
         private fun v6Span(prefix: Int): Boolean = prefix >= 32
 
-        /** Reads up to [MAX_INPUT_BYTES] (gzip is recognised by its magic bytes) and parses every line. */
-        fun parse(input: InputStream): Parse {
-            val buffered = BufferedInputStream(input)
+        /** Consume and close the selected file, with a bound on the decoded size. */
+        fun parse(input: InputStream): Parse = BufferedInputStream(input).use { buffered ->
             buffered.mark(2)
-            val gz = buffered.read() == 0x1f && buffered.read() == 0x8b
+            val gzip = buffered.read() == 0x1f && buffered.read() == 0x8b
             buffered.reset()
-            val stream = if (gz) GZIPInputStream(buffered) else buffered
+            if (gzip) GZIPInputStream(buffered).use(::parseBody) else parseBody(buffered)
+        }
+
+        private fun parseBody(stream: InputStream): Parse {
             val v4 = ArrayList<LongArray>()
             val v6 = ArrayList<Pair<ByteArray, ByteArray>>()
             var lines = 0; var skipped = 0; var allow = 0; var read = 0L
@@ -114,21 +127,28 @@ internal class LocalPeerBlocklist private constructor(
                 if (v4.size + v6.size > MAX_RANGES || v6.size > MAX_V6_RANGES) return "This list is larger than Chunks accepts."
                 return null
             }
+            val buffer = ByteArray(16 * 1024)
             while (true) {
-                val b = stream.read()
-                if (b < 0) break
-                if (++read > MAX_INPUT_BYTES) return Parse.Refused("This list is larger than Chunks accepts.")
-                if (b == '\n'.code || b == '\r'.code) {
-                    handle(line.toString())?.let { return Parse.Refused(it) }
-                    line.setLength(0)
-                } else {
-                    if (line.length >= MAX_LINE) return Parse.Refused("This file has lines too long for a blocklist.")
-                    line.append(b.toChar())
+                val remaining = MAX_INPUT_BYTES - read
+                val count = stream.read(buffer, 0, minOf(buffer.size.toLong(), remaining + 1).toInt())
+                if (count < 0) break
+                if (count == 0) return Parse.Refused("The blocklist could not be read.")
+                if (count > remaining) return Parse.Refused("This list is larger than Chunks accepts.")
+                read += count
+                for (index in 0 until count) {
+                    val byte = buffer[index].toInt() and 255
+                    if (byte == '\n'.code || byte == '\r'.code) {
+                        if (line.isNotEmpty()) handle(line.toString())?.let { return Parse.Refused(it) }
+                        line.setLength(0)
+                    } else {
+                        if (line.length >= MAX_LINE) return Parse.Refused("This file has lines too long for a blocklist.")
+                        line.append(byte.toChar())
+                    }
                 }
             }
             handle(line.toString())?.let { return Parse.Refused(it) }
             if (v4.isEmpty() && v6.isEmpty()) return Parse.Refused("No address ranges were found in this file.")
-            if (skipped * 100 > lines) return Parse.Refused("$skipped of $lines lines are not blocklist entries, " +
+            if (skipped * 100L > lines) return Parse.Refused("$skipped of $lines lines are not blocklist entries, " +
                 "so this file was not used.")
             return Parse.Ready(LocalPeerBlocklist(merge(v4), mergeV6(v6)), lines, skipped, allow)
         }
@@ -142,9 +162,10 @@ internal class LocalPeerBlocklist private constructor(
         /** One line: P2P `name:a-b`, eMule DAT `a - b , level , name`, CIDR `a/n`, `a-b`, or one address. */
         private fun entry(text: String): Entry? {
             // eMule DAT: access level 128 or more means "allowed", not blocked.
-            val commas = text.split(',')
-            if (commas.size >= 2) range(commas[0])?.let { dat ->
-                val level = commas[1].trim().toIntOrNull() ?: return null
+            val comma = text.indexOf(',')
+            if (comma >= 0) range(text.substring(0, comma))?.let { dat ->
+                val end = text.indexOf(',', comma + 1).takeIf { it >= 0 } ?: text.length
+                val level = text.substring(comma + 1, end).trim().toIntOrNull() ?: return null
                 if (level !in 0..255) return null
                 return if (level >= 128) Entry.Allow else dat
             }
@@ -189,20 +210,25 @@ internal class LocalPeerBlocklist private constructor(
             return null
         }
 
-        private fun merge(ranges: List<LongArray>): LongArray {
-            val sorted = ranges.sortedBy { it[0] }
-            val out = ArrayList<Long>(sorted.size * 2)
-            for (r in sorted) {
-                if (out.isNotEmpty() && r[0] <= out[out.size - 1] + 1) out[out.size - 1] = maxOf(out[out.size - 1], r[1])
-                else { out += r[0]; out += r[1] }
+        private fun merge(ranges: MutableList<LongArray>): LongArray {
+            ranges.sortWith { a, b -> a[0].compareTo(b[0]) }
+            val out = LongArray(ranges.size * 2)
+            var count = 0
+            for (range in ranges) {
+                if (count > 0 && range[0] <= out[count - 1] + 1) {
+                    out[count - 1] = maxOf(out[count - 1], range[1])
+                } else {
+                    out[count++] = range[0]
+                    out[count++] = range[1]
+                }
             }
-            return out.toLongArray()
+            return if (count == out.size) out else out.copyOf(count)
         }
 
-        private fun mergeV6(ranges: List<Pair<ByteArray, ByteArray>>): List<Pair<ByteArray, ByteArray>> {
-            val sorted = ranges.sortedWith { a, b -> compare(a.first, b.first) }
+        private fun mergeV6(ranges: MutableList<Pair<ByteArray, ByteArray>>): List<Pair<ByteArray, ByteArray>> {
+            ranges.sortWith { a, b -> compare(a.first, b.first) }
             val out = ArrayList<Pair<ByteArray, ByteArray>>()
-            for (r in sorted) {
+            for (r in ranges) {
                 val last = out.lastOrNull()
                 if (last != null && compare(r.first, last.second) <= 0) {
                     if (compare(r.second, last.second) > 0) out[out.size - 1] = last.first to r.second
@@ -225,6 +251,10 @@ internal class LocalPeerBlocklist private constructor(
             if (n4 !in 0..MAX_RANGES || n6 !in 0..MAX_V6_RANGES) return null
             val v4 = LongArray(n4 * 2) { data.readInt().toLong() and 0xffffffffL }
             val v6 = List(n6) { ByteArray(16).also(data::readFully) to ByteArray(16).also(data::readFully) }
+            for (i in v6.indices) {
+                val (start, end) = v6[i]
+                if (compare(start, end) > 0 || (i > 0 && compare(v6[i - 1].second, start) >= 0)) return null
+            }
             return LocalPeerBlocklist(v4, v6)
         }
 

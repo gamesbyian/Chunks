@@ -44,6 +44,18 @@ class LocalPeerBlocklistParseTest {
         assertTrue("10/8 is private", r.list.coversPrivate)
     }
 
+    @Test fun bulkReadsKeepLinesAcrossChunksAndRestoredIpv6RangeLookups() {
+        val prefix = ("#" + "comment".repeat(200) + "\r\n").repeat(20)
+        val list = ready(prefix + "2001:db8:500::/48\r\n2001:db8:100::/48\n2001:db8:900::/48").list
+        val bytes = ByteArrayOutputStream().also(list::write).toByteArray()
+        val restored = requireNotNull(LocalPeerBlocklist.read(bytes.inputStream()))
+        assertEquals(3, restored.rangeCount)
+        assertTrue(restored.covers("2001:db8:100::1"))
+        assertTrue(restored.covers("2001:db8:500::1"))
+        assertTrue(restored.covers("2001:db8:900::1"))
+        assertFalse(restored.covers("2001:db8:700::1"))
+    }
+
     @Test fun broadOrMalformedListsAreRefusedWhole() {
         for (bad in listOf("everything:0.0.0.0-255.255.255.255", "0.0.0.0/0", "1.0.0.0/7", "::/0", "2001::/16",
                 "a:1.2.3.9-1.2.3.1")) {
