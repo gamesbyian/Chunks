@@ -41,30 +41,46 @@ internal class LocalStartCapacity(
     // but cannot be displaced or verified as a payload job while its identity is unresolved.
     fun activeSlot(row: LocalTransferStatus) = category(row)
 
-    fun counts(selected: Set<String> = emptySet()): List<Count> = Slot.entries.map { kind ->
-        val cap = when (kind) {
-            Slot.DOWNLOAD -> limits.downloads
-            Slot.SEED -> limits.seeds
-            Slot.CHECK -> limits.checking
-            Slot.TOTAL -> limits.overall
-        }
-        fun occupies(row: LocalTransferStatus) = kind == Slot.TOTAL || activeSlot(row) == kind
-        val now = active.count(::occupies)
-        Count(kind, now, active.count { it.infoHash !in selected && occupies(it) } +
-            (if (kind == Slot.TOTAL || category(target) == kind) 1 else 0), cap)
+    private val occupied = IntArray(Slot.entries.size).apply {
+        this[Slot.TOTAL.ordinal] = active.size
+        for (row in active) activeSlot(row)?.let { this[it.ordinal]++ }
     }
 
-    val waiters = roster.filter { it.waitingForSlot }.let { rows ->
-        val positions = limits.jobs.associate { it.registration to it.position }
-        rows.sortedBy { positions[it.nativeReviewToken] }
+    fun counts(selected: Set<String> = emptySet()): List<Count> {
+        val released = if (selected.isEmpty()) null else IntArray(Slot.entries.size).apply {
+            for (row in active) {
+                if (row.infoHash !in selected) continue
+                this[Slot.TOTAL.ordinal]++
+                activeSlot(row)?.let { this[it.ordinal]++ }
+            }
+        }
+        val targetSlot = category(target)
+        return Slot.entries.map { slot ->
+            val cap = when (slot) {
+                Slot.DOWNLOAD -> limits.downloads
+                Slot.SEED -> limits.seeds
+                Slot.CHECK -> limits.checking
+                Slot.TOTAL -> limits.overall
+            }
+            val now = occupied[slot.ordinal]
+            val added = if (slot == Slot.TOTAL || slot == targetSlot) 1 else 0
+            Count(slot, now, now - (released?.get(slot.ordinal) ?: 0) + added, cap)
+        }
     }
+
+    private val queueByRegistration by lazy { limits.jobs.associateBy { it.registration } }
+    val waiters = roster.filter { it.waitingForSlot }.sortedBy { queueByRegistration[it.nativeReviewToken]?.position }
     val queueLabel get() = if (waiters.isEmpty()) "Queue next" else "Join waiting downloads"
 
     // Manual starts bypass native quotas. Seeds can be displaced at an overall cap.
     // No competing waiters, position changes, or exemptions may be assumed away.
     fun canQueueNext() = queueNextBlock() == null
 
-    fun queueNextBlock(): String? {
+    private val queueNextProblem by lazy { reviewQueueNext() }
+
+    fun queueNextBlock(): String? = queueNextProblem
+
+    private fun reviewQueueNext(): String? {
         if (target.selectionHeld) return "Start the reviewed files directly or keep this magnet stopped."
         if (limits.sessionHeld) return "The whole session is paused."
         if (limits.ignoreSlow) return "Slow transfers may be exempt. Queue activity can count them at next engine start."
@@ -76,7 +92,7 @@ internal class LocalStartCapacity(
         if (!target.stopped || target.automaticallyManaged || target.state != LocalTransferState.DOWNLOADING ||
             !target.metadataKnown || target.error != null || target.stopsAfterCheck || target.uploadOnly)
             return "The selected job must be a stopped download with verified metadata and no holds."
-        val positions = limits.jobs.associateBy { it.registration }
+        val positions = queueByRegistration
         if (limits.jobs.size != roster.size || positions.size != roster.size)
             return "The complete queue could not be confirmed."
         val rank = positions[target.nativeReviewToken]?.takeIf { it.paused && !it.managed }?.position
@@ -182,7 +198,7 @@ internal class LocalStartCapacity(
         }
 
     fun sufficient(selected: Set<String>): Boolean =
-        selected.isNotEmpty() && eligible.map { it.infoHash }.containsAll(selected) &&
+        selected.isNotEmpty() && byEligibleId.keys.containsAll(selected) &&
             counts(selected).none { (it.slot == Slot.TOTAL || it.slot == category(target)) && it.over }
 
     /** Rates and byte counters move naturally. A category transition or a new registration invalidates review. */
