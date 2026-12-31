@@ -301,7 +301,7 @@ internal class ClientOperations(
         }
 
     suspend fun remove(hash: String, deleteData: Boolean): ClientOperationOutcome =
-        removeChecked(hash, deleteData) { removeReviewed(hash, deleteData, it) }
+        removeRegistration(hash, deleteData)
 
     private suspend fun removeReviewed(hash: String, deleteData: Boolean, reviewed: ClientTorrent) {
         if (client is ReviewedLocalLifecycle) client.removeReviewed(hash, deleteData, reviewed.localRegistration)
@@ -310,10 +310,23 @@ internal class ClientOperations(
 
     /** Delete payload only while the exact job still points at the person's reviewed folder. */
     suspend fun removeReviewedPayload(hash: String, reviewedDirectory: String): ClientOperationOutcome =
-        removeChecked(hash, deleteData = true, expectedDirectory = ClientHashes.requireDirectory(reviewedDirectory),
-            sharedPayloadGuard = !client.provesNoSharedPayloadBeforeDelete) {
-            removeReviewed(hash, true, it)
-        }
+        removeRegistration(hash, deleteData = true, reviewedDirectory = reviewedDirectory)
+
+    /** A listed job may be removed only if the exact preflight still describes that registration. */
+    suspend fun removeListedJob(
+        hash: String, name: String, localToken: String?, reviewedDirectory: String?
+    ): ClientOperationOutcome = removeRegistration(hash, reviewedDirectory != null, reviewedDirectory) { observed ->
+        if (observed.name != name || localToken != null && observed.localRegistration?.token != localToken)
+            "It changed since it was listed" else null
+    }
+
+    private suspend fun removeRegistration(
+        hash: String, deleteData: Boolean, reviewedDirectory: String? = null,
+        reviewRefusal: (ClientTorrent) -> String? = { null }
+    ): ClientOperationOutcome = removeChecked(hash, deleteData,
+        expectedDirectory = reviewedDirectory?.let(ClientHashes::requireDirectory),
+        sharedPayloadGuard = reviewedDirectory != null && !client.provesNoSharedPayloadBeforeDelete,
+        reviewRefusal = reviewRefusal) { removeReviewed(hash, deleteData, it) }
 
     /** [reviewed] judges the same exact pre-read that authorizes the write. */
     suspend fun removeJob(hash: String, original: LocalJobRegistration?, reviewed: (ClientTorrent) -> Boolean = { true },
@@ -341,11 +354,12 @@ internal class ClientOperations(
 
     private suspend fun removeChecked(
         hash: String, deleteData: Boolean, dispatchInAdapter: Boolean = false,
-        expectedDirectory: String? = null, sharedPayloadGuard: Boolean = false, send: suspend (ClientTorrent) -> Unit
+        expectedDirectory: String? = null, sharedPayloadGuard: Boolean = false,
+        reviewRefusal: (ClientTorrent) -> String? = { null }, send: suspend (ClientTorrent) -> Unit
     ): ClientOperationOutcome {
         val result = mutateExisting(hash, if (deleteData) ClientCapability.REMOVE_WITH_DATA else ClientCapability.REMOVE,
             send, expectedDirectory = expectedDirectory, dispatchInAdapter = dispatchInAdapter,
-            sharedPayloadGuard = sharedPayloadGuard
+            sharedPayloadGuard = sharedPayloadGuard, reviewRefusal = reviewRefusal
         ) { observed ->
             if (observed == null) null else "Still registered"
         }
@@ -540,6 +554,7 @@ internal class ClientOperations(
         /** Prove read-only, after the exact pre-read and before any write, that no sibling job shares this payload. */
         sharedPayloadGuard: Boolean = false,
         expectedState: ClientRunState? = null,
+        reviewRefusal: (ClientTorrent) -> String? = { null },
         unmet: (ClientTorrent?) -> String?
     ): ClientOperationOutcome {
         val exact = ClientHashes.requireHash(hash)
@@ -551,6 +566,7 @@ internal class ClientOperations(
             is Read.Failed -> return ClientOperationOutcome.Refused(exact, "Could not verify the transfer first")
             Read.Absent -> return ClientOperationOutcome.Refused(exact, "Transfer is not in this client")
             is Read.Present -> {
+                reviewRefusal(pre.torrent)?.let { return ClientOperationOutcome.Refused(exact, it) }
                 if (expectedDirectory != null &&
                     !ClientHashes.sameDirectory(pre.torrent.downloadDirectory, expectedDirectory))
                     return ClientOperationOutcome.Refused(exact, "Transfer is no longer in the reviewed folder")
