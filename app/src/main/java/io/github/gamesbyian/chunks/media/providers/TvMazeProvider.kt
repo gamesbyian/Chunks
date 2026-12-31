@@ -103,7 +103,9 @@ class TvMazeProvider : MediaMetadataProvider {
         if (candidate.ref.provider != ID || candidate.ref.entityType != "show") return emptyList()
         val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,10}")) } ?: return emptyList()
         val json = ProviderHttp.readJson(http, info, "https://api.tvmaze.com/shows/$id/images") as? Json.Arr ?: return emptyList()
-        return json.items.sortedByDescending { it["main"]?.bool == true }.asSequence().mapNotNull { img ->
+        val images = json.items.asSequence()
+        val ordered = images.filter { it["main"]?.bool == true } + images.filter { it["main"]?.bool != true }
+        return ordered.mapNotNull { img ->
             val role = when (img["type"]?.string) { "poster" -> ArtworkRole.POSTER; "banner", "background" -> ArtworkRole.BANNER; else -> null }
                 ?: return@mapNotNull null
             val res = img["resolutions"]?.let { it["original"] ?: it["medium"] } ?: return@mapNotNull null

@@ -71,7 +71,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
      */
     override fun refine(candidate: MediaCandidate, query: MediaLookupQuery, http: MediaHttp): MediaCandidate {
         if (candidate.ref.provider != ID) return candidate
-        val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,12}")) } ?: return candidate
+        val id = candidate.ref.externalId.takeIf { it.matches(MEDIA_ID) } ?: return candidate
         val key = credential()?.trim()?.takeIf { isPlausibleCredential(it) } ?: return candidate
         val api = Api(key, http)
         return when (candidate.ref.entityType) {
@@ -79,7 +79,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
                 val franchise = json["belongs_to_collection"]?.let { col ->
                     col["id"]?.long?.let { MediaCreatorRef.of("tmdb:collection:$it", col["name"]?.string) } }
                 val credits = json["credits"]
-                val credited = withXrefs(if (credits == null) candidate else withCredits(candidate, cast(credits), writers(credits) + directors(credits) + composers(credits)),
+                val credited = withXrefs(if (credits == null) candidate else withCredits(candidate, cast(credits), crew(credits)),
                     json["imdb_id"]?.string, null)
                 franchise?.let { credited.copy(franchise = it) } ?: credited
             } ?: candidate
@@ -109,14 +109,14 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
     override fun moreArtwork(candidate: MediaCandidate, http: MediaHttp): List<ArtworkCandidate> {
         if (candidate.ref.provider != ID) return emptyList()
         val type = candidate.ref.entityType.takeIf { it == "movie" || it == "tv" } ?: return emptyList()
-        val id = candidate.ref.externalId.takeIf { it.matches(Regex("\\d{1,12}")) } ?: return emptyList()
+        val id = candidate.ref.externalId.takeIf { it.matches(MEDIA_ID) } ?: return emptyList()
         val key = credential()?.trim()?.takeIf { isPlausibleCredential(it) } ?: return emptyList()
         val api = Api(key, http)
         fun list(json: Json, field: String, role: ArtworkRole, size: String, max: Int, season: Int? = null) = (json[field] as? Json.Arr)?.items.orEmpty()
             .sortedByDescending { it["vote_average"]?.double ?: 0.0 }.asSequence().mapNotNull { i ->
                 val path = i["file_path"]?.string?.let(::imagePath) ?: return@mapNotNull null
                 runCatching { ArtworkCandidate(ID, "https://image.tmdb.org/t/p/$size$path", role, i["width"]?.int?.takeIf { it > 0 },
-                    i["height"]?.int?.takeIf { it > 0 }, i["iso_639_1"]?.string?.takeIf { it.matches(Regex("[a-z]{2}")) }, season, gallery = true) }.getOrNull()
+                    i["height"]?.int?.takeIf { it > 0 }, i["iso_639_1"]?.string?.takeIf { it.matches(LANGUAGE) }, season, gallery = true) }.getOrNull()
             }.take(max).toList()
         // A season's own posters come first for a season or episode match; they never serve another season.
         val season = candidate.season?.takeIf { type == "tv" && it in 0..999 }
@@ -160,19 +160,29 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
     private fun cast(json: Json) = json["cast"]?.array.orEmpty().sortedBy { it["order"]?.long ?: Long.MAX_VALUE }.take(6)
         .mapNotNull { c -> c["id"]?.long?.let { MediaCreatorRef.of("tmdb:cast:$it", c["name"]?.string) } }.distinctBy { it.id }
 
-    // Music supervision, orchestration, sound editing and cast are not score credits.
-    private fun composers(json: Json) = json["crew"]?.array.orEmpty().asSequence()
-        .filter { it["job"]?.string == "Original Music Composer" }
-        .mapNotNull { c -> c["id"]?.long?.takeIf { it > 0 }?.let { MediaCreatorRef.of("tmdb:composer:$it", c["name"]?.string) } }
-        .distinctBy { it.id }.take(3).toList()
-
-    private fun directors(json: Json) = json["crew"]?.array.orEmpty().asSequence().filter { it["job"]?.string == "Director" }
-        .mapNotNull { c -> c["id"]?.long?.takeIf { it > 0 }?.let { MediaCreatorRef.of("tmdb:director:$it", c["name"]?.string) } }
-        .distinctBy { it.id }.take(3).toList()
-
-    private fun writers(json: Json) = json["crew"]?.array.orEmpty().asSequence().filter { c ->
-        c["department"]?.string == "Writing" || c["job"]?.string in WRITING_JOBS }.mapNotNull { c ->
-        c["id"]?.long?.let { MediaCreatorRef.of("tmdb:writer:$it", c["name"]?.string) } }.distinctBy { it.id }.take(4).toList()
+    private fun crew(json: Json): List<MediaCreatorRef> {
+        val writers = linkedMapOf<Long, MediaCreatorRef>()
+        val directors = linkedMapOf<Long, MediaCreatorRef>()
+        val composers = linkedMapOf<Long, MediaCreatorRef>()
+        for (row in json["crew"]?.array.orEmpty()) {
+            if (writers.size == 4 && directors.size == 3 && composers.size == 3) break
+            val id = row["id"]?.long ?: continue
+            val job = row["job"]?.string
+            val name = row["name"]?.string
+            if (writers.size < 4 && id !in writers && (row["department"]?.string == "Writing" || job in WRITING_JOBS))
+                MediaCreatorRef.of("tmdb:writer:$id", name)?.let { writers[id] = it }
+            if (directors.size < 3 && id > 0 && id !in directors && job == "Director")
+                MediaCreatorRef.of("tmdb:director:$id", name)?.let { directors[id] = it }
+            // Music supervision, orchestration, sound editing and cast are not score credits.
+            if (composers.size < 3 && id > 0 && id !in composers && job == "Original Music Composer")
+                MediaCreatorRef.of("tmdb:composer:$id", name)?.let { composers[id] = it }
+        }
+        return buildList {
+            addAll(writers.values)
+            addAll(directors.values)
+            addAll(composers.values)
+        }
+    }
 
     private fun episode(c: MediaCandidate, json: Json?, season: Int, episode: Int): MediaCandidate {
         val name = json?.get("name")?.string?.takeIf { it.isNotBlank() } ?: return c
@@ -180,7 +190,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         return c.copy(kind = MediaKind.TV_EPISODE, season = json["season_number"]?.int ?: season,
             episode = json["episode_number"]?.int ?: episode, episodeTitle = name,
             overview = ProviderHttp.plain(json["overview"]?.string)?.takeIf { it.isNotBlank() } ?: c.overview,
-            creatorRefs = (writers(json) + directors(json) + composers(json) + c.creatorRefs).distinctBy { it.id },
+            creatorRefs = (crew(json) + c.creatorRefs).distinctBy { it.id },
             artwork = c.artwork.filter { it.role != ArtworkRole.BANNER } + listOfNotNull(still) +
                 c.artwork.filter { it.role == ArtworkRole.BANNER })
     }
@@ -196,11 +206,14 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
     private fun imagePath(p: String): String? = p.takeIf {
         // TMDB image IDs may contain URL-safe '-'/'_'. Keep a single bounded
         // root filename: never accept traversal, query strings or external URLs.
-        it.matches(Regex("/[A-Za-z0-9_-]{1,120}\\.(?:jpg|png)"))
+        it.matches(IMAGE_PATH)
     }
 
     companion object {
         const val ID = "tmdb"
+        private val IMAGE_PATH = Regex("/[A-Za-z0-9_-]{1,120}\\.(?:jpg|png)")
+        private val LANGUAGE = Regex("[a-z]{2}")
+        private val MEDIA_ID = Regex("\\d{1,12}")
         private val WRITING_JOBS = setOf("Screenplay", "Writer", "Story", "Novel", "Author", "Characters")
         fun isPlausibleCredential(s: String): Boolean {
             val t = s.trim()

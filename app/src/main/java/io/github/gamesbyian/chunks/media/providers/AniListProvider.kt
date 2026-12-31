@@ -72,11 +72,11 @@ class AniListProvider : MediaMetadataProvider {
         .mapNotNull { it["node"]?.get("id")?.long?.takeIf { id -> id > 0 } }.distinct().singleOrNull()
 
     /** Series-level writing staff (original creator/story, series composition, script) by AniList staff id. */
-    private fun writers(m: Json): List<MediaCreatorRef> = m["staff"]?.get("edges")?.array.orEmpty().filter { e ->
+    private fun writers(m: Json): List<MediaCreatorRef> = m["staff"]?.get("edges")?.array.orEmpty().asSequence().filter { e ->
         val role = e["role"]?.string ?: return@filter false
         WRITING_ROLES.any { role.startsWith(it, ignoreCase = true) }
     }.mapNotNull { e -> val n = e["node"]; n?.get("id")?.long?.let { MediaCreatorRef.of("anilist:writer:$it", n["name"]?.get("full")?.string) } }
-        .distinctBy { it.id }.take(4)
+        .distinctBy { it.id }.take(4).toList()
 
     companion object {
         const val ID = "anilist"
