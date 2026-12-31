@@ -3,13 +3,13 @@ package io.github.gamesbyian.chunks.media.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,13 +67,17 @@ internal fun mediaCategoryStyle(kind: MediaKind): MediaCategoryStyle {
 fun MediaCategoryTile(kind: MediaKind, size: Dp, modifier: Modifier = Modifier,
                       showLabel: Boolean = size >= 56.dp,
                       width: Dp = size, height: Dp = size, shape: androidx.compose.ui.graphics.Shape? = null) {
-    val style = mediaCategoryStyle(kind)
+    val palette = ChunksColors.palette
+    val style = remember(kind, palette) { mediaCategoryStyle(kind) }
     val tileUnit = minOf(width, height)
-    val frame = shape ?: RoundedCornerShape(tileUnit * 0.18f)
-    val top = lerp(style.accent, Color.White, 0.12f)
-    val bottom = lerp(style.accent, ChunksColors.Background, 0.38f)
-    BoxWithConstraints(modifier.size(width, height).clip(frame).background(Brush.linearGradient(listOf(top, bottom),
-        start = Offset.Zero, end = Offset.Infinite)), contentAlignment = Alignment.Center) {
+    val frame = shape ?: remember(tileUnit) { RoundedCornerShape(tileUnit * 0.18f) }
+    val background = ChunksColors.Background
+    val gradient = remember(style.accent, background) {
+        val top = lerp(style.accent, Color.White, 0.12f)
+        val bottom = lerp(style.accent, background, 0.38f)
+        Brush.linearGradient(listOf(top, bottom), start = Offset.Zero, end = Offset.Infinite)
+    }
+    Box(modifier.size(width, height).clip(frame).background(gradient), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             drawChunkMotif(style.glyph.copy(alpha = 0.10f))
             val glyphSide = this.size.minDimension * if (showLabel) 0.50f else 0.60f
@@ -92,10 +96,12 @@ fun MediaCategoryTile(kind: MediaKind, size: Dp, modifier: Modifier = Modifier,
     }
 }
 
+private val chunkMotifOffsets = listOf(Offset(5.6f, 0.5f), Offset(6.7f, 0.5f), Offset(6.7f, 1.6f), Offset(0.5f, 6.7f))
+
 /** Chunks brand motif: a few offset blocks in the corner, very low contrast. */
 private fun DrawScope.drawChunkMotif(color: Color) {
     val u = size.minDimension / 8
-    listOf(Offset(5.6f, 0.5f), Offset(6.7f, 0.5f), Offset(6.7f, 1.6f), Offset(0.5f, 6.7f)).forEach { (x, y) ->
+    chunkMotifOffsets.forEach { (x, y) ->
         drawRoundRect(color, Offset(x * u, y * u), Size(u * 0.85f, u * 0.85f), CornerRadius(u * 0.2f))
     }
 }
