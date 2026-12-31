@@ -346,6 +346,22 @@ class InstalledAria2QueueTest {
             LazyComposeActions.activateOnce(rule, remove)
             LazyComposeActions.activateOnce(rule, keepFiles)
             stage("confirm")
+            val targetKey = receipt.snapshot.transfers.single { it.key.infoHash == hash }.key
+            rule.waitUntil(45_000) {
+                TransferRemovals.run(targetKey)?.phase?.let { it != RemovalPhase.RUNNING } == true
+            }
+            val removal = requireNotNull(TransferRemovals.run(targetKey))
+            if (!removal.phase.jobGone) {
+                stage(when {
+                    "support REMOVE" in removal.text -> "remove-capability"
+                    "connection changed" in removal.text.lowercase() -> "remove-owner"
+                    "earlier request" in removal.text.lowercase() -> "remove-receipt"
+                    "paused" in removal.text || "queue" in removal.text -> "remove-queue"
+                    "listed" in removal.text -> "remove-registration"
+                    "verify the transfer" in removal.text -> "remove-preflight"
+                    else -> "remove-unconfirmed"
+                })
+            }
             val survivors = reviewed.filterValues { it != hash }
             rule.waitUntil(60_000) {
                 val current = runBlocking { profile.inspect() }
