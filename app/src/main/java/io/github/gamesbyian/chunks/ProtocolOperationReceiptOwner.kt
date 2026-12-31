@@ -291,6 +291,20 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
         admitted()
     }
 
+    class WriteSequence internal constructor(val context: CoroutineContext, val beforeWrite: () -> Unit)
+
+    /** One durable receipt for an Add and its reviewed companion writes. A retired ticket authorizes no next write. */
+    fun writeSequence(ticket: Ticket, current: () -> Boolean, refusal: String): WriteSequence {
+        var admitted = false
+        val beforeWrite = {
+            if (!current() || !synchronized(this) {
+                    if (!admitted) possibleWrite(ticket).also { admitted = it }
+                    else entries[ticket.key]?.let { it.ticket === ticket && it.phase == Phase.POSSIBLE_WRITE } == true
+                }) throw ClientRefusedException(refusal)
+        }
+        return WriteSequence(RemoteWriteOwnerFence(current) + ClientOperationWriteBoundary(beforeWrite), beforeWrite)
+    }
+
     @Synchronized fun possibleWrite(ticket: Ticket): Boolean {
         val current = entries[ticket.key] ?: return false
         if (current.ticket !== ticket || current.phase != Phase.PREFLIGHT) return false

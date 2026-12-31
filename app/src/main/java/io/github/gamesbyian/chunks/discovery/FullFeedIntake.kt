@@ -83,7 +83,7 @@ internal class QBittorrentFullIntake(private val client: QBittorrentClient) : Fu
             boundary?.beforeWrite()
         }
         stopped?.let { return ClientOperationOutcome.Refused(key, it) }
-        if (added !is ClientOperationOutcome.Verified || !start) return named(added, key)
+        if (added !is ClientOperationOutcome.Verified || !start) return added.under(key)
         val registration = added.observed?.reportedBep52
             ?: return ClientOperationOutcome.Pending(key, null, "Added stopped; Start was not sent")
         val document = if (item.document == null) null else try { QBittorrentClient.RunDocument.check(registration, item.document) } catch (_: Exception) { null }
@@ -96,13 +96,6 @@ internal class QBittorrentFullIntake(private val client: QBittorrentClient) : Fu
                 ClientOperationOutcome.Pending(key, added.observed, "Added stopped; Start was refused")
             else -> ClientOperationOutcome.Pending(key, added.observed, "Added; Start was not confirmed")
         }
-    }
-
-    private fun named(outcome: ClientOperationOutcome, key: String): ClientOperationOutcome = when (outcome) {
-        is ClientOperationOutcome.Verified -> outcome.copy(hash = key)
-        is ClientOperationOutcome.Pending -> outcome.copy(hash = key)
-        is ClientOperationOutcome.Refused -> outcome.copy(hash = key)
-        is ClientOperationOutcome.Uncertain -> outcome.copy(hash = key)
     }
 
     override suspend fun observe(identity: TorrentIdentity) =

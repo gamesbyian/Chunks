@@ -120,6 +120,27 @@ class ProtocolOperationReceiptOwnerTest {
         assertEquals(ProtocolOperationReceiptOwner.Phase.UNKNOWN, owner.receipt(key)?.phase)
     }
 
+    @Test fun aWriteSequenceKeepsOneReceiptAndRefusesAnyWriteAfterRetirement() = runBlocking {
+        val journal = MemoryJournal()
+        val owner = ProtocolOperationReceiptOwner().also { it.attach(journal) }
+        val ticket = requireNotNull(owner.begin(key, "current", ProtocolOperationKind.COPY_TARGET))
+        var live = true
+        val sequence = owner.writeSequence(ticket, { live }, "Review expired")
+        withContext(sequence.context) {
+            val boundary = requireNotNull(currentCoroutineContext()[ClientOperationWriteBoundary])
+            sequence.beforeWrite()
+            boundary.beforeWrite()
+            assertEquals(1, journal.stored.size)
+            assertEquals(ProtocolOperationReceiptOwner.Phase.POSSIBLE_WRITE.name, journal.stored.single().phase)
+            live = false
+            assertThrows(ClientRefusedException::class.java, sequence.beforeWrite)
+            live = true
+            owner.cancel(ticket)
+            assertThrows(ClientRefusedException::class.java, boundary::beforeWrite)
+            assertEquals(ProtocolOperationReceiptOwner.Phase.UNKNOWN, owner.receipt(key)?.phase)
+        }
+    }
+
     @Test fun anotherQueueMoveRequiresReconciliationOnTheSameProfile() {
         val owner = ProtocolOperationReceiptOwner()
         val first = requireNotNull(owner.begin(key, "g1", ProtocolOperationKind.QUEUE_ORDER))

@@ -265,12 +265,7 @@ internal class QBittorrentClient(
         expected: QBittorrentReportedIdentity, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
     ): ClientOperationOutcome {
         val key = expected.receiptHash
-        return when (val result = moveInQueue(expected.locator, reviewed, direction, expected.queueOwner)) {
-            is ClientOperationOutcome.Verified -> result.copy(hash = key)
-            is ClientOperationOutcome.Pending -> result.copy(hash = key)
-            is ClientOperationOutcome.Refused -> result.copy(hash = key)
-            is ClientOperationOutcome.Uncertain -> result.copy(hash = key)
-        }
+        return moveInQueue(expected.locator, reviewed, direction, expected.queueOwner).under(key)
     }
 
     private suspend fun moveInQueue(
@@ -1581,13 +1576,8 @@ internal class QBittorrentClient(
             ?: return ClientOperationOutcome.Refused(key, "The destination's default folder could not be read")
         if (approvedFolder != null && folder != approvedFolder)
             return ClientOperationOutcome.Refused(key, "The destination's default folder changed; nothing was added")
-        return when (val outcome = registerStoppedDefinition(null, definition, identity, folder,
-                prepare = { true }, beforeWrite = beforeWrite)) {
-            is ClientOperationOutcome.Verified -> outcome.copy(hash = key)
-            is ClientOperationOutcome.Pending -> outcome.copy(hash = key)
-            is ClientOperationOutcome.Refused -> outcome.copy(hash = key)
-            is ClientOperationOutcome.Uncertain -> outcome.copy(hash = key)
-        }
+        return registerStoppedDefinition(null, definition, identity, folder,
+            prepare = { true }, beforeWrite = beforeWrite).under(key)
     }
 
     override suspend fun removeFullJob(job: FullJob, beforeWrite: () -> Unit) =

@@ -175,12 +175,7 @@ internal class LocalTorrentClient(
                 if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException("Queue review changed")
             }) { moveStopped(locator, reviewed, target, local) }
             val outcome = if (result.hash != locator) ClientOperationOutcome.Uncertain(id, "Unexpected queue response")
-                else when (result) {
-                    is ClientOperationOutcome.Verified -> result.copy(hash = id)
-                    is ClientOperationOutcome.Pending -> result.copy(hash = id)
-                    is ClientOperationOutcome.Refused -> result.copy(hash = id)
-                    is ClientOperationOutcome.Uncertain -> result.copy(hash = id)
-                }
+                else result.under(id)
             owner.complete(ticket, outcome)
             if (owner.receipt(key)?.clearancePending == true)
                 ClientOperationOutcome.Uncertain(id, "Queue receipt could not be cleared") else outcome
