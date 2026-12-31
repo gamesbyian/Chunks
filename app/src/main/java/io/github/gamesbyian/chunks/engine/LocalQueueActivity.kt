@@ -70,20 +70,35 @@ internal data class LocalQueueActivity(
         add("Overall · ${cap(overall, true)}")
         add("Checking · ${cap(checking)}")
         add("Slow transfers · " + if (ignoreSlow) "may be exempt" else "counted")
-        add("Automatic management · ${jobs.count { it.managed }} of ${jobs.size} transfers")
+        val unpausedByState = IntArray(State.entries.size)
+        var managed = 0
+        var pausedManaged = 0
+        var pausedManual = 0
+        var errors = 0
+        var unpausedWithoutError = 0
+        for (job in jobs) {
+            if (job.managed) managed++
+            if (job.error) errors++
+            if (job.paused) {
+                if (job.managed) pausedManaged++ else pausedManual++
+            } else if (!job.error) {
+                unpausedWithoutError++
+                unpausedByState[job.state.ordinal]++
+            }
+        }
+        add("Automatic management · $managed of ${jobs.size} transfers")
         add("Manual starts can exceed automatic limits. These settings do not enforce a hard cap.")
         if (sessionHeld) add("Session paused. Unpaused transfer flags do not mean transfers are running.")
-        val unpaused = jobs.filter { !it.paused && !it.error }
-        add("Unpaused without a native error · ${unpaused.size}")
-        fun count(vararg states: State) = unpaused.count { it.state in states }
+        add("Unpaused without a native error · $unpausedWithoutError")
+        fun count(state: State) = unpausedByState[state.ordinal]
         add("Downloading · ${count(State.DOWNLOADING)}")
         add("Fetching metadata · ${count(State.DOWNLOADING_METADATA)}")
         add("Checking files or resume data · ${count(State.CHECKING)}")
         add("Finished selected files · ${count(State.FINISHED)}")
         add("Seeding · ${count(State.SEEDING)}")
         add("Unknown state · ${count(State.UNKNOWN)}")
-        add("Paused under automatic management · ${jobs.count { it.paused && it.managed }}")
-        add("Paused outside automatic management · ${jobs.count { it.paused && !it.managed }}")
-        add("Native errors across all groups · ${jobs.count { it.error }}")
+        add("Paused under automatic management · $pausedManaged")
+        add("Paused outside automatic management · $pausedManual")
+        add("Native errors across all groups · $errors")
     }
 }
