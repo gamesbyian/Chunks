@@ -61,7 +61,7 @@ internal fun LocalSnapshotRestorePreviewPanel(
     /** Only primes the existing Add review. Never adds a torrent. */
     onPrepareAdd: ((ByteArray) -> Unit)? = null,
     /** Queues a separate explicit Place + stopped-restore confirmation. */
-    onReviewOneRestore: ((SnapshotManifestV1.Verified, SnapshotRestorePreviewV1.Entry,
+    onReviewOneRestore: ((SnapshotManifestV1.Verified, SnapshotVerifiedTorrentDocumentV1.Prepared,
         List<String>, Long) -> Unit)? = null,
     /** One explicit batch review for all currently missing complete metainfo. */
     onReviewBatchRestore: ((SnapshotManifestV1.Verified, List<SnapshotRestorePreviewV1.Entry>,
@@ -140,7 +140,7 @@ internal fun SnapshotRestorePreviewPanel(
     onPrepareAdd: ((ByteArray) -> Unit)? = null,
     /** Only primes an Add review with a magnet-only record. Never adds. */
     onPrepareMagnet: ((String) -> Unit)? = null,
-    onReviewOneRestore: ((SnapshotManifestV1.Verified, SnapshotRestorePreviewV1.Entry,
+    onReviewOneRestore: ((SnapshotManifestV1.Verified, SnapshotVerifiedTorrentDocumentV1.Prepared,
         List<String>, Long) -> Unit)? = null,
     onReviewBatchRestore: ((SnapshotManifestV1.Verified, List<SnapshotRestorePreviewV1.Entry>,
         List<String>, Long) -> Unit)? = null,
@@ -1112,7 +1112,7 @@ internal fun SnapshotRestorePreviewPanel(
                                         val source = requireNotNull(verifiedSource) {
                                             "Verified snapshot has expired"
                                         }
-                                        val originalBytes = SnapshotManualAddReviewV1.prepare(
+                                        val original = SnapshotManualAddReviewV1.prepareDocument(
                                             verified = source,
                                             reviewedEntry = entry,
                                             frozenTargetHashes = requireNotNull(comparedHashes),
@@ -1121,7 +1121,7 @@ internal fun SnapshotRestorePreviewPanel(
                                             currentGeneration = latestGeneration,
                                             completeFreshTarget = latestReady
                                         )
-                                        onPrepareAdd(originalBytes)
+                                        onPrepareAdd(original.copyVerifiedBytes())
                                         manualNotice = "Original torrent prepared for ${target.noun} Add review. " +
                                             "Choose its Place and confirm Add separately. No restore occurred."
                                         error = null
@@ -1142,7 +1142,7 @@ internal fun SnapshotRestorePreviewPanel(
                                 onClick = {
                                     try {
                                         val source = requireNotNull(verifiedSource)
-                                        SnapshotManualAddReviewV1.prepare(
+                                        val original = SnapshotManualAddReviewV1.prepareDocument(
                                             verified = source, reviewedEntry = entry,
                                             frozenTargetHashes = requireNotNull(comparedHashes),
                                             currentTargetHashes = latestHashes,
@@ -1150,7 +1150,7 @@ internal fun SnapshotRestorePreviewPanel(
                                             currentGeneration = latestGeneration,
                                             completeFreshTarget = latestReady
                                         )
-                                        onReviewOneRestore(source, entry,
+                                        onReviewOneRestore(source, original,
                                             requireNotNull(comparedHashes).toList(),
                                             comparedGeneration)
                                         manualNotice = "Stopped restore is awaiting a separate " +

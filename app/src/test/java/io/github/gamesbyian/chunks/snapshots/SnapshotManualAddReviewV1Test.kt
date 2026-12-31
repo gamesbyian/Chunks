@@ -31,13 +31,19 @@ class SnapshotManualAddReviewV1Test {
         beforeGeneration: Long = 7,
         afterGeneration: Long = 7,
         fresh: Boolean = true
-    ) = SnapshotManualAddReviewV1.prepare(snapshot, reviewed, before, after,
+    ) = SnapshotManualAddReviewV1.prepareDocument(snapshot, reviewed, before, after,
         beforeGeneration, afterGeneration, fresh)
 
     @Test fun onlyVerifiedMissingDefinitionProducesExactOriginalDraft() {
-        val bytes = prepare()
+        val reviewed = prepare()
+        assertEquals(hash, reviewed.infoHashV1)
+        assertEquals("test.txt", reviewed.originalName)
+        val bytes = reviewed.copyVerifiedBytes()
         assertArrayEquals(torrent, bytes)
         bytes[0] = 0
+        assertFalse(reviewed.matchesOriginalBytes(bytes))
+        assertTrue(reviewed.matchesOriginalBytes(original.metainfoByHash[hash]))
+        assertArrayEquals(torrent, reviewed.copyVerifiedBytes())
         assertArrayEquals(torrent, original.metainfoByHash.getValue(hash))
     }
 
