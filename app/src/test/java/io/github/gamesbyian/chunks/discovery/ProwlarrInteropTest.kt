@@ -151,7 +151,7 @@ class ProwlarrInteropTest {
                 override fun close() = Unit
             }
         }
-        fun background() = DiscoveryWatch.runOnce(context, sourceStore = reopened, savedSearches = saved::confirmed,
+        fun background() = DiscoveryWatch.runOnce(context, sourceStore = reopened, searchStore = saved,
             notifier = { error("First baseline and revoked searches must not notify") },
             fetcher = { enabled ->
                 DiscoveryFeedFetcher(enabled, { listOf(InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))) },

@@ -320,7 +320,7 @@ internal fun DiscoverScreen(
                 DiscoveryWatchStore(context).foregroundMatches(sub, query, result, filters::list, category, reviewed::isSeen)
             }
         }) { ticket, active ->
-            withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, source.source, active) }
+            withContext(Dispatchers.IO) { fetcherFactory(g).refresh(url, ticket, source.source, active = active) }
         }
     }
 

@@ -202,7 +202,7 @@ class DiscoverScreenTest {
         rule.waitUntil(5_000) { watch.settings().enabled }
 
         assertTrue("Watch setup is not a request", requests.isEmpty())
-        assertEquals(0, DiscoveryWatch.runOnce(context, sourceStore = sources, savedSearches = saved::confirmed,
+        assertEquals(0, DiscoveryWatch.runOnce(context, sourceStore = sources, searchStore = saved,
             fetcher = fetcher))
         assertEquals("t=search&q=distro%20release&apikey=only-fixture-key&limit=50&offset=0&cat=2000", requests.single().rawQuery)
         assertTrue(DiscoveryResults.searchQuery.value == null)
@@ -212,7 +212,7 @@ class DiscoverScreenTest {
         assertEquals(1, requests.size)
         // Simulate the saved baseline of an empty feed before the next real pass.
         assertTrue(watch.write(mapOf(source.id to DiscoveryWatchPolicy.FeedState(0, 0, emptyList(), true)), null))
-        assertEquals(2, DiscoveryWatch.runOnce(context, sourceStore = sources, savedSearches = saved::confirmed,
+        assertEquals(2, DiscoveryWatch.runOnce(context, sourceStore = sources, searchStore = saved,
             fetcher = fetcher, notifier = {}))
         val savedState = watch.states()
         rule.runOnIdle { DiscoveryResults.clear() }
