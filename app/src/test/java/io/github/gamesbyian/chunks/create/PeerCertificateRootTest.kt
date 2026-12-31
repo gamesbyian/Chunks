@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.PickedDocumentFixture
+
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.CertificateFile
@@ -61,7 +63,7 @@ class PeerCertificateRootTest {
 
     @Test fun selectedCertificateDocumentUsesTheBoundedProviderRead() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val provider = CertificateDocumentsFixture(context, temp.newFolder())
+        val provider = PickedDocumentFixture(context, temp.newFolder(), "application/x-x509-ca-cert")
         val uri = provider.document("issuer.pem", SslTorrentFixture.ROOT.encodeToByteArray())
         assertEquals(SslTorrentFixture.ROOT, PeerCertificateRoot.readDocument(context, uri).pem)
         provider.document("issuer.pem", ByteArray(PeerCertificateRoot.MAX_FILE + 8192))

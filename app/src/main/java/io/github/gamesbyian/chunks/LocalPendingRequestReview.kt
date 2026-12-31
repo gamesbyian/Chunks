@@ -123,7 +123,7 @@ private fun PendingDocumentReview(engine: LocalTorrentEngine, hash: String, toke
             try {
                 val review = withContext(Dispatchers.IO) {
                     try {
-                        val bytes = SharedTorrentDocument.readCandidate(resolver, uri)
+                        val bytes = SharedTorrentDocument.readPickedCandidate(resolver, uri)
                         if (!allowed() || uri in sources) return@withContext null
                         val payload = if (sources.isEmpty()) null else resolver.readLayerCopies(sources, selected) ?: return@withContext null
                         if (selected.isNotEmpty()) return@withContext LocalStoppedSwarmReview.pendingLayers(

@@ -100,7 +100,7 @@ private fun PeerMetadataReview(
             try {
                 val reviewed = withContext(Dispatchers.IO) {
                     try {
-                        val selected = SharedTorrentDocument.readCandidate(app.contentResolver, uri)
+                        val selected = SharedTorrentDocument.readPickedCandidate(app.contentResolver, uri)
                         val copies = if (documents == null) null else
                             app.contentResolver.readLayerCopies(documents, donors?.second.orEmpty()) ?: return@withContext null
                         if (!read.isActive) return@withContext null

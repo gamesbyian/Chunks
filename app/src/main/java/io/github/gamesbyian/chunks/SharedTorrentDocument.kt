@@ -64,13 +64,15 @@ internal object SharedTorrentDocument {
     data class Reviewed(override val preview: TorrentMetainfoPreview, override val bytes: ByteArray) : ComparisonInput
 
     /** Keep the wider parser confined to offline comparison, with no access to Add. */
-    fun readComparison(resolver: ContentResolver, uri: Uri): ComparisonInput {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-        return comparisonStream(resolver.openInputStream(uri) ?: throw IOException("Document unavailable"))
+    suspend fun readComparison(resolver: ContentResolver, uri: Uri): ComparisonInput {
+        val content = readPickedCandidate(resolver, uri)
+        return withContext(Dispatchers.Default) { comparison(content) }
     }
 
-    internal fun comparisonStream(input: java.io.InputStream): ComparisonInput {
-        val content = boundedBytes(input)
+    internal fun comparisonStream(input: java.io.InputStream): ComparisonInput =
+        comparison(boundedBytes(input))
+
+    private fun comparison(content: ByteArray): ComparisonInput {
         return object : ComparisonInput {
             override val preview = TorrentMetainfoReader.reviewLocalFile(content)
             override val bytes = content
@@ -81,12 +83,11 @@ internal object SharedTorrentDocument {
     const val REMOTE_HYBRID_REFUSED = "This client cannot add a BitTorrent v2 or hybrid document. " +
         "Choose This device or a supported qBittorrent client. Nothing was sent."
 
-    /** Bounded document read, with a defensive no-progress limit for providers. */
-    fun read(resolver: ContentResolver, uri: Uri): Reviewed = reviewAdd(readCandidate(resolver, uri))
-
-    /** Review only. Each target validates the frozen bytes again before admission. */
-    fun readForFullReview(resolver: ContentResolver, uri: Uri): PendingLocalAdd =
-        reviewLocalBytes(readCandidate(resolver, uri), uri)
+    /** Legacy remote Add keeps the same strict v1 parser used by the stream fixtures. */
+    suspend fun read(resolver: ContentResolver, uri: Uri): Reviewed {
+        val bytes = readPickedCandidate(resolver, uri)
+        return withContext(Dispatchers.Default) { reviewAdd(bytes) }
+    }
 
     /** The selected document and the owning screen share the bounded provider read lifetime. */
     suspend fun readPickedLocal(
@@ -103,6 +104,7 @@ internal object SharedTorrentDocument {
     suspend fun readPickedCandidate(
         resolver: ContentResolver, uri: Uri, current: () -> Boolean = { true }
     ): ByteArray {
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only Android content documents are accepted" }
         if (!current()) throw IOException("Document review expired")
         val bytes = ProviderDocumentRead.read<ByteArray?>(
             resolver, uri, unavailable = { null }, busy = { null }
@@ -114,13 +116,6 @@ internal object SharedTorrentDocument {
 
     private fun reviewLocalBytes(bytes: ByteArray, uri: Uri): PendingLocalAdd =
         PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(bytes), bytes, uri)
-
-    /** Untrusted bounded bytes. A full metainfo review is mandatory before any draft. */
-    internal fun readCandidate(resolver: ContentResolver, uri: Uri): ByteArray {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Only Android content documents are accepted" }
-        return boundedBytes(resolver.openInputStream(uri)
-            ?: throw IOException("The source app did not grant access to the torrent document"))
-    }
 
     /** Shared bounded parser for Android VIEW, SEND and the remote file picker. */
     internal fun readStream(input: java.io.InputStream): Reviewed = reviewAdd(boundedBytes(input))

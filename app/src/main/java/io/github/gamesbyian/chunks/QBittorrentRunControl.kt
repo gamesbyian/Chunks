@@ -495,9 +495,9 @@ internal fun RunWithDocument(
         if (!witness.current()) return@LaunchedEffect
         reading = true
         try {
-            val document = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val read = SharedTorrentDocument.readForFullReview(resolver, uri)
-                QBittorrentClient.RunDocument.check(registration, read.bytes)
+            val bytes = SharedTorrentDocument.readPickedCandidate(resolver, uri) { witness.current() }
+            val document = withContext(kotlinx.coroutines.Dispatchers.Default) {
+                QBittorrentClient.RunDocument.check(registration, bytes)
             }
             if (witness.current() && picker.selected === selected) review = witness to document
         } catch (cancel: kotlinx.coroutines.CancellationException) {

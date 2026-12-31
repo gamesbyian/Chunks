@@ -308,17 +308,17 @@ internal fun ProtocolAddScreen(
         readingTorrent = true
         sourceScope.launch {
             val read = try {
-                withContext(Dispatchers.IO) {
-                    if (witness.matchMagnet) {
-                        requireNotNull(qbit)
-                        val selected = SharedTorrentDocument.readForFullReview(context.contentResolver, uri)
-                        val bytes = requireNotNull(QBittorrentMagnet.matchPublicDocument(witness.text.trim(), selected.bytes))
+                if (witness.matchMagnet) {
+                    requireNotNull(qbit)
+                    val selected = SharedTorrentDocument.readPickedCandidate(context.contentResolver, uri) { stillSelected(witness) }
+                    withContext(Dispatchers.Default) {
+                        val bytes = requireNotNull(QBittorrentMagnet.matchPublicDocument(witness.text.trim(), selected))
                         PendingLocalAdd(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.reviewLocalFile(bytes), bytes)
-                    } else if (qbit != null) SharedTorrentDocument.readForFullReview(context.contentResolver, uri)
-                    else {
-                        val reviewed = SharedTorrentDocument.read(context.contentResolver, uri)
-                        PendingLocalAdd(reviewed.preview, reviewed.bytes, uri)
                     }
+                } else if (qbit != null) SharedTorrentDocument.readPickedLocal(context.contentResolver, uri) { stillSelected(witness) }
+                else {
+                    val reviewed = SharedTorrentDocument.read(context.contentResolver, uri)
+                    PendingLocalAdd(reviewed.preview, reviewed.bytes, uri)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel

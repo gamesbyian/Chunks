@@ -1,4 +1,4 @@
-package io.github.gamesbyian.chunks.create
+package io.github.gamesbyian.chunks
 
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -11,9 +11,9 @@ import java.io.FileNotFoundException
 import org.junit.Assert.assertEquals
 import org.robolectric.shadows.ShadowContentResolver
 
-/** Real descriptor backing for the Create certificate picker and bounded import tests. */
-internal class CertificateDocumentsFixture(context: Context, private val directory: File) {
-    private val authority = "chunks.fixture.certificate"
+/** Real descriptor backing for bounded Android picker reads in JVM tests. */
+internal class PickedDocumentFixture(context: Context, private val directory: File, private val mime: String) {
+    private val authority = "chunks.fixture.picked-document"
 
     init {
         val provider = object : ContentProvider() {
@@ -25,13 +25,13 @@ internal class CertificateDocumentsFixture(context: Context, private val directo
                 return ParcelFileDescriptor.open(File(directory, name), ParcelFileDescriptor.MODE_READ_ONLY)
             }
 
-            override fun getType(uri: Uri) = "application/x-x509-ca-cert"
+            override fun getType(uri: Uri) = mime
             override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
             override fun insert(uri: Uri, values: ContentValues?) = null
             override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
             override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<out String>?) = 0
         }
-        provider.attachInfo(context, ProviderInfo().apply { authority = this@CertificateDocumentsFixture.authority })
+        provider.attachInfo(context, ProviderInfo().apply { authority = this@PickedDocumentFixture.authority })
         ShadowContentResolver.registerProviderInternal(authority, provider)
     }
 

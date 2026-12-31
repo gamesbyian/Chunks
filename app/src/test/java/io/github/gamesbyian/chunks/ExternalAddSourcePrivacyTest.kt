@@ -4,7 +4,9 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import org.junit.Assert.assertTrue
-import org.robolectric.Shadows.shadowOf
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -16,16 +18,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ExternalAddSourcePrivacyTest {
-    @Test fun grantedV2DocumentNeedsAnEligibleRouteAndKeepsTheOriginal() {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun grantedV2DocumentNeedsAnEligibleRouteAndKeepsTheOriginal() = runBlocking<Unit> {
         val bytes = TorrentMetainfoBuilder.buildForShare(TorrentMetainfoBuilder.Request("sample.bin", listOf(
             TorrentMetainfoBuilder.Entry(listOf("sample.bin"), 32768) { ByteArray(32768).inputStream() }
         ), pieceLength = 16384), v2Only = true).torrent
-        val uri = Uri.parse("content://documents.example/download/test.torrent")
-        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val uri = PickedDocumentFixture(context, temp.newFolder(), "application/x-bittorrent").document("test.torrent", bytes)
+        val resolver = context.contentResolver
         val document = ExternalAddSource.TorrentDocument(uri)
-        shadowOf(resolver).registerInputStream(uri, bytes.inputStream())
         assertTrue(runCatching { document.review(resolver) }.isFailure)
-        shadowOf(resolver).registerInputStream(uri, bytes.inputStream())
         val reviewed = document.review(resolver, qBittorrentSelected = true)
         assertEquals(uri, reviewed.originalDocument)
         assertEquals(null, reviewed.preview.infoHashV1)

@@ -120,8 +120,7 @@ class RTorrentInstalledAddResponseFaultTest {
         stage("add-fault-authenticated-target-ready")
         // Validate the disposable provider and exact metainfo independently
         // before the genuine Open With intent. No torrent Add is authorized.
-        assertEquals(expectedHash, SharedTorrentDocument.read(context.contentResolver, document)
-            .preview.infoHashV1)
+        assertEquals(expectedHash, kotlinx.coroutines.runBlocking { SharedTorrentDocument.read(context.contentResolver, document) }.preview.infoHashV1)
         var originalIntent: Intent? = null
         instrumentation.runOnMainSync {
             originalIntent = activity.intent
