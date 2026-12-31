@@ -1596,15 +1596,16 @@ internal class Aria2Rpc(
         val size = row.exactCounter("pieceLength").takeIf { it > 0 }
             ?: throw IOException("The aria2 nominal piece length is unavailable")
         val field = row.opt("bitfield")
-        if (field == null || field == "") return ReportedPieceLayout(count.toInt(), size, null)
+        if (field == null || field == "") return ReportedPieceLayout.unavailable(count.toInt(), size)
         val hex = (field as? String)?.takeIf { it.length.toLong() == 2 * ((count + 7) / 8) && HEX.matches(it) }
             ?: throw IOException("Invalid aria2 piece field encoding")
+        val bytes = hex.hexToByteArray()
         val tail = (count % 8).toInt()
-        if (tail != 0 && (hex.takeLast(2).toInt(16) and ((1 shl (8 - tail)) - 1)) != 0)
+        if (tail != 0 && (bytes.last().toInt() and ((1 shl (8 - tail)) - 1)) != 0)
             throw IOException("Invalid aria2 piece field padding")
-        return ReportedPieceLayout.read(count.toInt(), size) { index ->
-            hex[index / 4].digitToInt(16) and (8 shr (index % 4)) != 0
-        }
+        // aria2 puts the first piece in each byte's high bit.
+        for (index in bytes.indices) bytes[index] = (Integer.reverse(bytes[index].toInt()) ushr 24).toByte()
+        return ReportedPieceLayout.fromLowBits(count.toInt(), size, bytes)
     }
 
     private fun verifyReviewedTorrent(reviewed: Torrent) {

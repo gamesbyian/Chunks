@@ -1800,14 +1800,21 @@ class Aria2ReadOnlyRpcTest {
         val empty = JSONObject(initial.toString()).put("bitfield", "0000")
         val other = job("b123000000000001", "paused", false)
         for ((readback, expected) in listOf(
-            known to ReportedPieceLayout(9, 16384, "101000001"),
-            empty to ReportedPieceLayout(9, 16384, "000000000"),
-            initial to ReportedPieceLayout(9, 16384, null)
+            known to listOf(1, 3, 9),
+            empty to emptyList(),
+            initial to null
         )) {
             val fixture = Fixture(initial, other, statusReadback = readback,
                 expectedStatusFields = setOf("numPieces", "pieceLength", "bitfield"))
             val reader = Aria2Rpc(endpoint, secret, fixture.wire)
-            assertEquals(expected, reader.inspectPieces(reader.inspect().torrents.single()))
+            val pieces = reader.inspectPieces(reader.inspect().torrents.single())
+            assertEquals(9, pieces.total)
+            assertEquals(16384L, pieces.nominalPieceBytes)
+            assertEquals(expected?.size, pieces.present)
+            if (expected != null) {
+                assertEquals(expected, pieces.positions(0, true))
+                assertEquals((1..9).filterNot { it in expected }, pieces.positions(0, false))
+            }
             assertEquals(listOf("aria2.getVersion", "aria2.getVersion", "aria2.tellStatus", "aria2.tellStatus"),
                 fixture.methods.takeLast(4))
         }

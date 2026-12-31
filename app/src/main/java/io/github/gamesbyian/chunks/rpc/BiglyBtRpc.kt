@@ -1093,7 +1093,7 @@ internal class BiglyBtRpc(
         if (totalBytes <= 0 || (totalBytes - 1) / size + 1 != count.toLong())
             throw IOException("The BiglyBT piece layout is inconsistent")
         val encoded = row.opt("pieces") as? String ?: throw IOException("BiglyBT returned no piece field")
-        if (encoded.isEmpty()) return ReportedPieceLayout(count, size, null)
+        if (encoded.isEmpty()) return ReportedPieceLayout.unavailable(count, size)
         val length = (count + 7) / 8
         if (encoded.length != ((length + 2) / 3) * 4) throw IOException("Invalid BiglyBT piece field length")
         val bits = try { Base64.getDecoder().decode(encoded) }
@@ -1102,9 +1102,7 @@ internal class BiglyBtRpc(
             (count % 8 != 0 && (bits.last().toInt() and 255) ushr (count % 8) != 0))
             throw IOException("Invalid BiglyBT piece field padding")
         // XMWebUI 1.3.3 packs piece zero in the least significant bit.
-        return ReportedPieceLayout.read(count, size) { index ->
-            bits[index / 8].toInt() and (1 shl (index % 8)) != 0
-        }
+        return ReportedPieceLayout.fromLowBits(count, size, bits)
     }
 
     private suspend fun fileFacts(session: Session, reviewed: Job, tag: Long, priorities: Boolean = false): List<FileFact> {
