@@ -8,19 +8,20 @@ import org.junit.Test
 
 class CollectionMembershipRulesTest {
     @Test fun membershipsAreManyToManyAndCaseInsensitiveWithoutRenamingFiles() {
-        val one = CollectionMembershipRules.add(emptySet(), "  Star Trek  ")!!
-        val two = CollectionMembershipRules.add(one, "Science Fiction")!!
-        assertEquals(setOf("Star Trek", "Science Fiction"), two)
-        assertEquals(two, CollectionMembershipRules.add(two, "STAR TREK"))
-        assertEquals(setOf("Science Fiction"), CollectionMembershipRules.remove(two, "star trek"))
-        assertTrue(CollectionMembershipRules.remove(two, "missing").size == 2)
+        val names = linkedSetOf<String>()
+        assertTrue(CollectionMembershipRules.addValidatedName(names,
+            requireNotNull(CollectionMembershipRules.cleanName("  Star Trek  "))))
+        assertTrue(CollectionMembershipRules.addValidatedName(names, "Science Fiction"))
+        assertTrue(CollectionMembershipRules.addValidatedName(names, "STAR TREK"))
+        assertEquals(setOf("Star Trek", "Science Fiction"), names)
+        assertEquals(setOf("Science Fiction"), CollectionMembershipRules.removeValidatedName(names, "star trek"))
+        assertTrue(CollectionMembershipRules.removeValidatedName(names, "missing").size == 2)
     }
 
     @Test fun rejectsControlSpoofingBlankAndOversizedNames() {
         for (invalid in listOf("", "   ", "bad\nname", "bidi\u202Ereversal",
             "a".repeat(81), "🔥".repeat(65))) {
             assertNull(invalid, CollectionMembershipRules.cleanName(invalid))
-            assertNull(CollectionMembershipRules.add(emptySet(), invalid))
         }
         assertEquals("Star Trek: TNG", CollectionMembershipRules.cleanName(" Star Trek: TNG "))
         assertEquals("🎬 Movies", CollectionMembershipRules.cleanName("🎬 Movies"))
@@ -28,10 +29,12 @@ class CollectionMembershipRulesTest {
 
     @Test fun boundsMembershipCountAndDoesNotDiscardExistingChoices() {
         val full = (1..CollectionMembershipRules.MAX_PER_TRANSFER)
-            .map { "My collection $it" }.toSet()
-        assertNull(CollectionMembershipRules.add(full, "another one"))
-        assertEquals(full, CollectionMembershipRules.add(full, "MY COLLECTION 1"))
-        assertEquals(full.size - 1, CollectionMembershipRules.remove(full, "my collection 5").size)
+            .mapTo(linkedSetOf()) { "My collection $it" }
+        val before = full.toSet()
+        assertFalse(CollectionMembershipRules.addValidatedName(full, "another one"))
+        assertTrue(CollectionMembershipRules.addValidatedName(full, "MY COLLECTION 1"))
+        assertEquals(before, full)
+        assertEquals(full.size - 1, CollectionMembershipRules.removeValidatedName(full, "my collection 5").size)
     }
 
     @Test fun namesAreOrderedForAccessiblePredictablePresentation() {
