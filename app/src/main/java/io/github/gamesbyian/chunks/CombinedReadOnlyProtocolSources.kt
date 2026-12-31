@@ -305,3 +305,11 @@ internal object ProtocolAliasScope {
         return PREFIX + profileId
     }
 }
+
+/** Keep one owner per key. A null slot records an ambiguous key, including three or more occurrences. */
+internal fun <K : Any, V : Any> Iterable<V>.uniqueRowsBy(keyOf: (V) -> K?): Map<K, V?> = buildMap {
+    for (row in this@uniqueRowsBy) {
+        val key = keyOf(row) ?: continue
+        put(key, if (key in this) null else row)
+    }
+}

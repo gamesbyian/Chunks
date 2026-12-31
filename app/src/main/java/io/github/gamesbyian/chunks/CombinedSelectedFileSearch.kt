@@ -69,11 +69,11 @@ internal fun CombinedSelectedFileSearch(
     val localNow = rememberUpdatedState(localAllowed)
     val serverNow = rememberUpdatedState(serverAllowed)
     val remoteNow = rememberUpdatedState(remote)
-    val profilesByEnvironment = remember(protocolProfiles) { protocolProfiles.uniqueSearchRows { it.environment } }
+    val profilesByEnvironment = remember(protocolProfiles) { protocolProfiles.uniqueRowsBy { it.environment } }
     val profilesNow = rememberUpdatedState(profilesByEnvironment)
     val serverRoster = remember(remote, server?.transfers) {
         if (remote == null) emptyMap()
-        else server?.transfers.orEmpty().uniqueSearchRows { it.hash.lowercase(java.util.Locale.ROOT) }
+        else server?.transfers.orEmpty().uniqueRowsBy { it.hash.lowercase(java.util.Locale.ROOT) }
     }
     val registeredSearch = remember(profilesByEnvironment, protocolAllowed, protocolListings) {
         buildMap {
