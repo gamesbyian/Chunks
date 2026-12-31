@@ -2,9 +2,8 @@ package io.github.gamesbyian.chunks.media.artwork
 
 import io.github.gamesbyian.chunks.media.ArtworkCandidate
 import io.github.gamesbyian.chunks.media.ArtworkRole
+import io.github.gamesbyian.chunks.media.ImageFormat
 import java.security.MessageDigest
-
-enum class ImageFormat(val mime: String) { JPEG("image/jpeg"), PNG("image/png"), WEBP("image/webp") }
 
 sealed class ArtworkBytesCheck {
     data class Ok(val format: ImageFormat) : ArtworkBytesCheck()
@@ -28,15 +27,8 @@ object ArtworkBytesPolicy {
         val ct = contentType?.substringBefore(';')?.trim()?.lowercase()
         if (ct != null && (ct.contains("svg") || ct.contains("xml") || ct.contains("html") || ct.startsWith("text/")))
             return ArtworkBytesCheck.Rejected("Not a raster image")
-        val format = sniff(bytes) ?: return ArtworkBytesCheck.Rejected("Unsupported image format")
+        val format = ImageFormat.sniff(bytes) ?: return ArtworkBytesCheck.Rejected("Unsupported image format")
         return ArtworkBytesCheck.Ok(format)
-    }
-
-    fun sniff(b: ByteArray): ImageFormat? = when {
-        b.size >= 3 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() && b[2] == 0xFF.toByte() -> ImageFormat.JPEG
-        b.size >= 8 && b.copyOfRange(0, 8).contentEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) -> ImageFormat.PNG
-        b.size >= 12 && String(b, 0, 4, Charsets.US_ASCII) == "RIFF" && String(b, 8, 4, Charsets.US_ASCII) == "WEBP" -> ImageFormat.WEBP
-        else -> null
     }
 
     /** Decoded bounds check, after a bounds-only decode and before allocating pixels. */

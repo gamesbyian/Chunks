@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media.inspection
 
+import io.github.gamesbyian.chunks.media.ImageFormat
+
 import java.nio.charset.Charset
 import java.util.concurrent.CancellationException
 
@@ -253,11 +255,12 @@ object EmbeddedTagReader {
         }
         if (items.isEmpty()) return EmbeddedMediaTags(EmbeddedTagFormat.MP4)
         fun text(k: String) = items[k]?.let { clean(String(it, Charsets.UTF_8)) }
-        val cover = items["covr"]?.takeIf { it.isNotEmpty() }
+        val cover = items["covr"]
+        val coverFormat = cover?.let { ImageFormat.sniff(it) }
         val trkn = items["trkn"]?.takeIf { it.size >= 4 }?.let { ((it[2].toInt() and 0xFF) shl 8) or (it[3].toInt() and 0xFF) }?.takeIf { it > 0 }
         return EmbeddedMediaTags(EmbeddedTagFormat.MP4, title = text("©nam"), artist = text("©ART"), albumArtist = text("aART"),
-            album = text("©alb"), year = year(text("©day")), track = trkn, picture = cover,
-            pictureMime = cover?.let { if (it.size > 3 && it[0] == 0x89.toByte()) "image/png" else "image/jpeg" })
+            album = text("©alb"), year = year(text("©day")), track = trkn, picture = cover.takeIf { coverFormat != null },
+            pictureMime = coverFormat?.mime)
     }
 
     private fun year(s: String?): Int? = s?.let { Regex("(1[89]|20)\\d{2}").find(it)?.value?.toIntOrNull() }

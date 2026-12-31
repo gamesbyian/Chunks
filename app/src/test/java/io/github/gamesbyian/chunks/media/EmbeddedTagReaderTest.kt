@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks.media
 
-import io.github.gamesbyian.chunks.media.artwork.ArtworkBytesPolicy
-import io.github.gamesbyian.chunks.media.artwork.ImageFormat
 import io.github.gamesbyian.chunks.media.inspection.ByteArrayMediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.EmbeddedMediaTags
 import io.github.gamesbyian.chunks.media.inspection.EmbeddedTagFormat
@@ -55,7 +53,7 @@ class EmbeddedTagReaderTest {
         assertEquals("Airbag", t.title); assertEquals("Radiohead", t.artist); assertEquals("OK Computer", t.album)
         assertEquals(1997, t.year); assertEquals(1, t.track); assertEquals("image/jpeg", t.pictureMime)
         assertArrayEquals(cover, t.picture)
-        assertEquals(ImageFormat.JPEG, ArtworkBytesPolicy.sniff(t.picture!!))
+        assertEquals(ImageFormat.JPEG, ImageFormat.sniff(t.picture!!))
     }
 
     @Test fun id3v24Utf8Unicode() {
