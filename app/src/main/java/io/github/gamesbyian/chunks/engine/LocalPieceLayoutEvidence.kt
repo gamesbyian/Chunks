@@ -7,14 +7,14 @@ import java.util.BitSet
 internal class LocalPieceLayoutEvidence private constructor(
     private val sharedPieces: BitSet,
     private val payload: LongArray,
-    private val skippedPayload: LongArray?
+    private val selectedPayload: LongArray
 ) {
     val size get() = payload.size
     fun payloadBytes(index: Int) = payload[index]
-    fun selectedBytes(index: Int) = payload[index] - (skippedPayload?.get(index) ?: 0L)
-    fun selected(index: Int): Boolean = selectedBytes(index) > 0
+    fun selectedBytes(index: Int) = selectedPayload[index]
+    fun selected(index: Int): Boolean = selectedPayload[index] > 0
     fun shared(index: Int): Boolean = sharedPieces[index]
-    fun skippedOnly(index: Int): Boolean = payload[index] > 0 && skippedPayload?.get(index) == payload[index]
+    fun skippedOnly(index: Int): Boolean = payload[index] > 0 && selectedPayload[index] == 0L
 
     companion object {
         fun from(layout: LocalSharedPieces.Layout, selected: (Int) -> Boolean): LocalPieceLayoutEvidence? {
@@ -25,8 +25,9 @@ internal class LocalPieceLayoutEvidence private constructor(
                 pieceLength <= 0 || layout.fileOffsets.size != count || layout.padFiles.size != count) return null
             val shared = BitSet(pieces)
             val payload = LongArray(pieces)
-            // The ordinary all-wanted layout needs only the total bytes.
-            var skippedPayload: LongArray? = null
+            val hasSkippedPayload = (0 until count).any { !layout.padFiles[it] && layout.fileSizes[it] > 0 && !selected(it) }
+            // The ordinary all-wanted layout uses the same bytes for both facts.
+            val selectedPayload = if (hasSkippedPayload) LongArray(pieces) else payload
             var previousEnd = 0L
             var previousPayloadPiece = -1L
             for (file in 0 until count) {
@@ -41,9 +42,7 @@ internal class LocalPieceLayoutEvidence private constructor(
                 // Ordered, disjoint real files can share only the previous file's final piece.
                 if (first == previousPayloadPiece) shared.set(first.toInt())
                 previousPayloadPiece = last
-                val excluded = if (selected(file)) null else {
-                    skippedPayload ?: LongArray(pieces).also { skippedPayload = it }
-                }
+                val include = hasSkippedPayload && selected(file)
                 // Nonoverlapping files touch at most file count + piece count spans.
                 // Count only real bytes, even at a shared boundary or a padded v2 tail.
                 var remaining = bytes
@@ -51,12 +50,12 @@ internal class LocalPieceLayoutEvidence private constructor(
                 for (piece in first.toInt()..last.toInt()) {
                     val contribution = minOf(remaining, room)
                     payload[piece] += contribution
-                    if (excluded != null) excluded[piece] += contribution
+                    if (include) selectedPayload[piece] += contribution
                     remaining -= contribution
                     room = pieceLength
                 }
             }
-            return LocalPieceLayoutEvidence(shared, payload, skippedPayload)
+            return LocalPieceLayoutEvidence(shared, payload, selectedPayload)
         }
     }
 }
