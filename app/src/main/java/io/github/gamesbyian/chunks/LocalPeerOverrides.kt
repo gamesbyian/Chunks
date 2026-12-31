@@ -80,13 +80,12 @@ internal object LocalPeerOverrides {
         data class Refused(val reason: String) : CheckResult
     }
 
-    fun apply(engine: LocalTorrentEngine, store: LocalPeerAllowJournal): Boolean =
-        engine.setAllowedPeerAddresses(store.read())
-
     /** Saved, then applied with readback. Refused for an address the person blocked exactly. */
     fun allow(engine: LocalTorrentEngine?, store: LocalPeerAllowJournal, blocks: LocalPeerBlockJournal,
               address: String, now: Long): LocalPeerBlocks.Result =
-        deviceCommand(TransferActionKind.CLIENT_CONNECTION, LocalPeerBlocks::recorded) { allowNow(engine, store, blocks, address, now) }
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, LocalPeerBlocks::recorded) {
+            synchronized(LocalPeerFilterSettings.updates) { allowNow(engine, store, blocks, address, now) }
+        }
 
     private fun allowNow(engine: LocalTorrentEngine?, store: LocalPeerAllowJournal, blocks: LocalPeerBlockJournal,
               address: String, now: Long): LocalPeerBlocks.Result {
@@ -105,7 +104,9 @@ internal object LocalPeerOverrides {
 
     /** Saved first, so a restart never keeps an override the person removed. */
     fun remove(engine: LocalTorrentEngine?, store: LocalPeerAllowJournal, address: String): LocalPeerBlocks.Result =
-        deviceCommand(TransferActionKind.CLIENT_CONNECTION, LocalPeerBlocks::recorded) { removeNow(engine, store, address) }
+        deviceCommand(TransferActionKind.CLIENT_CONNECTION, LocalPeerBlocks::recorded) {
+            synchronized(LocalPeerFilterSettings.updates) { removeNow(engine, store, address) }
+        }
 
     private fun removeNow(engine: LocalTorrentEngine?, store: LocalPeerAllowJournal, address: String): LocalPeerBlocks.Result {
         val next = store.read() - address
@@ -118,8 +119,10 @@ internal object LocalPeerOverrides {
               address: String, now: Long): CheckResult {
         val exact = LocalPeerAddress.canonical(address)
             ?: return CheckResult.Refused("Enter one exact IPv4 or IPv6 address, not a range or a name.")
-        return CheckResult.Read(Check(exact, engine?.peerFilterBlocks(exact), exact in blocks.active(now),
-            exact in store.read(), engine?.peerBlocklist()?.covers(exact) == true))
+        return synchronized(LocalPeerFilterSettings.updates) {
+            CheckResult.Read(Check(exact, engine?.peerFilterBlocks(exact), exact in blocks.active(now),
+                exact in store.read(), engine?.peerBlocklist()?.covers(exact) == true))
+        }
     }
 
     fun describe(check: Check): String {
