@@ -19,8 +19,7 @@ import java.util.Locale
  * The UI includes the authenticated account name in the scope so two accounts at one RPC URL
  * cannot accidentally share aliases. The scope itself is fingerprinted, not persisted directly.
  *
- * A stable server profile identifier can replace the endpoint scope once profiles are implemented.
- * Importantly, saving an alias here cannot call rTorrent or change any backing file.
+ * Protocol profiles can also use their exact stable scope. Alias edits only change Chunks display names.
  */
 internal class TransferAliasStore(context: Context) {
     companion object {
@@ -36,13 +35,14 @@ internal class TransferAliasStore(context: Context) {
         "chunks_display_aliases_v1", Context.MODE_PRIVATE
     )
 
-    private fun pendingAlias(scope: String, hash: String): String? =
+    private fun pendingAlias(scope: String, hash: String, storageKey: String): String? =
         if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && hash.startsWith("1:"))
-            "pending_topics_" + key(scope, hash) else null
+            "pending_topics_$storageKey" else null
 
     fun get(endpoint: String, hash: String): String? {
-        val stored = preferences.getString(key(endpoint, hash), null)
-            ?: pendingAlias(endpoint, hash)?.let { preferences.getString(it, null) }
+        val storageKey = key(endpoint, hash)
+        val stored = preferences.getString(storageKey, null)
+            ?: pendingAlias(endpoint, hash, storageKey)?.let { preferences.getString(it, null) }
             ?: return null
         return runCatching { TransferDisplayNames.validateAlias(stored) }.getOrNull()
     }
@@ -53,34 +53,37 @@ internal class TransferAliasStore(context: Context) {
      * Malformed persisted aliases are ignored rather than displayed.
      */
     fun getBatch(requests: Set<CombinedAliasRequest>, checkActive: () -> Unit = {}): Map<CombinedAliasRequest, String> =
-        readBatch(requests, checkActive) { stored, request ->
-            storedAlias(stored, request.aliasScope, request.key.storedIdentity())
+        readBatch(requests, checkActive) { stored, request, digest ->
+            storedAlias(stored, request.aliasScope, request.key.storedIdentity(), digest)
         }
 
     /** One view of the stored aliases for an authenticated inventory, keyed by its original hash spellings. */
     fun getBatch(scope: String, hashes: Set<String>, checkActive: () -> Unit): Map<String, String> {
         if (scope.isBlank()) return emptyMap()
-        return readBatch(hashes, checkActive) { stored, hash -> storedAlias(stored, scope, hash) }
+        return readBatch(hashes, checkActive) { stored, hash, digest -> storedAlias(stored, scope, hash, digest) }
     }
 
     private fun <K> readBatch(
         requests: Set<K>,
         checkActive: () -> Unit,
-        aliasOf: (Map<String, *>, K) -> String?
+        aliasOf: (Map<String, *>, K, MessageDigest) -> String?
     ): Map<K, String> {
         if (requests.isEmpty()) return emptyMap()
         val stored = preferences.all
+        if (stored.isEmpty()) return emptyMap()
+        val digest = MessageDigest.getInstance("SHA-256")
         return buildMap {
             requests.forEach { request ->
                 checkActive()
-                aliasOf(stored, request)?.let { put(request, it) }
+                aliasOf(stored, request, digest)?.let { put(request, it) }
             }
         }
     }
 
-    private fun storedAlias(stored: Map<String, *>, scope: String, hash: String): String? {
-        val value = stored[key(scope, hash)] as? String
-            ?: pendingAlias(scope, hash)?.let { stored[it] as? String }
+    private fun storedAlias(stored: Map<String, *>, scope: String, hash: String, digest: MessageDigest): String? {
+        val storageKey = key(scope, hash, digest)
+        val value = stored[storageKey] as? String
+            ?: pendingAlias(scope, hash, storageKey)?.let { stored[it] as? String }
             ?: return null
         return runCatching { TransferDisplayNames.validateAlias(value) }.getOrNull()
     }
@@ -89,7 +92,7 @@ internal class TransferAliasStore(context: Context) {
     fun save(endpoint: String, hash: String, alias: String?): Boolean = synchronized(aliasWriteLock) {
         val preferenceKey = key(endpoint, hash)
         val editor = preferences.edit()
-        pendingAlias(endpoint, hash)?.let { editor.remove(it) }
+        pendingAlias(endpoint, hash, preferenceKey)?.let { editor.remove(it) }
         if (alias == null) editor.remove(preferenceKey)
         else editor.putString(preferenceKey, TransferDisplayNames.validateAlias(alias))
         val committed = editor.commit()
@@ -121,8 +124,10 @@ internal class TransferAliasStore(context: Context) {
         val pair = owner.identity
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         try {
-            if (preferences.contains(key(scope, pair.encode())) ||
-                preferences.contains(requireNotNull(pendingAlias(scope, pair.encode())))) return@synchronized null
+            val identity = pair.encode()
+            val target = key(scope, identity)
+            if (preferences.contains(target) ||
+                preferences.contains(requireNotNull(pendingAlias(scope, identity, target)))) return@synchronized null
             get(scope, v1)?.let { EarlierAlias(owner, it) }
         } catch (_: RuntimeException) { null }
     }
@@ -175,7 +180,7 @@ internal class TransferAliasStore(context: Context) {
             val storageKey = runCatching { key(scope, hash) }.getOrNull()
                 ?: return@synchronized false
             try {
-                val pending = pendingAlias(scope, hash)
+                val pending = pendingAlias(scope, hash, storageKey)
                 if (preferences.contains(storageKey) || pending?.let(preferences::contains) == true)
                     return@synchronized false
                 val target = if (proposed) requireNotNull(pending) else storageKey
@@ -226,19 +231,20 @@ internal class TransferAliasStore(context: Context) {
      * alias, including a malformed legacy value, prevents every write rather
      * than allowing a partial overwrite of someone's manual label.
      */
-    @Synchronized
     fun saveReviewedBatch(endpoint: String, writes: List<AliasReviewWrite>,
                           validIdentity: (String) -> Boolean = AliasReviewPlanner::isV1Hash,
                           authorize: () -> Boolean = { true }): Boolean = synchronized(aliasWriteLock) {
         if (!authorize() || endpoint.isBlank() || writes.isEmpty() ||
             writes.size > AliasReviewPlanner.MAX_REVIEW_ITEMS) return false
-        // A staged (pending) label is already a name; a batch never replaces it.
-        if (writes.any { w -> pendingAlias(endpoint, w.hash)?.let(preferences::contains) == true }) return false
+        val digest = MessageDigest.getInstance("SHA-256")
         val keys = writes.map { entry ->
             require(validIdentity(entry.hash))
             require(TransferDisplayNames.validateAlias(entry.alias) == entry.alias)
             require(entry.alias != entry.originalName)
-            key(endpoint, entry.hash)
+            val target = key(endpoint, entry.hash, digest)
+            // A staged label is already a name; a batch never replaces it.
+            if (pendingAlias(endpoint, entry.hash, target)?.let(preferences::contains) == true) return false
+            target
         }
         if (keys.toSet().size != keys.size || keys.any(preferences::contains)) return false
         val editor = preferences.edit()
@@ -252,12 +258,12 @@ internal class TransferAliasStore(context: Context) {
      * Undo only while every currently stored alias still matches the exact
      * batch that Chunks applied. Never erase a newer manually edited alias.
      */
-    @Synchronized
     fun undoReviewedBatch(endpoint: String, writes: List<AliasReviewWrite>,
         authorize: () -> Boolean = { true }): Boolean = synchronized(aliasWriteLock) {
         if (!authorize() || endpoint.isBlank() || writes.isEmpty() ||
             writes.size > AliasReviewPlanner.MAX_REVIEW_ITEMS) return false
-        val keys = writes.map { key(endpoint, it.hash) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        val keys = writes.map { key(endpoint, it.hash, digest) }
         if (keys.toSet().size != keys.size ||
             writes.indices.any { i -> preferences.getString(keys[i], null) != writes[i].alias })
             return false
@@ -268,7 +274,7 @@ internal class TransferAliasStore(context: Context) {
         return committed
     }
 
-    private fun key(endpoint: String, hash: String): String {
+    private fun key(endpoint: String, hash: String, digest: MessageDigest = MessageDigest.getInstance("SHA-256")): String {
         require(endpoint.isNotBlank() && hash.isNotBlank()) { "Missing transfer identity" }
         // The server scope is endpoint + NUL + the *exact* authenticated
         // username. Trimming the entire scope silently drops trailing spaces
@@ -284,9 +290,9 @@ internal class TransferAliasStore(context: Context) {
         }
         require(scope.isNotBlank()) { "Missing transfer scope" }
         if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && hash.startsWith("1:"))
-            return "alias_" + privateTransferRecordKey(scope, hash)
+            return "alias_" + privateTransferRecordKey(scope, hash, digest)
         val identity = scope + "\u0000" + hash.trim().uppercase(Locale.ROOT)
-        val bytes = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+        val bytes = digest.digest(identity.toByteArray(Charsets.UTF_8))
         return "alias_" + bytes.toHexString()
     }
 }
