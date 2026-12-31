@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
@@ -83,7 +82,13 @@ internal class ClientTrust private constructor(val pins: List<String>, val autho
     }
 
     /** The saved fingerprint [certificate] matches, by certificate or by key. */
-    fun matched(certificate: X509Certificate): String? = pins.firstOrNull { it == certificateDigest(certificate) || it == keyDigest(certificate) }
+    fun matched(certificate: X509Certificate): String? {
+        val first = pins.firstOrNull() ?: return null
+        val certificatePin = certificateDigest(certificate)
+        if (first == certificatePin) return first
+        val keyPin = keyDigest(certificate)
+        return pins.firstOrNull { it == certificatePin || it == keyPin }
+    }
 
     private inner class Pinned : X509TrustManager {
         override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {
@@ -207,10 +212,7 @@ internal object ClientTrusts {
     @Volatile var source: ClientTrustSource = ClientTrustSource { ClientTrustLookup.None }
     @Volatile var routes: ClientRouteSource = ClientRouteSource { ClientRouteLookup.None }
 
-    /** Every request to a client starts here. A server with a proxy is never reached any other way. */
-    fun open(url: URL, name: String): HttpURLConnection = secure(connection(url, ::savedRoute), name)
-
-    /** Keep the cancellable transport on the same exact account and saved route as the platform transport. */
+    /** Configure the exact account and saved route for the cancellable client request. */
     fun configure(builder: OkHttpClient.Builder, url: URL, name: String) {
         if (!url.protocol.equals("https", true)) return
         val account = account(url, name)
@@ -235,19 +237,6 @@ internal object ClientTrusts {
             is ClientRouteLookup.Saved -> found.route
         }
 
-    /** Plain http is loopback only and keeps its direct path. */
-    private fun connection(url: URL, route: (String) -> ClientRoute?): HttpURLConnection {
-        val chosen = if (!url.protocol.equals("https", true)) null
-        else route(account(url, "").origin)
-        return (if (chosen == null) url.openConnection() else url.openConnection(chosen.proxy())) as HttpURLConnection
-    }
-
-    /** Leaves plain loopback connections and accounts without a saved choice exactly as they were. */
-    private fun secure(connection: HttpURLConnection, name: String): HttpURLConnection {
-        if (connection is HttpsURLConnection) savedTrust(account(connection.url, name))?.apply(connection)
-        return connection
-    }
-
     private fun account(url: URL, name: String): ClientAccount =
         ClientAccount.of("https://${url.host}:${if (url.port == -1) url.defaultPort else url.port}", name)
             ?: throw SSLException("This client's address is not one server")
@@ -263,24 +252,27 @@ internal object ClientTrusts {
 
     /** TLS only, over the same path a real request takes: no login, no request. Throws when [trust] would refuse. */
     fun check(account: ClientAccount, trust: ClientTrust): Seen {
-        val shown = shown(open(URI("${account.origin}/").toURL(), account.name) as HttpsURLConnection, trust)
+        val shown = shown(account, savedRoute(account.origin), trust)
         return Seen(subject(shown), shown.notAfter.time, trust.matched(shown))
     }
 
     /** TLS only, under exactly the saved proxy and certificate rules a request to [account] has now. */
     fun greet(account: ClientAccount): Seen {
-        val shown = shown(open(URI("${account.origin}/").toURL(), account.name) as HttpsURLConnection, null)
+        val shown = shown(account, savedRoute(account.origin))
         return Seen(subject(shown), shown.notAfter.time, null)
     }
 
     /** The same through [route] under this account's certificate rules: proves the proxy reaches the real server. */
     fun check(account: ClientAccount, route: ClientRoute): String =
-        subject(shown(secure(connection(URI("${account.origin}/").toURL()) { route }, account.name) as HttpsURLConnection, null))
+        subject(shown(account, route))
 
     private fun subject(certificate: X509Certificate) = certificate.subjectX500Principal.name.filterNot(Char::isISOControl).take(200)
 
-    private fun shown(connection: HttpsURLConnection, trust: ClientTrust?): X509Certificate {
+    private fun shown(account: ClientAccount, route: ClientRoute?, trust: ClientTrust? = null): X509Certificate {
+        val url = URI(account.origin + "/").toURL()
+        val connection = (if (route == null) url.openConnection() else url.openConnection(route.proxy())) as HttpsURLConnection
         try {
+            savedTrust(account)?.apply(connection)
             connection.connectTimeout = 8_000
             connection.readTimeout = 8_000
             connection.instanceFollowRedirects = false
