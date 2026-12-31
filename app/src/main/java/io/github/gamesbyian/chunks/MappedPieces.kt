@@ -23,38 +23,63 @@ internal class MappedPieces private constructor(
     val layout: List<TorrentMetainfoFile>, val pieceLength: Long, val total: Long,
     /** The files' own bytes, without padding a v2 layout implies. */
     val payload: Long,
+    private val fileEnds: LongArray = endsOf(layout),
     private val sums: () -> PieceSum
 ) {
     val count = ((total + pieceLength - 1) / pieceLength).toInt()
     fun sum(): PieceSum = sums()
 
+    fun fileStart(index: Int): Long = if (index == 0) 0L else fileEnds[index - 1]
+    fun fileEnd(index: Int): Long = fileEnds[index]
+
+    /** First file ending after this offset. Equal boundaries can include empty files. */
+    fun firstFileWithBytesAtOrAfter(offset: Long): Int {
+        var first = 0
+        var after = fileEnds.size
+        while (first < after) {
+            val middle = (first + after) ushr 1
+            if (fileEnds[middle] <= offset) first = middle + 1 else after = middle
+        }
+        return first
+    }
+
     /** Bytes of real files within a range. Padding is never read. */
     fun realBytes(from: Long, end: Long): Long {
-        var at = 0L
-        return layout.sumOf { file ->
-            val start = at
-            at += file.sizeBytes
-            if (file.padding) 0L else maxOf(0L, minOf(at, end) - maxOf(start, from))
+        if (from >= end) return 0L
+        var bytes = 0L
+        for (index in firstFileWithBytesAtOrAfter(from) until layout.size) {
+            val start = fileStart(index)
+            if (start >= end) break
+            if (!layout[index].padding) bytes += minOf(fileEnd(index), end) - maxOf(start, from)
         }
+        return bytes
     }
 
     /** Whether a piece holds bytes of files outside [ready], so this device cannot prove it. */
     fun lacks(piece: Int, ready: Set<Int>): Boolean {
-        var at = 0L
-        for ((index, file) in layout.withIndex()) {
-            val start = at
-            at += file.sizeBytes
-            if (start >= (piece + 1) * pieceLength) break
-            if (at > piece * pieceLength && file.sizeBytes > 0 && !file.padding && index !in ready) return true
+        val from = piece * pieceLength
+        val end = from + pieceLength
+        for (index in firstFileWithBytesAtOrAfter(from) until layout.size) {
+            if (fileStart(index) >= end) break
+            val file = layout[index]
+            if (file.sizeBytes > 0 && !file.padding && index !in ready) return true
         }
         return false
     }
 
     /** The same files, under the names the client gave them. */
     fun named(names: Map<Int, String>) = if (names.isEmpty()) this else
-        MappedPieces(layout.mapIndexed { index, file -> names[index]?.let { file.copy(path = it) } ?: file }, pieceLength, total, payload, sums)
+        MappedPieces(layout.mapIndexed { index, file -> names[index]?.let { file.copy(path = it) } ?: file }, pieceLength, total, payload, fileEnds, sums)
 
     companion object {
+        private fun endsOf(layout: List<TorrentMetainfoFile>): LongArray {
+            var end = 0L
+            return LongArray(layout.size) { index ->
+                end += layout[index].sizeBytes
+                end
+            }
+        }
+
         fun v1(metainfo: ByteArray, hash: String): MappedPieces? {
             val preview = TorrentMetainfoReader.preview(metainfo)
             if (!preview.infoHashV1.equals(hash, ignoreCase = true)) return null
