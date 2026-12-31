@@ -64,29 +64,6 @@ data class RemoteTransfer(
 data class RemoteFile(val path: String, val sizeBytes: Long, val priority: Int)
 
 /**
- * Read-only facts for fetching one transfer's bytes from this server as a
- * BitTorrent peer. [rpcHost] is the host Chunks reaches the RPC endpoint at;
- * [announcedAddress] is rTorrent's own configured public address, if any.
- */
-data class RemotePeerSource(
-    val rpcHost: String,
-    val announcedAddress: String?,
-    val listenPort: Long,
-    val isPrivate: Boolean,
-    val isActive: Boolean,
-    /** network.bind_address when it names one specific address, else null. */
-    val boundAddress: String? = null,
-    /** Shown where the client itself decides what may be sent. */
-    val client: String = "rTorrent"
-) {
-    companion object {
-        /** Only where a client listens, with no torrent named. It authorizes nothing about any transfer. */
-        fun listener(host: String, port: Long, client: String) =
-            RemotePeerSource(host, null, port, isPrivate = true, isActive = false, client = client)
-    }
-}
-
-/**
  * d.erase removes an rTorrent session item; ordinary payload bytes remain.
  * Custom server hooks can have different side effects, so this is NOT
  * a promise about filesystem state. It is not a delete-with-data API.

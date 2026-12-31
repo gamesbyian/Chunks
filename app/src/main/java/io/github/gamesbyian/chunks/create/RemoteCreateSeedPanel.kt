@@ -36,7 +36,7 @@ import io.github.gamesbyian.chunks.serverSignedIn
 import io.github.gamesbyian.chunks.WebDavReadRoutes
 import io.github.gamesbyian.chunks.ServerRouteSignIn
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
-import io.github.gamesbyian.chunks.model.ServerToLocalCopy
+import io.github.gamesbyian.chunks.rpc.RemotePeerAddress
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
@@ -256,10 +256,10 @@ internal suspend fun askSeed(created: TorrentMetainfoBuilder.Created, target: Re
     if (source.isPrivate) return "This torrent is private, so only its tracker may introduce peers."
     if (!source.isActive) return "${target.label} is not running this torrent now."
     if (source.listenPort !in 1L..65_535L) return "${target.label} did not report where it takes peers."
-    return when (val at = ServerToLocalCopy.peerAddress(source, resolve, null)) {
-        is ServerToLocalCopy.PeerAddress.Refused ->
+    return when (val at = RemotePeerAddress.resolve(source, resolve, null)) {
+        is RemotePeerAddress.Refused ->
             if (at.addressProblem) "Chunks could not find an address for ${target.label}." else at.reason
-        is ServerToLocalCopy.PeerAddress.At -> {
+        is RemotePeerAddress.At -> {
             val port = source.listenPort.toInt()
             if (!target.current()) return "This client changed. Open it in Transfers instead."
             val answer = SeedHandshake.ask(at.address, port, hash.lowercase(), created.pieceCount)

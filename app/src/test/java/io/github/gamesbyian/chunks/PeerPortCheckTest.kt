@@ -8,7 +8,7 @@ import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.storage.LocalOpenSsh
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import java.net.InetAddress
-import io.github.gamesbyian.chunks.model.ServerToLocalCopy
+import io.github.gamesbyian.chunks.rpc.RemotePeerAddress
 import io.github.gamesbyian.chunks.rpc.ClientRouteLookup
 import io.github.gamesbyian.chunks.rpc.ClientRouteSource
 import io.github.gamesbyian.chunks.rpc.ClientTrusts
@@ -75,9 +75,28 @@ class PeerPortCheckTest {
             val source = RemotePeerSource.listener("box.test", 6881, "Box")
             val said = PeerPortCheck.client("Box", { source }, { "9:00" }, ::never)
             assertTrue(said, said.contains("only through a proxy"))
-            val typed = ServerToLocalCopy.peerAddress(source, ::never, "203.0.113.9")
-            assertTrue(typed is ServerToLocalCopy.PeerAddress.Refused && !typed.addressProblem)
+            val typed = RemotePeerAddress.resolve(source, ::never, "203.0.113.9")
+            assertTrue(typed is RemotePeerAddress.Refused && !typed.addressProblem)
         } finally { ClientTrusts.routes = before }
+    }
+
+    @Test fun aProxyThatTakesOwnershipDuringLookupRefusesTheDirectAddress() {
+        val before = ClientTrusts.routes
+        var proxy = false
+        ClientTrusts.routes = object : ClientRouteSource {
+            override fun lookup(origin: String) = ClientRouteLookup.None
+            override fun covers(host: String) = host == "box.test" && proxy
+        }
+        try {
+            val source = RemotePeerSource.listener("box.test", 6881, "Box")
+            val result = RemotePeerAddress.resolve(source, {
+                proxy = true
+                listOf(InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1)))
+            }, null)
+            assertTrue(result is RemotePeerAddress.Refused && !result.addressProblem)
+        } finally {
+            ClientTrusts.routes = before
+        }
     }
 
     @Test fun aClientsReportedPortIsTriedOnceAtItsOwnHost() = runBlocking {

@@ -17,7 +17,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.model.ServerToLocalCopy
+import io.github.gamesbyian.chunks.rpc.RemotePeerAddress
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
@@ -121,10 +121,10 @@ internal object ServerToServerFill {
             val listener = other.listener()
             if (listener == null) { drop("${other.label} did not report one exact BitTorrent listening port.", false); return@mapNotNull null }
             // An address the person entered belongs to the first client asked for one.
-            val at = ServerToLocalCopy.peerAddress(listener, resolve, entered.takeIf { asked === receiver || !receiver.client.supportsPeerAdd })
+            val at = RemotePeerAddress.resolve(listener, resolve, entered.takeIf { asked === receiver || !receiver.client.supportsPeerAdd })
             when (at) {
-                is ServerToLocalCopy.PeerAddress.Refused -> { drop(at.reason, at.addressProblem); null }
-                is ServerToLocalCopy.PeerAddress.At -> if (at.address.isLoopbackAddress && asked.listener()?.rpcHost !in LOOPBACK) {
+                is RemotePeerAddress.Refused -> { drop(at.reason, at.addressProblem); null }
+                is RemotePeerAddress.At -> if (at.address.isLoopbackAddress && asked.listener()?.rpcHost !in LOOPBACK) {
                     drop("${other.label}'s address is only reachable on its own machine. Enter the address ${asked.label} can reach it at.", true)
                     null
                 } else Dial(asked, other, at.literal, listener.listenPort.toInt(), at.source.label)

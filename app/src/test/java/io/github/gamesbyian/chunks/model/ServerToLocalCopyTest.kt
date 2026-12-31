@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.rpc.RemotePeerAddress
 import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.net.InetAddress
@@ -71,7 +72,7 @@ class ServerToLocalCopyTest {
         assertEquals("peer.seed.example", asked)
         plan as ServerToLocalCopy.Ready
         assertEquals("198.51.100.4:51413", plan.peer)
-        assertEquals(ServerToLocalCopy.AddressSource.ENTERED, plan.addressSource)
+        assertEquals(RemotePeerAddress.Source.ENTERED, plan.addressSource)
         val bracketed = ServerToLocalCopy.plan(transfer(), source(), ip("2001:db8::9"),
             addressOverride = "[2001:db8::9]") as ServerToLocalCopy.Ready
         assertEquals("[2001:db8:0:0:0:0:0:9]:51413", bracketed.peer)
