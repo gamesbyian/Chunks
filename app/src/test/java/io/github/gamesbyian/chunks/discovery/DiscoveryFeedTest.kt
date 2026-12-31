@@ -532,6 +532,18 @@ class DiscoveryFeedTest {
             Hop(200, "<html/>".toByteArray()) }.refresh("https://feeds.example/rss"))
     }
 
+    @Test fun completeXmlCannotSettleATruncatedOrInconsistentFeedResponse() {
+        val gate = DiscoveryGate(MemoryGateStore()).also { it.setEnabled(true) }
+        val requests = mutableListOf<URI>()
+        val bytes = rss.toByteArray()
+        for (declared in listOf(bytes.size - 1L, bytes.size + 1L)) {
+            val reader = fetcher(gate, requests) { Hop(200, bytes, contentLength = declared) }
+            assertEquals(FeedFetch.Refused(DiscoveryFeedFetcher.UNEXPECTED), reader.refresh("https://feeds.example/rss"))
+        }
+        val reader = fetcher(gate, requests) { Hop(200, bytes, contentLength = bytes.size.toLong()) }
+        assertTrue(reader.refresh("https://feeds.example/rss") is FeedFetch.Fetched)
+    }
+
     // ---- sealed subscriptions ----
 
     private class TestKeys : SealingKeys {
