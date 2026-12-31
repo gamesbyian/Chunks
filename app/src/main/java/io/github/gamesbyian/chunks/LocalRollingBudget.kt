@@ -2,7 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.content.SharedPreferences
-import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.LocalDataBudgetPolicy.PayloadObservation
 import java.time.ZoneOffset
 import org.json.JSONObject
 
@@ -50,11 +50,11 @@ internal object LocalRollingBudget {
             days, obj.optLong("gap", -1).takeIf { it >= 0 })
     }
 
-    fun observe(old: History?, rows: List<LocalTransferStatus>, now: Long, metered: Boolean?, onlyMetered: Boolean): History {
+    private fun observe(old: History?, payload: PayloadObservation, now: Long, metered: Boolean?, onlyMetered: Boolean): History {
         val last = old?.baseline?.lastObservedMillis
         if (old != null && last != null && now < last) return old
         val sample = LocalDataBudgetPolicy.account(LocalDataBudgetPolicy.Settings(meteredOnly = onlyMetered),
-            old?.baseline, rows, now, metered, ZoneOffset.UTC)
+            old?.baseline, payload, now, metered, ZoneOffset.UTC)
         val day = now / DAY
         val days = old?.daily.orEmpty().filterKeys { it >= day - 29 }.toMutableMap()
         val previous = days[day] ?: 0L
@@ -116,7 +116,7 @@ internal object LocalRollingBudget {
     @Synchronized fun update(context: Context, change: (Settings) -> Settings): Boolean =
         prefs(context).let { save(it, change(settings(it))) }
 
-    @Synchronized fun tick(context: Context, rows: List<LocalTransferStatus>, now: Long,
+    @Synchronized fun tick(context: Context, now: Long, payload: () -> PayloadObservation,
                            readMetered: () -> Boolean? = { LocalDataBudget.metered(context) }) {
         val p = prefs(context)
         val settings = settings(p)
@@ -125,7 +125,7 @@ internal object LocalRollingBudget {
         val last = old?.baseline?.lastObservedMillis
         if (last != null && now - last < LocalDataBudget.PERSIST_EVERY_MS) return
         val metered = if (settings.metered) readMetered() else null
-        val next = observe(old, rows, now, metered, settings.metered)
+        val next = observe(old, payload(), now, metered, settings.metered)
         val text = next.encode()
         p.edit().putString("history", text).apply()
         decodedHistory = text to next

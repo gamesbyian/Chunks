@@ -61,6 +61,34 @@ internal object LocalDataBudgetPolicy {
     fun nextReset(periodStart: Long, zone: ZoneId): Long =
         Instant.ofEpochMilli(periodStart).atZone(zone).toLocalDate().plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
+    class PayloadObservation private constructor(
+        val counters: Map<String, Long>, val downloads: Map<String, Long>, val addedAt: Map<String, Long>
+    ) {
+        companion object {
+            fun read(rows: List<LocalTransferStatus>): PayloadObservation {
+                val counters = LinkedHashMap<String, Long>()
+                val downloads = LinkedHashMap<String, Long>()
+                val addedAt = HashMap<String, Long>()
+                for (row in rows) {
+                    val owner = row.pauseJournalKey()
+                    val down = row.payloadDownloadedBytes
+                    val up = row.payloadUploadedBytes
+                    if (owner in counters || down < 0 || up < 0 || down > Long.MAX_VALUE - up) {
+                        // An ambiguous reading is a gap, never a zero baseline.
+                        counters[owner] = -1
+                        downloads.remove(owner)
+                        addedAt.remove(owner)
+                    } else {
+                        counters[owner] = down + up
+                        downloads[owner] = down
+                        row.addedAtEpochMillis?.let { addedAt[owner] = it }
+                    }
+                }
+                return PayloadObservation(counters, downloads, addedAt)
+            }
+        }
+    }
+
     /**
      * Fold one complete observation into the period's total. A transfer seen for the first
      * time counts in full only when libtorrent reports it was added after the previous
@@ -68,7 +96,7 @@ internal object LocalDataBudgetPolicy {
      * began is never charged. A counter that went down (the transfer was removed and added
      * again) counts its new value. [metered] null (unknown) is counted: the limit errs high.
      */
-    fun account(settings: Settings, usage: Usage?, observed: List<LocalTransferStatus>, now: Long,
+    fun account(settings: Settings, usage: Usage?, observed: PayloadObservation, now: Long,
         metered: Boolean?, zone: ZoneId): Usage {
         val start = periodStart(now, settings.resetDay, zone)
         val samePeriod = usage != null && usage.periodStartMillis == start
@@ -79,28 +107,19 @@ internal object LocalDataBudgetPolicy {
             else -> start
         }
         val counting = !settings.meteredOnly || metered != false
-        val counters = LinkedHashMap<String, Long>()
-        val downloads = LinkedHashMap<String, Long>()
         var incomplete = samePeriod && usage?.incomplete == true
-        val owners = observed.groupingBy { it.pauseJournalKey() }.eachCount()
+        val last = usage?.lastObservedMillis
         fun delta(current: Long, prior: Long) = if (current < prior) current else current - prior
-        observed.forEach { t ->
-            val owner = t.pauseJournalKey()
-            val down = t.payloadDownloadedBytes
-            val up = t.payloadUploadedBytes
-            if (owners[owner] != 1 || down < 0 || up < 0 || down > Long.MAX_VALUE - up) {
-                // A zero baseline would charge the entire history on the next good read.
-                counters[owner] = -1
+        for ((owner, total) in observed.counters) {
+            val down = observed.downloads[owner]
+            if (down == null) {
                 incomplete = true
-                return@forEach
+                continue
             }
-            val total = down + up
-            counters[owner] = total
-            downloads[owner] = down
+            val up = total - down
             val prev = usage?.counters?.get(owner)
             val priorDown = usage?.downloads?.get(owner)
-            val last = usage?.lastObservedMillis
-            val added = t.addedAtEpochMillis
+            val added = observed.addedAt[owner]
             val increase = when {
                 prev == null -> if (last != null && added != null && added in last..now) total else 0L
                 prev < 0 -> { incomplete = true; 0L }
@@ -110,7 +129,7 @@ internal object LocalDataBudgetPolicy {
             }
             if (counting) used += minOf(increase, Long.MAX_VALUE - used)
         }
-        return Usage(start, used, counters, now, since, downloads, incomplete)
+        return Usage(start, used, observed.counters, now, since, observed.downloads, incomplete)
     }
 
     /** Running and moving or able to move payload; a check-only or stopped job is left alone. */
@@ -271,13 +290,14 @@ internal object LocalDataBudget {
         observed: List<LocalTransferStatus>,
         now: Long,
         readMetered: () -> Boolean?,
-        zone: ZoneId = ZoneId.systemDefault()
+        zone: ZoneId = ZoneId.systemDefault(),
+        payload: () -> LocalDataBudgetPolicy.PayloadObservation = { LocalDataBudgetPolicy.PayloadObservation.read(observed) }
     ): TickResult {
         val state = store.read()
         val settings = state.settings
         if (!settings.enabled && state.marks.isEmpty()) return TickResult(0, state.usage, settings.limitBytes)
         val metered = if (settings.enabled && settings.meteredOnly) readMetered() else null
-        val usage = if (settings.enabled) LocalDataBudgetPolicy.account(settings, state.usage, observed, now, metered, zone)
+        val usage = if (settings.enabled) LocalDataBudgetPolicy.account(settings, state.usage, payload(), now, metered, zone)
             else state.usage
         // A new period forgets overrides and holds; held transfers stay paused until resumed.
         val newPeriod = usage != null && state.usage != null && usage.periodStartMillis != state.usage.periodStartMillis

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.LocalDataBudgetPolicy.PayloadObservation
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.time.LocalDate
@@ -31,21 +32,23 @@ class LocalDataBudgetPolicyTest {
 
     @Test fun oneDirectionCanResetWhileTheOtherContinues() {
         val now = at(2026, 12, 4)
-        val start = LocalDataBudgetPolicy.account(on, null, listOf(t("a", 500, 800)), now, true, zone)
-        val reset = LocalDataBudgetPolicy.account(on, start, listOf(t("a", 10, 810)), now + 1, true, zone)
+        val start = LocalDataBudgetPolicy.account(on, null, PayloadObservation.read(listOf(t("a", 500, 800))), now, true, zone)
+        val reset = LocalDataBudgetPolicy.account(on, start, PayloadObservation.read(listOf(t("a", 10, 810))), now + 1, true, zone)
         assertEquals(20L, reset.usedBytes)
-        val second = LocalDataBudgetPolicy.account(on, reset, listOf(t("a", 1000, 5)), now + 2, true, zone)
+        val second = LocalDataBudgetPolicy.account(on, reset, PayloadObservation.read(listOf(t("a", 1000, 5))), now + 2, true, zone)
         assertEquals(1015L, second.usedBytes)
     }
 
     @Test fun unknownOrOverflowingReadNeverTurnsHistoryIntoNewTraffic() {
         val now = at(2026, 12, 4)
-        for (row in listOf(t("a", -1, 500), t("a", 500, -1), t("a", Long.MAX_VALUE, 1))) {
-            val gap = LocalDataBudgetPolicy.account(on, null, listOf(row), now, true, zone)
-            val base = LocalDataBudgetPolicy.account(on, gap, listOf(t("a", 9000, 2000)), now + 1, true, zone)
+        val badReadings = listOf(listOf(t("a", -1, 500)), listOf(t("a", 500, -1)),
+            listOf(t("a", Long.MAX_VALUE, 1)), listOf(t("a", 100), t("a", 200), t("a", 300)))
+        for (reading in badReadings) {
+            val gap = LocalDataBudgetPolicy.account(on, null, PayloadObservation.read(reading), now, true, zone)
+            val base = LocalDataBudgetPolicy.account(on, gap, PayloadObservation.read(listOf(t("a", 9000, 2000))), now + 1, true, zone)
             assertTrue(base.incomplete)
             assertEquals(0L, base.usedBytes)
-            val next = LocalDataBudgetPolicy.account(on, base, listOf(t("a", 9001, 2001)), now + 2, true, zone)
+            val next = LocalDataBudgetPolicy.account(on, base, PayloadObservation.read(listOf(t("a", 9001, 2001))), now + 2, true, zone)
             assertEquals(2L, next.usedBytes)
         }
     }
@@ -61,14 +64,14 @@ class LocalDataBudgetPolicyTest {
 
     @Test fun deltasAreCountedHistoryIsNotAndANewPeriodStartsAtZero() {
         val now = at(2026, 12, 4)
-        val first = LocalDataBudgetPolicy.account(on, null, listOf(t("a", 5_000, 2_000)), now, null, zone)
+        val first = LocalDataBudgetPolicy.account(on, null, PayloadObservation.read(listOf(t("a", 5_000, 2_000))), now, null, zone)
         assertEquals("history before counting is the baseline", 0L, first.usedBytes)
-        val second = LocalDataBudgetPolicy.account(on, first, listOf(t("a", 5_300, 2_100),
-            t("b", 400, added = now + 500), t("c", 9_000, added = now - 60_000)), now + 1_000, null, zone)
+        val second = LocalDataBudgetPolicy.account(on, first, PayloadObservation.read(listOf(t("a", 5_300, 2_100),
+            t("b", 400, added = now + 500), t("c", 9_000, added = now - 60_000))), now + 1_000, null, zone)
         assertEquals("a's delta plus b added since; c was older", 400L + 400L, second.usedBytes)
-        val readded = LocalDataBudgetPolicy.account(on, second, listOf(t("a", 50)), now + 2_000, null, zone)
+        val readded = LocalDataBudgetPolicy.account(on, second, PayloadObservation.read(listOf(t("a", 50))), now + 2_000, null, zone)
         assertEquals("a lower counter is a re-added transfer and counts its new value", 850L, readded.usedBytes)
-        val next = LocalDataBudgetPolicy.account(on, readded, listOf(t("a", 80)), at(2027, 1, 2), null, zone)
+        val next = LocalDataBudgetPolicy.account(on, readded, PayloadObservation.read(listOf(t("a", 80))), at(2027, 1, 2), null, zone)
         assertEquals(30L, next.usedBytes)
         assertEquals(next.periodStartMillis, next.countingSinceMillis)
         assertTrue(first.countingSinceMillis > first.periodStartMillis)
@@ -77,10 +80,10 @@ class LocalDataBudgetPolicyTest {
     @Test fun meteredOnlyCountsMeteredAndUnknownAndHoldsOnlyOnMetered() {
         val metered = on.copy(meteredOnly = true)
         val now = at(2026, 12, 4)
-        val base = LocalDataBudgetPolicy.account(metered, null, listOf(t("a", 0)), now, true, zone)
-        val wifi = LocalDataBudgetPolicy.account(metered, base, listOf(t("a", 600)), now + 1, false, zone)
+        val base = LocalDataBudgetPolicy.account(metered, null, PayloadObservation.read(listOf(t("a", 0))), now, true, zone)
+        val wifi = LocalDataBudgetPolicy.account(metered, base, PayloadObservation.read(listOf(t("a", 600))), now + 1, false, zone)
         assertEquals(0L, wifi.usedBytes)
-        val unknown = LocalDataBudgetPolicy.account(metered, wifi, listOf(t("a", 1_200)), now + 2, null, zone)
+        val unknown = LocalDataBudgetPolicy.account(metered, wifi, PayloadObservation.read(listOf(t("a", 1_200))), now + 2, null, zone)
         assertEquals("unknown is counted", 600L, unknown.usedBytes)
         val over = unknown.copy(usedBytes = 2_000)
         assertTrue(LocalDataBudgetPolicy.plan(metered, over, emptyMap(), listOf(t("a", 0)), false).hold.isEmpty())
