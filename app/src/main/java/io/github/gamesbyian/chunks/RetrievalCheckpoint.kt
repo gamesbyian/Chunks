@@ -113,7 +113,7 @@ internal class RetrievalCheckpoint private constructor(
             val id = davId(record)
             return RetrievalCheckpoint(WebDavRetrieval, File(context.cacheDir, "dav-$id.part"), id, record, "WebDAV.bin") {
                 source.size == record.size && LocalWebDavDelivery.matches(source) &&
-                    record in LocalWebDavReceiptJournal(context).verified(source.scope, destination.place.scope)
+                    LocalWebDavReceiptJournal(context).hasVerifiedReceipt(source.scope, destination.place.scope, record)
             }
         }
 

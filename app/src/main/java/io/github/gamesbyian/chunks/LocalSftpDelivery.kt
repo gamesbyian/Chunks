@@ -230,7 +230,8 @@ internal object LocalSftpDelivery {
         val place = scope(destination)
         val receipts = journal(context)
         val prior = review.prior
-        if (review.blocked || !current() || receipts.findPending(source.scope, place) != prior) return false
+        if (review.blocked || !current() ||
+            !receipts.matchesDeliveryReview(source.scope, place, prior, missingOnly = from != null)) return false
         val stages = review.attempts ?: return false
         if (prior != null && attempts(context, prior) != stages) return false
         fun transfer(bytes: SftpDelivery.Content, digest: String) =
@@ -238,15 +239,16 @@ internal object LocalSftpDelivery {
         return (if (from is FromSftp) {
             val uid = owner(from.receipt) ?: return false
             if (source !== from.source || !destination.siblingOf(from.review.destination) ||
-                (prior != null && owner(prior) != uid) || receipts.verified(source.scope, place).isNotEmpty()) return false
+                (prior != null && owner(prior) != uid)) return false
             SftpRetrieval.withSibling(context, from, password, place, ::current) { transfer(it, from.receipt.digest) }
         } else if (from is FromDav) {
             val record = from.receipt
+            val sourceReceipts = LocalWebDavReceiptJournal(context)
+            fun sourceConfirmed() = sourceReceipts.hasVerifiedReceipt(source.scope, from.place.place.scope, record)
             if (!destination.relayDestination() || source !== from.source || record.size != source.size ||
-                record !in LocalWebDavReceiptJournal(context).verified(source.scope, from.place.place.scope) ||
-                receipts.verified(source.scope, place).isNotEmpty() || !current()) return false
+                !sourceConfirmed() || !current()) return false
             WebDavRetrieval.withRelay(context, source, from.place, record, place, LocalWebDavDelivery.whileUnchanged(source, ::current)) {
-                if (!current() || record !in LocalWebDavReceiptJournal(context).verified(source.scope, from.place.place.scope)) null
+                if (!current() || !sourceConfirmed()) null
                 else transfer(it, record.digest)
             }
         } else LocalWebDavDelivery.withContent(source, ::current, ::transfer)) ?: false
@@ -271,7 +273,7 @@ internal object LocalSftpDelivery {
             override fun beforeCreate() {
                 check(prior == null && current())
                 val intent = LocalWebDavReceiptJournal.Intent(source.scope, place, review.name, source.size, digest)
-                val reserved = checkNotNull(receipts.tryBegin(review.id, intent))
+                val reserved = checkNotNull(receipts.tryBegin(review.id, intent, missingOnly = from != null))
                 handle = reserved
                 // Still inside beforeCreate. No remote OPEN has been dispatched.
                 if (!current()) {
@@ -284,7 +286,8 @@ internal object LocalSftpDelivery {
 
             override fun beforeResume(attempt: String) {
                 check(prior != null && current() && stages.size < SftpDelivery.MAX_ATTEMPTS)
-                check(receipts.findPending(source.scope, place) == prior && attempts(context, prior) == stages)
+                check(receipts.matchesDeliveryReview(source.scope, place, prior, missingOnly = from != null) &&
+                    attempts(context, prior) == stages)
                 val intent = LocalWebDavReceiptJournal.Intent(attemptScope(prior, stages.size), place,
                     "resume-$attempt.part", source.size, digest)
                 val reserved = checkNotNull(receipts.tryBegin(attempt, intent))
