@@ -91,6 +91,21 @@ class LocalTorrentEngineTest {
         return (result as LocalAddResult.AddedStopped).status
     }
 
+    @Test fun fileGeometryReturnsTheBoundedPayloadWithoutChangingTheJob() {
+        val fixture = fixture(v1Only = true)
+        val device = engine()
+        val row = added(device.addStopped(fixture.torrent, temp.newFolder("geometry")))
+        val identity = io.github.gamesbyian.chunks.model.TorrentIdentity(row.infoHash, null)
+        val owner = LocalFolderOwner(identity, row.nativeReviewToken, row.savePath)
+        val expected = requireNotNull(device.files(row.infoHash)).map { LocalFileGeometry(it.path, it.sizeBytes) }
+        assertEquals(2, expected.size)
+        assertEquals(expected, device.readFileGeometry(identity, 2, owner))
+        assertEquals(expected.take(1), device.readFileGeometry(identity, 1))
+        assertNull(device.readFileGeometry(identity, 2, owner.copy(token = "retired")))
+        assertNull(device.readFileGeometry(identity, 2, owner.copy(place = "/different")))
+        assertTrue(requireNotNull(device.status(row.infoHash)).stopped)
+    }
+
     @Test fun scalarRunFlagsMatchThePackagedNativeMasks() {
         val masks = listOf(TorrentFlags.PAUSED, TorrentFlags.AUTO_MANAGED, TorrentFlags.UPLOAD_MODE,
             TorrentFlags.STOP_WHEN_READY, TorrentFlags.SHARE_MODE)

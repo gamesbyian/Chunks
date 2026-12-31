@@ -16,12 +16,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
+import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.LateRoute
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -169,8 +172,11 @@ internal object StandingRoutes {
                 store.drop(magnet.hash)
                 continue
             }
-            if (!row.metadataKnown || !row.stopped || row.stopsAfterCheck) continue
-            val files = engine.files(magnet.hash)?.takeIf { it.isNotEmpty() } ?: continue
+            if (!row.metadataKnown || row.identityUnresolved || !row.stopped || row.stopsAfterCheck) continue
+            val identity = row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null)
+            val owner = LocalFolderOwner(identity, row.nativeReviewToken, row.savePath)
+            val files = engine.readFileGeometry(identity, TorrentMetainfoReader.MAX_FILES, owner)
+                ?.takeIf { it.isNotEmpty() } ?: continue
             val first = SmartRoutingAddSuggestion.moveSuggestion(policy.policy, row.name, false, "local", configuredTargets,
                 files.map { it.path }, files.sumOf { it.sizeBytes },
                 // Preparing the copy refuses a private one, whichever rule was chosen here.

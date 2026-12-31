@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.LocalEngineHolder
-import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 
 /**
  * Supplies an exact transfer's already-known file list as *local classification evidence*.
@@ -35,21 +34,10 @@ internal object LocalEngineMediaFileEvidence : MediaFileEvidenceSource {
     const val MAX_FILES = 4_096
     override fun files(key: MediaTransferKey): List<MediaFileHint>? {
         val owner = key.localOwner() ?: return null
-        val locator = owner.identity.legacyLocator()
         // current() never starts the engine or its listening socket.
         val engine = LocalEngineHolder.current() ?: return null
-        return runCatching {
-            synchronized(engine) {
-                val before = engine.status(locator) ?: return null
-                if (!before.metadataKnown || before.nativeReviewToken.isBlank() ||
-                    UnifiedTransferKey.fromLocal(owner.environment, before) != owner) return null
-                val files = engine.files(locator, MAX_FILES) ?: return null
-                val after = engine.status(locator) ?: return null
-                if (!after.metadataKnown || after.nativeReviewToken != before.nativeReviewToken ||
-                    UnifiedTransferKey.fromLocal(owner.environment, after) != owner) return null
-                files
-            }
-        }.getOrNull()?.takeIf { LocalEngineHolder.current() === engine }
+        return runCatching { engine.readFileGeometry(owner.identity, MAX_FILES) }
+            .getOrNull()?.takeIf { LocalEngineHolder.current() === engine }
             ?.map { MediaFileHint(it.path, it.sizeBytes) }
     }
 }

@@ -6111,11 +6111,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** In-memory identity for reviewed file text; this check never calls native code. */
     internal fun fileCopyGeneration(infoHash: String): String? = nativeReviewTokens[normal(infoHash)]
 
-    private fun fileRegistration(key: String, handle: TorrentHandle): LocalFolderOwner? {
+    private fun fileRegistration(key: String, handle: TorrentHandle, observedInfo: TorrentInfo? = null): LocalFolderOwner? {
         if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores ||
             handles[key] !== handle) return null
         val token = nativeReviewTokens[key]?.takeIf { it.isNotBlank() } ?: return null
-        val identity = handle.torrentFile()?.withBorrowedHashes { observedIdentity(key, it) } ?: return null
+        val info = observedInfo ?: handle.torrentFile() ?: return null
+        val identity = info.withBorrowedHashes { observedIdentity(key, it) } ?: return null
         return LocalFolderOwner(identity, token, handle.savePath())
     }
 
@@ -6136,6 +6137,24 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 priorities.getOrNull(index)?.let { it != org.libtorrent4j.Priority.IGNORE } ?: true,
                 priorities.getOrNull(index)?.swig()?.toInt() ?: 4, registration)
         }.toList()
+    }
+
+    /** Bounded paths and lengths for classification. No status, progress or priorities are materialized. */
+    @Synchronized
+    internal fun readFileGeometry(
+        identity: TorrentIdentity, limit: Int, reviewed: LocalFolderOwner? = null
+    ): List<LocalFileGeometry>? = synchronized(handles) {
+        require(limit in 1..TorrentMetainfoReader.MAX_FILES)
+        val key = identity.legacyLocator()
+        val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
+        val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+        val before = fileRegistration(key, handle, info) ?: return null
+        if (before.identity != identity || reviewed != null && before != reviewed) return null
+        val storage = info.files()
+        val geometry = storage.mapNativePayload(limit) {
+            LocalFileGeometry(backingPath(key, storage, it), storage.fileSize(it))
+        } ?: return null
+        geometry.takeIf { handle.isValid && fileRegistration(key, handle) == before }
     }
 
     /** Combined selection owns both digests. Never widen a stale v1 selection

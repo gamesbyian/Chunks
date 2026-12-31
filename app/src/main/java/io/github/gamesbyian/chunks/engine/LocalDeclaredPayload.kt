@@ -20,13 +20,19 @@ internal fun <T> readNativePayload(bytes: ByteArray, read: (FileStorage) -> T?):
     }
 } catch (_: Exception) { null }
 
-/** Preserve native order and indices while omitting pad files. No filesystem observation is made. */
-internal inline fun <T> FileStorage.mapNativePayload(project: (Int) -> T): List<T>? {
+/** Preserve native order and indices while omitting pad files. A limit samples a prefix. */
+internal inline fun <T> FileStorage.mapNativePayload(limit: Int = Int.MAX_VALUE, project: (Int) -> T): List<T>? {
     val count = numFiles()
     if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) return null
     return buildList {
-        for (index in 0 until count) if (!padFileAt(index)) add(project(index))
+        for (index in 0 until count) {
+            if (size == limit) break
+            if (!padFileAt(index)) add(project(index))
+        }
     }
 }
 
-internal fun FileStorage.nativePayloadPaths(): List<String>? = mapNativePayload(::filePath)
+internal fun FileStorage.nativePayloadPaths(): List<String>? = mapNativePayload(project = ::filePath)
+
+/** Native metadata only. This contains no filesystem or piece-availability proof. */
+internal data class LocalFileGeometry(val path: String, val sizeBytes: Long)
