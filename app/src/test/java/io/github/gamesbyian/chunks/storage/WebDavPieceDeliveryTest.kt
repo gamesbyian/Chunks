@@ -105,13 +105,18 @@ class WebDavPieceDeliveryTest {
 
     @Test fun aLostJoinAnswerAndExpiredPiecesBothRecover() {
         assumeTrue("Only with the disposable Nextcloud", key.isNotEmpty())
+        val learnedSource = FolderDelivery.Member(members[0].path, large.size.toLong()) { use ->
+            use(large.inputStream(), "")
+        }
+        val learnedMembers = listOf(learnedSource, members[1])
         saved = State()
         transport.loseJoin = true
-        assertThrows(IOException::class.java) { delivery().run(members, State()) {} }
+        assertThrows(IOException::class.java) { delivery().run(learnedMembers, State()) {} }
         assertEquals(large.size.toLong(), File(data, "files/$name/${saved.part}").length())
         transport.uploaded = 0
-        delivery().run(members, saved) {}
+        delivery().run(learnedMembers, saved) {}
         assertDelivered()
+        assertEquals(sha256(large), saved.sent[members[0].key])
         assertEquals("it was already there", small.size.toLong(), transport.uploaded)
 
         val expired = "expired-$name"

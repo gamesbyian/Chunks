@@ -156,7 +156,10 @@ internal class WebDavFolderDelivery(
             // Only an earlier request without an answer could still join them after this one was refused.
             { if (it || !pending) record(state.copy(joining = it)) }, progress)) {
             WebDavPieceUpload.Sent.WHOLE -> true
-            WebDavPieceUpload.Sent.CONTINUED -> server.digest(place, partPath(), member.size, current) == input.sha256()
+            WebDavPieceUpload.Sent.CONTINUED -> {
+                val expected = input.completeDigest(::active)
+                server.digest(place, partPath(), member.size, current) == expected
+            }
             WebDavPieceUpload.Sent.NO -> false
         }
     }

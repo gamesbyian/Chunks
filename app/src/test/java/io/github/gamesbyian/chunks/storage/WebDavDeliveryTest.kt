@@ -26,6 +26,21 @@ class WebDavDeliveryTest {
         <d:propstat><d:prop><d:resourcetype><d:collection /></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status>
         </d:propstat></d:response></d:multistatus>""".encodeToByteArray()
 
+    @Test fun resumedSourceDigestConsumesOnlyTheBytesItStillNeeds() {
+        val source = FolderDelivery.Learned(bytes.inputStream(), "", bytes.size.toLong())
+        assertEquals(bytes[0].toInt(), source.read())
+        assertEquals(sha256(bytes), source.completeDigest {})
+        assertEquals(-1, source.read())
+
+        val verified = FolderDelivery.Learned(object : java.io.InputStream() {
+            override fun read(): Int = error("Known source digest needs no read")
+        }, sha256(bytes), bytes.size.toLong())
+        assertEquals(sha256(bytes), verified.completeDigest {})
+
+        val short = FolderDelivery.Learned(bytes.inputStream(), "", bytes.size + 1L)
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { short.completeDigest {} }
+    }
+
     @Test fun quotaRequiresExactCollectionAndSuccessfulUnambiguousProperties() {
         fun properties(xml: String, href: String = "/collection/") = WebDavDelivery.collectionProperties(uri,
             collection(href).decodeToString().replace("</d:response>", "$xml</d:response>").encodeToByteArray())
