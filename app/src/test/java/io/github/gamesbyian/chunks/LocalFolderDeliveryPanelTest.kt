@@ -60,7 +60,7 @@ class LocalFolderDeliveryPanelTest {
 
     @Test fun replacingOrFinishingAWebSignInRetiresTheExactInMemoryGrant() {
         val route = LocalFolderDeliveries.DavRoute("https://dav.example/collection/", "fixture").encode()
-        val rule = LocalFolderDeliveries.Rule("reviewed-delivery", hash, null, route, "Completed",
+        val rule = FolderDeliveryRecord.Rule("reviewed-delivery", hash, null, route, "Completed",
             unmetered = false, charging = false)
         assertTrue(LocalFolderDeliveries.confirm(app, rule, "first", keepPassword = false))
         val first = requireNotNull(LocalFolderDeliveries.serverSignIn(app, rule))
@@ -161,17 +161,17 @@ class LocalFolderDeliveryPanelTest {
         assertFalse(StandingFolderDeliveries.edit(app, saved, saved.copy(route = other.route)))
         assertFalse(StandingFolderDeliveries.edit(app, saved.copy(charging = true), saved.copy(unmetered = true)))
         assertTrue(StandingFolderDeliveries.edit(app, saved, saved.copy(route = route("new"), scope = place, unmetered = true,
-            files = LocalFolderDeliveries.Files.MUSIC)))
+            files = FolderDeliveryRecord.Files.MUSIC)))
         val changed = StandingFolderDeliveries.rules!!.first()
         assertEquals(saved.seen, changed.seen)
         val kept = LocalFolderDeliveries.rules.getValue(hash)
-        assertEquals(listOf(rule.route, LocalFolderDeliveries.Files.ALL, true), listOf(kept.route, kept.files, kept.unmetered))
+        assertEquals(listOf(rule.route, FolderDeliveryRecord.Files.ALL, true), listOf(kept.route, kept.files, kept.unmetered))
         // A step that began under the earlier conditions cannot bring them back.
         assertTrue(LocalFolderDeliveries.update(app, kept.copy(unmetered = false)))
         assertTrue(LocalFolderDeliveries.rules.getValue(hash).unmetered)
         val next = row(500_000).copy(infoHash = "b".repeat(40))
         StandingFolderDeliveries.arm(app, listOf(row(500_000), next)) { true }
-        assertEquals(route("new") to LocalFolderDeliveries.Files.MUSIC,
+        assertEquals(route("new") to FolderDeliveryRecord.Files.MUSIC,
             LocalFolderDeliveries.rules.getValue(next.infoHash).let { it.route to it.files })
     }
 
@@ -308,8 +308,8 @@ class LocalFolderDeliveryPanelTest {
     @Test fun differentFilesAreReplacedOnlyWhenChosen() {
         val held = mapOf("a.mkv" to io.github.gamesbyian.chunks.storage.FolderDelivery.Held(1_000, "a".repeat(64)),
             "b.srt" to io.github.gamesbyian.chunks.storage.FolderDelivery.Held(20, "b".repeat(64)))
-        val rule = LocalFolderDeliveries.Rule(hash, hash, 7, LocalFolderDeliveries.DavRoute("https://nas.example/m/", "me").encode(),
-            "Show", unmetered = false, charging = false, phase = LocalFolderDeliveries.Phase.REVIEW,
+        val rule = FolderDeliveryRecord.Rule(hash, hash, 7, LocalFolderDeliveries.DavRoute("https://nas.example/m/", "me").encode(),
+            "Show", unmetered = false, charging = false, phase = FolderDeliveryRecord.Phase.REVIEW,
             state = io.github.gamesbyian.chunks.storage.FolderDelivery.State(
                 io.github.gamesbyian.chunks.storage.FolderDelivery.Folder.CREATED, held = held))
         assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
@@ -319,7 +319,7 @@ class LocalFolderDeliveryPanelTest {
         compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.different.b.srt").performScrollTo().performClick()
         replace.performScrollTo().assertIsEnabled().performClick()
         compose.waitUntil(5_000) { LocalFolderDeliveries.rules[hash]?.state?.replace == setOf("b.srt") }
-        assertEquals(LocalFolderDeliveries.Phase.WAITING, LocalFolderDeliveries.rules[hash]?.phase)
+        assertEquals(FolderDeliveryRecord.Phase.WAITING, LocalFolderDeliveries.rules[hash]?.phase)
         compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.replace").assertDoesNotExist()
     }
 

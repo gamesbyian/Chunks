@@ -57,7 +57,7 @@ internal fun LocalFolderDeliveryPanel(transfer: LocalTransferStatus) {
 }
 
 @Composable
-private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
+private fun FolderDeliveryStatus(rule: FolderDeliveryRecord.Rule) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val place = remember(rule.route) { SftpReadRoutes.place(rule.route) }
@@ -70,13 +70,13 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
     Text(if (chosen != null) "${chosen.label}/${SafFolderDelivery.shown(rule.folder)}" else if (dav != null) "${dav.user} · ${dav.folder}${rule.folder}"
         else "${place?.label.orEmpty()} · ${place?.root.orEmpty()}/${rule.folder}")
     val sent = LocalFolderDeliveries.sent[rule.owner]
-    Text(rule.phase.label + (sent?.takeIf { rule.phase == LocalFolderDeliveries.Phase.SENDING }?.let { " · ${Units.bytes(it)} so far" } ?: "") +
-        ((retryLine(rule.attempts, rule.note, LocalFolderDeliveries.nextTry(rule.owner)).takeIf { rule.phase == LocalFolderDeliveries.Phase.RETRY }
-            ?: rule.note)?.let { ". $it" } ?: "") + (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " ${rule.files.label}.") +
+    Text(rule.phase.label + (sent?.takeIf { rule.phase == FolderDeliveryRecord.Phase.SENDING }?.let { " · ${Units.bytes(it)} so far" } ?: "") +
+        ((retryLine(rule.attempts, rule.note, LocalFolderDeliveries.nextTry(rule.owner)).takeIf { rule.phase == FolderDeliveryRecord.Phase.RETRY }
+            ?: rule.note)?.let { ". $it" } ?: "") + (if (rule.files == FolderDeliveryRecord.Files.ALL) "" else " ${rule.files.label}.") +
         (if (rule.plex) " Named for Plex." else ""), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        color = if (rule.phase == LocalFolderDeliveries.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+        color = if (rule.phase == FolderDeliveryRecord.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
     if (rule.state.verified.isNotEmpty() && rule.unfinished) Text("${rule.state.verified.size} files delivered and read back")
-    if (rule.phase == LocalFolderDeliveries.Phase.SIGN_IN) {
+    if (rule.phase == FolderDeliveryRecord.Phase.SIGN_IN) {
         DeliveryPassword(password, dav != null) { password = it }
         OutlinedButton({
             val typed = password
@@ -84,26 +84,26 @@ private fun FolderDeliveryStatus(rule: LocalFolderDeliveries.Rule) {
             act { if (LocalFolderDeliveries.signIn(app, rule.owner, typed)) LocalEngineService.start(app) }
         }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = password.isNotEmpty()) { Text("Sign in and continue") }
     }
-    if (rule.phase == LocalFolderDeliveries.Phase.DONE) FolderDeliveryUpdate(rule)
-    if (rule.phase == LocalFolderDeliveries.Phase.REVIEW && rule.state.held.isNotEmpty()) DifferentFiles(rule)
-    if (rule.phase == LocalFolderDeliveries.Phase.REVIEW || rule.phase == LocalFolderDeliveries.Phase.RETRY)
+    if (rule.phase == FolderDeliveryRecord.Phase.DONE) FolderDeliveryUpdate(rule)
+    if (rule.phase == FolderDeliveryRecord.Phase.REVIEW && rule.state.held.isNotEmpty()) DifferentFiles(rule)
+    if (rule.phase == FolderDeliveryRecord.Phase.REVIEW || rule.phase == FolderDeliveryRecord.Phase.RETRY)
         OutlinedButton({ act { LocalFolderDeliveries.again(app, rule.owner); LocalEngineService.start(app) } },
             Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Try again now") }
     if (rule.state.aside != null) Text("The replaced copy of ${rule.state.asideOf} may still be ${rule.there()} as ${rule.state.aside}.",
         style = MaterialTheme.typography.bodySmall)
     if (rule.unfinished && rule.state.folder != io.github.gamesbyian.chunks.storage.FolderDelivery.Folder.NONE)
         Text("Ending it leaves the files already ${rule.there()}.", style = MaterialTheme.typography.bodySmall)
-    if (rule.phase != LocalFolderDeliveries.Phase.DONE && rule.phase != LocalFolderDeliveries.Phase.ENDING) UnfinishedFile(rule)
-    if (rule.phase != LocalFolderDeliveries.Phase.ENDING) OutlinedButton({ act { LocalFolderDeliveries.forget(app, rule.owner) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    if (rule.phase != FolderDeliveryRecord.Phase.DONE && rule.phase != FolderDeliveryRecord.Phase.ENDING) UnfinishedFile(rule)
+    if (rule.phase != FolderDeliveryRecord.Phase.ENDING) OutlinedButton({ act { LocalFolderDeliveries.forget(app, rule.owner) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(if (rule.unfinished) "End this delivery" else "Clear this result")
     }
 }
 
-private fun LocalFolderDeliveries.Rule.there() = if (SafRoute.of(route) != null) "in the folder" else "on the server"
+private fun FolderDeliveryRecord.Rule.there() = if (SafRoute.of(route) != null) "in the folder" else "on the server"
 
 /** Files on the server that differ from this device's, and the choice to replace some of them. */
 @Composable
-private fun DifferentFiles(rule: LocalFolderDeliveries.Rule) {
+private fun DifferentFiles(rule: FolderDeliveryRecord.Rule) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val held = rule.state.held
@@ -138,7 +138,7 @@ private const val MAX_DIFFERENT_SHOWN = 50
 
 /** A delivery that ends can also take its unfinished private file with it. */
 @Composable
-private fun UnfinishedFile(rule: LocalFolderDeliveries.Rule) {
+private fun UnfinishedFile(rule: FolderDeliveryRecord.Rule) {
     val part = rule.state.part ?: return
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -165,7 +165,7 @@ private fun UnfinishedFile(rule: LocalFolderDeliveries.Rule) {
 
 /** After a finished delivery: files chosen since, or removed from the server, can be sent to the same folder. */
 @Composable
-private fun FolderDeliveryUpdate(rule: LocalFolderDeliveries.Rule) {
+private fun FolderDeliveryUpdate(rule: FolderDeliveryRecord.Rule) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var open by remember(rule.id) { mutableStateOf(false) }
@@ -202,10 +202,10 @@ private fun FolderDeliveryUpdate(rule: LocalFolderDeliveries.Rule) {
 
 /** One choice of which files are sent; it stays with the delivery. */
 @Composable
-internal fun DeliveryFiles(chosen: LocalFolderDeliveries.Files, change: (LocalFolderDeliveries.Files) -> Unit) {
-    for (option in LocalFolderDeliveries.Files.entries) FilterChip(option == chosen, { change(option) }, { Text(option.label) },
+internal fun DeliveryFiles(chosen: FolderDeliveryRecord.Files, change: (FolderDeliveryRecord.Files) -> Unit) {
+    for (option in FolderDeliveryRecord.Files.entries) FilterChip(option == chosen, { change(option) }, { Text(option.label) },
         modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.files.${option.name}"))
-    if (chosen != LocalFolderDeliveries.Files.ALL) Text("Chosen by file name ending. Everything else stays only here.", style = MaterialTheme.typography.bodySmall)
+    if (chosen != FolderDeliveryRecord.Files.ALL) Text("Chosen by file name ending. Everything else stays only here.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -256,7 +256,7 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     var password by remember { mutableStateOf("") }
     var keep by remember { mutableStateOf(false) }
     var conditions by remember { mutableStateOf(FolderRequirements()) }
-    var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
+    var files by remember { mutableStateOf(FolderDeliveryRecord.Files.ALL) }
     var plex by remember { mutableStateOf(false) }
     val roster = rememberPlexRoster(transfer, owner)
     var message by remember { mutableStateOf<String?>(null) }
@@ -279,7 +279,7 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
     Button({
         val route = SftpReadRoutes.encode(requireNotNull(place))
-        val rule = LocalFolderDeliveries.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, route,
+        val rule = FolderDeliveryRecord.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, route,
             folder.trim(), conditions.unmetered, conditions.charging, files = files, plex = plex)
         val typed = password
         password = ""
@@ -338,7 +338,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     var password by remember { mutableStateOf("") }
     var keep by remember { mutableStateOf(false) }
     var conditions by remember { mutableStateOf(FolderRequirements()) }
-    var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
+    var files by remember { mutableStateOf(FolderDeliveryRecord.Files.ALL) }
     var plex by remember { mutableStateOf(false) }
     val roster = rememberPlexRoster(transfer, owner)
     var message by remember { mutableStateOf<String?>(null) }
@@ -360,7 +360,7 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     val route = LocalFolderDeliveries.DavRoute(address.trim(), user)
     val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
     Button({
-        val rule = LocalFolderDeliveries.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, route.encode(),
+        val rule = FolderDeliveryRecord.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, route.encode(),
             folder.trim(), conditions.unmetered, conditions.charging, files = files, plex = plex)
         val typed = password
         password = ""
@@ -412,7 +412,7 @@ private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
     var chosen by remember { mutableStateOf<SafRoute?>(null) }
     var folder by remember { mutableStateOf(transfer.name.filter { it != '/' && it != '\\' && it.code >= 32 && it.code != 127 }.take(200)) }
     var conditions by remember { mutableStateOf(FolderRequirements()) }
-    var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
+    var files by remember { mutableStateOf(FolderDeliveryRecord.Files.ALL) }
     var plex by remember { mutableStateOf(false) }
     val roster = rememberPlexRoster(transfer, owner)
     var message by remember { mutableStateOf<String?>(null) }
@@ -430,7 +430,7 @@ private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
     val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
     Button({
         val place = requireNotNull(chosen)
-        val rule = LocalFolderDeliveries.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, place.encode(),
+        val rule = FolderDeliveryRecord.Rule(owner, transfer.infoHash, transfer.addedAtEpochMillis, place.encode(),
             folder.trim(), conditions.unmetered, conditions.charging, files = files, plex = plex)
         scope.launch {
             val saved = withContext(Dispatchers.IO) {

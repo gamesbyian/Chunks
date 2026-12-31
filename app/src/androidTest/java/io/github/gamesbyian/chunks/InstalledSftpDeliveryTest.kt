@@ -149,13 +149,13 @@ class InstalledSftpDeliveryTest {
         val owner = requireNotNull(added.seedingIdentity())
         try {
             assertEquals(LocalCommandOutcome.VERIFIED, engine.recheckRegistration(added).outcome)
-            val rule = LocalFolderDeliveries.Rule(owner, added.infoHash, added.addedAtEpochMillis,
+            val rule = FolderDeliveryRecord.Rule(owner, added.infoHash, added.addedAtEpochMillis,
                 SftpReadRoutes.encode(place), "Show", unmetered = false, charging = false)
             assertTrue(LocalFolderDeliveries.confirm(context, rule, password, keepPassword = true))
             LocalFolderDeliveries.restart()
             LocalFolderDeliveries.load(context)
             val deadline = System.nanoTime() + 60_000_000_000L
-            while (LocalFolderDeliveries.rules[owner]?.phase != LocalFolderDeliveries.Phase.DONE) {
+            while (LocalFolderDeliveries.rules[owner]?.phase != FolderDeliveryRecord.Phase.DONE) {
                 check(System.nanoTime() < deadline) { "${LocalFolderDeliveries.rules[owner]?.phase} ${LocalFolderDeliveries.rules[owner]?.note}" }
                 LocalFolderDeliveryRunner.observe(context, engine, engine.list()) { true }
                 Thread.sleep(200)

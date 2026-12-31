@@ -84,10 +84,10 @@ private fun StandingDeliveryRow(rule: StandingFolderDeliveries.Standing, act: (S
     var password by remember(rule.id) { mutableStateOf("") }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Text("${scopeTitle(rule.scope)} → $server" + (if (rule.unmetered) " · Unmetered only" else "") + (if (rule.charging) " · While charging" else "") +
-        (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " · ${rule.files.label}") + if (rule.plex) " · Named for Plex" else "")
+        (if (rule.files == FolderDeliveryRecord.Files.ALL) "" else " · ${rule.files.label}") + if (rule.plex) " · Named for Plex" else "")
     val own = LocalFolderDeliveries.rules.values.filter { it.standing == rule.id }
-    val review = own.count { it.phase == LocalFolderDeliveries.Phase.REVIEW }
-    Text("${own.count { it.unfinished }} waiting or sending, ${own.count { it.phase == LocalFolderDeliveries.Phase.DONE }} delivered" +
+    val review = own.count { it.phase == FolderDeliveryRecord.Phase.REVIEW }
+    Text("${own.count { it.unfinished }} waiting or sending, ${own.count { it.phase == FolderDeliveryRecord.Phase.DONE }} delivered" +
         if (review > 0) ", $review need review in Details" else "", style = MaterialTheme.typography.bodySmall)
     rule.problem?.let {
         Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -186,7 +186,7 @@ private fun StandingDeliveryForm(close: () -> Unit) {
     var root by remember { mutableStateOf("") }
     val secret = remember { SecretDraft() }
     var conditions by remember { mutableStateOf(FolderRequirements()) }
-    var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
+    var files by remember { mutableStateOf(FolderDeliveryRecord.Files.ALL) }
     var plex by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }

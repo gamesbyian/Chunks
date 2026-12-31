@@ -30,7 +30,7 @@ internal object StandingFolderDeliveries {
         val seen: Set<String> = emptySet(),
         val problem: String? = null,
         val id: String = UUID.randomUUID().toString(),
-        val files: LocalFolderDeliveries.Files = LocalFolderDeliveries.Files.ALL,
+        val files: FolderDeliveryRecord.Files = FolderDeliveryRecord.Files.ALL,
         val plex: Boolean = false
     )
 
@@ -198,7 +198,7 @@ internal object StandingFolderDeliveries {
                     return
                 }
                 val taken = LocalFolderDeliveries.rules.values.filter { it.route == match.route && it.owner != owner }.map { it.folder.lowercase() }
-                val rule = LocalFolderDeliveries.Rule(owner, row.infoHash, row.addedAtEpochMillis, match.route,
+                val rule = FolderDeliveryRecord.Rule(owner, row.infoHash, row.addedAtEpochMillis, match.route,
                     folderName(row, taken), match.unmetered, match.charging, standing = match.id, files = match.files, plex = match.plex)
                 // The delivery is saved first. Interrupted here, the next check finds it and only marks it.
                 if (!LocalFolderDeliveries.arm(context, rule, password)) continue
@@ -210,7 +210,7 @@ internal object StandingFolderDeliveries {
     /** Files chosen after a delivery finished are downloading, or complete already: its folder is brought up to date once all are. */
     private fun more(context: Context, rule: Standing, owner: String, row: LocalTransferStatus) {
         val done = LocalFolderDeliveries.rules[owner] ?: return
-        if (done.phase != LocalFolderDeliveries.Phase.DONE || done.standing != rule.id || rule.problem != null ||
+        if (done.phase != FolderDeliveryRecord.Phase.DONE || done.standing != rule.id || rule.problem != null ||
             !done.owns(row) || !LocalCompletionWatches.canWatch(row) &&
             !(LocalCompletionWatches.completed(row) && done.wanted != null && row.wantedBytes > done.wanted)) return
         val password = if (SafRoute.of(done.route) != null) "" else LocalFolderDeliveries.standingPassword(context, rule.id)
@@ -220,7 +220,7 @@ internal object StandingFolderDeliveries {
 
     /** Forgets transfers that are gone, only from a complete reading. */
     @Synchronized fun prune(context: Context, rows: List<LocalTransferStatus>, hashes: Set<String>) {
-        LocalFolderDeliveries.rules.values.filter { it.standing != null && it.phase == LocalFolderDeliveries.Phase.DONE && it.hash !in hashes }
+        LocalFolderDeliveries.rules.values.filter { it.standing != null && it.phase == FolderDeliveryRecord.Phase.DONE && it.hash !in hashes }
             .forEach { LocalFolderDeliveries.forget(context, it.owner) }
         if (rows.size != hashes.size || rows.any { it.infoHash !in hashes || it.seedingIdentity() == null }) return
         if (rules.orEmpty().all { it.seen.isEmpty() }) return
@@ -230,7 +230,7 @@ internal object StandingFolderDeliveries {
     }
 
     fun hasPrunableHistory(): Boolean = rules.orEmpty().any { it.seen.isNotEmpty() } ||
-        LocalFolderDeliveries.rules.values.any { it.standing != null && it.phase == LocalFolderDeliveries.Phase.DONE }
+        LocalFolderDeliveries.rules.values.any { it.standing != null && it.phase == FolderDeliveryRecord.Phase.DONE }
 
     /** The download's own name where a server can hold it, kept apart from another delivery to the same place. */
     internal fun folderName(row: LocalTransferStatus, taken: List<String>) = folderName(row.name, row.infoHash, taken)
@@ -264,7 +264,7 @@ internal object StandingFolderDeliveries {
                 one.getBoolean("unmetered"), one.getBoolean("charging"), one.getLong("since"),
                 (0 until seen.length()).mapTo(LinkedHashSet()) { seen.getString(it) },
                 if (one.isNull("problem")) null else one.getString("problem"), one.getString("id"),
-                LocalFolderDeliveries.Files.valueOf(one.optString("files", LocalFolderDeliveries.Files.ALL.name)), one.optBoolean("plex"))
+                FolderDeliveryRecord.Files.valueOf(one.optString("files", FolderDeliveryRecord.Files.ALL.name)), one.optBoolean("plex"))
         }
     }
 }

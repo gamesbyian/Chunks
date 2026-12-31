@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
-import io.github.gamesbyian.chunks.storage.writeVerifiedRecord
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,7 +61,7 @@ internal object RemoteFolderCopies {
     /** One found file and its checked bytes. [open] is asked again for every read. */
     class Item(val path: String, val size: Long, val unproven: Long, val open: (() -> Boolean) -> MediaByteSource)
 
-    var copies by mutableStateOf<Map<String, LocalFolderDeliveries.Rule>>(emptyMap())
+    var copies by mutableStateOf<Map<String, FolderDeliveryRecord.Rule>>(emptyMap())
         private set
     val copied = mutableStateMapOf<String, Long>()
     @Volatile private var loaded = false
@@ -89,9 +88,9 @@ internal object RemoteFolderCopies {
     @Synchronized fun load(context: Context) {
         if (loaded) return
         copies = directory(context).listFiles().orEmpty().filter { it.name.endsWith(".json") }.mapNotNull { stored ->
-            LocalFolderDeliveries.readSavedRule(stored)
+            FolderDeliveryRecord.read(stored)
                 ?.takeIf { it.owner == stored.name.removeSuffix(".json") }
-                ?.let { if (it.phase == LocalFolderDeliveries.Phase.SENDING) it.copy(phase = LocalFolderDeliveries.Phase.RETRY, note = INTERRUPTED) else it }
+                ?.let { if (it.phase == FolderDeliveryRecord.Phase.SENDING) it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED) else it }
         }.associateBy { it.owner }
         loaded = true
     }
@@ -104,12 +103,12 @@ internal object RemoteFolderCopies {
     /** Whether a copy still needs this Android folder. Until the saved ones were read, yes. */
     fun usesTree(tree: String): Boolean = !loaded || copies.values.any { SafRoute.of(it.route)?.tree == tree }
 
-    @Synchronized private fun save(context: Context, rule: LocalFolderDeliveries.Rule): Boolean {
-        if (rule.phase == LocalFolderDeliveries.Phase.SENDING && running[rule.owner]?.id != rule.id) return false
+    @Synchronized private fun save(context: Context, rule: FolderDeliveryRecord.Rule): Boolean {
+        if (rule.phase == FolderDeliveryRecord.Phase.SENDING && running[rule.owner]?.id != rule.id) return false
         directory(context).mkdirs()
         val target = file(context, rule.owner)
         try {
-            target.writeVerifiedRecord(LocalFolderDeliveries.encode(rule).toString().encodeToByteArray())
+            FolderDeliveryRecord.write(target, rule)
         } catch (_: IOException) {
             return false
         }
@@ -149,8 +148,8 @@ internal object RemoteFolderCopies {
             items.any { item -> item.path.split('/').any { !RemotePaths.safeSegment(it) } }) return false
         if (SafRoute.of(route) == null && !(if (password != null) signIn(owner, route, password) else signedIn(owner, route))) return false
         val before = copies[owner]?.takeIf { it.route == route && it.folder == folder }
-        val rule = LocalFolderDeliveries.Rule(owner, hash, null, route, folder, unmetered = false, charging = false,
-            phase = LocalFolderDeliveries.Phase.SENDING, state = before?.state ?: FolderDelivery.State(),
+        val rule = FolderDeliveryRecord.Rule(owner, hash, null, route, folder, unmetered = false, charging = false,
+            phase = FolderDeliveryRecord.Phase.SENDING, state = before?.state ?: FolderDelivery.State(),
             standing = standing ?: before?.standing, plex = plex)
         val pending = Run(rule.id, batch?.let { Job() })
         running[owner] = pending
@@ -170,7 +169,7 @@ internal object RemoteFolderCopies {
         running.remove(owner)
         try {
             copies[owner]?.takeIf { it.id == pending.id }?.let {
-                save(context.applicationContext, it.copy(phase = LocalFolderDeliveries.Phase.RETRY, note = INTERRUPTED))
+                save(context.applicationContext, it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED))
             }
         } finally {
             pending.settled?.complete()
@@ -190,7 +189,7 @@ internal object RemoteFolderCopies {
                 if (left.state.part != null || left.state.aside != null) writer(app, left, { true }) {}.discard(left.state)
                 drop(app, owner)
             } catch (failure: Exception) {
-                save(app, left.copy(phase = LocalFolderDeliveries.Phase.REVIEW, state = left.state.copy(part = null, partOf = null),
+                save(app, left.copy(phase = FolderDeliveryRecord.Phase.REVIEW, state = left.state.copy(part = null, partOf = null),
                     note = "The unfinished file ${left.state.part.orEmpty()} may still be there."))
             }
         }
@@ -204,7 +203,7 @@ internal object RemoteFolderCopies {
         route?.let { FolderDeliveryTreeGrants.release(app, it) }
     }
 
-    private fun writer(app: Context, rule: LocalFolderDeliveries.Rule, current: () -> Boolean,
+    private fun writer(app: Context, rule: FolderDeliveryRecord.Rule, current: () -> Boolean,
                        record: (FolderDelivery.State) -> Unit): FolderDeliveryWriter {
         SafRoute.of(rule.route)?.let { route ->
             val writer = SafFolderDelivery(app.contentResolver, Uri.parse(route.tree), rule.folder, current, record)
@@ -215,7 +214,7 @@ internal object RemoteFolderCopies {
         return signIn.writer(rule.folder, current, record)
     }
 
-    private fun run(app: Context, begun: LocalFolderDeliveries.Rule, pending: Run, items: List<Item>, wholeFrom: String?,
+    private fun run(app: Context, begun: FolderDeliveryRecord.Rule, pending: Run, items: List<Item>, wholeFrom: String?,
                     /** The standing rule whose saved sign-in this uses; a person's own is never held against it. */ byRule: String?, allowed: () -> Boolean) {
         synchronized(this) { if (running[begun.owner] === pending) writing = pending.id else return }
         var rule = begun
@@ -226,7 +225,7 @@ internal object RemoteFolderCopies {
             if (checked?.let { now - it < 1_000_000_000L } == true) true else allowed().also { checked = if (it) now else null }
         }
         val current = { synchronized(this) { stopping != begun.id } && permitted() }
-        fun settle(phase: LocalFolderDeliveries.Phase, note: String) { rule = rule.copy(phase = phase, note = note) }
+        fun settle(phase: FolderDeliveryRecord.Phase, note: String) { rule = rule.copy(phase = phase, note = note) }
         try {
             val names = if (rule.plex) PlexDeliveryNames.changes(items.map { it.path }, rule.folder) else emptyMap()
             val members = items.map { item ->
@@ -242,20 +241,20 @@ internal object RemoteFolderCopies {
                 if (bytes - (copied[rule.owner] ?: -1L) !in 0L until (1L shl 20)) copied[rule.owner] = bytes
             }
             val unproven = items.sumOf { it.unproven }
-            settle(LocalFolderDeliveries.Phase.DONE, "${items.size} files, ${Units.bytes(items.sumOf { it.size })}, copied and read back." +
+            settle(FolderDeliveryRecord.Phase.DONE, "${items.size} files, ${Units.bytes(items.sumOf { it.size })}, copied and read back." +
                 if (unproven > 0) " ${Units.bytes(unproven)} of them could not be checked against the torrent." else "")
             if (unproven == 0L && wholeFrom != null) TransferActionLog.finished(wholeFrom, rule.hash, TransferActionKind.DELIVER,
                 TransferActionResult.VERIFIED, if (rule.standing != null) TransferActionOrigin.DELIVERY else null)
         } catch (conflict: FolderDelivery.Conflict) {
-            settle(LocalFolderDeliveries.Phase.REVIEW, conflict.message ?: "The folder has different files.")
+            settle(FolderDeliveryRecord.Phase.REVIEW, conflict.message ?: "The folder has different files.")
         } catch (_: UserAuthException) {
             refused(app, rule.owner, byRule)
-            settle(LocalFolderDeliveries.Phase.RETRY, SIGN_IN_REFUSED)
+            settle(FolderDeliveryRecord.Phase.RETRY, SIGN_IN_REFUSED)
         } catch (_: WebDavDelivery.SignInRefused) {
             refused(app, rule.owner, byRule)
-            settle(LocalFolderDeliveries.Phase.RETRY, SIGN_IN_REFUSED)
+            settle(FolderDeliveryRecord.Phase.RETRY, SIGN_IN_REFUSED)
         } catch (_: Exception) {
-            settle(LocalFolderDeliveries.Phase.RETRY, if (!current()) INTERRUPTED else "The server or the folder could not be read or written.")
+            settle(FolderDeliveryRecord.Phase.RETRY, if (!current()) INTERRUPTED else "The server or the folder could not be read or written.")
         } finally {
             try {
                 copied.remove(begun.owner)
@@ -263,7 +262,7 @@ internal object RemoteFolderCopies {
                     writing = null
                     stopping = null
                     running.remove(begun.owner)
-                    if (rule.phase == LocalFolderDeliveries.Phase.DONE) signOut(begun.owner)
+                    if (rule.phase == FolderDeliveryRecord.Phase.DONE) signOut(begun.owner)
                     if (copies[begun.owner]?.id == begun.id) save(app, rule)
                 }
             } finally {
@@ -382,11 +381,11 @@ internal fun CopyTarget(server: CopyServer?, chosen: SafRoute?, password: String
 }
 
 @Composable
-private fun RemoteFolderCopyStatus(copy: LocalFolderDeliveries.Rule, found: Boolean, again: (String?) -> Unit) {
+private fun RemoteFolderCopyStatus(copy: FolderDeliveryRecord.Rule, found: Boolean, again: (String?) -> Unit) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    val copying = copy.phase == LocalFolderDeliveries.Phase.SENDING
+    val copying = copy.phase == FolderDeliveryRecord.Phase.SENDING
     val target = remember(copy.route) { copyTargetLabel(copy.route) }
     val onServer = remember(copy.route) { SafRoute.of(copy.route) == null }
     var password by remember(copy.owner) { mutableStateOf("") }
@@ -394,19 +393,19 @@ private fun RemoteFolderCopyStatus(copy: LocalFolderDeliveries.Rule, found: Bool
     Text("Copy to $target/${SafFolderDelivery.shown(copy.folder)}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text(if (copying) "Copying" + (RemoteFolderCopies.copied[copy.owner]?.let { " · ${Units.bytes(it)} so far" } ?: "") else copy.note.orEmpty(),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        color = if (copy.phase == LocalFolderDeliveries.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+        color = if (copy.phase == FolderDeliveryRecord.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
     if (copying) OutlinedButton({ scope.launch(Dispatchers.IO) { RemoteStandingCopies.leave(app, copy.owner); RemoteFolderCopies.stop(app, copy.owner) } }, button.testTag("$REMOTE_COPY_TAG.stop")) { Text("Stop copying") }
     else {
         // Continuing, or removing an unfinished file, needs the server's password again after a restart.
-        val asks = onServer && copy.phase != LocalFolderDeliveries.Phase.DONE && !RemoteFolderCopies.signedIn(copy.owner, copy.route)
+        val asks = onServer && copy.phase != FolderDeliveryRecord.Phase.DONE && !RemoteFolderCopies.signedIn(copy.owner, copy.route)
         if (asks && (found || copy.state.part != null))
             DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(copy.route) != null) { password = it.take(512) }
-        if (copy.phase != LocalFolderDeliveries.Phase.DONE) {
+        if (copy.phase != FolderDeliveryRecord.Phase.DONE) {
             if (found) OutlinedButton({ again(typed()) }, button.testTag("$REMOTE_COPY_TAG.again"), enabled = !asks || password.isNotEmpty()) { Text("Continue copying") }
             else Text("Find the files again to continue.", style = MaterialTheme.typography.bodySmall)
         }
         OutlinedButton({ val key = typed(); scope.launch(Dispatchers.IO) { RemoteStandingCopies.leave(app, copy.owner); RemoteFolderCopies.forget(app, copy.owner, key) } }, button.testTag("$REMOTE_COPY_TAG.forget")) {
-            Text(if (copy.phase == LocalFolderDeliveries.Phase.DONE) "Clear this result" else "End this copy")
+            Text(if (copy.phase == FolderDeliveryRecord.Phase.DONE) "Clear this result" else "End this copy")
         }
     }
 }

@@ -89,12 +89,12 @@ class LocalWebDavFolderDeliveryTest {
         return row
     }
 
-    private fun rule(row: LocalTransferStatus, folder: String) = LocalFolderDeliveries.Rule(
+    private fun rule(row: LocalTransferStatus, folder: String) = FolderDeliveryRecord.Rule(
         requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis,
         LocalFolderDeliveries.DavRoute("https://dav.interop.example/collection/", "fixture").encode(),
         folder, unmetered = false, charging = false)
 
-    private fun observeUntil(owner: String, wanted: LocalFolderDeliveries.Phase) {
+    private fun observeUntil(owner: String, wanted: FolderDeliveryRecord.Phase) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (LocalFolderDeliveries.rules[owner]?.phase != wanted) {
             check(System.nanoTime() < deadline) { "${LocalFolderDeliveries.rules[owner]} ${transport.verbs}" }
@@ -115,13 +115,13 @@ class LocalWebDavFolderDeliveryTest {
         val rule = rule(add("one"), name)
         transport.cutUploadAfter = 100_000
         assertTrue(LocalFolderDeliveries.confirm(app, rule, password, keepPassword = true))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.RETRY)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.RETRY)
         val unfinished = File(disk, name).listFiles().orEmpty().single()
         assertTrue(unfinished.name, unfinished.name.endsWith(".partial") && unfinished.length() == 100_000L)
         // The process ended in between.
         LocalFolderDeliveries.restart()
         LocalFolderDeliveries.load(app)
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
         assertDelivered(File(disk, name))
         assertTrue(app.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE).all.isEmpty())
         val record = File(app.noBackupFilesDir, "folder-deliveries").listFiles().orEmpty().joinToString { it.readText() }
@@ -131,7 +131,7 @@ class LocalWebDavFolderDeliveryTest {
         assertTrue(File(disk, "$name/$sub").delete())
         transport.verbs.clear()
         assertTrue(LocalFolderDeliveries.update(app, rule.owner, password, keepPassword = false))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
         assertDelivered(File(disk, name))
         assertEquals(1, transport.verbs.count { it == "PUT" })
         assertFalse("DELETE" in transport.verbs)
@@ -139,7 +139,7 @@ class LocalWebDavFolderDeliveryTest {
         // A changed file there is never replaced.
         File(disk, "$name/$main").writeBytes(bytes(3, 300_000))
         assertTrue(LocalFolderDeliveries.update(app, rule.owner, password, keepPassword = false))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.REVIEW)
         assertArrayEquals(bytes(3, 300_000), File(disk, "$name/$main").readBytes())
         File(disk, name).deleteRecursively()
         println("CHUNKS_WEBDAV_FOLDER: interrupted=true delivered=true updated=true replaced=false")
@@ -151,7 +151,7 @@ class LocalWebDavFolderDeliveryTest {
         File(taken, "mine.txt").writeText("keep")
         val rule = rule(add("two"), name)
         assertTrue(LocalFolderDeliveries.confirm(app, rule, password, keepPassword = false))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.REVIEW)
         assertEquals(listOf("mine.txt"), taken.list()!!.toList())
         assertEquals("keep", File(taken, "mine.txt").readText())
         assertFalse(transport.verbs.any { it == "PUT" || it == "DELETE" || it == "MOVE" || it == "MKCOL" })
@@ -159,9 +159,9 @@ class LocalWebDavFolderDeliveryTest {
         LocalFolderDeliveries.again(app, rule.owner)
         LocalFolderDeliveries.restart()
         LocalFolderDeliveries.load(app)
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.SIGN_IN)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.SIGN_IN)
         assertTrue(LocalFolderDeliveries.signIn(app, rule.owner, "not the password"))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.SIGN_IN)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.SIGN_IN)
         assertFalse(taken.exists())
     }
 }
