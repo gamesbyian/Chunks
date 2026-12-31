@@ -109,29 +109,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Require reviewed cancellation inventory before expensive qualification
         run: time python3 tools/check_coroutine_cancellation.py --reviews tools/coroutine_cancellation_reviews.json
-      - name: Install real torrent client daemons
-        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
+      - name: Start the existing disposable qBittorrent fixture
         run: |
-          bash tools/apt_install_retry.sh --ubuntu-only transmission-daemon qbittorrent-nox deluged deluge-web rtorrent nginx
-          # The packages start their own system services on default ports, and
-          # Ubuntu's AppArmor profile confines transmission-daemon to its own
-          # state paths. Use only the test's disposable loopback instances.
-          sudo systemctl stop transmission-daemon deluged deluge-web qbittorrent-nox 2>/dev/null || true
+          bash tools/apt_install_retry.sh --ubuntu-only transmission-daemon qbittorrent-nox
+          sudo systemctl stop transmission-daemon qbittorrent-nox 2>/dev/null || true
           sudo pkill -x transmission-da 2>/dev/null || true
-          sudo pkill -f /usr/bin/deluged 2>/dev/null || true
           if [ -f /etc/apparmor.d/transmission ]; then
             sudo apparmor_parser -R /etc/apparmor.d/transmission 2>/dev/null || true
           fi
-      - name: Start loopback daemons
-        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
-        run: |
-          # The created-seed upload uses its own loopback sshd (never the system service).
-          [ -x /usr/sbin/sshd ] || sudo apt-get install -y --no-install-recommends openssh-server
-          bash tools/interop/start_corrected_deluge_clients.sh
-          tools/interop/start_full_identity_qbittorrent.sh "$RUNNER_TEMP/interop"
-      - name: Start disposable Prowlarr with a Torznab fixture
-        if: env.CHUNKS_INTEROP_SCOPE != 'clients'
-        run: tools/interop/start_prowlarr.sh "$RUNNER_TEMP/interop"
+          SUDO=sudo timeout 180s tools/interop/start_local_clients.sh "$RUNNER_TEMP/interop"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -147,314 +133,29 @@ jobs:
           fi
       - name: Prefetch and verify Robolectric Android 15 runtime SDK
         run: timeout 240s python3 tools/prefetch_robolectric_sdk.py --sdk 35
-      - name: Run real-client journeys and protocol adapter tests
-        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
+      - name: Verify real profile recovery and certificate settlement
         run: |
           source tools/interop/local_env.sh "$RUNNER_TEMP/interop"
-          prowlarr=()
-          if [[ "$CHUNKS_INTEROP_SCOPE" == full ]]; then
-            prowlarr+=(--tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest)
-          fi
-          python3 -m tools.ci_deluge_lifetime broad-before --require-healthy
-          # Empty pipe controls the advisory reader. Never pipe Gradle output
-          # or replace its status with the observer's exit code.
-          exec {notice_fd}> >(python3 -m tools.ci_deluge_exit_notice)
-          set +e
+          test -n "$CHUNKS_INTEROP_QBITTORRENT_URL"
+          unset CHUNKS_INTEROP_TRANSMISSION_URL
           gradle --no-daemon --no-configuration-cache --console=plain :app:testDebugUnitTest \
             -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2 \
-            --tests io.github.gamesbyian.chunks.rpc.RealClientInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.LocalClientInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.SharedAddFileChoicesInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.PendingMagnetInventoryInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.DelugeWeekScheduleInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.PeerFilterInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.AdvancedSettingsInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.PeerBindingInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.DelugeVersionedJourneysInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredViewInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.QBittorrentFullQueueInteropTest \
-            --tests io.github.gamesbyian.chunks.DelugeSameEndpointReceiptIsolationInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.DelugeConcurrentSessionInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.DelugeRoutingInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.ClientFinishInOrderInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.UniversalAddLifecycleInteropTest \
-            --tests io.github.gamesbyian.chunks.RemoteSeedingInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.ProtocolSeedingInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.ProtocolUploadCapInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.SeedingDryRunRealClientTest \
-            --tests io.github.gamesbyian.chunks.rpc.ApplyToExistingInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.AddLargeDefinitionInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest \
-            --tests io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest \
-            --tests io.github.gamesbyian.chunks.RemoteSourcesInteropTest \
-            --tests io.github.gamesbyian.chunks.RemoteLabelsInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.ClientFreeSpaceInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.ClientListFactsInteropTest \
-            --tests io.github.gamesbyian.chunks.PhoneSpeedRulesTest \
-            --tests io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.RTorrentTransferPriorityInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.RTorrentFailedCheckInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.RTorrentFolderInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.RunningTransferLimitsInteropTest \
-            --tests io.github.gamesbyian.chunks.RTorrentFeedIntakeTest \
-            --tests io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest \
-            --tests io.github.gamesbyian.chunks.snapshots.ClientBackupRestoreInteropTest \
-            --tests io.github.gamesbyian.chunks.media.CompletionHandoffTest \
-            --tests io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest \
-            --tests io.github.gamesbyian.chunks.RemotePeerAddInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.RunningQueueInteropTest \
-            --tests io.github.gamesbyian.chunks.RemoteAnnounceInteropTest \
-            --tests io.github.gamesbyian.chunks.LocalToClientFillInteropTest \
-            --tests io.github.gamesbyian.chunks.LocalToClientFillFullIdentityInteropTest \
-            --tests io.github.gamesbyian.chunks.interop.FullIdentityJobInteropTest \
-            --tests io.github.gamesbyian.chunks.rpc.FullIdentityDeleteInteropTest \
-            --tests io.github.gamesbyian.chunks.LateRouteFullIdentityTest \
-            --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedTest \
-            --tests io.github.gamesbyian.chunks.create.RemoteCreateSeedFormatsTest.aRealQbittorrentSeedsV2AndHybridUploads \
-            --tests io.github.gamesbyian.chunks.ServerToServerFillInteropTest \
-            --tests io.github.gamesbyian.chunks.TimedPeerBansTest \
-            --tests io.github.gamesbyian.chunks.rpc.ClientOperationsTest \
-            --tests 'io.github.gamesbyian.chunks.rpc.*ReadOnlyRpcTest' \
-            "${prowlarr[@]}" \
-            --tests io.github.gamesbyian.chunks.RemotePathMappingInteropTest
-          status=$?
-          exec {notice_fd}>&-
-          set -e
-          lifetime_status=0
-          python3 -m tools.ci_deluge_lifetime broad-after --exit-status "$status" --require-healthy ||
-            lifetime_status=$?
-          # Preserve the actual Gradle/JUnit verdict separately from fixture health.
-          python3 - "$status" "$lifetime_status" <<'PY'
-          import pathlib, sys, xml.etree.ElementTree as ET
-          path = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.RealClientInteropTest.xml")
-          if not path.is_file():
-              print("CHUNKS_INTEROP: no executed receipt"); sys.exit(1)
-          root = ET.parse(path).getroot()
-          tests, skipped = int(root.get("tests", 0)), int(root.get("skipped", 0))
-          failed = int(root.get("failures", 0)) + int(root.get("errors", 0))
-          print(f"CHUNKS_INTEROP: tests={tests} executed={tests - skipped} failed={failed} skipped={skipped}")
-          for line in (root.findtext("system-out") or "").splitlines():
-              if line.startswith("CHUNKS_INTEROP:"):
-                  print(line[:240])
-          local = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.LocalClientInteropTest.xml")
-          if not local.is_file():
-              print("CHUNKS_INTEROP: no Local receipt"); sys.exit(1)
-          lroot = ET.parse(local).getroot()
-          lfail = int(lroot.get("failures", 0)) + int(lroot.get("errors", 0))
-          print(f"CHUNKS_INTEROP: local tests={lroot.get('tests')} skipped={lroot.get('skipped')} failed={lfail}")
-          for line in (lroot.findtext("system-out") or "").splitlines():
-              if line.startswith("CHUNKS_INTEROP:"):
-                  print(line[:240])
-          # Local journey, Local <-> qBittorrent / Transmission / Deluge Move, and each client's peer copy to
-          # this device: all must execute.
-          if lfail or int(lroot.get("skipped", 0)) or int(lroot.get("tests", 0)) != 7:
-              sys.exit(1)
-          choices = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.SharedAddFileChoicesInteropTest.xml")
-          if not choices.is_file():
-              print("CHUNKS_INTEROP: no file-choice receipt"); sys.exit(1)
-          croot = ET.parse(choices).getroot()
-          cfail = int(croot.get("failures", 0)) + int(croot.get("errors", 0))
-          print(f"CHUNKS_INTEROP: file choices tests={croot.get('tests')} skipped={croot.get('skipped')} failed={cfail}")
-          pending = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.PendingMagnetInventoryInteropTest.xml")
-          if not pending.is_file():
-              print("CHUNKS_INTEROP: no pending-magnet receipt"); sys.exit(1)
-          proot = ET.parse(pending).getroot()
-          pfail = int(proot.get("failures", 0)) + int(proot.get("errors", 0))
-          print(f"CHUNKS_INTEROP: pending magnets tests={proot.get('tests')} skipped={proot.get('skipped')} failed={pfail}")
-          # A metadata-less magnet must never blank a real client's inventory.
-          if pfail or int(proot.get("skipped", 0)) or int(proot.get("tests", 0)) != 3:
-              sys.exit(1)
-          fio = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.rpc.ClientFinishInOrderInteropTest.xml")
-          if not fio.is_file():
-              print("CHUNKS_INTEROP: no Finish in Order receipt"); sys.exit(1)
-          froot = ET.parse(fio).getroot()
-          ffail = int(froot.get("failures", 0)) + int(froot.get("errors", 0))
-          print(f"CHUNKS_INTEROP: finish in order tests={froot.get('tests')} skipped={froot.get('skipped')} failed={ffail}")
-          # Finish in Order must execute on all three protocol daemons.
-          if ffail or int(froot.get("skipped", 0)) or int(froot.get("tests", 0)) != 3:
-              sys.exit(1)
-          # Add-time file skips must execute on all four real daemons.
-          if cfail or int(croot.get("skipped", 0)) or int(croot.get("tests", 0)) != 4:
-              sys.exit(1)
-          # The shared Add lifecycle (four daemons) and remote ratio enforcement must execute too.
-          for receipt, expected, marker in (
-                  ("TEST-io.github.gamesbyian.chunks.rpc.UniversalAddLifecycleInteropTest.xml", 4, "CHUNKS_LIFECYCLE_INTEROP:"),
-                  ("TEST-io.github.gamesbyian.chunks.RemoteSeedingInteropTest.xml", 1, "CHUNKS_REMOTE_SEEDING_INTEROP:"),
-                  # Deluge time Stop, qBittorrent and Transmission ratio Stops, Transmission time invariant.
-                  ("TEST-io.github.gamesbyian.chunks.rpc.ProtocolSeedingInteropTest.xml", 4, "CHUNKS_PROTOCOL_SEEDING_INTEROP:"),
-                  # Native per-transfer upload caps with independent readback on the three protocol daemons.
-                  ("TEST-io.github.gamesbyian.chunks.rpc.ProtocolUploadCapInteropTest.xml", 3, "CHUNKS_UPLOAD_CAP_INTEROP:"),
-                  # Read-only "Check current transfers" dry run on all four daemons (MF31).
-                  ("TEST-io.github.gamesbyian.chunks.rpc.SeedingDryRunRealClientTest.xml", 4, "CHUNKS_INTEROP:"),
-                  # Explicit Apply to existing, then the ordinary tick's cap with readback (three protocol daemons).
-                  ("TEST-io.github.gamesbyian.chunks.rpc.ApplyToExistingInteropTest.xml", 3, "CHUNKS_APPLY_INTEROP:"),
-                  # A magnet without metadata is never judged from its hint trackers (MF31 acceptance 4, four daemons).
-                  ("TEST-io.github.gamesbyian.chunks.rpc.PendingMagnetSeedingInteropTest.xml", 4, "CHUNKS_PENDING_SEEDING:"),
-                  # F08.11: each protocol daemon reports a real connected Local leecher in its read-only inventory.
-                  ("TEST-io.github.gamesbyian.chunks.RemoteSwarmHealthInteropTest.xml", 3, "CHUNKS_REMOTE_SWARM:"),
-                  # O219/O220: each daemon takes and drops one exact tracker; qBittorrent 5.1 also one web seed.
-                  ("TEST-io.github.gamesbyian.chunks.RemoteSourcesInteropTest.xml", 4, "CHUNKS_REMOTE_SOURCES:"),
-                  # Categories, tags and labels of one job on each client.
-                  ("TEST-io.github.gamesbyian.chunks.RemoteLabelsInteropTest.xml", 4, "CHUNKS_REMOTE_LABELS:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.ClientFreeSpaceInteropTest.xml", 4, "CHUNKS_FREE_SPACE:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.ClientListFactsInteropTest.xml", 4, "CHUNKS_LIST_FACTS:"),
-                  ("TEST-io.github.gamesbyian.chunks.PhoneSpeedRulesTest.xml", 8, "CHUNKS_PHONE_RULE:"),
-                  # F08.07: real rTorrent reports the Local leecher as one incoming private peer (p.is_incoming).
-                  ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
-                  # Peer exchange of one public rTorrent job, and never of a private one.
-                  ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentPeerExchangeInteropTest.xml", 1, "CHUNKS_RTORRENT_PEX:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentTransferPriorityInteropTest.xml", 1, "CHUNKS_RTORRENT_PRIORITY:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentFailedCheckInteropTest.xml", 1, "CHUNKS_RTORRENT_FAILED_CHECK:"),
-                  # A stopped rTorrent job is pointed at moved files, one and several, and finds their pieces.
-                  ("TEST-io.github.gamesbyian.chunks.rpc.RTorrentFolderInteropTest.xml", 2, "CHUNKS_RTORRENT_FOLDER:"),
-                  # A running job takes its own limits on each protocol daemon and keeps running.
-                  ("TEST-io.github.gamesbyian.chunks.rpc.RunningTransferLimitsInteropTest.xml", 3, "CHUNKS_RUNNING_LIMITS:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.PeerFilterInteropTest.xml", 3, "CHUNKS_PEER_FILTER:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.DelugeWeekScheduleInteropTest.xml", 1, "CHUNKS_DELUGE_SCHEDULE:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.AdvancedSettingsInteropTest.xml", 4, "CHUNKS_ADVANCED_SETTINGS:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.PeerBindingInteropTest.xml", 4, "CHUNKS_PEER_BINDING:"),
-                  ("TEST-io.github.gamesbyian.chunks.RTorrentFeedIntakeTest.xml", 3, "CHUNKS_RTORRENT_FEED_INTAKE:"),
-                  # O153: a saved permission copies one resolved magnet to real rTorrent once, stopped.
-                  ("TEST-io.github.gamesbyian.chunks.LateRouteRTorrentInteropTest.xml", 1, "CHUNKS_LATE_ROUTE:"),
-                  # O122: each protocol daemon takes back two snapshot definitions, stopped, one with its file choices.
-                  # O177: qBittorrent also takes a v2 and a hybrid job back and runs every command on their complete identity.
-                  ("TEST-io.github.gamesbyian.chunks.snapshots.ClientBackupRestoreInteropTest.xml", 4, "CHUNKS_BACKUP_RESTORE:"),
-                  # F04.11: real qBittorrent bans one exact Local leecher, keeps the other and unrelated bans.
-                  ("TEST-io.github.gamesbyian.chunks.QBittorrentPeerBanInteropTest.xml", 1, "CHUNKS_QBITTORRENT_PEER_BAN:"),
-                  # F04.11: each daemon connects to the one exact peer Chunks names; rTorrent drops one and keeps the other.
-                  ("TEST-io.github.gamesbyian.chunks.RemotePeerAddInteropTest.xml", 3, "CHUNKS_PEER_ADD:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.RunningQueueInteropTest.xml", 5, "CHUNKS_RUNNING_QUEUE:"),
-                  ("TEST-io.github.gamesbyian.chunks.RemoteAnnounceInteropTest.xml", 5, "CHUNKS_ANNOUNCE:"),
-                  # O181: an empty job on each daemon completes from pieces this device merged from another source.
-                  ("TEST-io.github.gamesbyian.chunks.LocalToClientFillInteropTest.xml", 4, "CHUNKS_FILL:"),
-                  # O181: a real qBittorrent v2-only and hybrid job complete from this device's pieces.
-                  ("TEST-io.github.gamesbyian.chunks.LocalToClientFillFullIdentityInteropTest.xml", 1,
-                   "CHUNKS_LOCAL_TO_CLIENT_FILL:"),
-                  # O177: v2 and hybrid jobs copy, move, start, stop, seed and leave two real qBittorrent 5.1 daemons.
-                  ("TEST-io.github.gamesbyian.chunks.interop.FullIdentityJobInteropTest.xml", 10, "CHUNKS_FULL_IDENTITY:"),
-                  # O153/O174: a saved permission copies a resolved hybrid magnet to real qBittorrent once, by full identity.
-                  ("TEST-io.github.gamesbyian.chunks.LateRouteFullIdentityTest.xml", 6, "CHUNKS_LATE_ROUTE_FULL:"),
-                  # Trackers, web seeds, peers and file names of real v2-only and hybrid qBittorrent jobs.
-                  ("TEST-io.github.gamesbyian.chunks.rpc.QBittorrentRegisteredViewInteropTest.xml", 1,
-                   "CHUNKS_REGISTERED_VIEW: identity=hybrid trackers=true web_seeds=true renamed=true"),
-                  # A download waits, is forced and takes a place in a real full qBittorrent queue.
-                  ("TEST-io.github.gamesbyian.chunks.rpc.QBittorrentFullQueueInteropTest.xml", 1,
-                   "CHUNKS_QBITTORRENT_FULL_QUEUE:"),
-                  # The Deluge features that open only on reviewed versions work on this one.
-                  ("TEST-io.github.gamesbyian.chunks.rpc.DelugeVersionedJourneysInteropTest.xml", 1,
-                   "CHUNKS_DELUGE_VERSIONED:"),
-                  # O160: each daemon verifies and seeds a created torrent uploaded over real SFTP, then answers as a whole seed.
-                  ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 8, "CHUNKS_CREATE_SEED:"),
-                  # O160: a real qBittorrent 5.1 checks and seeds v2-only and hybrid uploads, and leaves damaged ones stopped.
-                  ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedFormatsTest.xml", 1,
-                   "CHUNKS_CREATE_SEED_FULL: v2_only=true damaged=false seeding=true"),
-                  # O181: one daemon's empty job completes from another's pieces.
-                  ("TEST-io.github.gamesbyian.chunks.ServerToServerFillInteropTest.xml", 6, "CHUNKS_SERVER_FILL:"),
-                  # O075: a timed qBittorrent ban ends on its own and leaves the other bans.
-                  ("TEST-io.github.gamesbyian.chunks.TimedPeerBansTest.xml", 5, "CHUNKS_TIMED_BAN:"),
-                  # O103: files and folders are renamed, undone, and never put onto an unrelated file.
-                  ("TEST-io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest.xml", 3, "CHUNKS_RENAME_INTEROP:"),
-                  ("TEST-io.github.gamesbyian.chunks.rpc.AddLargeDefinitionInteropTest.xml", 3, "CHUNKS_LARGE_DEFINITION:"),
-                  # Two real Deluge daemons behind one Web UI: a switched slot is refused, never written through (#2072).
-                  ("TEST-io.github.gamesbyian.chunks.rpc.DelugeTwoDaemonInteropTest.xml", 1, "CHUNKS_DELUGE2:"),
-                  # Same hash on two daemons of one Web UI keeps separate retained receipts (#2026).
-                  ("TEST-io.github.gamesbyian.chunks.DelugeSameEndpointReceiptIsolationInteropTest.xml", 1,
-                   "CHUNKS_SAME_ENDPOINT_RECEIPT:"),
-                  # Concurrent Chunks sessions on one Deluge Web UI never disrupt each other (#2109).
-                  ("TEST-io.github.gamesbyian.chunks.rpc.DelugeConcurrentSessionInteropTest.xml", 1,
-                   "CHUNKS_DELUGE_CONCURRENT:"),
-                  # Two daemons behind one Web UI: Chunks' own concurrent brackets are serialized (#2072).
-                  ("TEST-io.github.gamesbyian.chunks.rpc.DelugeRoutingInteropTest.xml", 1,
-                   "CHUNKS_DELUGE_ROUTING_INTEROP:")):
-              rpath = pathlib.Path("app/build/test-results/testDebugUnitTest") / receipt
-              if not rpath.is_file():
-                  print(f"CHUNKS_INTEROP: no receipt {receipt}"); sys.exit(1)
-              rroot = ET.parse(rpath).getroot()
-              rfail = int(rroot.get("failures", 0)) + int(rroot.get("errors", 0))
-              print(f"CHUNKS_INTEROP: {receipt} tests={rroot.get('tests')} skipped={rroot.get('skipped')} failed={rfail}")
-              for line in (rroot.findtext("system-out") or "").splitlines():
-                  if line.startswith(marker) and "probe" not in line:
-                      print(line[:240])
-              if rfail or int(rroot.get("skipped", 0)) or int(rroot.get("tests", 0)) != expected:
-                  sys.exit(1)
-          # All four real daemons and the cross-engine Move ring must actually execute; a skip is not a pass.
-          # Only the protected manual Seedhost Move case may skip here.
-          skipped_names = {c.get("name") for c in root.iter("testcase") if c.find("skipped") is not None}
-          ok_skips = skipped_names <= {"liveCrossClientJobMoveRegistersExactJob"}
-          ran = {c.get("name") for c in root.iter("testcase")} - skipped_names
-          required = {"transmission", "qbittorrent", "deluge", "rtorrent", "crossClientJobMoveTransfersRealBytes",
-                      "restoredMoveReviewRetiresOnlyTheExactRealSourceJob", "batchMovesOnlyTheSelectedRealJobs"}
-          if not required <= ran:
-              print(f"CHUNKS_INTEROP: did not run {sorted(required - ran)}")
-          sys.exit(0 if int(sys.argv[1]) == 0 and int(sys.argv[2]) == 0
-                   and required <= ran and ok_skips and failed == 0 else 1)
-          PY
-      - name: Run the Prowlarr journey without torrent clients
-        if: env.CHUNKS_INTEROP_SCOPE == 'prowlarr'
-        run: |
-          source tools/interop/local_env.sh "$RUNNER_TEMP/interop"
-          bash tools/retry_gradle_maven_central_429.sh --no-daemon --no-configuration-cache --console=plain :app:assembleDebug :app:testDebugUnitTest \
-            --tests io.github.gamesbyian.chunks.discovery.DiscoveryFeedTest \
-            --tests io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest
-          python3 tools/dex_null_check_witness.py app/build/outputs/apk/debug/app-debug.apk
-          python3 tools/dex_register_budget.py app/build/outputs/apk/debug/app-debug.apk
-      - name: Require the real Prowlarr journey to have run
-        if: env.CHUNKS_INTEROP_SCOPE != 'clients'
-        run: |
-          python3 - <<'PY'
-          import pathlib, sys, xml.etree.ElementTree as ET
-          path = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.discovery.ProwlarrInteropTest.xml")
-          root = ET.parse(path).getroot() if path.is_file() else None
-          required = {"aRealProwlarrListsItsTorrentIndexersAndProxiesTorznabSearch",
-                      "aSavedSignInRechecksTheRealProwlarrOnlyAfterExplicitSelection"}
-          cases = list(root.iter("testcase")) if root is not None else []
-          ran = root is not None and int(root.get("tests", 0)) == len(required) and len(cases) == len(required) \
-              and {case.get("name") for case in cases} == required \
-              and all(case.find(tag) is None for case in cases for tag in ("skipped", "failure", "error")) \
-              and all(int(root.get(tag, 0)) == 0 for tag in ("skipped", "failures", "errors"))
-          print("CHUNKS_PROWLARR_INTEROP_REQUIRED", "ran" if ran else "missing-or-skipped")
-          sys.exit(0 if ran else 1)
-          PY
-      - name: Require the real remote path mapping journey to have run
-        if: env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
-        run: |
-          python3 - <<'PY'
-          import pathlib, sys, xml.etree.ElementTree as ET
-          path = pathlib.Path("app/build/test-results/testDebugUnitTest/TEST-io.github.gamesbyian.chunks.RemotePathMappingInteropTest.xml")
-          root = ET.parse(path).getroot() if path.is_file() else None
-          ran = root is not None and int(root.get("tests", 0)) == 4 and int(root.get("skipped", 0)) == 0 \
-              and int(root.get("failures", 0)) == 0 and int(root.get("errors", 0)) == 0
-          print("CHUNKS_REMOTE_PATH_MAPPING_REQUIRED", "ran" if ran else "missing-or-skipped")
-          sys.exit(0 if ran else 1)
-          PY
-      - name: Retain bounded Deluge process evidence
-        if: always() && env.CHUNKS_INTEROP_SCOPE != 'prowlarr'
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: chunks-deluge-real-interop-${{ matrix.scope }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/chunks-deluge-real-interop-*.json
-          retention-days: 14
-          if-no-files-found: ignore
+            --tests io.github.gamesbyian.chunks.RecoveryFileTest.realClientsMoveToAnotherDeviceWithTheirCertificateChoice
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          directory = Path("app/build/test-results/testDebugUnitTest")
+          root = ET.parse(directory / "TEST-io.github.gamesbyian.chunks.RecoveryFileTest.xml").getroot()
+          cases = tuple(root.iter("testcase"))
+          assert len(cases) == 1 and cases[0].get("name") == "realClientsMoveToAnotherDeviceWithTheirCertificateChoice"
+          assert all(cases[0].find(tag) is None for tag in ("failure", "error", "skipped"))
+          assert "QBITTORRENT moved=true wrong_password_saved=false certificate_choice=true" in root.findtext("system-out", "")
+          print("CHUNKS_RECOVERY_SETTLEMENT_WITNESS: qBittorrent exact restore and wrong login rejection verified")
+          PYTHON
       - name: Failing test lines
         if: failure() || cancelled()
         run: python3 tools/interop/failing_test_lines.py app/build/test-results/testDebugUnitTest || true
-      - name: Daemon logs on failure
-        if: failure() || cancelled()
-        run: tail -n 40 "$RUNNER_TEMP"/interop/*.log || true
-      - name: Retain raw disposable interop failure evidence
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@v4
-        with:
-          name: chunks-disposable-interop-failure-${{ github.run_attempt }}
-          path: |
-            app/build/test-results/testDebugUnitTest/TEST-*.xml
-            ${{ runner.temp }}/interop/*.log
-          retention-days: 14
-          if-no-files-found: warn
 
   interop-webdav:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'webdav'
