@@ -148,6 +148,10 @@ internal object OwnedMediaStoreCopyRemoval {
     fun status(context: Context, operationId: String): Result? {
         val recorded = attempts(context, operationId)
             ?: return Result(Outcome.UNCERTAIN, "The removal record for this copy couldn't be read.")
+        return status(context, operationId, recorded)
+    }
+
+    private fun status(context: Context, operationId: String, recorded: List<Attempt>): Result? {
         val sent = recorded.lastOrNull { it.state != AttemptState.PREPARED } ?: return null
         val evidence = OwnedMediaStorePublicationJournal.readEvidence(context, operationId)
         if (!matchesReceipt(recorded, evidence))
@@ -199,7 +203,7 @@ internal object OwnedMediaStoreCopyRemoval {
         val recorded = attempts(context, operationId)
             ?: return Review.Blocked("The removal record for this copy couldn't be read.")
         if (recorded.any { it.state != AttemptState.PREPARED }) {
-            when (status(context, operationId)?.outcome) {
+            when (status(context, operationId, recorded)?.outcome) {
                 Outcome.REMOVED -> return Review.Blocked("This copy was already removed.")
                 Outcome.UNCERTAIN, null ->
                     return Review.Blocked("An earlier removal isn't confirmed yet. Check this copy again first.")
@@ -231,8 +235,11 @@ internal object OwnedMediaStoreCopyRemoval {
 
     /** Explicit, already-confirmed removal of the reviewed copy only. */
     @Synchronized fun remove(context: Context, target: Reviewed, transferSavePaths: List<String>?,
-               beforeRequest: () -> Unit = {}): Result {
-        val fresh = review(context, target.operationId, transferSavePaths)
+               current: () -> Boolean = { true }, beforeRequest: () -> Unit = {}): Result {
+        val stopped = Result(Outcome.BLOCKED, "The removal review ended. Nothing was removed.")
+        if (!current()) return stopped
+        val fresh = review(context, target.operationId, transferSavePaths) { !current() }
+        if (!current()) return stopped
         if (fresh !is Review.Ready) return Result(Outcome.BLOCKED, (fresh as Review.Blocked).reason)
         val now = fresh.target
         if (now.uri != target.uri || now.name != target.name || now.sizeBytes != target.sizeBytes ||
@@ -252,9 +259,14 @@ internal object OwnedMediaStoreCopyRemoval {
                 record.append("$VERSION\tINTENT\t${target.operationId}\t${target.uri}\t" +
                     "${target.sizeBytes}\t${target.dateModified}")
                 beforeRequest()
+                if (!current()) return stopped
                 record.append("$VERSION\tREQUESTED")
             } catch (_: Exception) {
                 return Result(Outcome.BLOCKED, "Chunks couldn't record this removal first, so nothing was removed.")
+            }
+            if (!current()) {
+                runCatching { record.append("$VERSION\tANSWERED\t0") }
+                return stopped
             }
             val count = try {
                 val id = ContentUris.parseId(target.uri)

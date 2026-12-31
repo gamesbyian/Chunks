@@ -90,8 +90,10 @@ internal object DownloadsCleanupBatch {
                remove: (OwnedMediaStoreCopyRemoval.Reviewed) -> OwnedMediaStoreCopyRemoval.Result): List<Removed> {
         var stopped = false
         return targets.map { target ->
-            if (stopped || !current()) Removed(target, null)
-            else Removed(target, remove(target).also { stopped = it.outcome == Outcome.UNCERTAIN })
+            if (stopped || !current()) {
+                stopped = true
+                Removed(target, null)
+            } else Removed(target, remove(target).also { stopped = it.outcome == Outcome.UNCERTAIN })
         }
     }
 
@@ -156,7 +158,7 @@ internal fun DownloadsCleanupBatchPanel(busyElsewhere: Boolean, setBusy: (Boolea
         val outcome = withContext(Dispatchers.IO) {
             val before = DownloadsSpaceChange.sample()
             val removed = DownloadsCleanupBatch.remove(found.ready, live) {
-                OwnedMediaStoreCopyRemoval.remove(context, it, DownloadsPublicationHistory.localSavePaths())
+                OwnedMediaStoreCopyRemoval.remove(context, it, DownloadsPublicationHistory.localSavePaths(), current = live)
             }
             DownloadsCleanupBatch.report(removed, DownloadsSpaceChange.describe(before, DownloadsSpaceChange.sample(), "Downloads"))
         }

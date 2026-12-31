@@ -349,7 +349,10 @@ internal fun DownloadsPublicationHistoryPanel(modifier: Modifier = Modifier) {
                                             val result = withContext(Dispatchers.IO) {
                                                 val paths = DownloadsPublicationHistory.localSavePaths()
                                                 val before = DownloadsSpaceChange.sample()
-                                                val removed = OwnedMediaStoreCopyRemoval.remove(context, target, paths)
+                                                val task = currentCoroutineContext()
+                                                val removed = OwnedMediaStoreCopyRemoval.remove(context, target, paths, current = {
+                                                    task.isActive && owner.current()
+                                                })
                                                 DownloadsSpaceChange.report(removed, before, DownloadsSpaceChange.sample())
                                             }
                                             removalReview = null

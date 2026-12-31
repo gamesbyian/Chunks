@@ -159,6 +159,16 @@ class OwnedMediaStoreCopyRemovalInstrumentedTest {
             assertTrue(present(target.uri))
             assertArrayEquals(bytes, bytesOf(target.uri))
             assertEquals(emptyList<Any>(), OwnedMediaStoreCopyRemoval.attempts(context, target.operationId))
+
+            var active = true
+            val revoked = OwnedMediaStoreCopyRemoval.remove(context, reviewed, emptyList(), current = { active }) {
+                active = false
+            }
+            assertEquals(Outcome.BLOCKED, revoked.outcome)
+            assertTrue(present(target.uri))
+            assertArrayEquals(bytes, bytesOf(target.uri))
+            val attempt = requireNotNull(OwnedMediaStoreCopyRemoval.attempts(context, target.operationId)).single()
+            assertEquals(OwnedMediaStoreCopyRemoval.AttemptState.PREPARED, attempt.state)
         } finally {
             cleanup(target.uri)
         }
