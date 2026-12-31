@@ -2,9 +2,9 @@ package io.github.gamesbyian.chunks.discovery
 
 import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.HomeServices
+import io.github.gamesbyian.chunks.IncompletePinnedBody
 import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
-import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkResult
 import io.github.gamesbyian.chunks.TorrentLinkRoute
 import io.github.gamesbyian.chunks.TorrentLinkTransport
@@ -12,10 +12,10 @@ import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
 import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.create.snapshotDigest
 import io.github.gamesbyian.chunks.defaultTorrentLinkRoute
+import io.github.gamesbyian.chunks.requireCompleteBody
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.IOException
 import java.net.InetAddress
-import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
 
@@ -36,20 +36,21 @@ sealed class FeedFetch {
  * explicitly saved feed sign-in stays on its HTTPS origin. Messages never contain the
  * feed address or its query (which may hold a passkey).
  */
-class DiscoveryFeedFetcher internal constructor(
+class DiscoveryFeedFetcher private constructor(
     private val gate: DiscoveryGate,
-    private val resolve: (String) -> List<InetAddress>,
-    private val transport: TorrentLinkTransport,
-    private val clock: () -> Long,
+    private val feed: TorrentLinkRoute,
+    private val indexers: TorrentLinkRoute? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
     private val maxRedirects: Int = 5,
-    private val timeoutMs: Int = 15_000,
-    private val indexers: DiscoveryFeedFetcher? = null
+    private val timeoutMs: Int = 15_000
 ) {
-    private constructor(gate: DiscoveryGate, route: TorrentLinkRoute, indexers: DiscoveryFeedFetcher? = null) :
-        this(gate, route.resolve, route.transport, System::currentTimeMillis, indexers = indexers)
+    internal constructor(
+        gate: DiscoveryGate, resolve: (String) -> List<InetAddress>, transport: TorrentLinkTransport,
+        clock: () -> Long, maxRedirects: Int = 5, timeoutMs: Int = 15_000
+    ) : this(gate, TorrentLinkRoute(resolve, transport), clock = clock,
+        maxRedirects = maxRedirects, timeoutMs = timeoutMs)
 
-    constructor(gate: DiscoveryGate) : this(gate, feedRoute(WebTraffic.DISCOVERY),
-        DiscoveryFeedFetcher(gate, feedRoute(WebTraffic.INDEXERS)))
+    constructor(gate: DiscoveryGate) : this(gate, feedRoute(WebTraffic.DISCOVERY), feedRoute(WebTraffic.INDEXERS))
 
     fun refresh(feedUrl: String): FeedFetch {
         val ticket = gate.begin() ?: return FeedFetch.Stopped
@@ -61,8 +62,7 @@ class DiscoveryFeedFetcher internal constructor(
         active: () -> Boolean = { true }
     ): FeedFetch {
         // Use the saved source kind for the entire redirect chain, never an untrusted URL parameter.
-        if (source?.kind == FeedSubscription.Kind.TORZNAB && indexers != null)
-            return indexers.refresh(feedUrl, ticket, source, active)
+        val route = if (source?.kind == FeedSubscription.Kind.TORZNAB) indexers ?: feed else feed
         fun current() = active() && gate.stillAllowed(ticket)
         if (!current()) return FeedFetch.Stopped
         val start = when (val check = TorrentLinkCheck.inspect(feedUrl)) {
@@ -99,7 +99,7 @@ class DiscoveryFeedFetcher internal constructor(
                 expectedSnapshot = digest
             }
             val host = hop.uri.host ?: return FeedFetch.Refused(UNEXPECTED)
-            val addresses = try { resolve(host) } catch (_: UnknownHostException) {
+            val addresses = try { route.resolve(host) } catch (_: UnknownHostException) {
                 return FeedFetch.Refused(NO_HOST)
             } catch (_: SecurityException) { return FeedFetch.Refused(OFFLINE) }
             if (addresses.isEmpty()) return FeedFetch.Refused(NO_HOST)
@@ -108,7 +108,9 @@ class DiscoveryFeedFetcher internal constructor(
             if (!current()) return FeedFetch.Stopped
             if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
             try {
-                transport.getSigned(uri, addresses, timeoutMs, headers) { current() && !expired() }.use { response ->
+                route.transport.getSigned(uri, addresses, timeoutMs, headers) { current() && !expired() }.use { response ->
+                    if (!current()) return FeedFetch.Stopped
+                    if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
                     when (response.status) {
                         in 300..399 -> {
                             val location = response.header("Location") ?: return FeedFetch.Refused(UNEXPECTED)
@@ -122,11 +124,13 @@ class DiscoveryFeedFetcher internal constructor(
                         404, 410 -> return FeedFetch.Refused(NOT_FOUND)
                         429, in 500..599 -> return FeedFetch.Refused(BUSY)
                         200 -> {
-                            val bytes = read(response) ?: return FeedFetch.Refused(FeedParser.TOO_LARGE)
-                            if (!current()) return FeedFetch.Stopped
+                            val bytes = response.requireCompleteBody(FeedParser.MAX_BYTES) { current() && !expired() }
                             if (expectedSnapshot != null && sha256(bytes) != expectedSnapshot)
                                 return FeedFetch.Refused(SNAPSHOT_CHANGED)
-                            return when (val parsed = FeedParser.parse(bytes)) {
+                            val parsed = FeedParser.parse(bytes)
+                            if (!current()) return FeedFetch.Stopped
+                            if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
+                            return when (parsed) {
                                 is FeedParse.Parsed -> FeedFetch.Fetched(parsed, clock())
                                 is FeedParse.Refused -> FeedFetch.Refused(parsed.message)
                             }
@@ -142,10 +146,16 @@ class DiscoveryFeedFetcher internal constructor(
                     TorrentLinkResult.PROXY -> PROXY
                     else -> UNEXPECTED
                 })
-            } catch (_: SocketTimeoutException) { return FeedFetch.Refused(TIMEOUT)
-            } catch (_: java.io.InterruptedIOException) { return FeedFetch.Refused(TIMEOUT)
-            } catch (_: UnknownHostException) { return FeedFetch.Refused(NO_HOST)
-            } catch (_: IOException) { return FeedFetch.Refused(OFFLINE) }
+            } catch (failure: IOException) {
+                if (!current()) return FeedFetch.Stopped
+                if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
+                return FeedFetch.Refused(when (failure) {
+                    is IncompletePinnedBody -> if (failure.exceedsLimit) FeedParser.TOO_LARGE else UNEXPECTED
+                    is java.io.InterruptedIOException -> TIMEOUT
+                    is UnknownHostException -> NO_HOST
+                    else -> OFFLINE
+                })
+            }
         }
         return FeedFetch.Refused(TOO_MANY_REDIRECTS)
     }
@@ -155,25 +165,6 @@ class DiscoveryFeedFetcher internal constructor(
         val host = u.host?.lowercase(java.util.Locale.ROOT) ?: return null
         val port = if (u.port >= 0) u.port else if (scheme == "https") 443 else if (scheme == "http") 80 else -1
         return "$scheme://$host:$port"
-    }
-
-    /** Null when the reply exceeds the feed bound. */
-    private fun read(response: TorrentLinkHop): ByteArray? {
-        if (response.contentLength > FeedParser.MAX_BYTES) return null
-        val out = java.io.ByteArrayOutputStream()
-        response.body().use { input ->
-            val buffer = ByteArray(16 * 1024)
-            var emptyReads = 0
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                if (n == 0) { if (++emptyReads > 16) throw IOException("no progress"); continue }
-                emptyReads = 0
-                if (out.size() + n > FeedParser.MAX_BYTES) return null
-                out.write(buffer, 0, n)
-            }
-        }
-        return out.toByteArray()
     }
 
     private fun feedProblem(message: String) = when (message) {
@@ -186,7 +177,7 @@ class DiscoveryFeedFetcher internal constructor(
         private fun feedRoute(traffic: WebTraffic) = defaultTorrentLinkRoute(traffic, HomeServices.Use.SOURCES)
 
         internal fun watch(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate, feedRoute(WebTraffic.WATCH_FEEDS),
-            DiscoveryFeedFetcher(gate, feedRoute(WebTraffic.WATCH_INDEXERS)))
+            feedRoute(WebTraffic.WATCH_INDEXERS))
 
         internal fun intake(gate: DiscoveryGate) = DiscoveryFeedFetcher(gate, feedRoute(WebTraffic.INTAKE_FEEDS))
 
