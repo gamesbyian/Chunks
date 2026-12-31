@@ -26,6 +26,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -131,6 +132,9 @@ class SaveFileTest {
             assertEquals("cloud places are offered too", false, asked.intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
             rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked.intent, result, data) }
             rule.waitForIdle()
+            rule.runOnUiThread {
+                assertFalse(rule.activity.activityResultRegistry.dispatchResult(asked.requestCode, Activity.RESULT_CANCELED, null))
+            }
         }
         answer(Activity.RESULT_CANCELED, null)
         rule.onNodeWithText("Not saved.").assertIsDisplayed()

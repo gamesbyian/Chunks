@@ -105,7 +105,8 @@ internal object SensitiveActionConfirmation {
         launcher = registry.register(requestKey, ActivityResultContracts.StartActivityForResult()) { result ->
             val active = launcher ?: return@register
             launcher = null
-            active.unregister()
+            // ActivityResultRegistry removes the in-flight code after this callback.
+            activity.mainExecutor.execute(active::unregister)
             val passed = result.resultCode == Activity.RESULT_OK && !activity.isDestroyed &&
                 TransferDeviceAuthenticator.hasSecureLock(activity)
             if (passed) open.forEach { scope -> session.beginUnlock(scope)?.let { session.finishUnlock(it, true) } }

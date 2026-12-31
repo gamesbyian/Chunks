@@ -96,7 +96,9 @@ internal object SaveFile {
         val resolver = activity.applicationContext.contentResolver
         var launcher: ActivityResultLauncher<String>? = null
         val registered = activity.activityResultRegistry.register(wanted.resultKey, ActivityResultContracts.CreateDocument(wanted.mime)) { uri ->
-            launcher?.unregister()
+            // AndroidX clears the in-flight request code after the callback returns.
+            // Posting also handles delivery from a restored result during register().
+            activity.mainExecutor.execute { launcher?.unregister() }
             if (active !== wanted || wanted.owner.get() !== activity) return@register
             if (uri == null) finish(wanted.name, "Not saved.")
             else {
@@ -108,8 +110,7 @@ internal object SaveFile {
                 }
             }
         }
-        // The ActivityResultRegistry may have delivered a result synchronously during recreation.
-        if (active === wanted) launcher = registered else registered.unregister()
+        launcher = registered
         return registered
     }
 
