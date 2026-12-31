@@ -17,6 +17,29 @@ class WeeklyTransferReviewTest {
         "Example", "Example", 5, 0, false, null, null, null)
     private val snapshot = EnvironmentTransferSnapshot(local, EnvironmentAvailability.LIVE, true, now, listOf(stopped))
 
+    private fun change(before: WeeklyTransferReview?, after: WeeklyTransferReview?, current: () -> Boolean): Boolean =
+        WeeklyTransferReview.replace(context, listOfNotNull(before), listOfNotNull(after), current)
+
+    @Test fun firstDueOfferUsesOneCountForRulesWithTheSameFilter() {
+        var reads = 0
+        val observed = snapshot.copy(transfers = object : AbstractList<UnifiedTransferObservation>() {
+            override val size = 1
+            override fun get(index: Int): UnifiedTransferObservation {
+                require(index == 0)
+                reads++
+                return stopped
+            }
+        })
+        reads = 0 // Exclude the snapshot constructor's validation.
+        val rules = listOf(rule.copy(minimum = 2), rule, rule.copy(filter = UnifiedTransferFilter.TRACKER_ERROR))
+        val offer = requireNotNull(WeeklyTransferReview.firstOffer(rules, observed, now))
+        assertEquals(rule, offer.rule)
+        assertEquals(1, offer.index)
+        assertEquals(1, offer.count)
+        assertEquals(now + 15_001, offer.expiresAt)
+        assertEquals(1, reads)
+    }
+
     @Test fun sameDayFreshLocalOnlyAndNoMissedWeekReplay() {
         assertEquals(1, rule.matches(snapshot, now))
         assertNull(rule.copy(minimum = 2).matches(snapshot, now))
@@ -34,8 +57,8 @@ class WeeklyTransferReviewTest {
     @Test fun requiresAnObservationAtOrAfterTheSelectedMinuteAndUsesTheTransfersFilter() {
         val start = 4 * WeeklyTransferReview.DAY + 13 * 3600000L
         val due = rule.copy(startMinute = 780, filter = UnifiedTransferFilter.TRANSFERRING)
-        assertTrue(WeeklyTransferReview.change(context, null, due) { true })
-        val restored = requireNotNull(WeeklyTransferReview.read(context))
+        assertTrue(change(null, due) { true })
+        val restored = requireNotNull(WeeklyTransferReview.readAll(context).singleOrNull())
         assertEquals("13:00", restored.time)
         fun sample(at: Long) = snapshot.copy(observedAtEpochMillis = at,
             transfers = listOf(stopped.copy(started = true, uploadBytesPerSecond = 1)))
@@ -55,8 +78,8 @@ class WeeklyTransferReviewTest {
         assertNull(due.matches(fresh, end))
         val old = (0L..15L).fold(due) { current, week -> current.decide(4 + 7 * week, week % 2 == 0L) }
         val edited = old.copy(filter = UnifiedTransferFilter.COMPLETE)
-        assertTrue(WeeklyTransferReview.change(context, null, edited) { true })
-        val restored = requireNotNull(WeeklyTransferReview.read(context))
+        assertTrue(change(null, edited) { true })
+        val restored = requireNotNull(WeeklyTransferReview.readAll(context).singleOrNull())
         assertEquals(edited, restored)
         assertEquals("00:00", restored.until)
         assertEquals(14, restored.history.size)
@@ -80,51 +103,51 @@ class WeeklyTransferReviewTest {
             it.writeLong(4)
         }
         val legacy = rule.copy(handled = 4)
-        assertEquals(legacy, store.read(context))
+        assertEquals(legacy, store.readAll(context).singleOrNull())
         val paused = legacy.copy(paused = true)
-        assertTrue(store.change(context, legacy, paused) { true })
+        assertTrue(change(legacy, paused) { true })
         val edited = paused.copy(days = setOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.SUNDAY))
-        assertTrue(store.change(context, paused, edited) { true })
-        assertFalse(store.change(context, paused, legacy) { true })
+        assertTrue(change(paused, edited) { true })
+        assertFalse(change(paused, legacy) { true })
         val tomorrow = now + store.DAY
         val fresh = snapshot.copy(observedAtEpochMillis = tomorrow)
-        val restored = requireNotNull(store.read(context))
+        val restored = requireNotNull(store.readAll(context).singleOrNull())
         assertEquals(edited, restored)
         assertNull(restored.matches(fresh, tomorrow))
         val resumed = restored.copy(paused = false)
-        assertTrue(store.change(context, restored, resumed) { true })
+        assertTrue(change(restored, resumed) { true })
         assertNull(resumed.matches(snapshot, now))
         assertEquals(1, resumed.matches(fresh, tomorrow))
     }
 
     @Test fun persistedDismissalDoesNotClaimAnotherWeekOrOverwriteRevocation() {
         val store = WeeklyTransferReview
-        assertTrue(store.change(context, null, rule) { true })
-        assertEquals(rule, store.read(context))
+        assertTrue(change(null, rule) { true })
+        assertEquals(rule, store.readAll(context).singleOrNull())
         val handled = rule.copy(handled = 4)
-        assertFalse(store.change(context, rule, handled) { false })
-        assertTrue(store.change(context, rule, handled) { true })
-        val restored = requireNotNull(store.read(context))
+        assertFalse(change(rule, handled) { false })
+        assertTrue(change(rule, handled) { true })
+        val restored = requireNotNull(store.readAll(context).singleOrNull())
         assertNull(restored.matches(snapshot, now))
         val next = now + 7 * WeeklyTransferReview.DAY
         assertEquals(1, restored.matches(snapshot.copy(observedAtEpochMillis = next), next))
-        assertTrue(store.change(context, handled, null) { true })
-        assertFalse(store.change(context, handled, handled.copy(handled = 11)) { true })
-        assertNull(store.read(context))
+        assertTrue(change(handled, null) { true })
+        assertFalse(change(handled, handled.copy(handled = 11)) { true })
+        assertNull(store.readAll(context).singleOrNull())
     }
 
     @Test fun revocationAfterEncodingLeavesThePreviousRecordByteForByte() {
         val store = WeeklyTransferReview
         val file = java.io.File(context.noBackupFilesDir, "weekly-transfer-review")
-        assertTrue(store.change(context, null, rule) { true })
+        assertTrue(change(null, rule) { true })
         val stored = file.readBytes()
         var checks = 0
         assertThrows(IllegalStateException::class.java) {
-            store.change(context, rule, rule.copy(paused = true)) { ++checks == 1 }
+            change(rule, rule.copy(paused = true)) { ++checks == 1 }
         }
         assertEquals(2, checks)
         assertArrayEquals(stored, file.readBytes())
-        assertEquals(rule, store.read(context))
+        assertEquals(rule, store.readAll(context).singleOrNull())
     }
 
     @Test fun simultaneousReviewsKeepSeparateClaimsAndRejectStaleWholeListEdits() {
