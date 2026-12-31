@@ -25,7 +25,9 @@ internal class LocalPieceLayoutEvidence private constructor(
                 pieceLength <= 0 || layout.fileOffsets.size != count || layout.padFiles.size != count) return null
             val shared = BitSet(pieces)
             val payload = LongArray(pieces)
-            val selectedPayload = LongArray(pieces)
+            val hasSkippedPayload = (0 until count).any { !layout.padFiles[it] && layout.fileSizes[it] > 0 && !selected(it) }
+            // The ordinary all-wanted layout uses the same bytes for both facts.
+            val selectedPayload = if (hasSkippedPayload) LongArray(pieces) else payload
             var previousEnd = 0L
             var previousPayloadPiece = -1L
             for (file in 0 until count) {
@@ -40,7 +42,7 @@ internal class LocalPieceLayoutEvidence private constructor(
                 // Ordered, disjoint real files can share only the previous file's final piece.
                 if (first == previousPayloadPiece) shared.set(first.toInt())
                 previousPayloadPiece = last
-                val include = selected(file)
+                val include = hasSkippedPayload && selected(file)
                 // Nonoverlapping files touch at most file count + piece count spans.
                 // Count only real bytes, even at a shared boundary or a padded v2 tail.
                 var remaining = bytes
