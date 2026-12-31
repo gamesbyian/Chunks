@@ -19,6 +19,9 @@ internal class SnapshotRemoteDefinitionRestore(
     private val admitWrite: () -> Boolean,
     private val settleWrite: () -> Unit
 ) {
+    private val journalTarget by lazy {
+        fingerprint("chunks-rtorrent-snapshot-account-v1:" + remote.addAccountScope())
+    }
     enum class Outcome { VERIFIED, OBSERVED_STOPPED, STALE, BLOCKED, UNCERTAIN }
 
     /**
@@ -111,10 +114,7 @@ internal class SnapshotRemoteDefinitionRestore(
         if (!confirmed || review.owner !== this || review.recoveryOnly || !stillCurrent() || !authenticated())
             return Outcome.STALE
         val journal = readOrNull { open(review, existingOnly = false) } ?: return Outcome.BLOCKED
-        val entry = journal.entries().single()
-        if (entry.phase != SnapshotRestoreJournalV1.Phase.REVIEW &&
-            (entry.phase != SnapshotRestoreJournalV1.Phase.READY ||
-                entry.placeFingerprint != placeKey(review))) return Outcome.BLOCKED
+        val entry = readyEntry(journal, review) ?: return Outcome.BLOCKED
 
         var admitted = false
         var enteredLoad = false
@@ -125,9 +125,7 @@ internal class SnapshotRemoteDefinitionRestore(
                     useRemoteDefault = review.serverDefault,
                     beforeLoad = {
                         // Hidden jobs must never become restore candidates.
-                        val destinationVerified = if (review.serverDefault)
-                            remote.defaultDirectory() == review.place
-                        else SnapshotRemotePlaceProbe.confirm(review.place, remote::browseDirectories)
+                        val destinationVerified = placeStillAvailable(review)
                         check(remote.listCompleteSessionTransfers().restoreInventory()?.hashes == review.frozenHashes &&
                             destinationVerified && stillCurrent() && authenticated())
                         check(admitWrite())
@@ -157,6 +155,37 @@ internal class SnapshotRemoteDefinitionRestore(
             if (admitted) settleWrite()
         }
     }
+
+    /** Reuse the reviewed definition. The batch supplies the freshly compared complete inventory. */
+    internal suspend fun refreshForBatch(review: Review, expected: SnapshotTargetInventory): Review? = readOrNull {
+        if (review.owner !== this || review.recoveryOnly || review.hash in expected.hashes ||
+            !stillCurrent() || !authenticated() ||
+            remote.probe().advertisedMethods?.contains("load.raw_verbose") != true ||
+            !placeStillAvailable(review) || !stillCurrent() || !authenticated()) return@readOrNull null
+        Review(this@SnapshotRemoteDefinitionRestore, review.journalIdentity, review.original,
+            expected.hashes, review.plan, review.expectedDirectory, recoveryOnly = false)
+    }
+
+    internal suspend fun allJournalsReady(reviews: List<Review>, existingOnly: Boolean): Boolean =
+        readOrNull {
+            withContext(Dispatchers.IO) {
+                reviews.all { review ->
+                    review.owner === this@SnapshotRemoteDefinitionRestore &&
+                        readyEntry(openJournal(review, existingOnly), review) != null
+                }
+            }
+        } == true
+
+    private suspend fun placeStillAvailable(review: Review): Boolean =
+        if (review.serverDefault) remote.defaultDirectory() == review.place
+        else SnapshotRemotePlaceProbe.confirm(review.place, remote::browseDirectories)
+
+    private fun readyEntry(journal: SnapshotRestoreJournalV1, review: Review): SnapshotRestoreJournalV1.Entry? =
+        journal.entries().singleOrNull()?.takeIf {
+            it.infoHashV1 == review.hash &&
+                (it.phase == SnapshotRestoreJournalV1.Phase.REVIEW ||
+                    (it.phase == SnapshotRestoreJournalV1.Phase.READY && it.placeFingerprint == placeKey(review)))
+        }
 
     /**
      * Read-only multi-item recovery for *one current authenticated account* and
@@ -284,11 +313,13 @@ internal class SnapshotRemoteDefinitionRestore(
         }
     }
 
-    private suspend fun open(review: Review, existingOnly: Boolean) = withContext(Dispatchers.IO) {
-        val target = fingerprint("chunks-rtorrent-snapshot-account-v1:" + remote.addAccountScope())
+    private suspend fun open(review: Review, existingOnly: Boolean) =
+        withContext(Dispatchers.IO) { openJournal(review, existingOnly) }
+
+    private fun openJournal(review: Review, existingOnly: Boolean): SnapshotRestoreJournalV1 {
         val hashes = listOf(review.hash)
-        if (existingOnly) SnapshotRestoreJournalV1.openExisting(store, review.journalIdentity, target, hashes)
-        else SnapshotRestoreJournalV1.open(store, review.journalIdentity, target, hashes)
+        return if (existingOnly) SnapshotRestoreJournalV1.openExisting(store, review.journalIdentity, journalTarget, hashes)
+        else SnapshotRestoreJournalV1.open(store, review.journalIdentity, journalTarget, hashes)
     }
 
     private fun authenticated(): Boolean =

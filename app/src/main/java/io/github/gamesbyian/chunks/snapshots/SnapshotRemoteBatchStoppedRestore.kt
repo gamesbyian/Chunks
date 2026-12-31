@@ -2,11 +2,8 @@ package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
-import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * One explicitly approved set of missing v1 definitions, each restored STOPPED
@@ -25,7 +22,7 @@ import kotlinx.coroutines.withContext
  */
 internal class SnapshotRemoteBatchStoppedRestore(
     private val remote: RTorrentRemote,
-    private val store: SnapshotRestoreJournalV1.Store,
+    store: SnapshotRestoreJournalV1.Store,
     private val stillCurrent: () -> Boolean,
     private val admitBatch: () -> Boolean,
     private val settleBatch: () -> Unit
@@ -57,10 +54,8 @@ internal class SnapshotRemoteBatchStoppedRestore(
     /** Process-local consent draft, never serialized or copied. */
     class Draft internal constructor(
         internal val owner: SnapshotRemoteBatchStoppedRestore,
-        internal val archive: SnapshotManifestV1.Verified,
         internal val frozenHashes: Set<String>,
         internal val scope: String,
-        internal val selectedPlace: String?,
         internal val frozen: List<SnapshotRemoteDefinitionRestore.Review>
     ) {
         val count: Int get() = frozen.size
@@ -108,20 +103,12 @@ internal class SnapshotRemoteBatchStoppedRestore(
 
         // Reject known pending writes ANYWHERE in the proposed set before
         // submitting item one. Opening absent journals only creates REVIEW.
-        val target = accountKey(scope)
-        withContext(Dispatchers.IO) {
-            for (review in reviews) {
-                val journal = SnapshotRestoreJournalV1.open(
-                    store, review.journalIdentity, target, listOf(review.hash))
-                if (!safeJournal(journal, review)) return@withContext false
-            }
-            true
-        }.takeIf { it } ?: return@readOrNull null
+        if (!one.allJournalsReady(reviews, existingOnly = false)) return@readOrNull null
 
         if (!stillCurrent() || !authenticated() || remote.addAccountScope() != scope ||
-            currentRoster() != initial) return@readOrNull null
+            currentRoster()?.hashes != initial) return@readOrNull null
         Draft(this@SnapshotRemoteBatchStoppedRestore,
-            archive, initial, scope, selectedPlace, reviews)
+            initial, scope, reviews)
     }
 
     /**
@@ -141,18 +128,8 @@ internal class SnapshotRemoteBatchStoppedRestore(
                 remote.addAccountScope() != draft.scope) return refuse(Stop.STALE)
 
             val current = readOrNull { currentRoster() } ?: return refuse(Stop.STALE)
-            if (current != draft.frozenHashes) return refuse(Stop.SESSION_CHANGED)
-            val target = accountKey(draft.scope)
-            val journalsOk = readOrNull {
-                withContext(Dispatchers.IO) {
-                    draft.frozen.all { review ->
-                        val journal = SnapshotRestoreJournalV1.openExisting(
-                            store, review.journalIdentity, target, listOf(review.hash))
-                        safeJournal(journal, review)
-                    }
-                }
-            } ?: false
-            if (!journalsOk) return refuse(Stop.JOURNAL_BLOCKED)
+            if (current.hashes != draft.frozenHashes) return refuse(Stop.SESSION_CHANGED)
+            if (!one.allJournalsReady(draft.frozen, existingOnly = true)) return refuse(Stop.JOURNAL_BLOCKED)
 
             // The same global mutation gate used by ordinary Add is acquired
             // ONCE and remains held through every constituent verified Add.
@@ -161,7 +138,7 @@ internal class SnapshotRemoteBatchStoppedRestore(
             if (!admitBatch()) return refuse(Stop.LEASE_UNAVAILABLE)
             batchLease.set(true)
             try {
-                val expected = current.toMutableSet()
+                val expected = current.hashes.toMutableSet()
                 var verified = 0
                 for (original in draft.frozen) {
                     if (!stillCurrent() || !authenticated() ||
@@ -169,18 +146,11 @@ internal class SnapshotRemoteBatchStoppedRestore(
                         return refuse(Stop.STALE, verified, original.hash)
                     val before = readOrNull { currentRoster() }
                         ?: return refuse(Stop.SESSION_CHANGED, verified, original.hash)
-                    if (before != expected)
+                    if (before.hashes != expected)
                         return refuse(Stop.SESSION_CHANGED, verified, original.hash)
 
-                    val fresh = readOrNull {
-                        one.review(draft.archive, original.hash, expected.toList(),
-                            recoveryOnly = false, selectedPlace = draft.selectedPlace)
-                    } ?: return refuse(Stop.STALE, verified, original.hash)
-                    if (fresh.place != original.place ||
-                        fresh.serverDefault != original.serverDefault ||
-                        fresh.name != original.name ||
-                        fresh.journalIdentity != original.journalIdentity)
-                        return refuse(Stop.STALE, verified, original.hash)
+                    val fresh = one.refreshForBatch(original, before)
+                        ?: return refuse(Stop.STALE, verified, original.hash)
 
                     val outcome = readOrNull { one.restore(fresh, confirmed = true) }
                         ?: return refuse(Stop.UNVERIFIED_WRITE, verified, original.hash)
@@ -197,7 +167,7 @@ internal class SnapshotRemoteBatchStoppedRestore(
                     expected += original.hash
                     val after = readOrNull { currentRoster() }
                         ?: return refuse(Stop.SESSION_CHANGED, verified, original.hash)
-                    if (after != expected)
+                    if (after.hashes != expected)
                         return refuse(Stop.SESSION_CHANGED, verified, original.hash)
                 }
                 return Result(total, verified, null, null)
@@ -212,32 +182,11 @@ internal class SnapshotRemoteBatchStoppedRestore(
         }
     }
 
-    private suspend fun currentRoster(): Set<String>? =
-        SnapshotTargetInventory.read(remote.listCompleteSessionTransfers()) { it.hash }?.hashes
-
-    private fun safeJournal(
-        journal: SnapshotRestoreJournalV1,
-        review: SnapshotRemoteDefinitionRestore.Review
-    ): Boolean {
-        val entry = journal.entries().singleOrNull() ?: return false
-        if (entry.infoHashV1 != review.hash) return false
-        return entry.phase == SnapshotRestoreJournalV1.Phase.REVIEW ||
-            (entry.phase == SnapshotRestoreJournalV1.Phase.READY &&
-                entry.placeFingerprint == placeKey(review))
-    }
-
-    private fun placeKey(review: SnapshotRemoteDefinitionRestore.Review) = digest(
-        (if (review.serverDefault) "chunks-rtorrent-snapshot-default-v1:"
-         else "chunks-rtorrent-snapshot-selected-v1:") + review.place)
-
-    private fun accountKey(scope: String) =
-        digest("chunks-rtorrent-snapshot-account-v1:" + scope)
+    private suspend fun currentRoster(): SnapshotTargetInventory? =
+        SnapshotTargetInventory.read(remote.listCompleteSessionTransfers()) { it.hash }
 
     private fun authenticated() =
         remote.readAuthenticationEvidence() == RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED
-
-    private fun digest(value: String) =
-        SnapshotArchiveV1.digest(value.toByteArray(Charsets.UTF_8))
 
     private suspend fun <T> readOrNull(read: suspend () -> T): T? = try {
         read()
