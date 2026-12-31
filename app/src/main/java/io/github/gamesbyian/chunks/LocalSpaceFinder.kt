@@ -1,7 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.system.Os
-import android.system.OsConstants
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,8 +28,6 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -45,33 +41,37 @@ internal object LocalSpaceFinder {
     private const val MAX_FILES = 50_000
     const val LISTED = 50
 
-    /** One file's own record on disk. */
-    data class Seen(val device: Long, val inode: Long, val bytes: Long, val links: Long)
+    sealed interface FileObservation {
+        data object Missing : FileObservation
+        data object Unmeasured : FileObservation
+    }
 
-    data class Job(val status: LocalTransferStatus, val files: List<File>)
+    /** One file's own record on disk. */
+    data class Seen(val device: Long, val inode: Long, val bytes: Long, val links: Long) : FileObservation
+
+    data class Job(val status: LocalTransferStatus, val files: List<File>, val complete: Boolean = true)
 
     /** [frees] counts only blocks no other name or listed transfer holds. Null when a file could not be measured. */
     data class Found(val status: LocalTransferStatus, val frees: Long?, val stays: Long, val alsoUsedBy: String?) {
         val sharing get() = !status.stopped
     }
 
-    fun find(jobs: List<Job>, active: () -> Boolean = { true }, look: (File) -> Seen? = ::seen): List<Found>? {
+    fun find(jobs: List<Job>, active: () -> Boolean = { true }, look: (File) -> FileObservation = ::observe): List<Found>? {
         class Held(val seen: Seen) { val names = HashMap<Int, Int>() }
         val held = HashMap<Pair<Long, Long>, Held>()
-        val unmeasured = HashSet<Int>()
-        var budget = MAX_FILES
+        val unmeasured = BooleanArray(jobs.size)
         jobs.forEachIndexed { index, job ->
+            unmeasured[index] = !job.complete
             for (file in job.files) {
                 if (!active()) return null
-                if (--budget < 0) { unmeasured += index; break }
-                try {
-                    if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
-                    val seen = look(file)
-                    if (seen == null) unmeasured += index
-                    else held.getOrPut(seen.device to seen.inode) { Held(seen) }.names.merge(index, 1, Int::plus)
-                } catch (_: java.nio.file.InvalidPathException) { unmeasured += index }
+                when (val seen = look(file)) {
+                    FileObservation.Missing -> Unit
+                    FileObservation.Unmeasured -> unmeasured[index] = true
+                    is Seen -> held.getOrPut(seen.device to seen.inode) { Held(seen) }.names.merge(index, 1, Int::plus)
+                }
             }
         }
+        if (!active()) return null
         val frees = LongArray(jobs.size)
         val stays = LongArray(jobs.size)
         val others = arrayOfNulls<Int>(jobs.size)
@@ -83,25 +83,24 @@ internal object LocalSpaceFinder {
             }
         }
         return jobs.mapIndexed { index, job ->
-            Found(job.status, frees[index].takeIf { index !in unmeasured }, stays[index],
+            Found(job.status, frees[index].takeIf { !unmeasured[index] }, stays[index],
                 others[index]?.let { jobs[it].status.name })
         }.sortedWith(compareByDescending<Found> { it.frees ?: -1L }.thenBy { it.status.name }.thenBy { it.status.infoHash })
     }
 
-    private fun seen(file: File): Seen? = try {
-        val stat = Os.lstat(file.path)
-        if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_ino <= 0 || stat.st_blocks < 0 || stat.st_nlink < 1) null
-        else Seen(stat.st_dev, stat.st_ino, stat.st_blocks * 512, stat.st_nlink)
-    } catch (_: android.system.ErrnoException) { null }
+    private fun observe(file: File): FileObservation = try {
+        val stat = file.readAllocatedFileStat() ?: return FileObservation.Missing
+        Seen(stat.st_dev, stat.st_ino, stat.st_blocks * 512, stat.st_nlink)
+    } catch (_: Exception) {
+        FileObservation.Unmeasured
+    }
 
     /** Null when the Local engine or its complete list is unavailable. */
     fun read(active: () -> Boolean): List<Found>? {
         val engine = LocalEngineHolder.current() ?: return null
-        val inventory = engine.completePolicyInventory(readTrackers = true) ?: return null
-        val jobs = inventory.filter { it.metadataKnown && it.savePath.startsWith("/") }.map { status ->
-            if (!active()) return null
-            val files = engine.files(status.infoHash, MAX_FILES) ?: return null
-            Job(status, files.map { File(status.savePath, it.path) })
+        val paths = engine.completeStoragePaths(MAX_FILES, active) ?: return null
+        val jobs = paths.map { job ->
+            Job(job.status, job.paths.map { File(job.status.savePath, it) }, job.complete)
         }
         return find(jobs, active)?.takeIf { engine === LocalEngineHolder.current() }
     }

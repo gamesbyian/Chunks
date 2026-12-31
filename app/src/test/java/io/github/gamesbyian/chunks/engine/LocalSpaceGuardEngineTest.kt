@@ -58,6 +58,24 @@ class LocalSpaceGuardEngineTest {
         return TorrentBuilder().path(root).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
     }
 
+    @Test fun spaceFinderReadsOnlyTheBoundedBackingPathsFromTheNativeRoster() {
+        val place = temp.newFolder("space")
+        val device = engine()
+        val first = device.addStopped(torrentOf(place, "first", 32_768, 11), place) as LocalAddResult.AddedStopped
+        val second = device.addStopped(torrentOf(place, "second", 32_768, 12), place) as LocalAddResult.AddedStopped
+        val limited = requireNotNull(device.completeStoragePaths(1) { true })
+        assertEquals(listOf(first.status.infoHash, second.status.infoHash), limited.map { it.status.infoHash })
+        assertEquals(listOf("first/first.bin"), limited.first().paths)
+        assertTrue(limited.first().complete)
+        assertTrue(limited.last().paths.isEmpty())
+        assertFalse(limited.last().complete)
+        assertTrue(limited.all { it.status.trackers == null })
+        val full = requireNotNull(device.completeStoragePaths(2) { true })
+        assertTrue(full.all { it.complete })
+        assertEquals(listOf("first/first.bin", "second/second.bin"), full.flatMap { it.paths })
+        assertEquals(null, device.completeStoragePaths(2) { false })
+    }
+
     @Test fun holdsTheDownloadOnceKeepsSeedingAndRespectsTheUsersResume() {
         val seedDir = temp.newFolder("seed")
         val completeTorrent = torrentOf(seedDir, "complete", 1024 * 1024, 11)
