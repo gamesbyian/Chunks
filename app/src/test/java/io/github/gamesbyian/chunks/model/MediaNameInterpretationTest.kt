@@ -8,6 +8,15 @@ import org.junit.Test
 class MediaNameInterpretationTest {
     private fun parse(s: String) = MediaNameInterpreter.interpret(s)
 
+    @Test fun categoryOnlyUsesTheSameEpisodeAndExtensionEvidence() {
+        for (extension in listOf("mkv", "FLAC", "cbz", "tar.gz", "epub", "apk", "unknown")) {
+            for (name in listOf("Movie.1999.2160p", "Show.S02E09-E03", "Show.2x07", "Show.S01E02.1x03", "Show.S01E07")) {
+                val path = "Somewhere/東京/$name.$extension"
+                assertEquals(path, parse(path).category, MediaNameInterpreter.category(path))
+            }
+        }
+    }
+
     @Test fun preservesRawUtf16SpansAcrossUnicodeAndPaths() {
         val original = "some/私の資料/Übersetzung_東京_2024.720p.mkv"
         val result = parse(original)
