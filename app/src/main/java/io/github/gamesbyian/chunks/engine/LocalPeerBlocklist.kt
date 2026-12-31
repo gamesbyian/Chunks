@@ -230,15 +230,19 @@ internal class LocalPeerBlocklist private constructor(
         /** The private stored form written by [write]; null when it is damaged. */
         fun read(input: InputStream): LocalPeerBlocklist? = try {
             val data = DataInputStream(BufferedInputStream(input))
-            if (data.readInt() != MAGIC) null else {
-                val n4 = data.readInt(); val n6 = data.readInt()
-                if (n4 !in 0..MAX_RANGES || n6 !in 0..MAX_V6_RANGES) null else {
-                    val v4 = LongArray(n4 * 2) { data.readInt().toLong() and 0xffffffffL }
-                    val v6 = List(n6) { ByteArray(16).also(data::readFully) to ByteArray(16).also(data::readFully) }
-                    if (data.read() != -1) null else LocalPeerBlocklist(v4, v6)
-                }
-            }
+            readBody(data)?.takeIf { data.read() == -1 }
         } catch (_: Exception) { null }
+
+        /** Read one bounded body inside a larger record. The caller checks its trailer. */
+        fun readBody(data: DataInputStream): LocalPeerBlocklist? {
+            if (data.readInt() != MAGIC) return null
+            val n4 = data.readInt()
+            val n6 = data.readInt()
+            if (n4 !in 0..MAX_RANGES || n6 !in 0..MAX_V6_RANGES) return null
+            val v4 = LongArray(n4 * 2) { data.readInt().toLong() and 0xffffffffL }
+            val v6 = List(n6) { ByteArray(16).also(data::readFully) to ByteArray(16).also(data::readFully) }
+            return LocalPeerBlocklist(v4, v6)
+        }
 
         fun v4Text(value: Long): String = "${value ushr 24 and 255}.${value ushr 16 and 255}.${value ushr 8 and 255}.${value and 255}"
     }
