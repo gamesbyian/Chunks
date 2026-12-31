@@ -47,7 +47,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -312,22 +311,9 @@ internal class UniversalAddNavigationSearch {
     fun displayQuery(manualSearch: String): String = exactHash ?: manualSearch
 }
 
-internal enum class Section(val label: String) {
-    TRANSFERS("Transfers"), COMBINED("All clients"), PLACES("Places"), ORGANIZE("Organize"), SERVER("Connections"), ARCHIVES("ZIP review"), CREATE("Create"), SEEDING("Seeding rules"), MEDIA("Artwork & info"), LOCAL("Transfers on this device"), OPTIONS("Options"), ADD_CHOOSE("Add"), ROUTING("Smart Routing"), NAMES("Names"), SNAPSHOT("Inventory backup"), SNAPSHOT_INSPECT("Inspect backup"), DISCOVER("Discover")
-}
-
 /** "12 shown", or "3 of 12 shown" when a search or filter narrows the list (as on the local device). */
 internal fun remoteShownCount(shown: Int, loaded: Int): String =
     if (shown == loaded) "$shown shown" else "$shown of $loaded shown"
-
-// Only privacy-gated, non-mutating navigation is kept through Activity/process
-// recreation. No authenticated server, command, selected hash or Add draft is saved.
-private val SectionRestoreSaver = Saver<androidx.compose.runtime.MutableState<Section>, String>(
-    save = { NavigationRestorePolicy.restorableSection(it.value.name) },
-    restore = { saved ->
-        mutableStateOf(Section.valueOf(NavigationRestorePolicy.restorableSection(saved)))
-    }
-)
 
 @Composable
 internal fun ChunksApp(
@@ -440,7 +426,7 @@ internal fun ChunksApp(
     var localFromCombined by rememberSaveable { mutableStateOf(false) }
     // A screen that another screen opened (Seeding rules, Create, Connections from Options)
     // returns to it, by its own Back and by the system's. Navigation only; no command or draft.
-    var screensBehind by rememberSaveable { mutableStateOf("") }
+    var screensBehind by rememberSaveable(saver = ScreenReturns.saver) { mutableStateOf(emptyList<Section>()) }
     fun openTool(tool: Section, from: Section) {
         screensBehind = ScreenReturns.open(screensBehind, tool, from)
         section = tool
@@ -448,20 +434,20 @@ internal fun ChunksApp(
     fun openFromLocal(tool: Section) = openTool(tool, Section.LOCAL)
     fun leaveTool() {
         // Returning to the local device: the button that opened this tool regains focus.
-        val origin = ScreenReturns.nearest(screensBehind) ?: Section.LOCAL
+        val origin = screensBehind.lastOrNull() ?: Section.LOCAL
         if (origin == Section.LOCAL || origin == Section.OPTIONS) catalogUi.localReturnFocus = section.name
-        screensBehind = ScreenReturns.leave(screensBehind)
+        screensBehind = screensBehind.dropLast(1)
         section = origin
     }
     /** For screens that the connected client's own list opens too. */
     fun leaveClientScreen() { if (screensBehind.isEmpty()) section = Section.TRANSFERS else leaveTool() }
-    LaunchedEffect(section) { if (ScreenReturns.root(section)) screensBehind = "" }
+    LaunchedEffect(section) { if (ScreenReturns.root(section)) screensBehind = emptyList() }
     fun leaveLocal() {
         val returnToCombined = localFromCombined
         localFromCombined = false
         section = if (returnToCombined) Section.COMBINED else Section.LOCAL
     }
-    ScreenBack(section, screensBehind, localFromCombined, ::leaveTool, ::leaveLocal)
+    ScreenBack(section, screensBehind.lastOrNull(), localFromCombined, ::leaveTool, ::leaveLocal)
     var query by remember { mutableStateOf("") }
     // Secondary destinations appear only when requested on the ordinary list.
     // Navigation-only list state that survives moving between routes
@@ -851,7 +837,7 @@ internal fun ChunksApp(
         when (delivery) {
             is ExternalIntakeDelivery.Create -> {
                 createRequest = delivery
-                screensBehind = ""
+                screensBehind = emptyList()
                 section = Section.CREATE
             }
             is ExternalIntakeDelivery.Add -> {
@@ -3018,11 +3004,11 @@ internal fun ChunksApp(
                 section = Section.OPTIONS
             },
             onConnections = {
-                screensBehind = ""
+                screensBehind = emptyList()
                 section = Section.SERVER
             },
             addDescription = "Add a torrent",
-            activeDestination = footerDestinationForVisibleScreen(section.name, server != null, ScreenReturns.nearest(screensBehind)?.name)
+            activeDestination = footerDestinationForVisibleScreen(section.name, server != null, screensBehind.lastOrNull()?.name)
         )
     }
 }

@@ -2,27 +2,48 @@ package io.github.gamesbyian.chunks
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
 
-/**
- * Where Back leads from a screen that another screen opened: the names of the screens left behind, nearest last. It is one
- * short text so that it survives rotation. Navigation only; no draft and no command.
- */
+internal enum class Section(val label: String) {
+    TRANSFERS("Transfers"), COMBINED("All clients"), PLACES("Places"), ORGANIZE("Organize"), SERVER("Connections"), ARCHIVES("ZIP review"), CREATE("Create"), SEEDING("Seeding rules"), MEDIA("Artwork & info"), LOCAL("Transfers on this device"), OPTIONS("Options"), ADD_CHOOSE("Add"), ROUTING("Smart Routing"), NAMES("Names"), SNAPSHOT("Inventory backup"), SNAPSHOT_INSPECT("Inspect backup"), DISCOVER("Discover")
+}
+
+// Only privacy-gated, non-mutating navigation is kept through Activity/process
+// recreation. No authenticated server, command, selected hash or Add draft is saved.
+internal val SectionRestoreSaver = Saver<MutableState<Section>, String>(
+    save = { NavigationRestorePolicy.restorableSection(it.value.name) },
+    restore = { saved ->
+        mutableStateOf(Section.valueOf(NavigationRestorePolicy.restorableSection(saved)))
+    }
+)
+
+/** Screens left behind a tool, with the nearest return destination last. */
 internal object ScreenReturns {
     private const val SEPARATOR = ">"
     private const val MOST = 6
 
-    fun open(behind: String, tool: Section, from: Section): String {
-        val trail = names(behind) + from.name
-        // Opening a screen that is already behind this one goes back to it instead of growing the trail.
-        val again = trail.indexOf(tool.name)
-        return (if (again >= 0) trail.take(again) else trail).takeLast(MOST).joinToString(SEPARATOR)
+    val saver = Saver<MutableState<List<Section>>, String>(
+        save = { encode(it.value) },
+        restore = { mutableStateOf(decode(it)) }
+    )
+
+    fun open(behind: List<Section>, tool: Section, from: Section): List<Section> {
+        val trail = behind + from
+        // Opening a screen already behind this one returns to it.
+        val again = trail.indexOf(tool)
+        return (if (again >= 0) trail.take(again) else trail).takeLast(MOST)
     }
 
-    fun nearest(behind: String): Section? = names(behind).lastOrNull()?.let { name -> Section.entries.firstOrNull { it.name == name } }
+    fun encode(behind: List<Section>): String = behind.joinToString(SEPARATOR) { it.name }
 
-    fun leave(behind: String): String = names(behind).dropLast(1).joinToString(SEPARATOR)
-
-    private fun names(behind: String) = behind.split(SEPARATOR).filter { it.isNotEmpty() }
+    fun decode(saved: String): List<Section> {
+        if (saved.isEmpty()) return emptyList()
+        val names = saved.split(SEPARATOR, limit = MOST + 1)
+        if (names.size > MOST) return emptyList()
+        return names.map { name -> Section.entries.firstOrNull { it.name == name } ?: return emptyList() }
+    }
 
     /** The footer's own screens, and the lists behind them: nothing stands behind these. */
     fun root(section: Section): Boolean = when (section) {
@@ -37,8 +58,8 @@ internal object ScreenReturns {
  * Android leaves the app as from any first screen.
  */
 @Composable
-internal fun ScreenBack(section: Section, behind: String, fromTransfers: Boolean, leave: () -> Unit, leaveLocal: () -> Unit) {
-    val returns = !ScreenReturns.root(section) && ScreenReturns.nearest(behind) != null
+internal fun ScreenBack(section: Section, previous: Section?, fromTransfers: Boolean, leave: () -> Unit, leaveLocal: () -> Unit) {
+    val returns = !ScreenReturns.root(section) && previous != null
     val local = section == Section.LOCAL && fromTransfers
     BackHandler(returns || local) { if (local) leaveLocal() else leave() }
 }

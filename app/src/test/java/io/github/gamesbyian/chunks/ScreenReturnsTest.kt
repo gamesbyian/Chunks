@@ -8,7 +8,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -22,22 +21,29 @@ class ScreenReturnsTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun eachScreenReturnsToTheOneThatOpenedIt() {
-        val connections = ScreenReturns.open("", Section.SERVER, Section.OPTIONS)
-        assertEquals(Section.OPTIONS, ScreenReturns.nearest(connections))
+        val connections = ScreenReturns.open(emptyList(), Section.SERVER, Section.OPTIONS)
+        assertEquals(Section.OPTIONS, connections.lastOrNull())
         val rules = ScreenReturns.open(connections, Section.SEEDING, Section.SERVER)
-        assertEquals(Section.SERVER, ScreenReturns.nearest(rules))
-        assertEquals("back on Connections, Options is still behind it", connections, ScreenReturns.leave(rules))
-        assertEquals("", ScreenReturns.leave(connections))
-        assertNull(ScreenReturns.nearest(""))
+        assertEquals(Section.SERVER, rules.lastOrNull())
+        assertEquals("back on Connections, Options is still behind it", connections, rules.dropLast(1))
+        assertTrue(connections.dropLast(1).isEmpty())
         assertEquals("a screen already behind is returned to", connections, ScreenReturns.open(rules, Section.SERVER, Section.SEEDING))
+    }
+
+    @Test fun theSavedTrailKeepsItsExistingWireFormAndRejectsUnknownScreens() {
+        val saved = "OPTIONS>SERVER"
+        val trail = listOf(Section.OPTIONS, Section.SERVER)
+        assertEquals(trail, ScreenReturns.decode(saved))
+        assertEquals(saved, ScreenReturns.encode(trail))
+        assertTrue(ScreenReturns.decode("OPTIONS>unknown").isEmpty())
     }
 
     @Test fun systemBackReturnsToOptionsAndOnlyThenLeavesTheApp() {
         var section by mutableStateOf(Section.SERVER)
-        var behind by mutableStateOf(ScreenReturns.open("", Section.SERVER, Section.OPTIONS))
+        var behind by mutableStateOf(ScreenReturns.open(emptyList(), Section.SERVER, Section.OPTIONS))
         var nested by mutableStateOf(true)
         rule.setContent {
-            ScreenBack(section, behind, false, { section = ScreenReturns.nearest(behind)!!; behind = ScreenReturns.leave(behind) }, {})
+            ScreenBack(section, behind.lastOrNull(), false, { section = behind.last(); behind = behind.dropLast(1) }, {})
             if (section == Section.SERVER) BackHandler(nested) { nested = false }
         }
         val back = rule.activity.onBackPressedDispatcher
@@ -59,7 +65,7 @@ class ScreenReturnsTest {
     @Test fun connectionsOpenedFromTheFooterIsAFirstScreen() {
         var local by mutableStateOf(false)
         var left = 0
-        rule.setContent { ScreenBack(if (local) Section.LOCAL else Section.SERVER, "", local, {}, { left++ }) }
+        rule.setContent { ScreenBack(if (local) Section.LOCAL else Section.SERVER, null, local, {}, { left++ }) }
         rule.waitForIdle()
         assertFalse(rule.activity.onBackPressedDispatcher.hasEnabledCallbacks())
         local = true
