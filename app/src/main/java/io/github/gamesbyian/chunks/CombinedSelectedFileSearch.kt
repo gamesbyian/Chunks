@@ -69,7 +69,21 @@ internal fun CombinedSelectedFileSearch(
     val localNow = rememberUpdatedState(localAllowed)
     val serverNow = rememberUpdatedState(serverAllowed)
     val remoteNow = rememberUpdatedState(remote)
-    val profilesNow = rememberUpdatedState(protocolProfiles.associateBy { it.environment })
+    val profilesByEnvironment = remember(protocolProfiles) { protocolProfiles.uniqueSearchRows { it.environment } }
+    val profilesNow = rememberUpdatedState(profilesByEnvironment)
+    val serverRoster = remember(remote, server?.transfers) {
+        if (remote == null) emptyMap()
+        else server?.transfers.orEmpty().uniqueSearchRows { it.hash.lowercase(java.util.Locale.ROOT) }
+    }
+    val registeredSearch = remember(profilesByEnvironment, protocolAllowed, protocolListings) {
+        buildMap {
+            for (environment in protocolAllowed) {
+                val profile = profilesByEnvironment[environment] ?: continue
+                val read = RegisteredClientFiles.search(profile, protocolListings[environment]) ?: continue
+                put(environment, read)
+            }
+        }
+    }
     val protocolAllowedNow = rememberUpdatedState(protocolAllowed)
     val ownerNow = rememberUpdatedState(protocolOwnerCurrent)
     val sourceNow = rememberUpdatedState(sources)
@@ -83,12 +97,12 @@ internal fun CombinedSelectedFileSearch(
     val targets = ordered.map { row ->
         val exact = row.key
         val env = exact.environment
-        val profile = protocolProfiles.singleOrNull { it.environment == env }
+        val profile = profilesByEnvironment[env]
         val registration = row.qbittorrentRegistration
-        val registered = profile?.takeIf { env in protocolAllowed }?.let { RegisteredClientFiles.of(it, protocolListings[env], exact) }
         val currentSource = sources[env]?.canClaimCompleteLiveInventory == true
+        val registered = if (currentSource) registeredSearch[env]?.invoke(exact) else null
         val verifiedServer = currentSource && env == serverId && serverAllowed && remote != null &&
-            exact.identity.v2 == null && authenticatedExactRemovalRow(exact, server, serverId) != null
+            exact.identity.v2 == null && serverRoster[exact.infoHash] != null
         val ownerCheck: () -> Boolean = when {
             env == EnvironmentSnapshots.LOCAL -> {
                 { localNow.value && localEngine != null && LocalEngineHolder.current() === localEngine }
