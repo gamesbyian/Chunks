@@ -84,14 +84,29 @@ internal class BudgetedMediaByteSource(
     private var remaining = maximum.also { require(it >= 0) }
 
     override fun read(offset: Long, length: Int): ByteArray {
-        if (offset < 0 || length < 0) throw java.io.IOException("Invalid media read range")
-        if (offset >= size || length == 0) return ByteArray(0)
-        val count = minOf(length.toLong(), size - offset).toInt()
-        if (count.toLong() > remaining) throw java.io.IOException("Media read budget exceeded")
-        remaining -= count
+        val count = admittedCount(offset, length)
+        if (count == 0) return ByteArray(0)
         val bytes = delegate.read(offset, count)
-        if (bytes.size > count) throw java.io.IOException("Media source exceeded requested range")
+        if (bytes.size > count) throw IOException("Media source exceeded requested range")
         return bytes
+    }
+
+    override fun readInto(offset: Long, target: ByteArray, start: Int, length: Int): Int {
+        require(start >= 0 && length >= 0 && length <= target.size - start)
+        val count = admittedCount(offset, length)
+        if (count == 0) return 0
+        return delegate.readInto(offset, target, start, count).also {
+            if (it !in 0..count) throw IOException("Media source exceeded requested range")
+        }
+    }
+
+    private fun admittedCount(offset: Long, length: Int): Int {
+        if (offset < 0 || length < 0) throw IOException("Invalid media read range")
+        if (offset >= size || length == 0) return 0
+        val count = minOf(length.toLong(), size - offset).toInt()
+        if (count > remaining) throw IOException("Media read budget exceeded")
+        remaining -= count
+        return count
     }
 }
 
@@ -104,35 +119,33 @@ internal class MediaByteStream(private val source: MediaByteSource, private val 
 
     override fun skip(count: Long): Long = count.coerceIn(0, size - position).also { position += it }
 
-    override fun read(): Int = nextBlock(1)?.first()?.toInt()?.and(255) ?: -1
+    private val singleByte by lazy(LazyThreadSafetyMode.NONE) { ByteArray(1) }
+
+    override fun read(): Int = if (read(singleByte, 0, 1) == -1) -1 else singleByte[0].toInt() and 255
 
     override fun read(target: ByteArray, offset: Int, length: Int): Int {
         if (offset < 0 || length < 0 || length > target.size - offset) throw IndexOutOfBoundsException()
         if (length == 0) return 0
-        val bytes = nextBlock(length) ?: return -1
-        bytes.copyInto(target, offset)
-        return bytes.size
+        if (position == size) {
+            if (source.size != size) throw IOException("The remote file size changed.")
+            return -1
+        }
+        val count = minOf(size - position, length.toLong(), BLOCK.toLong()).toInt()
+        val read = source.readInto(position, target, offset, count)
+        if (read !in 1..count) throw IOException("The remote file did not supply the requested bytes.")
+        position += read
+        progress(position)
+        return read
     }
 
     fun sha256Remaining(): String {
         val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(minOf((size - position).coerceAtLeast(1L), BLOCK.toLong()).toInt())
         while (true) {
-            val bytes = nextBlock(BLOCK) ?: return digest.digest().toHexString()
-            digest.update(bytes)
+            val count = read(buffer)
+            if (count < 0) return digest.digest().toHexString()
+            digest.update(buffer, 0, count)
         }
-    }
-
-    private fun nextBlock(length: Int): ByteArray? {
-        if (position == size) {
-            if (source.size != size) throw IOException("The remote file size changed.")
-            return null
-        }
-        val count = minOf(size - position, length.toLong(), BLOCK.toLong()).toInt()
-        val bytes = source.read(position, count)
-        if (bytes.size !in 1..count) throw IOException("The remote file did not supply the requested bytes.")
-        position += bytes.size
-        progress(position)
-        return bytes
     }
 
     private companion object { const val BLOCK = 1024 * 1024 }

@@ -92,6 +92,12 @@ class RemoteFileHandoffTest {
             assertArrayEquals(second.copyOfRange(0, 131_072), source.read(0, 131_072))
             assertTrue("small pieces share one open: ${folder.opens}", folder.opens <= 4)
             assertEquals(0, source.read(second.size.toLong(), 10).size)
+            val target = ByteArray(132) { 27 }
+            val boundary = 2 * 1024 * 1024 - first.size
+            assertEquals(128, source.readInto(boundary.toLong() - 64, target, 2, 128))
+            assertArrayEquals(second.copyOfRange(boundary - 64, boundary + 64), target.copyOfRange(2, 130))
+            assertEquals(27.toByte(), target[1])
+            assertEquals(27.toByte(), target[130])
             assertEquals(sha(second), RemoteFileSave.digest(source) {})
         }
     }

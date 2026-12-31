@@ -83,23 +83,38 @@ internal class VerifiedMediaReader(
 
     @Synchronized
     override fun read(offset: Long, length: Int): ByteArray {
+        val count = readableCount(offset, length)
+        return ByteArray(count).also { if (count > 0) readVerified(offset, it, 0, count) }
+    }
+
+    @Synchronized
+    override fun readInto(offset: Long, target: ByteArray, start: Int, length: Int): Int {
+        require(start >= 0 && length >= 0 && length <= target.size - start)
+        val count = readableCount(offset, length)
+        if (count > 0) readVerified(offset, target, start, count)
+        return count
+    }
+
+    private fun readableCount(offset: Long, length: Int): Int {
         if (offset < 0 || length < 0) throw IOException("Invalid media range")
-        if (offset >= size || length == 0) return ByteArray(0)
+        if (offset >= size || length == 0) return 0
         val count = minOf(length.toLong(), size - offset).toInt()
         if (count > RemotePathMapper.SNAPSHOT_BYTES) throw IOException("Media range too large")
+        return count
+    }
+
+    private fun readVerified(offset: Long, target: ByteArray, destination: Int, count: Int) {
         try {
-            val result = ByteArray(count)
             var copied = 0
             while (copied < count) {
                 val position = origin + offset + copied
                 val source = block((position / blockSize).toInt())
                 val start = (position % blockSize).toInt()
                 val take = minOf(count - copied, source.size - start)
-                source.copyInto(result, copied, start, start + take)
+                source.copyInto(target, destination + copied, start, start + take)
                 copied += take
             }
             checkAccess()
-            return result
         } catch (denied: SecurityException) {
             throw IOException("Mapped media unavailable", denied)
         }
