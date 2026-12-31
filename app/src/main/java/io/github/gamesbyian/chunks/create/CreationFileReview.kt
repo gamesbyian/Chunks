@@ -44,9 +44,12 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
     val filter = query.trim()
     val matches = if (filter.isEmpty()) null else {
         rememberBackgroundInventorySearch(filter, catalog) { checkActive ->
+            val matchesPath = '/' in filter
             catalog.indices.filter { index ->
                 checkActive()
-                catalog[index].path.joinToString("/").contains(filter, ignoreCase = true)
+                val segments = catalog[index].path
+                if (matchesPath) segments.joinToString("/").contains(filter, ignoreCase = true)
+                else segments.any { it.contains(filter, ignoreCase = true) }
             }
         } ?: return
     }
@@ -102,6 +105,7 @@ internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current
     }
     var page by remember(source) { mutableIntStateOf(0) }
     val shown = page
+    val entries = remember(source, shown) { source.includedEntries(12, offset = shown * 12) }
     val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(source to shown, sensitive = true) {
         open && page == shown && allowed()
     }
@@ -115,8 +119,8 @@ internal fun CreatedPaths(source: CreateTorrentSource, enabled: Boolean, current
                         OutlinedButton({ clipboard.copy(source.name) }, place) { Text("Copy torrent name") }
                         OutlinedButton({ clipboard.copy(source.totalBytes.toString()) }, place) { Text("Copy total bytes") }
                     }
-                    for (i in shown * 12 until minOf(source.selectedCount, (shown + 1) * 12)) {
-                        val entry = source.entries[i]
+                    entries.forEachIndexed { index, entry ->
+                        val i = shown * 12 + index
                         val path = entry.path.joinToString("/")
                         val size = Units.bytes(entry.sizeBytes)
                         io.github.gamesbyian.chunks.SelectableInformation(clipboard) {

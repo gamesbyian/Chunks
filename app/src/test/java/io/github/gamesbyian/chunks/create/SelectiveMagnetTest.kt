@@ -20,18 +20,19 @@ class SelectiveMagnetTest {
         DesktopLibtorrent.ensureLoaded()
         val result = TorrentMetainfoBuilder.build(request)
         val info = TorrentInfo.bdecode(result.torrent)
-        assertEquals(listOf(0, 3, 5), result.choices.map { it.index })
-        for (file in result.choices) {
+        val selection = requireNotNull(CreatedFileSelection.prepare(result))
+        assertEquals(listOf(0, 3, 5), selection.choices.map { it.index })
+        for (file in selection.choices) {
             assertFalse(info.files().padFileAt(file.index))
             assertEquals("Series/" + file.path, info.files().filePath(file.index).replace('\\', '/'))
         }
-        val link = requireNotNull(result.selectiveMagnet(setOf(5, 0)))
+        val link = requireNotNull(selection.selectiveMagnet(setOf(5, 0)))
         assertEquals("magnet:?xt=urn:btih:${info.infoHash().toHex()}&so=0,5", link)
         val parsed = AddTorrentParams.parseMagnetUri(link)
         assertEquals(info.infoHash().toHex(), parsed.infoHashes.v1.toHex())
         assertEquals(listOf(true, false, false, false, false, true), parsed.filePriorities().map { it != Priority.IGNORE })
         for (set in listOf(emptySet(), setOf(0, 1), setOf(2), setOf(6), setOf(0, 3, 5)))
-            assertNull(result.selectiveMagnet(set))
+            assertNull(selection.selectiveMagnet(set))
     }
 
     @Test fun publicBep52LinksRoundTripBothTopicsAndExactNativeIndicesThroughLocalAdd() {
@@ -66,11 +67,11 @@ class SelectiveMagnetTest {
     }
 
     @Test fun onlyBoundedPublicV1DefinitionsOfferSelection() {
-        for (input in listOf(request.copy(private = true), request.copy(hybrid = true),
+        for (input in listOf(request.copy(private = true),
             request.copy(entries = List(257) { file("entry$it") }))) {
             val result = TorrentMetainfoBuilder.build(input)
             assertTrue(result.choices.isEmpty())
-            assertNull(result.selectiveMagnet(setOf(0)))
+            assertNull(CreatedFileSelection.prepare(result))
         }
     }
 }

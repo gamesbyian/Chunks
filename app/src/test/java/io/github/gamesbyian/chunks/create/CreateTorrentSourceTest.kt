@@ -144,4 +144,15 @@ class CreateTorrentSourceTest {
         assertEquals("a_b_c.torrent", fileName("a/b:c"))
         assertEquals("shared.torrent", fileName(null))
     }
+
+    @Test fun pathPagesSkipOmittedEntriesWithoutChangingTheirCatalogOrder() {
+        val entries = List(30) { index ->
+            TorrentMetainfoBuilder.Entry(listOf("file-$index"), 1) { error("Review never opens a file") }
+        }
+        val source = CreateTorrentSource("Folder", entries).withFile(0, false).withFile(13, false)
+        assertEquals(entries.subList(1, 13), source.includedEntries(12))
+        assertEquals(entries.subList(14, 26), source.includedEntries(12, 12))
+        assertEquals(entries.subList(26, 30), source.includedEntries(12, 24))
+        assertTrue(source.includedEntries(12, 36).isEmpty())
+    }
 }
