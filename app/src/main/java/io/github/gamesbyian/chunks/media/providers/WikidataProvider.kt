@@ -47,7 +47,7 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
         if (failure != null) return failure
         val items = json?.get("search") as? Json.Arr ?: return MediaProviderOutcome.BadSchema("Missing search")
         val candidates = items.items.mapNotNull { item ->
-            val id = item["id"]?.string?.takeIf { it.matches(Regex("Q\\d{1,12}")) } ?: return@mapNotNull null
+            val id = item["id"]?.string?.takeIf { it.matches(QID) } ?: return@mapNotNull null
             val label = item["label"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val desc = item["description"]?.string ?: return@mapNotNull null
             val parsed = describe(desc) ?: return@mapNotNull null
@@ -78,14 +78,13 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=claims&ids=$qid")
         if (failure != null || json == null) return candidate
         val claims = json["entities"]?.get(qid)?.get("claims") ?: return candidate
-        fun values(property: String): List<Json> = claims[property]?.array.orEmpty()
-            .filter { it["rank"]?.string != "deprecated" && it["mainsnak"]?.get("snaktype")?.string == "value" }
-            .mapNotNull { it["mainsnak"]?.get("datavalue")?.get("value") }
-        fun strings(property: String) = values(property).mapNotNull { it.string }
-        fun items(property: String) = values(property).mapNotNull { it["id"]?.string?.takeIf { id -> id.matches(QID) } }.distinct()
+        fun strings(property: String) = claimValues(claims, property).mapNotNull { it.string }
+        fun items(property: String) = claimValues(claims, property)
+            .mapNotNull { it["id"]?.string?.takeIf { id -> id.matches(QID) } }.distinct()
 
         val film = candidate.kind == MediaKind.MOVIE
         val story = film || candidate.kind.isTv || candidate.kind == MediaKind.GAME || candidate.kind == MediaKind.COMIC
+        val adaptations = if (story) items("P144").toList() else emptyList()
         val xrefs = buildList {
             strings("P345").firstOrNull { it.matches(Regex("tt\\d{5,10}")) }?.let { add(MediaMetadataCacheKey("imdb", "title", it)) }
             if (film) strings("P4947").firstOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("tmdb", "movie", it)) }
@@ -94,7 +93,7 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             if (candidate.kind.isTv) strings("P8729").singleOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("anilist", "anime", it)) }
             if (candidate.kind == MediaKind.COMIC) strings("P8731").singleOrNull { it.matches(DIGITS) }?.let { add(MediaMetadataCacheKey("anilist", "manga", it)) }
             // The work a film or show is based on (P144), when Wikidata states its Open Library work ID (P648).
-            if (film || candidate.kind.isTv) items("P144").firstOrNull()?.let { basis -> singleClaim(basis, "P648", OL_WORK, http) }
+            if (film || candidate.kind.isTv) adaptations.firstOrNull()?.let { basis -> singleClaim(basis, "P648", OL_WORK, http) }
                 ?.let { add(MediaMetadataCacheKey("openlibrary", "based-on", it)) }
             if (story) {
                 fun order(property: String) = (items(property) + claims["P179"]?.array.orEmpty()
@@ -104,31 +103,34 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
                 // The same work stated on both sides has no usable order.
                 (before - after).take(2).forEach { add(MediaMetadataCacheKey(ID, "follows", it)) }
                 (after - before).take(2).forEach { add(MediaMetadataCacheKey(ID, "followed-by", it)) }
-                (items("P144") - qid).take(2).forEach { add(MediaMetadataCacheKey(ID, "based-on-item", it)) }
+                adaptations.asSequence().filterNot { it == qid }.take(2).forEach { add(MediaMetadataCacheKey(ID, "based-on-item", it)) }
             }
         }
-        val cast = if (film || candidate.kind.isTv) items("P161").take(6) else emptyList()
+        val cast = if (film || candidate.kind.isTv) items("P161").take(6).toList() else emptyList()
         val writers = when {
             film -> items("P58")
             candidate.kind == MediaKind.COMIC || candidate.kind == MediaKind.GAME -> items("P50")
-            else -> emptyList()
-        }.take(4)
+            else -> emptySequence()
+        }.take(4).toList()
         val series = if (film || candidate.kind == MediaKind.GAME) items("P179").singleOrNull() else null
         // Main subjects (P921): shared themes ("artificial intelligence") relate works; one that is a
         // MusicBrainz artist (P434) makes a film a biopic "about" that performer.
         val subjects = if (film || candidate.kind.isTv || candidate.kind == MediaKind.GAME || candidate.kind == MediaKind.COMIC)
-            items("P921").take(2) else emptyList()
-        val universes = if (story) items("P1434").take(2) else emptyList()
-        val characters = if (story) items("P674").take(4) else emptyList()
-        val aboutArtists = if (film) subjects.mapNotNull { q -> musicBrainzArtist(q, http)?.let { q to it } } else emptyList()
+            items("P921").take(2).toList() else emptyList()
+        val universes = if (story) items("P1434").take(2).toList() else emptyList()
+        val characters = if (story) items("P674").take(4).toList() else emptyList()
         // P175 explicitly credits a performer. Cast membership alone implies no music credit.
-        val directors = if (film) items("P57").take(3) else emptyList()
-        val performers = if (film || candidate.kind.isTv) items("P175").take(4) else emptyList()
+        val directors = if (film) items("P57").take(3).toList() else emptyList()
+        val performers = if (film || candidate.kind.isTv) items("P175").take(4).toList() else emptyList()
         val composers = if (film || candidate.kind.isTv || candidate.kind == MediaKind.GAME)
-            items("P86").take(3) else emptyList()
+            items("P86").take(3).toList() else emptyList()
         // Subjects first: the labels request (24 ids) and the stored credits are both bounded; cast comes last.
         val ids = (subjects + universes + characters + writers + listOfNotNull(series) + directors + performers + composers + cast).distinct()
         val names = if (ids.isEmpty()) emptyMap() else labels(ids, http)
+        val aboutArtists = if (film) subjects.mapNotNull { q ->
+            val name = names[q] ?: return@mapNotNull null
+            singleClaim(q, "P434", MB_ID, http)?.let { MediaCreatorRef.of("wikidata:about-artist:$it", name) }
+        } else emptyList()
         fun ref(prefix: String, q: String) = names[q]?.let { MediaCreatorRef.of("wikidata:$prefix:$q", it) }
         // Role-qualified like TMDB's refs, so a writer and an actor credit stay distinct.
         // The same people in other sources: Wikidata's TMDB person (P4985), Open Library author (P648) and
@@ -165,7 +167,7 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             listOfNotNull(ids.tmdb?.let { MediaCreatorRef.of("wikidata:tmdb-cast:$it", names[q]) },
                 ids.tvmaze?.let { MediaCreatorRef.of("wikidata:tvmaze-cast:$it", names[q]) })
         }
-        val credited = aboutArtists.mapNotNull { (q, mbid) -> names[q]?.let { MediaCreatorRef.of("wikidata:about-artist:$mbid", it) } } +
+        val credited = aboutArtists +
             writers.mapNotNull { ref("writer", it) } + writerBridges + subjects.mapNotNull { ref("topic", it) } +
             universes.mapNotNull { ref("universe", it) } + characters.mapNotNull { ref("character", it) } +
             directors.mapNotNull { ref("director", it) } + directorBridges + performerRefs + composerRefs + cast.mapNotNull { ref("cast", it) } + castBridges +
@@ -183,7 +185,7 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
     }
 
     /** Use a logo (P154) for software and games and prefer a cover (P18) for print. */
-    private fun firstImageFile(kind: MediaKind, strings: (String) -> List<String>): String? {
+    private fun firstImageFile(kind: MediaKind, strings: (String) -> Sequence<String>): String? {
         fun image(property: String): String? = strings(property).firstOrNull {
             it.length <= 240 && it.none(Char::isISOControl) && COMMONS_FILE.matches(it)
         }
@@ -256,18 +258,19 @@ class WikidataProvider(private val clock: () -> Long = System::currentTimeMillis
             s.tvm.singleOrNull(), s.mb.singleOrNull()?.takeIf { it.matches(MB_ID) && it != MusicBrainzProvider.VARIOUS_ARTISTS }) }
     }
 
-    /** The MusicBrainz artist ID (P434) Wikidata states for [qid]: one small single-property request; null otherwise. */
-    private fun musicBrainzArtist(qid: String, http: MediaHttp): String? = singleClaim(qid, "P434", MB_ID, http)
+    private fun claimValues(claims: Json?, property: String): Sequence<Json> =
+        claims?.get(property)?.array.orEmpty().asSequence()
+            .filter { it["rank"]?.string != "deprecated" }
+            .mapNotNull { it["mainsnak"]?.takeIf { snak -> snak["snaktype"]?.string == "value" } }
+            .mapNotNull { it["datavalue"]?.get("value") }
 
     /** The one value of [property] on [qid] that matches [shape] (one small request); null when absent or ambiguous. */
     private fun singleClaim(qid: String, property: String, shape: Regex, http: MediaHttp): String? {
         val (json, failure) = ProviderHttp.fetchJson(http, info,
             "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&entity=$qid&property=$property")
         if (failure != null || json == null) return null
-        return json["claims"]?.get(property)?.array.orEmpty()
-            .filter { it["rank"]?.string != "deprecated" && it["mainsnak"]?.get("snaktype")?.string == "value" }
-            .mapNotNull { it["mainsnak"]?.get("datavalue")?.get("value")?.string?.takeIf { v -> v.matches(shape) } }
-            .distinct().singleOrNull()
+        return claimValues(json["claims"], property)
+            .mapNotNull { it.string?.takeIf(shape::matches) }.distinct().singleOrNull()
     }
 
     /** English labels for at most 24 items in one request; missing labels are simply absent. */
