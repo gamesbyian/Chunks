@@ -73,6 +73,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.privacy.TransferDeviceAuthenticator
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
@@ -768,9 +769,11 @@ internal fun CombinedTransfersScreen(
         it.current(requestedPrivacyScopes, policyRevision)
     }
     val privacySession = TransferPrivacyRuntime.session
-    val deviceSecure = activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
-    val localPrivacy = privacyEvidence?.decision(localPrivacyScope, privacySession, deviceSecure)
-        ?: CombinedPrivacyEvidence.LOCKED
+    val deviceSecure by lazy(LazyThreadSafetyMode.NONE) {
+        activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
+    }
+    val localPrivacy = privacyEvidence?.decision(localPrivacyScope, privacySession) { deviceSecure }
+        ?: TransferPrivacyVisibility.LOCKED
     val localReaderMounted = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     DisposableEffect(Unit) {
         localReaderMounted.set(true)
@@ -796,15 +799,15 @@ internal fun CombinedTransfersScreen(
     ))
     ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTargetState, localDetailDemand)
     val serverPrivacy = serverPrivacyScope?.let {
-        privacyEvidence?.decision(it, privacySession, deviceSecure) ?: CombinedPrivacyEvidence.LOCKED
+        privacyEvidence?.decision(it, privacySession) { deviceSecure } ?: TransferPrivacyVisibility.LOCKED
     }
     val savedPrivacy = savedPrivacyScopes.mapValues { (_, scope) ->
-        privacyEvidence?.decision(scope, privacySession, deviceSecure) ?: CombinedPrivacyEvidence.LOCKED
+        privacyEvidence?.decision(scope, privacySession) { deviceSecure } ?: TransferPrivacyVisibility.LOCKED
     }
-    val protocolAllowed = protocolPrivacyScopes.filter { (_, privacyScope) ->
-        privacyScope != null &&
-            privacyEvidence?.decision(privacyScope, privacySession, deviceSecure)?.mayShow == true
-    }.keys
+    val protocolPrivacy = protocolPrivacyScopes.mapValues { (_, privacyScope) ->
+        privacyEvidence?.decision(privacyScope, privacySession) { deviceSecure } ?: TransferPrivacyVisibility.LOCKED
+    }
+    val protocolAllowed = protocolPrivacy.filterValues { it.mayShow }.keys
     val refreshMode = rememberRemoteInventoryRefresh()
     val protocolSources = rememberCombinedProtocolSources(protocolProfiles, protocolAllowed, now, refreshMode)
     val latestProtocolListings = androidx.compose.runtime.rememberUpdatedState(protocolSources.listings)
@@ -1142,9 +1145,7 @@ internal fun CombinedTransfersScreen(
         local = localPrivacy,
         server = serverPrivacy,
         savedShown = savedPrivacy.filter { (id, _) -> listings[id]?.observedAtEpochMillis != null }.values,
-        protocol = protocolPrivacyScopes.values.mapNotNull { privacyScope ->
-            privacyScope?.let { privacyEvidence?.decision(it, privacySession, deviceSecure) }
-        }))
+        protocol = protocolPrivacy.values))
 
     val listState = listState ?: rememberLazyListState()
     // Read-only receipt-check outcomes outlive the receipts they released (#2026).

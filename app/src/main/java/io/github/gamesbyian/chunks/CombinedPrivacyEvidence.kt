@@ -26,19 +26,10 @@ internal data class CombinedPrivacyEvidence(
     fun decision(
         scope: String?,
         session: TransferPrivacySession,
-        deviceSecure: Boolean
+        deviceSecure: () -> Boolean
     ): TransferPrivacyVisibility.Decision {
-        if (scope == null || scope !in requestedScopes) return LOCKED
-        val mode = modes[scope] ?: return LOCKED
-        // This mutates only the ephemeral process-local gate, never persistence.
-        // A conflicting previously authorized policy MUST NOT expose content.
-        if (!session.configure(scope, mode, authenticatedForChange = false)) return LOCKED
-        return TransferPrivacyVisibility.decide(mode, synchronized = true,
-            deviceSecure = deviceSecure, sessionMayView = session.mayView(scope))
-    }
-
-    companion object {
-        val LOCKED = TransferPrivacyVisibility.Decision(
-            mayShow = false, needsSecureWindow = true)
+        if (scope == null || scope !in requestedScopes) return TransferPrivacyVisibility.LOCKED
+        val mode = modes[scope] ?: return TransferPrivacyVisibility.LOCKED
+        return TransferPrivacyVisibility.observe(mode, scope, session, deviceSecure)
     }
 }

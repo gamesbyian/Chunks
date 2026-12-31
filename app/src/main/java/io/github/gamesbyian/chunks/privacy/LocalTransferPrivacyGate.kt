@@ -184,7 +184,8 @@ private fun ScopedTransferPrivacyGate(
     val visibilityRevision = TransferPrivacyRuntime.visibilityRevision
     @Suppress("UNUSED_VARIABLE")
     val lifecycleRevision = TransferPrivacyRuntime.lifecycleRevision
-    val deviceStillSecure = activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
+    val deviceStillSecure = mode != TransferLockMode.NEVER && activity != null &&
+        TransferDeviceAuthenticator.hasSecureLock(activity)
     val sessionMayView = policyCurrent && saved != TransferLockMode.NEVER && deviceStillSecure && session.mayView(scope)
     val visibility = TransferPrivacyVisibility.decide(saved, policyCurrent, deviceStillSecure, sessionMayView)
     SecureWindowFlag.Protect(activity, visibility.needsSecureWindow)
