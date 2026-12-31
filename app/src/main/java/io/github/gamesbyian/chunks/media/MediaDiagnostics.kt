@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.model.fileLabelLeaf
 import java.util.Locale
 
 /**
@@ -55,7 +56,7 @@ object LocalCoverFinder {
         for (file in files) {
             val size = file.sizeBytes
             if (size != null && size !in 4_096L..6L * 1024 * 1024) continue
-            val leaf = file.path.substringAfterLast('/').substringAfterLast('\\')
+            val leaf = file.path.fileLabelLeaf()
             if (leaf.substringAfterLast('.', "").lowercase(Locale.ROOT) !in exts) continue
             val depth = file.path.count { it == '/' || it == '\\' }
             if (depth > 2 || depth > bestDepth) continue
