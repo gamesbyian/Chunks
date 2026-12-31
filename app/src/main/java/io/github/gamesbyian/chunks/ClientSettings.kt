@@ -35,25 +35,43 @@ internal object ClientSettings {
     fun destination(query: String): String? = query.trim().take(80)
         .takeIf { it.isNotEmpty() && (NativeSettingSearch.knows(it) || find(it).isNotEmpty()) }
 
-    fun find(query: String): List<ClientSetting> = findNamed(all, query) { it.descriptor }
+    private val names by lazy { SettingsNameIndex(all) { it.descriptor } }
+
+    fun find(query: String): List<ClientSetting> = names.find(query)
 }
 
-/** Settings whose own name has every word of [query], the whole phrase first. Two letters find nothing. */
-internal fun <T> findNamed(settings: List<T>, query: String, descriptor: (T) -> SettingDescriptor): List<T> {
-    val phrase = plainSettingSearch(query)
-    if (phrase.length < 3) return emptyList()
-    val words = phrase.split(' ')
-    return settings.mapNotNull { setting ->
+/** A presentation index for fixed device or client setting descriptors. */
+internal class SettingsNameIndex<T>(settings: List<T>, descriptor: (T) -> SettingDescriptor) {
+    private class Entry<T>(val setting: T, val name: String, val aliases: Set<String>) {
+        val words = name.split(' ')
+    }
+
+    private val entries = settings.map { setting ->
         val definition = descriptor(setting)
-        val name = plainSettingSearch(definition.label)
-        val named = name.split(' ')
-        when {
-            name == phrase || definition.searchAliases.any { plainSettingSearch(it) == phrase } -> setting to 0
-            phrase in name -> setting to 1
-            words.all { word -> named.any { it.startsWith(word) } } -> setting to 2
-            else -> null
+        Entry(setting, plainSettingSearch(definition.label), definition.searchAliases.mapTo(HashSet(), ::plainSettingSearch))
+    }
+
+    /** Exact names and aliases first, then phrase and word-prefix matches, in original order within each group. */
+    fun find(query: String): List<T> {
+        val phrase = plainSettingSearch(query)
+        if (phrase.length < 3) return emptyList()
+        val words = phrase.split(' ')
+        val exact = mutableListOf<T>()
+        val partial = mutableListOf<T>()
+        val prefixes = mutableListOf<T>()
+        for (entry in entries) {
+            when {
+                entry.name == phrase || phrase in entry.aliases -> exact.add(entry.setting)
+                phrase in entry.name -> partial.add(entry.setting)
+                words.all { word -> entry.words.any { it.startsWith(word) } } -> prefixes.add(entry.setting)
+            }
         }
-    }.sortedBy { it.second }.map { it.first }
+        return buildList(exact.size + partial.size + prefixes.size) {
+            addAll(exact)
+            addAll(partial)
+            addAll(prefixes)
+        }
+    }
 }
 
 /** O150: the Options route that shows a registered device setting. */

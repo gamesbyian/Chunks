@@ -140,12 +140,13 @@ internal enum class LocalOptionsShortcut(val title: String, val where: String, p
         "transfer alias aliases name names rename title clean cleanup tidy display list label identified");
 
     companion object {
+        private val deviceNames by lazy { SettingsNameIndex(SettingsRegistry.descriptors) { it } }
+
         // Search exact native names without initializing JNI or changing ordinary fuzzy rankings.
         fun search(rawQuery: String): List<LocalOptionsSearchResult> {
             val key = rawQuery.trim()
             if (key.isEmpty()) return emptyList()
-            val deviceSettings = findNamed(SettingsRegistry.descriptors, key) { it }
-                .groupBy { it.shortcut }
+            val deviceSettings = deviceNames.find(key).groupBy { it.shortcut }
             val ranked = (rankedOptions(entries, rawQuery, { it.title }, { it.words }, { it.where }) +
                 deviceSettings.keys).distinct()
             val clientSettings = ClientSettings.find(key)
