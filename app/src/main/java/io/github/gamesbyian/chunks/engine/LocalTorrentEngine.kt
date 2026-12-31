@@ -8434,8 +8434,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             } else {
                 val store = resumeEvents as? LocalResumeDatabase ?: return null
                 requireRetainedIdentity(store, key, observed)
-                fun matches(live: TorrentStatus) = live.hasMetadata() && LocalResumeIdentity.read(live.infoHashes) == observed
-                if (!(status?.let(::matches) ?: handle.withBasicNativeStatus(::matches))) return null
+                // The native definition and retained resume own full topics. A lightweight status can
+                // omit one of them during restore, but must be readable for this same live handle.
+                requireReviewedNativeIdentity(handle, observed)
+                if (!handle.isValid) return null
+                if (status == null) handle.withBasicNativeStatus { Unit }
             }
             LocalVerifiedInfohashes(observed, token)
         } catch (_: Exception) { null }
