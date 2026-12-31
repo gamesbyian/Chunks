@@ -20,7 +20,6 @@ import io.github.gamesbyian.chunks.model.RemoteBatchLifecycle
 import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 /**
  * Reviewed Start/Stop for the selected rTorrent transfers. One exact-hash
@@ -74,16 +73,24 @@ internal fun RemoteBatchLifecyclePanel(
                 style = MaterialTheme.typography.bodySmall)
             val confirmBroadChange = rememberBroadChangeGate()
             ResponsiveActionGroup { actionModifier ->
-                Button(onClick = { confirmBroadChange(count) confirmed@{
-                    if (currentReview != targets) return@confirmed
-                    confirming = null
-                    if (!onMutationStarted()) {
-                        message = "Another remote change or refresh is in progress. Nothing was sent."
-                        return@confirmed
-                    }
-                    running = true
-                    publish(if (wanted) "Starting selected transfers…" else "Stopping selected transfers…", ongoing = true)
-                    scope.launch {
+                Button(onClick = { confirmBroadChange(count) {
+                    scope.launchMutation(
+                        admit = {
+                            if (currentReview != targets) false
+                            else {
+                                confirming = null
+                                onMutationStarted().also {
+                                    if (!it) message = "Another remote change or refresh is in progress. Nothing was sent."
+                                }
+                            }
+                        },
+                        settle = {
+                            running = false
+                            onSettled()
+                        }
+                    ) {
+                        running = true
+                        publish(if (wanted) "Starting selected transfers…" else "Stopping selected transfers…", ongoing = true)
                         try {
                             val report = RemoteBatchLifecycle.run(targets, wanted, performLifecycle)
                             publish(describe(report), verified = !report.halted && report.pending.isEmpty())
@@ -93,9 +100,6 @@ internal fun RemoteBatchLifecyclePanel(
                         } catch (_: IllegalArgumentException) {
                             message = "This selection cannot be changed as a batch. Nothing was sent."
                             activity?.invoke(null)
-                        } finally {
-                            running = false
-                            onSettled()
                         }
                     }
                 } }, enabled = enabled && !running && count > 0,

@@ -175,9 +175,21 @@ fun TransferSessionRemoveControl(
                         style = MaterialTheme.typography.bodySmall)
                     AccentCardOutlinedButton(
                         onClick = { confirmSensitive("Delete this transfer's files") {
-                            if (canRequestDataDeletion && environmentLabel != null &&
-                                mainView && !snapshotStale && !pending && !checking &&
-                                onMutationStarted()) {
+                            scope.launchMutation(
+                                admit = {
+                                    (canRequestDataDeletion && environmentLabel != null &&
+                                    mainView && !snapshotStale && !pending && !checking && onMutationStarted()).also { admitted ->
+                                        if (!admitted) {
+                                            feedback = "No delete-data command was sent. Refresh the connected remote client and review this transfer again."
+                                            confirming = false
+                                        }
+                                    }
+                                },
+                                settle = {
+                                    pending = false
+                                    onSettled()
+                                }
+                            ) {
                                 confirming = false
                                 attempted = true
                                 attemptedIdentity = currentAttemptIdentity
@@ -185,44 +197,36 @@ fun TransferSessionRemoveControl(
                                 verified = false
                                 pending = true
                                 stage = RemoteRemovalStage.TARGET
-                                scope.launch {
-                                    try {
-                                        val response = withTimeout(45_000L) {
-                                            if (performDataErase != null) performDataErase(
-                                                transfer.hash, transfer.name, transfer.directory)
-                                            else remote.removeWithDataViaRuTorrent(
-                                                transfer.hash, transfer.name, transfer.directory,
-                                                onStage = { stage = it })
-                                        }
-                                        feedback = when (response) {
-                                            is RemoteDeleteDataOutcome.QueuedForCleanup ->
-                                                (if (response.sessionRemoved) "Verified: this exact rTorrent session is absent. " else "Session removal is still pending. ") +
-                                                    "The remote client accepted the file-deletion request, but Chunks hasn't confirmed the files are gone."
-                                            is RemoteDeleteDataOutcome.Partial ->
-                                                "Partial result: the exact session is absent, but data cleanup was not acknowledged. Inspect remote files; no request will be retried."
-                                            RemoteDeleteDataOutcome.Unsupported ->
-                                                "This remote client doesn't support deleting files through Chunks. No deletion request was sent."
-                                            is RemoteDeleteDataOutcome.Refused ->
-                                                "No deletion was accepted. " + response.reason.explanation
-                                            is RemoteDeleteDataOutcome.Uncertain ->
-                                                "Chunks couldn't confirm whether the files were deleted. Check the remote client's transfer list and files. Chunks won't retry automatically."
-                                        }
-                                    } catch (_: TimeoutCancellationException) {
-                                        feedback = "Removal timed out during: " + stage.label +
-                                            " No request will be retried. Check the current session before another review; physical files were not verified."
-                                    } catch (cancel: CancellationException) {
-                                        feedback = "Removal was interrupted. Check the current session and remote files; no request will be retried."
-                                        throw cancel
-                                    } catch (_: Exception) {
-                                        feedback = "Delete-data outcome could not be verified. The request may have reached the remote client. No automatic retry."
-                                    } finally {
-                                        pending = false
-                                        onSettled()
+                                try {
+                                    val response = withTimeout(45_000L) {
+                                        if (performDataErase != null) performDataErase(
+                                            transfer.hash, transfer.name, transfer.directory)
+                                        else remote.removeWithDataViaRuTorrent(
+                                            transfer.hash, transfer.name, transfer.directory,
+                                            onStage = { stage = it })
                                     }
+                                    feedback = when (response) {
+                                        is RemoteDeleteDataOutcome.QueuedForCleanup ->
+                                            (if (response.sessionRemoved) "Verified: this exact rTorrent session is absent. " else "Session removal is still pending. ") +
+                                                "The remote client accepted the file-deletion request, but Chunks hasn't confirmed the files are gone."
+                                        is RemoteDeleteDataOutcome.Partial ->
+                                            "Partial result: the exact session is absent, but data cleanup was not acknowledged. Inspect remote files; no request will be retried."
+                                        RemoteDeleteDataOutcome.Unsupported ->
+                                            "This remote client doesn't support deleting files through Chunks. No deletion request was sent."
+                                        is RemoteDeleteDataOutcome.Refused ->
+                                            "No deletion was accepted. " + response.reason.explanation
+                                        is RemoteDeleteDataOutcome.Uncertain ->
+                                            "Chunks couldn't confirm whether the files were deleted. Check the remote client's transfer list and files. Chunks won't retry automatically."
+                                    }
+                                } catch (_: TimeoutCancellationException) {
+                                    feedback = "Removal timed out during: " + stage.label +
+                                        " No request will be retried. Check the current session before another review; physical files were not verified."
+                                } catch (cancel: CancellationException) {
+                                    feedback = "Removal was interrupted. Check the current session and remote files; no request will be retried."
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    feedback = "Delete-data outcome could not be verified. The request may have reached the remote client. No automatic retry."
                                 }
-                            } else {
-                                feedback = "No delete-data command was sent. Refresh the connected remote client and review this transfer again."
-                                confirming = false
                             }
                         } },
                         enabled = canRequestDataDeletion && environmentLabel != null &&
@@ -254,8 +258,26 @@ fun TransferSessionRemoveControl(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                if (environmentLabel != null && mainView && !snapshotStale && !pending && !checking &&
-                                    onMutationStarted()) {
+                                scope.launchMutation(
+                                    admit = {
+                                        (environmentLabel != null && mainView && !snapshotStale && !pending && !checking &&
+                                        onMutationStarted()).also { admitted ->
+                                            if (!admitted) {
+                                                // The gate refused BEFORE any remote command. Restore the
+                                                // original actionable state rather than consuming an attempt.
+                                                attempted = false
+                                                verified = false
+                                                pending = false
+                                                confirming = false
+                                                feedback = "Another remote action is still running. Refresh before trying again; no removal was sent."
+                                            }
+                                        }
+                                    },
+                                    settle = {
+                                        pending = false
+                                        onSettled()
+                                    }
+                                ) {
                                     confirming = false
                                     attempted = true
                                     attemptedIdentity = currentAttemptIdentity
@@ -263,35 +285,22 @@ fun TransferSessionRemoveControl(
                                     verified = false
                                     pending = true
                                     stage = RemoteRemovalStage.TARGET
-                                    scope.launch {
-                                        try {
-                                            val response = withTimeout(45_000L) { performErase(
-                                                transfer.hash, transfer.name, transfer.directory) }
-                                            verified = response is SessionEraseOutcome.VerifiedRemoved ||
-                                                response is SessionEraseOutcome.AlreadyAbsent
-                                            feedback = sessionEraseFeedback(response)
-                                        } catch (_: TimeoutCancellationException) {
-                                            verified = false
-                                            feedback = "Removal timed out. It may still have worked. Check the remote client's transfer list; Chunks won't retry automatically."
-                                        } catch (cancel: CancellationException) {
-                                            feedback = "Removal was interrupted. Check the current session; no automatic retry."
-                                            throw cancel
-                                        } catch (_: Exception) {
-                                            verified = false
-                                            feedback = "Removal could not be verified. Nothing will be retried automatically. Check the exact remote session before another attempt."
-                                        } finally {
-                                            pending = false
-                                            onSettled()
-                                        }
+                                    try {
+                                        val response = withTimeout(45_000L) { performErase(
+                                            transfer.hash, transfer.name, transfer.directory) }
+                                        verified = response is SessionEraseOutcome.VerifiedRemoved ||
+                                            response is SessionEraseOutcome.AlreadyAbsent
+                                        feedback = sessionEraseFeedback(response)
+                                    } catch (_: TimeoutCancellationException) {
+                                        verified = false
+                                        feedback = "Removal timed out. It may still have worked. Check the remote client's transfer list; Chunks won't retry automatically."
+                                    } catch (cancel: CancellationException) {
+                                        feedback = "Removal was interrupted. Check the current session; no automatic retry."
+                                        throw cancel
+                                    } catch (_: Exception) {
+                                        verified = false
+                                        feedback = "Removal could not be verified. Nothing will be retried automatically. Check the exact remote session before another attempt."
                                     }
-                                } else {
-                                    // The gate refused BEFORE any remote command. Restore the
-                                    // original actionable state rather than consuming an attempt.
-                                    attempted = false
-                                    verified = false
-                                    pending = false
-                                    confirming = false
-                                    feedback = "Another remote action is still running. Refresh before trying again; no removal was sent."
                                 }
                             },
                             enabled = environmentLabel != null && !pending && mainView && !snapshotStale,

@@ -447,29 +447,32 @@ internal fun LocalEngineScreen(
         onBlocked: (() -> Unit)? = null,
         operation: suspend () -> Unit
     ) {
-        if (busy || inventory.frame.stale || !LocalMutationFence.revision.beginMutation()) {
-            message = "A prior native action needs a fresh confirmed transfer list before another change."
-            onBlocked?.invoke()
-            return
-        }
-        // A new native mutation invalidates cross-command growth attribution.
-        inventory.invalidateForMutation()
-        busy = true
-        // An accepted Add must not be cancelled just because its Compose route
-        // is removed. Other mutations keep their existing screen lifetime.
+        // Accepted Add keeps its retained scope. Other changes belong to this screen.
         val executionScope = if (retainAddAfterNavigation)
             UniversalAddExecutionScope.select(addAttemptScope, scope) else scope
         val adding = localAddAttemptSession?.takeIf { retainAddAfterNavigation }
-        adding?.working = true
-        adding?.attention = false
-        executionScope.launch {
-            try { operation() } finally {
-                adding?.attention = problemOutcome != null && problemOutcome == message
-                adding?.working = false
+        executionScope.launchMutation(
+            admit = {
+                if (busy || inventory.frame.stale || !LocalMutationFence.revision.beginMutation()) {
+                    message = "A prior native action needs a fresh confirmed transfer list before another change."
+                    onBlocked?.invoke()
+                    false
+                } else true
+            },
+            settle = {
                 LocalMutationFence.revision.settledMutation()
                 inventory.markStale()
+                adding?.attention = problemOutcome != null && problemOutcome == message
+                adding?.working = false
                 busy = false
             }
+        ) {
+            // A new native mutation invalidates cross-command growth attribution.
+            inventory.invalidateForMutation()
+            busy = true
+            adding?.working = true
+            adding?.attention = false
+            operation()
         }
     }
     val localAttemptController = addAttemptController ?: remember(addAttemptScope, scope) {

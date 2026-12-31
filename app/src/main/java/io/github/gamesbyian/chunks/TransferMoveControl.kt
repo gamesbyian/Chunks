@@ -380,12 +380,11 @@ internal fun TransferMoveControl(
         is TransferMove.Next.Keep -> { message = next.message.ifEmpty { null }; false }
     }
 
-    fun run(block: suspend () -> Unit) {
-        working = true
-        scope.launch {
+    fun run(admit: () -> Boolean = { true }, settle: () -> Unit = {}, block: suspend () -> Unit) {
+        scope.launchMutation(admit, settle = { working = false; settle() }) {
+            working = true
             try { block() } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { message = "The Move step could not be confirmed. Nothing will be retried automatically." }
-            finally { working = false }
         }
     }
 
@@ -468,23 +467,21 @@ internal fun TransferMoveControl(
                                     message = "The remote account, original transfer or destination changed. No Remove was sent."
                                     return@Button
                                 }
-                                if (!onMutationStarted()) {
-                                    message = "Another change is still settling. Try again after it finishes."
-                                    return@Button
-                                }
-                                run {
-                                    try {
-                                        val target = observeTarget!!()
-                                        if (apply(TransferMove.beginRemoval(current, target)) &&
-                                            record?.stage == Stage.SOURCE_REMOVAL_REQUESTED) {
-                                            val requested = record!!
-                                            try { ports.removeSource() } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                                throw cancel
-                                            } catch (_: Exception) {}
-                                            val after = try { ports.observeSource() } catch (_: Exception) { Observation.Unknown }
-                                            apply(TransferMove.onRemovalResult(requested, after))
-                                        }
-                                    } finally { onMutationSettled() }
+                                run(admit = {
+                                    onMutationStarted().also {
+                                        if (!it) message = "Another change is still settling. Try again after it finishes."
+                                    }
+                                }, settle = onMutationSettled) {
+                                    val target = observeTarget!!()
+                                    if (apply(TransferMove.beginRemoval(current, target)) &&
+                                        record?.stage == Stage.SOURCE_REMOVAL_REQUESTED) {
+                                        val requested = record!!
+                                        try { ports.removeSource() } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                            throw cancel
+                                        } catch (_: Exception) {}
+                                        val after = try { ports.observeSource() } catch (_: Exception) { Observation.Unknown }
+                                        apply(TransferMove.onRemovalResult(requested, after))
+                                    }
                                 }
                             }, enabled = !busy && !working && canRetire && observeTarget != null,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
