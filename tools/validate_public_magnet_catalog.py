@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import urllib.parse
 
-from public_fixture_collector import license_ok
+from public_fixture_collector import license_ok, public_tracker_host
 
 HEX40 = re.compile(r"[a-f0-9]{40}")
 HEX64 = re.compile(r"[a-f0-9]{64}")
@@ -42,10 +42,11 @@ def license_evidence_tier(item):
             "http://creativecommons.org/licenses/publicdomain/",
             "https://creativecommons.org/licenses/publicdomain/"):
         return "retired_us_public_domain_certification"
-    if (license_ok(text) and url.hostname == "creativecommons.org"
+    acceptable_claim = license_ok(text)
+    if (acceptable_claim and url.hostname == "creativecommons.org"
             and url.path.rstrip("/") == "/publicdomain/mark/1.0"):
         return "public_domain_mark_claim_not_license"
-    if license_ok(text):
+    if acceptable_claim:
         if text.lower() == "cc0" or (
                 url.hostname == "creativecommons.org"
                 and url.path.rstrip("/") == "/publicdomain/zero/1.0"):
@@ -114,23 +115,10 @@ def validate(path, magnets_path, allow_partial=False):
         sources[source.hostname] += 1
         license_claims[license_evidence_tier(item)] += 1
         for tr in params.get("tr", []):
-            # urlsplit silently removes embedded CR/LF/TAB; check the
-            # decoded raw parameter before normalization or a bad tracker
-            # may pass validation and behave differently in another client.
-            if (not 1 <= len(tr) <= 2048
-                    or any(ord(char) < 32 or ord(char) == 127 for char in tr)):
-                raise ValueError(f"Unsafe tracker text at {i}")
-            p = urllib.parse.urlsplit(tr)
-            try:
-                port = p.port
-            except ValueError:
-                raise ValueError(f"Invalid tracker port at {i}") from None
-            if (p.scheme not in ("http", "https", "udp") or not p.hostname
-                    or p.username or p.password or p.query or p.fragment
-                    or p.path != "/announce" or port == 0
-                    or (p.scheme == "udp" and port is None)):
+            host = public_tracker_host(tr)
+            if host is None:
                 raise ValueError(f"Unsafe tracker at {i}")
-            trackers.add(p.hostname)
+            trackers.add(host)
     print(json.dumps({"count": len(fixtures), "sources": sources,
                       "distinct_tracker_hosts": len(trackers), "tracker_hosts": sorted(trackers),
                       "license_claim_evidence_tiers": dict(sorted(license_claims.items())),

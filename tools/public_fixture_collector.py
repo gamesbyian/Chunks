@@ -39,7 +39,7 @@ def approved_url(value):
         return value
     raise ValueError("Disallowed source host")
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
+class ApprovedSourceRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, url):
         # Check every redirect and do not forward credentials (none are sent).
         approved_url(url)
@@ -48,7 +48,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def fetch(url, cap):
     approved_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.build_opener(NoRedirect).open(req, timeout=20) as response:
+    with urllib.request.build_opener(ApprovedSourceRedirect).open(req, timeout=20) as response:
         final_url = response.geturl()
         approved_url(final_url)
         data = response.read(cap + 1)
@@ -190,6 +190,46 @@ def clean_name(name):
         raise ValueError("Unsafe torrent name/path")
     return text
 
+def public_tracker_host(url):
+    """Return the host only for a usable public announce URL."""
+    if (not 1 <= len(url) <= 2048
+            or any(ord(char) < 32 or ord(char) == 127 for char in url)):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (parsed.scheme in ("http", "https", "udp") and parsed.hostname
+            and not parsed.username and not parsed.password
+            and not parsed.query and not parsed.fragment
+            and parsed.path == "/announce" and port != 0
+            and (parsed.scheme != "udp" or port is not None)):
+        return parsed.hostname
+    return None
+
+
+def public_metainfo_trackers(root, approved_hosts):
+    """Use the bounded effective BEP 12 tiers in source order."""
+    if not approved_hosts:
+        return
+    if b"announce-list" in root:
+        tiers = root[b"announce-list"]
+        candidates = (url for tier in tiers[:16] if isinstance(tier, list)
+                      for url in tier[:64]) if isinstance(tiers, list) else ()
+    else:
+        candidates = (root.get(b"announce"),)
+    for candidate in candidates:
+        if not isinstance(candidate, bytes) or not 1 <= len(candidate) <= 2048:
+            continue
+        try:
+            url = candidate.decode("utf-8", errors="strict")
+        except UnicodeError:
+            continue
+        if public_tracker_host(url) in approved_hosts:
+            yield url
+
+
 def torrent_summary(data, max_total_bytes, tracker_hosts=ARCHIVE_TRACKERS):
     root, raw_info = parse_bencode(data)
     info = root[b"info"]
@@ -258,47 +298,17 @@ def torrent_summary(data, max_total_bytes, tracker_hosts=ARCHIVE_TRACKERS):
     expected_piece_count = (total // piece_length) + (1 if total % piece_length else 0)
     if len(piece_hashes) // 20 != expected_piece_count:
         raise ValueError("BitTorrent v1 piece hashes contradict advertised payload size")
-    fields = [("xt", "urn:btih:" + hashlib.sha1(raw_info).hexdigest()),
-              ("dn", name)]
+    digest = hashlib.sha1(raw_info).hexdigest()
+    fields = [("xt", "urn:btih:" + digest), ("dn", name)]
     magnet = "magnet:?" + urllib.parse.urlencode(fields)
-    # BEP 12: when announce-list exists, announce is ignored. Source
-    # selection and sanitation must follow effective tiers, not a misleading
-    # top-level fallback. Only retain one approved, public tracker URL;
-    # redact every other tracker, tier, comment and web seed from the fixture.
-    def approved_tracker(candidate):
-        if not isinstance(candidate, bytes) or not 1 <= len(candidate) <= 2048:
-            return False
-        try:
-            url = candidate.decode("utf-8", errors="strict")
-            if any(ord(char) < 32 or ord(char) == 127 for char in url):
-                return False
-            parsed = urllib.parse.urlsplit(url)
-            return (parsed.scheme in ("http", "https", "udp")
-                    and parsed.hostname in tracker_hosts
-                    and not parsed.username and not parsed.password
-                    and not parsed.query and not parsed.fragment
-                    and parsed.path == "/announce"
-                    and parsed.port != 0
-                    and (parsed.scheme != "udp" or parsed.port is not None))
-        except (UnicodeError, ValueError):
-            return False
-
-    if b"announce-list" in root:
-        # Do not trust `announce` if announce-list is empty, malformed, or
-        # contains no approved trackers. Bounded traversal is for preview only.
-        tiers = root[b"announce-list"]
-        candidates = (url for tier in tiers[:16] if isinstance(tier, list)
-                      for url in tier[:64]) if isinstance(tiers, list) else ()
-    else:
-        candidates = (root.get(b"announce"),)
-    tracker = next((url for url in candidates if approved_tracker(url)), None)
+    tracker = next(public_metainfo_trackers(root, tracker_hosts), None)
     # Strip comments, external announce lists, webseed tokens and extensions.
     # Preserve *exact raw info bytes* to keep the original info hash intact.
     safe = b"d"
     if tracker:
-        safe += bstr(b"announce") + bstr(tracker)
+        safe += bstr(b"announce") + bstr(tracker.encode("utf-8"))
     safe += bstr(b"info") + raw_info + b"e"
-    return safe, {"name": name, "infohash_v1": hashlib.sha1(raw_info).hexdigest(),
+    return safe, {"name": name, "infohash_v1": digest,
                   "infohash_v2": None,
                   "magnet": magnet, "total_bytes": total,
                   "files": [{"path": path, "bytes": n} for path, n in paths[:1000]],
