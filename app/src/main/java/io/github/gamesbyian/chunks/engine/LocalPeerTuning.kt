@@ -145,43 +145,45 @@ data class LocalPeerTuning(
         private const val PREFER_TCP = 0
         private const val PROPORTIONAL = 1
 
-        fun read(pack: SettingsPack) = LocalPeerTuning(
-            pack.getInteger(int_types.connection_speed.swigValue()),
-            pack.getInteger(int_types.peer_connect_timeout.swigValue()),
-            pack.getInteger(int_types.peer_timeout.swigValue()),
-            when (pack.getInteger(int_types.mixed_mode_algorithm.swigValue())) {
-                PREFER_TCP -> false
-                PROPORTIONAL -> true
-                else -> error("Unknown TCP balancing policy")
-            },
-            pack.getBoolean(bool_types.prioritize_partial_pieces.swigValue()),
-            rateBased(pack),
-            LocalSeedRotation.from(pack.getInteger(int_types.seed_choking_algorithm.swigValue())),
-            pack.getBoolean(bool_types.strict_end_game_mode.swigValue()),
-            pack.getBoolean(bool_types.piece_extent_affinity.swigValue()),
-            pack.getInteger(int_types.request_queue_time.swigValue()),
-            pack.getInteger(int_types.whole_pieces_threshold.swigValue()),
-            pack.getInteger(int_types.max_peerlist_size.swigValue()),
-            pack.getInteger(int_types.max_paused_peerlist_size.swigValue()),
-            pack.getInteger(int_types.max_allowed_in_request_queue.swigValue()),
-            pack.getInteger(int_types.max_out_request_queue.swigValue()),
-            pack.getInteger(int_types.piece_timeout.swigValue()),
-            pack.getInteger(int_types.request_timeout.swigValue()),
-            pack.getInteger(int_types.handshake_timeout.swigValue()),
-            pack.getInteger(int_types.inactivity_timeout.swigValue()),
-            pack.getInteger(int_types.unchoke_interval.swigValue()),
-            pack.getInteger(int_types.optimistic_unchoke_interval.swigValue()),
-            pack.getInteger(int_types.send_buffer_low_watermark.swigValue()).exactKiB(),
-            pack.getInteger(int_types.send_buffer_watermark.swigValue()).exactKiB(),
-            pack.getInteger(int_types.send_buffer_watermark_factor.swigValue()),
-            pack.getInteger(int_types.min_reconnect_time.swigValue()),
-            pack.getInteger(int_types.max_failcount.swigValue()),
-            pack.getInteger(int_types.outgoing_port.swigValue()),
-            Math.addExact(pack.getInteger(int_types.outgoing_port.swigValue()),
-                pack.getInteger(int_types.num_outgoing_ports.swigValue())),
-            pack.getInteger(int_types.peer_dscp.swigValue()),
-            pack.getInteger(int_types.dht_upload_rate_limit.swigValue()),
-            pack.getBoolean(bool_types.rate_limit_ip_overhead.swigValue())
-        )
+        fun read(pack: SettingsPack): LocalPeerTuning {
+            val portFirst = pack.getInteger(int_types.outgoing_port.swigValue())
+            return LocalPeerTuning(
+                attempts = pack.getInteger(int_types.connection_speed.swigValue()),
+                connectSeconds = pack.getInteger(int_types.peer_connect_timeout.swigValue()),
+                idleSeconds = pack.getInteger(int_types.peer_timeout.swigValue()),
+                balance = when (pack.getInteger(int_types.mixed_mode_algorithm.swigValue())) {
+                    PREFER_TCP -> false
+                    PROPORTIONAL -> true
+                    else -> error("Unknown TCP balancing policy")
+                },
+                partialFirst = pack.getBoolean(bool_types.prioritize_partial_pieces.swigValue()),
+                rateBased = rateBased(pack),
+                rotation = LocalSeedRotation.from(pack.getInteger(int_types.seed_choking_algorithm.swigValue())),
+                strictEndGame = pack.getBoolean(bool_types.strict_end_game_mode.swigValue()),
+                groupPieces = pack.getBoolean(bool_types.piece_extent_affinity.swigValue()),
+                queueSeconds = pack.getInteger(int_types.request_queue_time.swigValue()),
+                wholeSeconds = pack.getInteger(int_types.whole_pieces_threshold.swigValue()),
+                knownPeers = pack.getInteger(int_types.max_peerlist_size.swigValue()),
+                pausedPeers = pack.getInteger(int_types.max_paused_peerlist_size.swigValue()),
+                incomingRequests = pack.getInteger(int_types.max_allowed_in_request_queue.swigValue()),
+                outgoingRequests = pack.getInteger(int_types.max_out_request_queue.swigValue()),
+                pieceSeconds = pack.getInteger(int_types.piece_timeout.swigValue()),
+                requestSeconds = pack.getInteger(int_types.request_timeout.swigValue()),
+                handshakeSeconds = pack.getInteger(int_types.handshake_timeout.swigValue()),
+                inactiveSeconds = pack.getInteger(int_types.inactivity_timeout.swigValue()),
+                unchokeSeconds = pack.getInteger(int_types.unchoke_interval.swigValue()),
+                optimisticSeconds = pack.getInteger(int_types.optimistic_unchoke_interval.swigValue()),
+                minimumKiB = pack.getInteger(int_types.send_buffer_low_watermark.swigValue()).exactKiB(),
+                maximumKiB = pack.getInteger(int_types.send_buffer_watermark.swigValue()).exactKiB(),
+                bufferFactor = pack.getInteger(int_types.send_buffer_watermark_factor.swigValue()),
+                reconnectSeconds = pack.getInteger(int_types.min_reconnect_time.swigValue()),
+                failureLimit = pack.getInteger(int_types.max_failcount.swigValue()),
+                portFirst = portFirst,
+                portLast = Math.addExact(portFirst, pack.getInteger(int_types.num_outgoing_ports.swigValue())),
+                dscp = pack.getInteger(int_types.peer_dscp.swigValue()),
+                dhtBytes = pack.getInteger(int_types.dht_upload_rate_limit.swigValue()),
+                countOverhead = pack.getBoolean(bool_types.rate_limit_ip_overhead.swigValue())
+            )
+        }
     }
 }
