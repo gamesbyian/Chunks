@@ -24,7 +24,7 @@ internal fun <K> rememberCollectionMemberships(
     if (requests.isEmpty()) return emptyMap()
     val revision by TransferCollectionStore.membershipRevision.collectAsState()
     val result = remember(store, requests, revision) { mutableStateOf<Map<K, List<String>>?>(null) }
-    LaunchedEffect(result) {
+    LaunchedEffect(store, requests, revision) {
         result.value = try {
             withContext(Dispatchers.IO) {
                 val worker = currentCoroutineContext()

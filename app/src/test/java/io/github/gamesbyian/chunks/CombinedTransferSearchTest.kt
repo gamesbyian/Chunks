@@ -103,24 +103,26 @@ class CombinedTransferSearchTest {
         val store = TransferCollectionStore(context)
         val hash = "a".repeat(40)
         val scopes = mutableStateOf("first-account")
-        val shown = AtomicReference<List<String>?>()
         val leaked = AtomicBoolean()
         check(store.add("first-account", hash, "First"))
         check(store.add("second-account", hash, "Second"))
         rule.setContent {
             val scope = scopes.value
             val memberships = rememberCollectionMemberships(store, scope, setOf(hash))
+            val names = memberships?.get(hash)
+            Text(names?.joinToString() ?: "Waiting for collections")
             SideEffect {
-                val names = memberships?.get(hash)
-                shown.set(names)
                 if (scope == "second-account" && names?.contains("First") == true) leaked.set(true)
             }
         }
-        rule.waitUntil(10_000) { shown.get() == listOf("First") }
+        fun shows(names: String) = rule.waitUntil(10_000) {
+            rule.onAllNodesWithText(names).fetchSemanticsNodes().size == 1
+        }
+        shows("First")
         rule.runOnIdle { scopes.value = "second-account" }
-        rule.waitUntil(10_000) { shown.get() == listOf("Second") }
-        check(store.add("second-account", hash, "New"))
-        rule.waitUntil(10_000) { shown.get() == listOf("New", "Second") }
+        shows("Second")
+        rule.runOnIdle { check(store.add("second-account", hash, "New")) }
+        shows("New, Second")
         assertFalse(leaked.get())
     }
 
