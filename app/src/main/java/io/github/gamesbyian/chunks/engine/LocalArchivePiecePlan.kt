@@ -72,32 +72,45 @@ internal data class LocalArchivePiecePlan(
                 selected.any { !it.wanted || it.sizeBytes !in 1L..budget.selectedBytes ||
                     it.doneBytes != it.sizeBytes } ||
                 selected.sumOf { it.sizeBytes } > budget.selectedBytes ||
-                selected.map { it.index }.distinct().size != selected.size ||
-                layout.map { it.file.index }.distinct().size != layout.size ||
-                layout.map { it.file.path }.distinct().size != layout.size) return null
+                selected.distinctBy { it.index }.size != selected.size) return null
             var cursor = 0L
-            val byIndex = layout.associateBy { it.file.index }
-            for ((file, offset) in layout) {
-                if (file.sizeBytes < 0 || offset != cursor || file.sizeBytes > total - cursor) return null
+            val byIndex = HashMap<Int, Span>()
+            val paths = HashSet<String>()
+            for (span in layout) {
+                val (file, offset) = span
+                if (file.sizeBytes < 0 || offset != cursor || file.sizeBytes > total - cursor ||
+                    byIndex.put(file.index, span) != null || !paths.add(file.path)) return null
                 cursor += file.sizeBytes
             }
             if (cursor != total) return null
-            val indices = sortedSetOf<Int>()
+            val ranges = ArrayList<IntRange>(selected.size)
             for (file in selected) {
                 val span = byIndex[file.index] ?: return null
                 if (span.file.copy(doneBytes = file.doneBytes) != file) return null
                 val first = (span.offset / pieceLength).toInt()
                 val last = ((span.offset + file.sizeBytes - 1) / pieceLength).toInt()
-                if (last - first >= budget.pieces) return null
-                for (index in first..last) {
-                    indices.add(index)
-                    if (indices.size > budget.pieces) return null
-                }
+                ranges += first..last
+            }
+
+            // Selected files may share a boundary piece. Sort at most one range
+            // per member and trim overlap before collecting any native proof.
+            ranges.sortBy { it.first }
+            val disjoint = ArrayList<IntRange>(ranges.size)
+            var lastIncluded = -1
+            var plannedPieces = 0
+            for (range in ranges) {
+                val first = maxOf(range.first, lastIncluded + 1)
+                if (first > range.last) continue
+                val count = range.last - first + 1
+                if (count > budget.pieces - plannedPieces) return null
+                plannedPieces += count
+                lastIncluded = range.last
+                disjoint += first..lastIncluded
             }
             var readBytes = 0L
             var layoutIndex = 0
-            val pieces = ArrayList<Piece>(indices.size)
-            for (index in indices) {
+            val pieces = ArrayList<Piece>(plannedPieces)
+            for (range in disjoint) for (index in range) {
                 val start = index.toLong() * pieceLength
                 val length = minOf(pieceLength.toLong(), total - start)
                 val end = start + length

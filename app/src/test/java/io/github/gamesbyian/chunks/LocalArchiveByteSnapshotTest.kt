@@ -30,6 +30,19 @@ class LocalArchiveByteSnapshotTest {
                 input.copyOfRange(start + offset.toInt(), start + offset.toInt() + length)
         }
 
+    @Test fun reversedSelectedMembersProveSharedPiecesOnceInNativeOrder() {
+        val members = listOf(c.copy(doneBytes = c.sizeBytes), b.copy(doneBytes = b.sizeBytes),
+            a.copy(doneBytes = a.sizeBytes))
+        val calls = mutableListOf<Int>()
+        val result = requireNotNull(LocalArchivePiecePlan.build(members, layout, 10, 4, 3) {
+            calls += it
+            "a".repeat(40)
+        })
+        assertEquals(members, result.selected)
+        assertEquals(listOf(0, 1, 2), calls)
+        assertEquals(calls, result.pieces.map { it.index })
+    }
+
     @Test fun capturesOnlySelectedBytesButVerifiesEntireSharedBoundaryPieces() {
         val p = plan()
         assertEquals(listOf(0, 1), p.pieces.map { it.index })
