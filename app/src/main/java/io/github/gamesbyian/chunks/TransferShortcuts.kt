@@ -16,7 +16,7 @@ internal class TransferShortcuts(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("chunks-transfer-shortcuts-v1", Context.MODE_PRIVATE)
 
-    fun read(): Snapshot? = persistence.read(prefs)
+    fun read(): Snapshot? = persistence.read(prefs, ::read)
 
     fun setPinned(key: UnifiedTransferKey, pinned: Boolean, authorized: () -> Boolean): Edit = edit { current ->
         when {
@@ -49,14 +49,15 @@ internal class TransferShortcuts(context: Context) {
     }
 
     private fun edit(update: (Snapshot) -> Snapshot?): Edit {
-        val result = persistence.edit(prefs, update)
+        val result = persistence.edit(prefs, ::read, update, write)
         return Edit(result.saved, result.snapshot)
     }
 
     companion object {
         const val MAX_PINS = 24
         const val MAX_RECENT = 12
-        private val persistence = ShortcutPreferences(::read) { before, after ->
+        private val persistence = ConfirmedPreferenceEdits<Snapshot>()
+        private val write: SharedPreferences.Editor.(Snapshot?, Snapshot) -> Unit = { before, after ->
             if (before?.pins != after.pins) putString("pins", encode(after.pins))
             if (before?.recent != after.recent) putString("recent", encode(after.recent))
         }

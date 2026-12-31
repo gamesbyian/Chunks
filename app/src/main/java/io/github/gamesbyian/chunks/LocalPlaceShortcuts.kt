@@ -33,7 +33,8 @@ internal class LocalPlaceShortcutStore(context: Context) {
         private const val PINNED = "pinned"
         private const val RECENT = "recent"
         private val FINGERPRINT = Regex("[0-9a-f]{64}")
-        private val persistence = ShortcutPreferences(::read) { before, after ->
+        private val persistence = ConfirmedPreferenceEdits<LocalPlaceShortcuts>()
+        private val write: SharedPreferences.Editor.(LocalPlaceShortcuts?, LocalPlaceShortcuts) -> Unit = { before, after ->
             if (before == null || before.pinned != after.pinned) {
                 if (after.pinned == null) remove(PINNED) else putString(PINNED, after.pinned)
             }
@@ -59,7 +60,7 @@ internal class LocalPlaceShortcutStore(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("local-place-shortcuts-v1", Context.MODE_PRIVATE)
 
-    fun read(): LocalPlaceShortcuts = checkNotNull(persistence.read(prefs))
+    fun read(): LocalPlaceShortcuts = checkNotNull(persistence.read(prefs, ::read))
 
     fun pin(choice: LocalPlaceChoice?): LocalPlaceShortcuts? = edit { current ->
         if (choice != null && !choice.verified) null
@@ -83,7 +84,7 @@ internal class LocalPlaceShortcutStore(context: Context) {
     fun clearRecent(): LocalPlaceShortcuts? = edit { it.copy(recent = emptyList()) }
 
     private fun edit(update: (LocalPlaceShortcuts) -> LocalPlaceShortcuts?): LocalPlaceShortcuts? {
-        val result = persistence.edit(prefs, update)
+        val result = persistence.edit(prefs, ::read, update, write)
         return if (result.saved) result.snapshot else null
     }
 }
