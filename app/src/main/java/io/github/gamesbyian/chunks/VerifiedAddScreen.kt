@@ -141,7 +141,7 @@ internal fun VerifiedAddScreen(
         withContext(Dispatchers.IO) { ClipboardMagnetPrefill.enabled(context) }
     },
     clipboardTextReader: (android.content.Context) -> String? = { context ->
-        ClipboardMagnetPrefill.readText(context)
+        AddSourceClipboard.suggestion(context)
     },
     /**
      * A .torrent the person explicitly chose here (picker or HTTPS intake) becomes the app's

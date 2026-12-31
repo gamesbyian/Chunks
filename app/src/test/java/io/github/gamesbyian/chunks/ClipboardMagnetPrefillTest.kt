@@ -32,36 +32,36 @@ class ClipboardMagnetPrefillTest {
         val text = magnet + "&tr=https%3A%2F%2Ftracker.example%2FprivateA"
         val changed = magnet + "&tr=https%3A%2F%2Ftracker.example%2FprivateB"
         val upper = "MAGNET:?" + text.substring("magnet:?".length)
-        assertEquals(text, ClipboardMagnetPrefill.exactClipboardSource(text, upper))
+        assertEquals(text, AddSourceClipboard.exactSource(text, upper))
         assertEquals(text, ClipboardMagnetPrefill.decide(true, "", false,
-            ClipboardMagnetPrefill.exactClipboardSource(text, upper)))
+            AddSourceClipboard.exactSource(text, upper)))
 
         // A matching infohash does not authorize replacing a tracker token.
-        assertNull(ClipboardMagnetPrefill.exactClipboardSource(text, changed))
-        assertNull(ClipboardMagnetPrefill.exactClipboardSource(text,
+        assertNull(AddSourceClipboard.exactSource(text, changed))
+        assertNull(AddSourceClipboard.exactSource(text,
             "content://provider.example/download/other.torrent"))
-        assertNull(ClipboardMagnetPrefill.exactClipboardSource("ordinary text", text))
-        assertNull(ClipboardMagnetPrefill.exactClipboardSource(text,
+        assertNull(AddSourceClipboard.exactSource("ordinary text", text))
+        assertNull(AddSourceClipboard.exactSource(text,
             "https://example.org/download/other.torrent"))
 
         val url = "https://example.org/download/item.torrent?token=privateA"
-        assertEquals(url, ClipboardMagnetPrefill.exactClipboardSource(url, url))
-        assertEquals(url, ClipboardMagnetPrefill.exactClipboardSource(
+        assertEquals(url, AddSourceClipboard.exactSource(url, url))
+        assertEquals(url, AddSourceClipboard.exactSource(
             "HTTPS://" + url.substring("https://".length), url))
-        assertEquals(url, ClipboardMagnetPrefill.exactClipboardSource(
+        assertEquals(url, AddSourceClipboard.exactSource(
             url, "HTTPS://" + url.substring("https://".length)))
         assertEquals(url, ClipboardMagnetPrefill.decide(true, "", false,
-            ClipboardMagnetPrefill.exactClipboardSource(
+            AddSourceClipboard.exactSource(
                 "HTTPS://" + url.substring("https://".length), url)))
         // Scheme casing cannot mask a changed signed-token source.
-        assertNull(ClipboardMagnetPrefill.exactClipboardSource(
+        assertNull(AddSourceClipboard.exactSource(
             "HTTPS://" + url.substring("https://".length),
             url.replace("privateA", "privateB")))
-        assertNull(ClipboardMagnetPrefill.exactClipboardSource(url,
+        assertNull(AddSourceClipboard.exactSource(url,
             "https://example.org/download/item.torrent?token=privateB"))
-        assertEquals(text, ClipboardMagnetPrefill.exactClipboardSource(text, null))
-        assertEquals(text, ClipboardMagnetPrefill.exactClipboardSource(null, text))
-        assertNull(ClipboardMagnetPrefill.exactClipboardSource(null,
+        assertEquals(text, AddSourceClipboard.exactSource(text, null))
+        assertEquals(text, AddSourceClipboard.exactSource(null, text))
+        assertNull(AddSourceClipboard.exactSource(null,
             "content://provider.example/document/item.torrent"))
     }
 

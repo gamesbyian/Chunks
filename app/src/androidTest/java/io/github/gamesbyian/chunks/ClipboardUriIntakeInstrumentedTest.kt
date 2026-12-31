@@ -193,7 +193,7 @@ class ClipboardUriIntakeInstrumentedTest {
             rule.runOnUiThread {
                 org.junit.Assert.assertTrue("Every clipboard read requires a focused Activity",
                     rule.activity.hasWindowFocus())
-                raw = ClipboardMagnetPrefill.readText(rule.activity)
+                raw = AddSourceClipboard.suggestion(rule.activity)
             }
             return raw to ClipboardMagnetPrefill.decide(
                 enabled = true, currentDraft = "", otherSourcePresent = false, clipText = raw)

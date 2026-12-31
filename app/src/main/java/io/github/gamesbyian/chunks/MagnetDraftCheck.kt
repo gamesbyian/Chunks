@@ -203,14 +203,7 @@ internal fun PasteMagnetButton(
     val context = LocalContext.current
     ActionTile("Paste link", ChunksColors.Purple,
         onClick = {
-            val text = if (localDraft) localClipboardSource(context) else try {
-                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                    as android.content.ClipboardManager
-                clipboard.primaryClip?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-            } catch (_: Exception) {
-                null
-            }
+            val text = if (localDraft) AddSourceClipboard.localText(context) else AddSourceClipboard.remoteText(context)
             if (text.isNullOrEmpty()) onNothingToPaste()
             else if (localDraft && text.startsWith("chunks-peer-v1:")) onPaste(text)
             else onPaste(text.take(MagnetDraftCheck.MAX_LENGTH + 1))

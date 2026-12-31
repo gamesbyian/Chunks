@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.content.ClipboardManager
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,13 +51,6 @@ internal fun browserPeerDraft(text: String): PendingLocalAdd? {
     }
 }
 
-/** Local source actions accept bounded plain text only. Never open a provider to obtain it. */
-internal fun localClipboardSource(context: android.content.Context): String? = try {
-    context.getSystemService(ClipboardManager::class.java)?.primaryClip
-        ?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text
-        ?.takeIf { it.length <= 140_000 }?.toString()?.trim()
-} catch (_: RuntimeException) { null }
-
 /** Review the exact field when present. Only the explicit Paste action reads clipboard text. Never resolve a clipboard URI or save the pasted code. */
 @Composable
 internal fun PasteBrowserDefinition(field: String, onReview: (PendingLocalAdd) -> Unit) {
@@ -71,7 +63,7 @@ internal fun PasteBrowserDefinition(field: String, onReview: (PendingLocalAdd) -
     TextButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp), onClick = {
         val revision = TransferPrivacyRuntime.lifecycleRevision
         val visibility = TransferPrivacyRuntime.visibilityRevision
-        val text = if (field.isNotBlank()) field else localClipboardSource(context)
+        val text = if (field.isNotBlank()) field else AddSourceClipboard.localText(context)
         busy = true
         failed = false
         scope.launch {

@@ -559,7 +559,7 @@ internal fun LocalEngineScreen(
         val filled = ClipboardMagnetPrefill.decide(
             enabled = true, currentDraft = magnet,
             otherSourcePresent = pending != null || initialMagnet != null || initialTorrentUri != null,
-            clipText = ClipboardMagnetPrefill.readText(context))
+            clipText = AddSourceClipboard.suggestion(context))
         // Offer each copied magnet once: never refill one the person cleared or already added.
         if (filled != null && offeredClips.add(filled)) {
             magnet = filled
