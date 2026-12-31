@@ -323,6 +323,7 @@ class Aria2ReadOnlyRpcTest {
         val source = io.github.gamesbyian.chunks.snapshots.InventoryRoster.of(Aria2Rpc(endpoint, secret, fixture.wire))
         suspend fun take() = io.github.gamesbyian.chunks.snapshots.captureListedInventory(source, null, java.time.Instant.EPOCH, { true })
         val capture = take()
+        assertEquals(2, fixture.methods.count { it == "aria2.tellActive" })
         assertEquals(listOf(hash to "Fixture café"), capture.manifest.items.map { it.infoHashV1 to it.originalName })
         assertEquals(capture.manifest, io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1.decode(capture.toArchive()).manifest)
         val pending = job("d123000000000001", "active", true).put("infoHash", "f".repeat(40)).put("numPieces", "0").put("totalLength", "0")
