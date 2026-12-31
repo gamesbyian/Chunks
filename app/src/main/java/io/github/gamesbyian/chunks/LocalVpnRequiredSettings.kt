@@ -124,12 +124,11 @@ internal object LocalVpnRequiredSettings {
  * [apply]; a lost or non-VPN network becomes a hold.
  */
 internal class LocalVpnRouteMonitor(
-    context: Context,
+    private val context: Context,
     readRoute: () -> LocalRequiredRoute = { LocalVpnRouteSource.read(context) },
     apply: (LocalRequiredRoute) -> Unit
 ) : AutoCloseable {
-    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    private var registered = false
+    private var registeredWith: ConnectivityManager? = null
     // Callbacks carry no route data. One queued read will see the latest network after the active apply returns.
     private val executor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1),
         { task -> Thread(task, "chunks-vpn-route").apply { isDaemon = true } }, ThreadPoolExecutor.DiscardPolicy())
@@ -141,23 +140,26 @@ internal class LocalVpnRouteMonitor(
         override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) = refresh()
     }
 
-    fun start(): Boolean {
-        val manager = connectivity ?: return false
-        return try {
+    fun start(): Boolean = try {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        if (manager == null) {
+            false
+        } else {
             manager.registerDefaultNetworkCallback(callback)
-            registered = true
+            registeredWith = manager
             true
-        } catch (_: RuntimeException) { false }
+        }
+    } catch (_: RuntimeException) {
+        false
     }
 
     fun refresh() = executor.execute(sample)
 
     override fun close() {
         executor.shutdownNow()
-        if (registered) {
-            registered = false
-            try { connectivity?.unregisterNetworkCallback(callback) } catch (_: RuntimeException) { }
-        }
+        val manager = registeredWith ?: return
+        registeredWith = null
+        try { manager.unregisterNetworkCallback(callback) } catch (_: RuntimeException) { }
     }
 }
 
