@@ -137,6 +137,26 @@ class SensitiveActionConfirmationTest {
         assertEquals(1, first); assertEquals(0, second)
     }
 
+    @Test
+    @Config(sdk = [29])
+    fun android10ReleasesTheCancelledCredentialRequestAfterDispatch() {
+        val activity = rule.activity
+        shadowOf(activity.getSystemService(KeyguardManager::class.java)).setIsKeyguardSecure(true)
+        val answers = mutableListOf<Boolean>()
+        rule.runOnUiThread {
+            SensitiveActionConfirmation.askAndroid(activity, "Confirm", TransferUnlockMethod.SCREEN_LOCK_ONLY) {
+                answers.add(it)
+            }
+        }
+        val asked = requireNotNull(shadowOf(activity).nextStartedActivityForResult)
+        rule.runOnUiThread { shadowOf(activity).receiveResult(asked.intent, Activity.RESULT_CANCELED, null) }
+        rule.waitForIdle()
+        rule.runOnUiThread {
+            assertEquals(listOf(false), answers)
+            assertFalse(activity.activityResultRegistry.dispatchResult(asked.requestCode, Activity.RESULT_OK, null))
+        }
+    }
+
     @Test fun aDestroyedOwnersCallbackCannotClearTheNewerRequest() {
         lock(a)
         val callbacks = mutableListOf<(Boolean) -> Unit>()
