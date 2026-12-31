@@ -30,17 +30,17 @@ internal inline fun AtomicFile.writeDurableRecord(
 internal fun AtomicFile.writeVerifiedRecord(expected: ByteArray) {
     writeDurableRecord { it.write(expected) }
     openRead().use { stream ->
-        val input = DataInputStream(stream)
-        val buffer = ByteArray(minOf(8192, expected.size))
-        var offset = 0
-        while (offset < expected.size) {
-            val count = minOf(buffer.size, expected.size - offset)
-            input.readFully(buffer, 0, count)
-            for (index in 0 until count) {
-                if (buffer[index] != expected[offset + index]) throw IOException("Record replacement did not persist")
-            }
-            offset += count
-        }
-        if (input.read() != -1) throw IOException("Record replacement did not persist")
+        if (!IndependentReadbackWitness.matchesBytes(stream, expected))
+            throw IOException("Record replacement did not persist")
     }
+}
+
+/** Read the complete nonempty record, bounded by its format, while retaining AtomicFile recovery. */
+internal fun AtomicFile.readBoundedRecord(maxBytes: Int): ByteArray = openRead().use { input ->
+    val length = input.channel.size()
+    if (length !in 1L..maxBytes.toLong()) throw IOException("Record size is outside its limit")
+    val bytes = ByteArray(length.toInt())
+    DataInputStream(input).readFully(bytes)
+    if (input.read() != -1) throw IOException("Record grew during read")
+    bytes
 }

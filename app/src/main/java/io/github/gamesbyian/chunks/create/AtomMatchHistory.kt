@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.create
 
 import android.util.AtomicFile
-import io.github.gamesbyian.chunks.rpc.readAtMost
+import io.github.gamesbyian.chunks.storage.readBoundedRecord
 import io.github.gamesbyian.chunks.storage.sha256
 import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.File
@@ -22,8 +22,7 @@ internal object AtomMatchHistory {
     }
 
     private fun read(file: AtomicFile): Instant? = try {
-        val bytes = file.openRead().use { it.readAtMost(MAX_TIME_BYTES + 1) }
-        if (bytes.size > MAX_TIME_BYTES) null else Instant.parse(bytes.decodeToString())
+        Instant.parse(file.readBoundedRecord(MAX_TIME_BYTES).decodeToString())
     } catch (_: IOException) {
         null
     } catch (_: DateTimeParseException) {
@@ -38,7 +37,7 @@ internal object AtomMatchHistory {
     @Synchronized fun remember(directory: File, url: String, digest: String, time: Instant): Boolean {
         val file = file(directory, url, digest) ?: return false
         val previous = read(file)
-        if (previous != null && previous > time) return false
+        if (previous != null && previous >= time) return previous == time
         return try {
             file.writeDurableRecord { it.write(time.toString().encodeToByteArray()) }
             read(file) == time

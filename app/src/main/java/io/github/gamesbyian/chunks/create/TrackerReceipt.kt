@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.TransferCollectionStore
 import io.github.gamesbyian.chunks.privacy.*
 import io.github.gamesbyian.chunks.rememberInformationClipboard
+import io.github.gamesbyian.chunks.storage.readBoundedRecord
 import io.github.gamesbyian.chunks.storage.writeVerifiedRecord
 import java.io.File
 import java.time.Instant
@@ -34,10 +35,12 @@ internal data class TrackerReceipt(val hash: String, val address: String, val po
         ". Download, current listener and seed status unknown."
 
     companion object {
+        // The longest Instant is at most 40 bytes. The remaining fields are bounded ASCII.
+        private const val MAX_RECORD_BYTES = 128
         private fun file(dir: File) = AtomicFile(File(dir, "lan-tracker-observation-v1"))
 
         @Synchronized fun read(dir: File): TrackerReceipt? = try {
-            val values = file(dir).readFully().decodeToString().split('\n')
+            val values = file(dir).readBoundedRecord(MAX_RECORD_BYTES).decodeToString().split('\n')
             require(values.size == 7)
             TrackerReceipt(values[0], values[1], values[2].toInt(), Instant.parse(values[3]),
                 values[4].toBooleanStrict(), values[5].toBooleanStrict(), values[6].toBooleanStrict())

@@ -7,7 +7,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import io.github.gamesbyian.chunks.create.PublicShareManifest
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.storage.readBoundedRecord
 import io.github.gamesbyian.chunks.storage.sha256
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.*
@@ -37,6 +39,8 @@ internal data class SavedCollectionComparison(val time: Instant, val digest: Str
     }
 
     companion object {
+        // Headers plus one line of two 64-byte digests and a separator per entry.
+        private const val MAX_RECORD_BYTES = 2 + 40 + 1 + 64 + 130 * PublicShareManifest.MAX_ENTRIES
         fun capture(rows: PublicShareManifest.CollectionPreview, now: Instant): SavedCollectionComparison {
             val items = rows.associate { item ->
                 sha256(item.magnet.encodeToByteArray()) to
@@ -50,7 +54,7 @@ internal data class SavedCollectionComparison(val time: Instant, val digest: Str
         @Synchronized fun read(dir: File): SavedCollectionComparison? {
             val file = storage(dir)
             if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
-            val bytes = file.readFully()
+            val bytes = file.readBoundedRecord(MAX_RECORD_BYTES)
             val lines = bytes.decodeToString().split('\n')
             require(lines.first() == "1")
             val result = SavedCollectionComparison(Instant.parse(lines[1]), lines[2], lines.drop(3).associate {
@@ -64,18 +68,8 @@ internal data class SavedCollectionComparison(val time: Instant, val digest: Str
                                   current: () -> Boolean): Boolean {
             if (!current() || read(dir) != expected || !current()) return false
             val file = storage(dir)
-            if (next == null) file.delete() else {
-                val stream = file.startWrite()
-                try {
-                    stream.write(next.encode())
-                    stream.fd.sync()
-                    check(current())
-                    file.finishWrite(stream)
-                } catch (failure: Exception) {
-                    file.failWrite(stream)
-                    throw failure
-                }
-            }
+            if (next == null) file.delete()
+            else file.writeDurableRecord(beforeCommit = { check(current()) }) { it.write(next.encode()) }
             return read(dir) == next
         }
     }

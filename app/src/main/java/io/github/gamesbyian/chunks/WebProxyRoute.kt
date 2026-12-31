@@ -5,7 +5,8 @@ import android.util.AtomicFile
 import io.github.gamesbyian.chunks.rpc.ProxySignIn
 import io.github.gamesbyian.chunks.rpc.ProxySignInLookup
 import io.github.gamesbyian.chunks.rpc.ProxySignIns
-import java.io.DataInputStream
+import io.github.gamesbyian.chunks.storage.readBoundedRecord
+import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -198,14 +199,7 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
         val file = AtomicFile(File(parent, "web-route-$name"))
         if (java.nio.file.Files.notExists(file.baseFile.toPath()) &&
             java.nio.file.Files.notExists(File(file.baseFile.path + ".bak").toPath())) return ""
-        val value = file.openRead().use { input ->
-            val size = input.channel.size()
-            require(size in 1..MAX_STORED_BYTES)
-            val bytes = ByteArray(size.toInt())
-            DataInputStream(input).readFully(bytes)
-            require(input.read() == -1)
-            bytes.decodeToString(throwOnInvalidSequence = true)
-        }
+        val value = file.readBoundedRecord(MAX_STORED_BYTES).decodeToString(throwOnInvalidSequence = true)
         if (value == "DEFAULT") return ""
         require(value.isNotBlank())
         return value
@@ -217,15 +211,7 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
         val file = AtomicFile(File(requireNotNull(directory), "web-route-$name"))
         generation++
         failed = true
-        val stream = file.startWrite()
-        try {
-            stream.write(value.ifEmpty { "DEFAULT" }.toByteArray())
-            stream.fd.sync()
-            file.finishWrite(stream)
-        } catch (e: Exception) {
-            file.failWrite(stream)
-            throw e
-        }
+        file.writeDurableRecord { it.write(value.ifEmpty { "DEFAULT" }.encodeToByteArray()) }
         failed = raw() != value
         !failed
     } catch (_: Exception) { false }
@@ -259,7 +245,7 @@ internal enum class WebTraffic(val label: String, val parent: WebTraffic? = null
     }
 
     companion object {
-        private const val MAX_STORED_BYTES = 8192L * 4
+        private const val MAX_STORED_BYTES = 8192 * 4
         @Volatile private var directory: File? = null
         fun initialize(context: Context) { directory = context.noBackupFilesDir }
     }
