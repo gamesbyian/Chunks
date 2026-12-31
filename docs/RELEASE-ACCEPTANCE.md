@@ -74,6 +74,8 @@ All apply regardless of cosmetic readiness:
 
 ## Subsequent owner-directed UX acceptance
 
+- [ ] [Community language packs (LP1–LP7)](LANGUAGE-PACKS.md#acceptance-criteria), owner-approved 2026-12-31: verify actual import/export/template round trips, partial and compatible older packs, English fallback/recovery, safe formatting/validation, persistence, RTL/large-text/accessibility and unchanged exact safety/operation semantics. Pending; no coverage or qualification claimed.
+
 - [ ] [Activity Strip](UX.md#owner-approved-activity-strip-2026-12-26). Check successful Add and removal, unconfirmed file deletion, concurrent activity, dismissal, durable receipt access, navigation, privacy and large text.
 - [ ] [Files and Pieces](FILES-PROTOCOL-AND-DIAGNOSTICS.md). Check native whole-transfer rendering for complete and mixed maps, including the 2,075-piece rTorrent case. Check the shared search across included clients, mode restoration, coverage and exact file actions.
 - [ ] [Provider-assisted file access](EXTERNAL-FILE-ACCESS.md) and [remote recovery](TRANSFER-FILE-RECOVERY.md). Check authenticated setup and seeking, unavailable listing, proof and cancellation. For supported recovery, independently observe native queued or active verification, confirm original files and registration stay intact, and verify Start is withheld on interruption or unconfirmed results. Check that supported same-account selection requires separate review for each transfer.
