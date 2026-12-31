@@ -106,7 +106,7 @@ class ListedClientInventoryTest {
         val unselected = InventoryEntry(other, "Other")
         suspend fun capture(before: List<InventoryEntry>, after: List<InventoryEntry>) = runCatching {
             var reads = 0
-            val roster = InventoryRoster(source, { if (reads++ == 0) before else after }) { hashes, _ -> hashes.toSet() }
+            val roster = InventoryRoster(source, { if (reads++ == 0) before else after }) { rows, _ -> rows.map { it.hash }.toSet() }
             captureListedInventory(roster, mapOf(plain to "Plain"), Instant.EPOCH, { true })
         }
         val same = capture(listOf(selected, unselected), listOf(unselected.copy(name = "Renamed"), selected))
@@ -118,7 +118,7 @@ class ListedClientInventoryTest {
 
     @Test fun aClientLargerThanOneFileIsCoveredInParts() = runBlocking<Unit> {
         val jobs = (1..1100).map { InventoryEntry(it.toString(16).padStart(40, '0'), "Job $it") }.shuffled()
-        val roster = InventoryRoster(source, { jobs }) { hashes, _ -> hashes.toSet() }
+        val roster = InventoryRoster(source, { jobs }) { rows, _ -> rows.map { it.hash }.toSet() }
         val whole = runCatching { captureListedInventory(roster, null, Instant.EPOCH, { true }) }.exceptionOrNull()
         assertEquals(1100, (whole as TooManyForOneSnapshot).count)
         var keyReads = 0

@@ -42,12 +42,12 @@ internal class InventoryRoster(
     val source: SnapshotManifestV1.Source, val read: suspend () -> List<InventoryEntry>,
     /** What this client's inventory leaves out or cannot tell apart. */
     val limits: String = "Hybrid, v2 and unconfirmed jobs are left out.",
-    val proven: suspend (List<String>, (Int) -> Unit) -> Set<String>
+    val proven: suspend (List<InventoryEntry>, (Int) -> Unit) -> Set<String>
 ) {
     companion object {
         fun of(source: SnapshotManifestV1.Source, client: TorrentClient) = InventoryRoster(source,
-            { client.torrents().map { InventoryEntry(it.hash, it.name, it.reportedBep52 != null) } }) { hashes, progress ->
-            client.provenV1(hashes, progress)
+            { client.torrents().map { InventoryEntry(it.hash, it.name, it.reportedBep52 != null) } }) { rows, progress ->
+            client.provenV1(rows.map { it.hash }, progress)
         }
 
         /** aria2 supports v1 alone. A magnet still waiting for its metadata is not a confirmed torrent. */
@@ -55,13 +55,13 @@ internal class InventoryRoster(
             suspend fun jobs() = rpc.inspectForCatalog().snapshot.torrents
             return InventoryRoster(SnapshotManifestV1.Source.ARIA2, { jobs().map { InventoryEntry(it.infoHash, it.name, it.metadataPending) } },
                 "aria2 reports only v1 hashes, so a hybrid torrent looks like an ordinary one here. Magnets without metadata " +
-                    "and downloads that are not torrents are left out.") { hashes, _ ->
-                jobs().filterNot { it.metadataPending }.map { it.infoHash }.toSet().intersect(hashes.toSet())
+                    "and downloads that are not torrents are left out.") { rows, _ ->
+                rows.asSequence().filterNot { it.unresolved }.map { it.hash }.toSet()
             }
         }
 
         fun of(rpc: BiglyBtRpc) = InventoryRoster(SnapshotManifestV1.Source.BIGLYBT,
-            { rpc.inspect().jobs.map { InventoryEntry(it.reportedHash.lowercase(), it.name) } }) { hashes, _ -> rpc.provenV1(hashes) }
+            { rpc.inspect().jobs.map { InventoryEntry(it.reportedHash.lowercase(), it.name) } }) { rows, _ -> rpc.provenV1(rows.map { it.hash }) }
     }
 }
 
@@ -89,7 +89,7 @@ internal suspend fun captureListedInventory(
 
     // Keep the file and the proof request in hash order, independent of the client's list order.
     val rows = before.sortedBy { it.hash }
-    val proven = roster.proven(rows.map { it.hash }) { done -> progress(done, rows.size) }
+    val proven = roster.proven(rows) { done -> progress(done, rows.size) }
     val after = selectedRows()
     require(after.size == before.size && after.associateBy { it.hash } == expected)
     val capture = SnapshotInventoryCaptureV1.listed(roster.source, rows, proven, at)
