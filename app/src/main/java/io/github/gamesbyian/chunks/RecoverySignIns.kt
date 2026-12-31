@@ -83,11 +83,9 @@ internal class RecoverySignIns(
         val savedOthers = otherClients.list()
         var omitted = if (clients.unreadable || otherClients.unreadable) 1 else 0
         fun client(kind: RemoteBackendKind, label: String, credentials: io.github.gamesbyian.chunks.rpc.RemoteCredentials, daemon: String?): RecoveryFile.Client? {
-            val account = ClientAccount.of(credentials.endpoint, credentials.username)
-            val choice = account?.let(certificates::lookup)
             return runCatching {
-                require(RecoveryFile.portable(credentials.endpoint) && RememberedRemoteProfileRoster.validFriendlyName(label) &&
-                    choice != ClientTrustLookup.Unreadable)
+                require(RecoveryFile.portable(credentials.endpoint) && RememberedRemoteProfileRoster.validFriendlyName(label))
+                val account = ClientAccount.of(credentials.endpoint, credentials.username)
                 RecoveryFile.Client(kind, label.trim(), credentials, daemon, account?.let(certificates::record))
             }.getOrNull().also { if (it == null) omitted++ }
         }
