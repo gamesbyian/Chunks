@@ -1058,8 +1058,15 @@ internal fun TransfersScreen(
     }
     val topControlScope = rememberCoroutineScope()
     val context = LocalContext.current
-    var serverMoveRevision by remember { mutableStateOf(0) }
     var serverMoveMessage by remember { mutableStateOf<String?>(null) }
+    val moveStore = remember(context) { TransferMoveStore(context) }
+    val serverDigest = remember(aliasScope) { TransferMoveStore.scopeDigest(aliasScope) }
+    val moveRecords = if (view == "main") rememberMoveJournal(
+        moveStore, TransferMove.Direction.SERVER_TO_LOCAL, serverDigest
+    ) else emptyList()
+    val moveSources = remember(list, moveRecords.isEmpty()) {
+        if (moveRecords.isEmpty()) emptyList() else list.map { it.hash }
+    }
     val membershipStore = remember(context) { TransferCollectionStore(context) }
     // Selection is scoped to authenticated account + rTorrent view. A newly
     // accepted queue revision clears it: never apply an old batch to new rows.
@@ -1351,23 +1358,18 @@ internal fun TransfersScreen(
                         run = { items -> runBatchLocalCopy(context, remote, items) },
                         move = { items ->
                             runBatchLocalMove(context, remote, aliasScope, items, list)
-                                .also { serverMoveRevision++ }
                         },
                         activity = copyActivity
                     )
-                    val serverDigest = TransferMoveStore.scopeDigest(aliasScope)
-                    val reviewedServerMoves = remember(list, serverMoveRevision, serverDigest) {
-                        TransferMoveStore(context).all(TransferMove.Direction.SERVER_TO_LOCAL).filter { record ->
-                            record.serverScopeDigest == serverDigest &&
-                                list.any { it.hash.equals(record.infoHash, ignoreCase = true) &&
-                                    TransferMove.sourceIdentityMatches(
-                                        record, it.name, null, it.directory) }
+                    val reviewedServerMoves = remember(list, moveRecords) {
+                        reviewedMoveRecords(moveRecords, list, { it.hash }) { record, transfer ->
+                            TransferMove.sourceIdentityMatches(record, transfer.name, null, transfer.directory)
                         }
                     }
                     val pendingServerMoves = reviewedServerMoves.filter { it.stage == TransferMove.Stage.TARGET_VERIFIED }
                     if (view == "main") CheckLocalMoveTargets(context, aliasScope,
                         reviewedServerMoves.filter { it.stage == TransferMove.Stage.AWAITING_TARGET }.take(io.github.gamesbyian.chunks.model.BatchLocalCopy.MAX_ITEMS),
-                        !stale && !loading && !batchBusy) { serverMoveMessage = it; serverMoveRevision++ }
+                        !stale && !loading && !batchBusy) { serverMoveMessage = it }
                     if (view == "main") BatchMoveRemovalPanel(
                         pending = pendingServerMoves, serverScopeDigest = serverDigest,
                         serverLabel = "this device", sourceLabel = "remote client",
@@ -1388,9 +1390,9 @@ internal fun TransfersScreen(
                                 requireNotNull(original.sourceDirectory))
                         },
                         observeSource = { hash -> TransferMoveObservations.server(remote, hash) },
-                        save = { record -> TransferMoveStore(context).save(record) },
-                        forget = { record -> TransferMoveStore(context).remove(record) },
-                        onFinished = { text -> serverMoveMessage = text; serverMoveRevision++ },
+                        save = { record -> moveStore.save(record) },
+                        forget = { record -> moveStore.remove(record) },
+                        onFinished = { text -> serverMoveMessage = text },
                         onStarted = onMutationStarted,
                         onSettled = onLifecycleSettled
                     )
@@ -1401,16 +1403,16 @@ internal fun TransfersScreen(
         // must remain reachable without batch-selection mode or a source card.
         if (view == "main") item(key = "remote-orphan-move-recovery") {
             OrphanMoveRecoveryPanel(
+                store = moveStore,
                 direction = TransferMove.Direction.SERVER_TO_LOCAL,
-                serverAliasScope = aliasScope,
-                visibleSourceHashes = list.map { it.hash },
+                scopeDigest = serverDigest,
+                records = moveRecords,
+                visibleSourceHashes = moveSources,
                 enabled = !stale && !loading,
-                revision = serverMoveRevision,
                 observeSource = { hash -> TransferMoveObservations.server(remote, hash) },
                 onChanged = {
                     serverMoveMessage = "Only the resolved local Move reminder was cleared. " +
                         "Torrent jobs and downloaded files were not changed."
-                    serverMoveRevision++
                 }
             )
         }

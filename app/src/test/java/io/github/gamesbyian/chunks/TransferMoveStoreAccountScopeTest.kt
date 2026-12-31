@@ -89,6 +89,8 @@ class TransferMoveStoreAccountScopeTest {
         assertTrue(store.save(second))
         assertTrue(prefs.contains(legacyKey)) // do not erase the other account's old Move
         assertEquals(setOf(original, second), store.all(direction).toSet())
+        assertEquals(listOf(original), store.all(direction, scopeA))
+        assertEquals(listOf(second), store.all(direction, scopeB))
         assertTrue(store.remove(second))
         assertEquals(original, store.get(direction, hash, scopeA))
         assertTrue(prefs.contains(legacyKey))
@@ -131,6 +133,7 @@ class TransferMoveStoreAccountScopeTest {
         assertNull(store.get(direction, hash, scopeA))
         assertNull(store.get(direction, hash))
         assertTrue(store.all(direction).isEmpty())
+        assertTrue(store.all(direction, scopeA).isEmpty())
         assertFalse(store.remove(old))
         assertTrue(prefs.contains(scopedKey))
         assertTrue(prefs.contains(staleKey))

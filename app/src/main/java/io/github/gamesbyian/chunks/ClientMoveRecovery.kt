@@ -301,7 +301,7 @@ internal fun settleAbsentClientMoves(store: TransferMoveStore, sources: List<Env
     }.toMutableMap()
     val missingLocal = listed[local.value]?.let { rows ->
         val scope = TransferMoveStore.scopeDigest(local.value)
-        store.all(TransferMove.Direction.CLIENT_TO_CLIENT).any { it.serverScopeDigest == scope && !it.listedIn(rows) }
+        store.all(TransferMove.Direction.CLIENT_TO_CLIENT, scope).any { !it.listedIn(rows) }
     } == true
     if (missingLocal) {
         val complete = localInventory()

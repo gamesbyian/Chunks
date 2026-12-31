@@ -43,6 +43,16 @@ class OrphanMoveRecoveryTest {
         ))
     }
 
+    @Test fun aCurrentSourceSharesTheReviewedHashNameAndPlace() {
+        val wrong = move(direction = Direction.SERVER_TO_LOCAL).copy(sourceDirectory = "/elsewhere")
+        val unchanged = move(direction = Direction.SERVER_TO_LOCAL)
+        val rows = listOf(hash.uppercase() to "Other name", hash.uppercase() to unchanged.name)
+        val shown = reviewedMoveRecords(listOf(wrong, unchanged), rows, { it.first }) { record, row ->
+            TransferMove.sourceIdentityMatches(record, row.second, null, "/remote/episode")
+        }
+        assertEquals(listOf(unchanged), shown)
+    }
+
     @Test fun onlyUnchangedUncertainJournalAndSecondFreshAbsentReadPermitLocalCleanup() {
         val expected = move()
         assertTrue(TransferMove.mayClearUncertainReminder(
