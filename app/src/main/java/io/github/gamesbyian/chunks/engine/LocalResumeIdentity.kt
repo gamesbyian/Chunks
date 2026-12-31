@@ -160,8 +160,8 @@ internal object LocalResumeIdentity {
         val renamed = raw.get_renamed_files()
         try { if (renamed.isNotEmpty()) return false } finally { renamed.delete() }
         val flags = raw.getFlags()
-        if (!flags.and_(TorrentFlags.PAUSED).non_zero() || flags.and_(TorrentFlags.AUTO_MANAGED).non_zero() ||
-            flags.and_(TorrentFlags.SEED_MODE).non_zero()) return false
+        if (!flags.hasNativeFlag(TorrentFlags.PAUSED) || flags.hasNativeFlag(TorrentFlags.AUTO_MANAGED) ||
+            flags.hasNativeFlag(TorrentFlags.SEED_MODE)) return false
 
         // Existing bytes in the Place are candidates for a real recheck. A
         // fresh registration cannot import completion claims from another job.

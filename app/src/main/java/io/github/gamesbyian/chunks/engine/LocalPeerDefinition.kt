@@ -155,7 +155,7 @@ internal class LocalPeerDefinition private constructor(private val topics: Torre
     fun accepts(handle: TorrentHandle): Boolean {
         val state = handle.status()
         return state.errorCode()?.isError == false &&
-            state.flags().and_(TorrentFlags.UPLOAD_MODE).non_zero() &&
+            state.runFlags().uploadOnly &&
             state.totalPayloadDownload() == 0L && state.totalPayloadUpload() == 0L
     }
 

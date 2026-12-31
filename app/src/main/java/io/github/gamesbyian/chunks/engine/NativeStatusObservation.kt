@@ -6,6 +6,7 @@ import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentStatus
 import org.libtorrent4j.swig.status_flags_t
+import org.libtorrent4j.swig.torrent_flags_t
 
 /** The explicit query overload creates a new, owned torrent_status, unlike the cached status() overload. */
 internal inline fun <T> TorrentHandle.withOwnedStatus(fields: status_flags_t, copy: (TorrentStatus) -> T): T {
@@ -15,6 +16,22 @@ internal inline fun <T> TorrentHandle.withOwnedStatus(fields: status_flags_t, co
     } finally {
         status.swig().delete()
     }
+}
+
+/** Read only the ordinary status fields, without copying the name or piece/availability vectors. */
+internal inline fun <T> TorrentHandle.withBasicNativeStatus(copy: (TorrentStatus) -> T): T {
+    val fields = status_flags_t()
+    try {
+        return withOwnedStatus(fields, copy)
+    } finally {
+        fields.delete()
+    }
+}
+
+/** SWIG returns an owned temporary for a native flag intersection. */
+internal fun torrent_flags_t.hasNativeFlag(mask: torrent_flags_t): Boolean {
+    val value = and_(mask)
+    return try { value.non_zero() } finally { value.delete() }
 }
 
 /** The explicit status and its copied piece bitfield each own native storage. */

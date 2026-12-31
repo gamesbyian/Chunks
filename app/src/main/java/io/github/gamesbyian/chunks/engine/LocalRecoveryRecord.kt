@@ -40,9 +40,9 @@ internal data class LocalRecoveryRecord(
 internal object LocalSavedSelection {
     fun describe(saved: org.libtorrent4j.AddTorrentParams, live: org.libtorrent4j.TorrentHandle): String {
         val share = org.libtorrent4j.TorrentFlags.SHARE_MODE
-        val savedShare = saved.flags.and_(share).non_zero()
+        val savedShare = saved.flags.hasNativeFlag(share)
         // The default status cache can outlive entry or exit from share mode.
-        val liveShare = live.status(true).runFlags().shareMode
+        val liveShare = live.withBasicNativeStatus { it.runFlags().shareMode }
         val warning = if (savedShare || liveShare) {
             val where = when {
                 savedShare && liveShare -> "saved and live"
