@@ -349,7 +349,7 @@ internal object LateRouteGrants {
         // Saved first: an interrupted removal never reads as a plain copy.
         val asked = done.copy(state = LateRouteGrant.State.KEPT)
         if (!store.settle(done, asked.state, done.settledAt)) return
-        if (!awaitLocalList(EnvironmentSnapshots.LOCAL.value)) return
+        if (!LocalMutationFence.awaitInventory(EnvironmentSnapshots.LOCAL.value)) return
         val removed = try { remove() } catch (cancel: CancellationException) {
             // The write fence also ends a removal that no longer applies. That is no reason to stop this client's other checks.
             currentCoroutineContext().ensureActive()

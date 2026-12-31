@@ -112,7 +112,7 @@ internal class StoppedBatchQueue(
 
     override suspend fun move(row: UnifiedTransferObservation, edge: BatchQueueEdge, authority: BatchQueueAuthority): ClientOperationOutcome {
         val hash = hash(row)
-        if (!awaitLocalList(clientId)) return ClientOperationOutcome.Refused(hash, "Waiting for a fresh list of this device")
+        if (!LocalMutationFence.awaitInventory(clientId)) return ClientOperationOutcome.Refused(hash, "Waiting for a fresh list of this device")
         val full = fullOwner(row)
         val registration = row.qbittorrentRegistration
         if (full != null && client is QBittorrentClient && registration != null) return journaledQueueMove(authority,

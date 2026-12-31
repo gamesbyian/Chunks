@@ -19,7 +19,6 @@ import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.*
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -226,12 +225,16 @@ class ClientBatchMoveTest {
         val fence = LocalMutationFence.revision
         assertTrue(fence.beginMutation())
         fence.settledMutation()
-        assertTrue("other clients do not wait", awaitLocalList("a"))
-        val waiting = async { awaitLocalList(local) }
-        delay(300)
+        assertTrue("other clients do not wait", LocalMutationFence.awaitInventory("a"))
+        val waiting = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            LocalMutationFence.awaitInventory(local)
+        }
         assertFalse(waiting.isCompleted)
+        assertTrue(fence.acceptObservation<String>(fence.snapshot(), null))
+        assertFalse(waiting.isCompleted)
+        assertFalse(fence.acceptObservation(fence.snapshot() - 1, emptyList<String>()))
         assertTrue(fence.acceptObservation(fence.snapshot(), emptyList<String>()))
-        assertTrue(waiting.await())
+        assertTrue(kotlinx.coroutines.withTimeout(1_000L) { waiting.await() })
     }
 
     @Test fun aMoveWhoseOriginalChangedIsNotChosenByDefault() {

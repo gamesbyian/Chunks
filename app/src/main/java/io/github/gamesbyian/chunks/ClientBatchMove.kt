@@ -43,11 +43,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** One selected job as listed when the person reviewed the batch. */
 internal data class ClientBatchJob(val key: UnifiedTransferKey, val name: String, val started: Boolean)
@@ -58,16 +56,6 @@ internal data class ClientBatchJob(val key: UnifiedTransferKey, val name: String
  */
 internal data class ClientBatchResult(val name: String, val text: String, val done: Boolean, val stopped: Boolean = false,
                                       val attention: Boolean = !done)
-
-/**
- * Each change to this device's own jobs needs a fresh list before the next one, which the
- * running screen supplies. False when it did not arrive in time.
- */
-internal suspend fun awaitLocalList(clientId: String): Boolean =
-    clientId != EnvironmentSnapshots.LOCAL.value || withTimeoutOrNull(20_000) {
-        while (LocalMutationFence.revision.blocksMutations()) delay(100)
-        true
-    } == true
 
 /** Why this job cannot take part, before anything is read or written. */
 internal fun clientBatchRefusal(job: ClientBatchJob, connections: Map<String, ProtocolMoveTarget>,
@@ -118,7 +106,7 @@ internal suspend fun copyClientJobs(
             continue
         }
         val targetKey = ProtocolOperationReceiptOwner.Key(target.id, hash)
-        val ticket = if (!awaitLocalList(target.id) || !owner()) null else receipts.begin(targetKey,
+        val ticket = if (!LocalMutationFence.awaitInventory(target.id) || !owner()) null else receipts.begin(targetKey,
             RemoteCredentialLock.capture().toString(), ProtocolOperationKind.COPY_TARGET)
         if (ticket == null) {
             onResult(notAttempted(job.name, jobs.size - index))
@@ -147,7 +135,7 @@ private suspend fun copyFullJob(
 ): ClientBatchResult {
     val stored = job.key.storedIdentity()
     val targetKey = ProtocolOperationReceiptOwner.Key(target.id, stored)
-    val ticket = if (!awaitLocalList(target.id) || !owner()) null else receipts.begin(targetKey,
+    val ticket = if (!LocalMutationFence.awaitInventory(target.id) || !owner()) null else receipts.begin(targetKey,
         RemoteCredentialLock.capture().toString(), ProtocolOperationKind.FULL_COPY_TARGET)
     if (ticket == null) return notAttempted(job.name, remaining)
     return try {
@@ -309,7 +297,7 @@ internal suspend fun finishClientMoves(
             if (line.stopped) return
             continue
         }
-        val ticket = if (!awaitLocalList(move.source.id) || !owner()) null
+        val ticket = if (!LocalMutationFence.awaitInventory(move.source.id) || !owner()) null
             else receipts.begin(sourceKey, RemoteCredentialLock.capture().toString(), ProtocolOperationKind.RETIRE_SOURCE)
         if (ticket == null) {
             onResult(notAttempted(move.name, unique.size - index))
@@ -339,7 +327,7 @@ private suspend fun finishFullMove(
 ): ClientBatchResult {
     val sourceKey = ProtocolOperationReceiptOwner.Key(move.source.id, move.record.infoHash)
     val reviewed = move.full
-    if (reviewed == null || !awaitLocalList(move.source.id) || !owner()) return notAttempted(move.name, remaining)
+    if (reviewed == null || !LocalMutationFence.awaitInventory(move.source.id) || !owner()) return notAttempted(move.name, remaining)
     return try {
         val ports = try {
             (read(move.source).client as? FullIdentityJobPort) to (read(move.target).client as? FullIdentityJobPort)
