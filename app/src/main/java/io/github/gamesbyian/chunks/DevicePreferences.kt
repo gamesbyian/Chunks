@@ -98,37 +98,37 @@ internal object DevicePreferences {
     private val media = PreferenceOwner(NOW, { ChunksMedia.get(it).loadSettings() }) { context, reviewed, target ->
         ChunksMedia.get(context).updateReviewedSettings(reviewed, target)
     }
-    private val tuning = PreferenceOwner(NEXT_START, { LocalEngineHolder.peerTuningReview(it).saved }) { context, reviewed, target ->
+    private val tuning = PreferenceOwner(NEXT_START, LocalEngineHolder::savedPeerTuning) { context, reviewed, target ->
         LocalEngineHolder.peerTuningReview(context).let {
             it.saved == reviewed && LocalEngineHolder.savePeerTuning(context, it, target)
         }
     }
-    private val queue = PreferenceOwner(NEXT_START, { LocalEngineHolder.queuePolicyReview(it).saved }) { context, reviewed, target ->
+    private val queue = PreferenceOwner(NEXT_START, LocalEngineHolder::savedQueuePolicy) { context, reviewed, target ->
         LocalEngineHolder.queuePolicyReview(context).let {
             it.saved == reviewed && LocalEngineHolder.saveQueuePolicy(context, it, target)
         }
     }
-    private val slow = PreferenceOwner(NEXT_START, { LocalEngineHolder.slowQueueReview(it).count }) { context, reviewed, target ->
+    private val slow = PreferenceOwner(NEXT_START, LocalEngineHolder::countsSlow) { context, reviewed, target ->
         LocalEngineHolder.slowQueueReview(context).let {
             it.count == reviewed && target != reviewed && LocalEngineHolder.changeSlowQueue(context, it)
         }
     }
-    private val exchange = PreferenceOwner(NEXT_START, { LocalEngineHolder.exchangeReview(it).blocked }) { context, reviewed, target ->
+    private val exchange = PreferenceOwner(NEXT_START, LocalEngineHolder::blockExchange) { context, reviewed, target ->
         LocalEngineHolder.exchangeReview(context).let {
             it.blocked == reviewed && target != reviewed && LocalEngineHolder.changeExchange(context, it)
         }
     }
-    private val transports = PreferenceOwner(NEXT_START, { LocalEngineHolder.transportReview(it).saved }) { context, reviewed, target ->
+    private val transports = PreferenceOwner(NEXT_START, LocalEngineHolder::savedTransports) { context, reviewed, target ->
         LocalEngineHolder.transportReview(context).let {
             it.saved == reviewed && LocalEngineHolder.saveTransports(context, it, target)
         }
     }
-    private val webSeeds = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.webSeedReview(it).saved }, live = true) { context, reviewed, target ->
+    private val webSeeds = PreferenceOwner(NOW_AND_LATER, LocalEngineHolder::savedWebSeedLimit, live = true) { context, reviewed, target ->
         LocalEngineHolder.webSeedReview(context).let {
             it.saved == reviewed && LocalEngineHolder.changeWebSeedLimit(context, it, target)
         }
     }
-    private val trackers = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.trackerPolicy(it).saved }, live = true) { context, reviewed, target ->
+    private val trackers = PreferenceOwner(NOW_AND_LATER, LocalEngineHolder::savedAnnouncePolicy, live = true) { context, reviewed, target ->
         LocalEngineHolder.trackerPolicy(context).let {
             it.saved == reviewed && LocalEngineHolder.changeTrackerPolicy(context, it, target)
         }

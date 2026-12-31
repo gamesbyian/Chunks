@@ -18,16 +18,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-internal data class WebSeedLimitReview(val saved: Int, val engine: LocalTorrentEngine?, val running: Int?) {
-    val editable get() = if (engine == null) running == null else saved == running
-}
 
 @Composable
 internal fun LocalWebSeedLimitOptions(modifier: Modifier = Modifier) {
@@ -40,16 +35,15 @@ internal fun LocalWebSeedLimitOptions(modifier: Modifier = Modifier) {
     var notice by remember { mutableStateOf("") }
 
     suspend fun refresh(before: WebSeedLimitReview? = null, target: Int? = null) {
-        val applied = withContext(Dispatchers.IO) {
-            if (before == null || target == null) false else try {
+        val (applied, latest) = withContext(Dispatchers.IO) {
+            val saved = if (before == null || target == null) false else try {
                 LocalEngineHolder.changeWebSeedLimit(app, before, target)
             } catch (cancel: CancellationException) { throw cancel }
               catch (_: Exception) { false }
-        }
-        val latest = withContext(Dispatchers.IO) {
-            try { LocalEngineHolder.webSeedReview(app) }
+            val observed = try { LocalEngineHolder.webSeedReview(app) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
+            saved to observed
         }
         observed = latest
         confirmedTarget = null
