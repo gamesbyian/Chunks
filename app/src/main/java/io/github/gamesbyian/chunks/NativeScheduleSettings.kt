@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.ClockMinute
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -135,7 +136,7 @@ private fun ScheduleEditReview(
         when (field) {
             ScheduleField.ENABLED -> Unit
             ScheduleField.START, ScheduleField.END -> {
-                val minute = parseTime(draft)
+                val minute = ClockMinute.parse(draft.trim(), allowShortHour = true)
                 OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter { it in '0'..'9' || it == ':' }.take(5) },
                     label = { Text("New ${if (field == ScheduleField.START) "start" else "end"} time (HH:MM, client time zone)") },
                     singleLine = true, keyboardOptions = KeyboardOptions(
@@ -157,7 +158,7 @@ private fun ScheduleEditReview(
                 "transfer to its alternative limits ${windowText(reviewed)}, and back to its normal limits outside it."
                 else "Turn the speed schedule off on $label? The client keeps whichever limits are active until you change them."
             is ScheduleTarget.Minute -> "Set the schedule ${if (field == ScheduleField.START) "start" else "end"} on $label to " +
-                "${scheduleTime(chosen.minute)} (client time zone)?" + if (reviewed.enabled) " The schedule is on, so this changes when " +
+                "${ClockMinute.format(chosen.minute)} (client time zone)?" + if (reviewed.enabled) " The schedule is on, so this changes when " +
                 "every transfer switches limits." else ""
             is ScheduleTarget.Days -> "Set the schedule days on $label to ${daysText(chosen.days)}?" +
                 if (reviewed.enabled) " The schedule is on, so this changes when every transfer switches limits." else ""
@@ -215,14 +216,6 @@ private fun ScheduleDaysChoice(
     }
 }
 
-/** "HH:MM" with 00:00–23:59 only; anything else is not a time. */
-internal fun parseTime(text: String): Int? {
-    val match = Regex("^([01]?\\d|2[0-3]):([0-5]\\d)$").matchEntire(text.trim()) ?: return null
-    return match.groupValues[1].toInt() * 60 + match.groupValues[2].toInt()
-}
-
-internal fun scheduleTime(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
-
 private val scheduleDayNames = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 internal fun daysText(days: NativeSchedule.Days): String = when (days) {
@@ -245,5 +238,5 @@ private fun windowText(schedule: NativeSchedule): String {
         NativeSchedule.Days.Weekends -> "at weekends"
         is NativeSchedule.Days.Specific -> "on " + daysText(d)
     }
-    return "from ${scheduleTime(schedule.fromMinute)} to ${scheduleTime(schedule.toMinute)} $days"
+    return "from ${ClockMinute.format(schedule.fromMinute)} to ${ClockMinute.format(schedule.toMinute)} $days"
 }

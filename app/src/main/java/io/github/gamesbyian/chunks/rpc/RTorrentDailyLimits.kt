@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.ClockMinute
 import io.github.gamesbyian.chunks.model.TransferActionKind
 
 /**
@@ -64,7 +65,7 @@ internal data class RTorrentDailyLimits(val stored: Boolean, val window: Window?
         private fun record(stored: Boolean, value: String): Pair<String, List<Any>> =
             if (stored) "$RECORD.set" to listOf("", value) else "method.insert" to listOf("", RECORD, "string", value)
 
-        private fun clock(minutes: Int) = "%02d:%02d:00".format(java.util.Locale.ROOT, minutes / 60, minutes % 60)
+        private fun clock(minutes: Int) = ClockMinute.format(minutes) + ":00"
 
         /** Numbers only: nothing a person types reaches rTorrent's command language. */
         private fun command(rates: Rates) =

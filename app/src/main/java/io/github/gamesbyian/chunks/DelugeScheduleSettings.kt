@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.ClockMinute
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,19 +26,19 @@ import io.github.gamesbyian.chunks.rpc.DelugeWeekSchedule.Mode
 private val dayNames = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 private val touch = Modifier.heightIn(min = 48.dp)
 
-private fun hour(value: Int) = "%02d:00".format(java.util.Locale.ROOT, value)
+private fun hour(value: Int) = if (value == 24) "24:00" else ClockMinute.format(value * 60)
 
 /** "Monday–Friday · Slow 08:00–18:00 · Stopped 22:00–24:00", with days that read the same shown together. */
 internal fun delugeScheduleLines(hours: List<List<Mode>>): List<String> {
     fun day(index: Int): String {
-        val column = hours.map { it[index] }
         val runs = mutableListOf<String>()
         var start = 0
-        while (start < column.size) {
+        while (start < hours.size) {
+            val mode = hours[start][index]
             var end = start
-            while (end < column.size && column[end] == column[start]) end++
-            if (column[start] != Mode.NORMAL)
-                runs += column[start].label + if (end - start == column.size) " all day" else " ${hour(start)}–${hour(end)}"
+            while (end < hours.size && hours[end][index] == mode) end++
+            if (mode != Mode.NORMAL)
+                runs += mode.label + if (end - start == hours.size) " all day" else " ${hour(start)}–${hour(end)}"
             start = end
         }
         return if (runs.isEmpty()) "Normal all day" else runs.joinToString(" · ")

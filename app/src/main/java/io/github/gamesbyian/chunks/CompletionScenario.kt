@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.ClockMinute
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,7 +55,7 @@ internal fun CompletionScenario(rule: Rule, enabled: Boolean) {
         if (invalid) return
     }
     var clock by remember { mutableStateOf("") }
-    val time = CompletionHours.time(clock)
+    val time = ClockMinute.localTime(clock)
     if (rule.hours != null) {
         val invalid = clock.isNotEmpty() && time == null
         OutlinedTextField(clock, { clock = it.take(6) }, enabled = enabled, singleLine = true, isError = invalid,

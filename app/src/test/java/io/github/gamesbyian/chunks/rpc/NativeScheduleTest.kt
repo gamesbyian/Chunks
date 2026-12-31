@@ -1,11 +1,26 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.ClockMinute
+import java.util.Locale
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** Native day encodings map to one meaning; malformed values are refused, never guessed. */
 class NativeScheduleTest {
+    @Test fun editableMinutesRoundTripUnderArabicNumberFormatting() {
+        val previous = Locale.getDefault(Locale.Category.FORMAT)
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("ar-EG"))
+            assertEquals("09:05", ClockMinute.format(545))
+            for (minute in 0..1439) assertEquals(minute, ClockMinute.parse(ClockMinute.format(minute)))
+            assertEquals(545, ClockMinute.parse("9:05", allowShortHour = true))
+            assertNull(ClockMinute.parse("9:05"))
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previous)
+        }
+    }
     @Test fun transmissionBitmaskUsesSundayAsTheLowestBit() {
         assertEquals(NativeSchedule.Days.EveryDay, NativeSchedule.transmissionDays(127))
         assertEquals(NativeSchedule.Days.Weekdays, NativeSchedule.transmissionDays(62))
@@ -49,8 +64,8 @@ class ClientScheduleEditorRulesTest {
     }
 
     @Test fun onlyRealClockTimesParse() {
-        assertEquals(9 * 60 + 5, io.github.gamesbyian.chunks.parseTime("09:05"))
-        assertEquals(23 * 60 + 59, io.github.gamesbyian.chunks.parseTime("23:59"))
-        for (bad in listOf("24:00", "9:60", "0905", "", "12:5")) assertNull(bad, io.github.gamesbyian.chunks.parseTime(bad))
+        assertEquals(9 * 60 + 5, ClockMinute.parse("09:05"))
+        assertEquals(23 * 60 + 59, ClockMinute.parse("23:59"))
+        for (bad in listOf("24:00", "9:60", "0905", "", "12:5")) assertNull(bad, ClockMinute.parse(bad))
     }
 }

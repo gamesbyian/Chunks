@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.ClockMinute
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -92,8 +93,8 @@ internal object PortableNativeSettings {
             }
         Client.TRANSMISSION_SCHEDULE, Client.QBITTORRENT_SCHEDULE -> mapOf(
             "enabled" to Field("Speed schedule", { it in 0L..1L }, { if (it == 1L) "On" else "Off" }),
-            "start" to Field("Start time", { it in 0L..1439L }, { scheduleTime(it.toInt()) }),
-            "end" to Field("End time", { it in 0L..1439L }, { scheduleTime(it.toInt()) }),
+            "start" to Field("Start time", { it in 0L..1439L }, { ClockMinute.format(it.toInt()) }),
+            "end" to Field("End time", { it in 0L..1439L }, { ClockMinute.format(it.toInt()) }),
             "days" to Field("Schedule days", { PortableScheduleSettings.days(client, it) != null },
                 { daysText(requireNotNull(PortableScheduleSettings.days(client, it))) })
         )
