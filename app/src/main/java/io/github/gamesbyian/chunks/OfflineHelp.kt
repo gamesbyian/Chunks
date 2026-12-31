@@ -31,7 +31,12 @@ import androidx.compose.ui.unit.dp
  * the app: reading it makes no request. Each topic describes behaviour that exists today.
  */
 internal object OfflineHelp {
-    data class Topic(val title: String, val body: String)
+    data class Topic(val title: String, val body: String) {
+        private val searchableTitle by lazy { LocalSearchQuery.OptionsText(title) }
+        private val searchableBody by lazy { LocalSearchQuery.OptionsText(body) }
+
+        fun cost(query: LocalSearchQuery) = query.cost(searchableTitle, searchableBody)
+    }
 
     val topics = listOf(
         Topic("Adding a transfer",
@@ -113,7 +118,7 @@ internal object OfflineHelp {
     fun search(text: String): List<Topic> {
         val query = LocalSearchQuery(text, LocalSearchQuery.Domain.OPTIONS)
         if (query.isBlank) return topics
-        return topics.mapNotNull { item -> query.cost(item.title, item.body)?.let { it to item } }
+        return topics.mapNotNull { item -> item.cost(query)?.let { it to item } }
             .sortedBy { it.first }.map { it.second }
     }
 

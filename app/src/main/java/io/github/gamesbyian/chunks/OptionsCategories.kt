@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
+import io.github.gamesbyian.chunks.model.LocalSearchQuery
+
 /** Navigation taxonomy only. Preferences remain in their existing single stores. */
 internal enum class OptionsCategory(
     val title: String, val summary: String, val fill: Color, val disc: Color, val icon: Int,
@@ -67,7 +69,9 @@ internal enum class OptionsCategory(
         R.drawable.chunks_glyph_info, "help about version licenses credits integrations create export backup health report magnet session statistics counters disk peers overhead");
 
     val tag: String get() = "chunks.options.category.${name.lowercase(java.util.Locale.ROOT)}"
-    fun matches(query: String): Boolean = optionsWordsMatch(title, summary + " " + synonyms, query)
+    private val searchableTitle by lazy { LocalSearchQuery.OptionsText(title) }
+    private val searchableDetails by lazy { LocalSearchQuery.OptionsText("$summary $synonyms") }
+    fun matches(query: LocalSearchQuery): Boolean = !query.isBlank && query.cost(searchableTitle, searchableDetails) != null
 }
 
 /** Near-black in both themes: every disc is a bright tint of its card. */

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import io.github.gamesbyian.chunks.model.LocalSearchQuery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,7 +32,7 @@ class OptionsCategoriesTest {
             "rule history" to OptionsCategory.AUTOMATION,
             "widget" to OptionsCategory.APPEARANCE, "clipboard" to OptionsCategory.PRIVACY,
             "diagnostics" to OptionsCategory.ABOUT)) {
-            assertTrue("$query must find ${category.title}", category.matches(query))
+            assertTrue("$query must find ${category.title}", category.matches(LocalSearchQuery(query, LocalSearchQuery.Domain.OPTIONS)))
         }
         assertEquals(OptionsCategory.PRIVACY, LocalOptionsShortcut.DHT.category)
         assertEquals(OptionsCategory.SEEDING, LocalOptionsShortcut.SPEED_LIMITS.category)
