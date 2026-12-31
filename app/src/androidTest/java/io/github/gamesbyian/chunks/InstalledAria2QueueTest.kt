@@ -10,6 +10,8 @@ import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -330,19 +332,36 @@ class InstalledAria2QueueTest {
                     }
                 }
             }
-            val remove = hasTestTag(ChunksSemantics.PROTOCOL_REMOVE)
+            val remove = hasTestTag(ChunksSemantics.TRANSFER_REMOVE)
+            val keepFiles = hasTestTag(ChunksSemantics.TRANSFER_REMOVE_KEEP)
             LazyComposeActions.activateOnce(rule, remove, 45_000)
-            reportContains("Remove only this paused aria2 job")
-            assertEquals(0, count("Also delete its downloaded files on the remote client"))
-            press("Cancel remove")
+            reportContains("This client can't delete files from here.")
+            assertEquals(0, rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_REMOVE_DATA) and isEnabled())
+                .fetchSemanticsNodes().size)
+            LazyComposeActions.activateOnce(rule, hasContentDescription("Cancel removing queue-fixture-1.bin"))
             stage("cancel")
             val cancelled = runBlocking { profile.inspect() }
             assertEquals(3, cancelled.snapshot.transfers.size)
             assertEquals(false, cancelled.snapshot.transfers.single { it.key.infoHash == hash }.started)
             LazyComposeActions.activateOnce(rule, remove)
-            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM) and
-                hasText("Remove, keep files"))
+            LazyComposeActions.activateOnce(rule, keepFiles)
             stage("confirm")
+            val targetKey = receipt.snapshot.transfers.single { it.key.infoHash == hash }.key
+            rule.waitUntil(45_000) {
+                TransferRemovals.run(targetKey)?.phase?.let { it != RemovalPhase.RUNNING } == true
+            }
+            val removal = requireNotNull(TransferRemovals.run(targetKey))
+            if (!removal.phase.jobGone) {
+                stage(when {
+                    "support REMOVE" in removal.text -> "remove-capability"
+                    "connection changed" in removal.text.lowercase() -> "remove-owner"
+                    "earlier request" in removal.text.lowercase() -> "remove-receipt"
+                    "paused" in removal.text || "queue" in removal.text -> "remove-queue"
+                    "listed" in removal.text -> "remove-registration"
+                    "verify the transfer" in removal.text -> "remove-preflight"
+                    else -> "remove-unconfirmed"
+                })
+            }
             val survivors = reviewed.filterValues { it != hash }
             rule.waitUntil(60_000) {
                 val current = runBlocking { profile.inspect() }

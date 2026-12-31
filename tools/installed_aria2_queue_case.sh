@@ -38,7 +38,7 @@ if (( marked && (status != 0 || receipt != 0) )); then
     timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' 'ChunksAriaStages:I' '*:S' 2>/dev/null |
         awk -v marker="$marker" '
             $0 == marker { marked = 1; witness = ""; stage = ""; transport = ""; result = ""; next }
-            marked && /^(inventory|per-transfer-limits|connect|saved|cancel|confirm|reconcile|open|submit|receipt|readback|active|paused|spare|make-room|add-(refused|submitting|checking|unverified|unclassified))$/ { stage = $0 }
+            marked && /^(inventory|per-transfer-limits|connect|saved|cancel|confirm|reconcile|open|submit|receipt|readback|active|paused|spare|make-room|remove-(capability|owner|receipt|queue|registration|preflight|unconfirmed)|add-(refused|submitting|checking|unverified|unclassified))$/ { stage = $0 }
             marked && /^limit-(CONCURRENT|DOWNLOAD|UPLOAD|JOB_DOWNLOAD|JOB_UPLOAD|PEERS|SPLIT|TRIES|RETRY|CONNECT|TIMEOUT|TRACKER_CONNECT|TRACKER_TIMEOUT|STOP_TIMEOUT|KEEP_ALIVE|FTP_REUSE|HOST|PEER_SPEED|OPEN_FILES|LOW_SPEED|NOT_FOUND|SELECTOR|MIN_SPLIT|SEED_RATIO|SEED_TIME|REQUIRE_ENCRYPTION|ENCRYPTION_LEVEL|PEER_EXCHANGE|LOCAL_DISCOVERY|PIECE_PRIORITY|TRACKER_INTERVAL|ALLOCATION)-(apply|restore)$/ { stage = $0; result = ""; transport = "" }
             marked && /^result-(unreadable|changed|unchanged|pending|refused|uncertain)$/ { result = $0 }
             marked && /^transport-(DNS|REFUSED|TIMEOUT|NO_ROUTE|TLS_CERTIFICATE|TLS|CONNECTION_LOST|UNKNOWN)$/ { transport = $0 }
