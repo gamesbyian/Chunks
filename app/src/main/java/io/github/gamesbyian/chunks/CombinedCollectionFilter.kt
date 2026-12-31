@@ -11,12 +11,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -24,55 +19,21 @@ import io.github.gamesbyian.chunks.model.CollectionMembershipFilter
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
-private data class CombinedCollectionLoad(
-    val requests: Set<CombinedAliasRequest>, val revision: Long,
-    val memberships: Map<UnifiedTransferKey, List<String>>
-)
-
-/**
- * Device-local collection names for the exact rows shown, read off the UI thread from the same
- * authorized owner scopes as display names (a locked or unauthorized client contributes nothing).
- * Null until the current rows' memberships are read. View-only: nothing is written.
- */
+/** Use the same exact authorized scopes as Combined transfer aliases. */
 @Composable
 internal fun rememberCombinedCollections(
     context: Context,
     sources: List<EnvironmentTransferSnapshot>,
     scopes: Map<EnvironmentId, String>
 ): Map<UnifiedTransferKey, List<String>>? {
-    val requests = remember(sources, scopes) { CombinedAliasProjection.requests(sources, scopes) }
-    val revision by TransferCollectionStore.membershipRevision.collectAsState()
-    var loaded by remember { mutableStateOf<CombinedCollectionLoad?>(null) }
-    LaunchedEffect(context, requests, revision) {
-        if (requests.isEmpty()) {
-            loaded = CombinedCollectionLoad(requests, revision, emptyMap())
-            return@LaunchedEffect
+    val store = remember(context) { TransferCollectionStore(context) }
+    val requests = remember(sources, scopes) {
+        CombinedAliasProjection.requests(sources, scopes).associate {
+            it.key to CollectionMembershipOwner(it.aliasScope, it.key.storedIdentity())
         }
-        val found = try {
-            withContext(Dispatchers.IO) {
-                val worker = currentCoroutineContext()
-                val inventory = TransferCollectionStore(context).inventory()
-                buildMap<UnifiedTransferKey, List<String>> {
-                    requests.forEach { request ->
-                        worker.ensureActive()
-                        val names = inventory.forTransfer(request.aliasScope, request.key.storedIdentity())
-                        if (names.isNotEmpty()) put(request.key, names)
-                    }
-                }
-            }
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            emptyMap()
-        }
-        loaded = CombinedCollectionLoad(requests, revision, found)
     }
-    return loaded?.takeIf { it.requests == requests && it.revision == revision }?.memberships
+    return rememberCollectionMemberships(store, requests)
 }
 
 /** Collection chips for the Transfers view options; hidden when no shown transfer is in a collection. */
