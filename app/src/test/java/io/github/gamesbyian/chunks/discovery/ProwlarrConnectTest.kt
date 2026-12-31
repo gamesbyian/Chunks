@@ -85,6 +85,23 @@ class ProwlarrConnectTest {
     private fun prowlarr(base: String = "https://prowlarr.example/base") = Http(mapOf(
         "$base/api/v1/system/status" to (200 to status), "$base/api/v1/indexer" to (200 to indexers)))
 
+    @Test fun ambiguousIdentityOrIndexerFieldsDoNotCreateAReview() {
+        val base = "https://prowlarr.example/base"
+        val statusUrl = "$base/api/v1/system/status"
+        val indexersUrl = "$base/api/v1/indexer"
+        val conflictingIdentity = Http(mapOf(
+            statusUrl to (200 to """{"appName":"Other","appName":"Prowlarr"}"""),
+            indexersUrl to (200 to indexers)
+        ))
+        assertEquals(ProwlarrCheck.Refused(ProwlarrClient.NOT_PROWLARR),
+            ProwlarrClient(DiscoveryGate(Gate()), conflictingIdentity).check(base, key))
+        assertEquals(listOf(statusUrl), conflictingIdentity.seen.map { it.first.toString() })
+        val conflictingIndexer = Http(mapOf(statusUrl to (200 to status),
+            indexersUrl to (200 to """[{"id":1,"id":2,"name":"Indexer","protocol":"torrent","enable":true}]""")))
+        assertEquals(ProwlarrCheck.Refused(ProwlarrClient.UNEXPECTED),
+            ProwlarrClient(DiscoveryGate(Gate()), conflictingIndexer).check(base, key))
+    }
+
     @Test fun retiredResponseBodyDoesNotClaimAnAuthenticatedRequestWasNeverSent() {
         val uri = URI("https://prowlarr.example/api/v1/command")
         var current = true

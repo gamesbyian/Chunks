@@ -43,14 +43,13 @@ import io.github.gamesbyian.chunks.ServiceHttp
 import io.github.gamesbyian.chunks.ServiceHttpFailure
 import io.github.gamesbyian.chunks.ServiceHttpProblem
 import io.github.gamesbyian.chunks.normalServiceBase
+import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import java.io.IOException
 import java.net.URI
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * P6 existing-service connection: one Prowlarr instance the person already runs. Chunks reads its status and indexer
@@ -63,7 +62,7 @@ data class ProwlarrIndexer(val id: Int, val name: String, val protocol: String, 
                            val categoriesIncomplete: Boolean = false) {
     /** Why Chunks cannot use this indexer, or null when it can. */
     val unsupported: String? get() = when {
-        protocol !in setOf("torrent", "usenet") -> "Unknown protocol. Check this source in Prowlarr."
+        protocol != "torrent" && protocol != "usenet" -> "Unknown protocol. Check this source in Prowlarr."
         protocol != "torrent" -> "Usenet indexer: Chunks searches torrent indexers only."
         !enabled -> "Turned off in Prowlarr."
         textSearch == false -> "No general text search reported by Prowlarr."
@@ -158,28 +157,41 @@ class ProwlarrClient internal constructor(
             else -> null
         }
         blocked()?.let { return it }
-        val status = call(URI("$root/api/v1/system/status"), headers) { blocked() == null }
+        val status = call(URI("$root/api/v1/system/status"), headers, NOT_PROWLARR, { blocked() == null }) {
+            ExactRpcJson.objectBody(it)
+        }
         blocked()?.let { return it }
-        if (status is ProwlarrCheck.Refused) return status
-        val identity = (status as Reply).json as? JSONObject ?: return ProwlarrCheck.Refused(NOT_PROWLARR)
+        val identity = when (status) {
+            is Reply.Received -> status.value
+            is Reply.Refused -> return ProwlarrCheck.Refused(status.reason)
+        }
         if (identity.optString("appName") != "Prowlarr") return ProwlarrCheck.Refused(NOT_PROWLARR)
         // The Discovery switch is checked again when the second request is sent.
         blocked()?.let { return it }
-        val listed = call(URI("$root/api/v1/indexer"), headers) { blocked() == null }
+        val listed = call(URI("$root/api/v1/indexer"), headers, UNEXPECTED, { blocked() == null }, ExactRpcJson::arrayBody)
         blocked()?.let { return it }
-        if (listed is ProwlarrCheck.Refused) return listed
-        val array = (listed as Reply).json as? JSONArray ?: return ProwlarrCheck.Refused(UNEXPECTED)
+        val array = when (listed) {
+            is Reply.Received -> listed.value
+            is Reply.Refused -> return ProwlarrCheck.Refused(listed.reason)
+        }
+        val seen = HashSet<Int>()
         val indexers = (0 until minOf(array.length(), MAX_INDEXERS)).mapNotNull { i ->
             val o = array.optJSONObject(i) ?: return@mapNotNull null
-            readProwlarrIndexer(o)
+            val indexer = readProwlarrIndexer(o) ?: return@mapNotNull null
+            if (!seen.add(indexer.id)) return ProwlarrCheck.Refused(UNEXPECTED)
+            indexer
         }
-        if (indexers.distinctBy(ProwlarrIndexer::id).size != indexers.size) return ProwlarrCheck.Refused(UNEXPECTED)
         return ProwlarrCheck.Connected(identity.optString("version").take(40), indexers, root, key, gate, ticket, source, this, array.length() - indexers.size)
     }
 
-    private class Reply(val json: Any?)
+    private sealed interface Reply<out T> {
+        data class Received<T>(val value: T) : Reply<T>
+        data class Refused(val reason: String) : Reply<Nothing>
+    }
 
-    private fun call(uri: URI, headers: Map<String, String>, current: () -> Boolean): Any {
+    private fun <T> call(
+        uri: URI, headers: Map<String, String>, malformed: String, current: () -> Boolean, decode: (String) -> T
+    ): Reply<T> {
         val (code, body) = try { http.get(uri, headers, current) } catch (e: IOException) {
             val reason = when ((e as? ServiceHttpFailure)?.problem) {
                 ServiceHttpProblem.INVALID_ADDRESS -> NOT_HTTPS
@@ -188,15 +200,15 @@ class ProwlarrClient internal constructor(
                 ServiceHttpProblem.REPLY_TOO_LARGE -> TOO_LARGE
                 null -> OFFLINE
             }
-            return ProwlarrCheck.Refused(reason)
+            return Reply.Refused(reason)
         }
         return when (code) {
-            200 -> Reply(runCatching { val text = String(body, Charsets.UTF_8).trim()
-                if (text.startsWith("[")) JSONArray(text) else JSONObject(text) }.getOrNull())
-            401, 403 -> ProwlarrCheck.Refused(KEY_REFUSED)
-            in 300..399 -> ProwlarrCheck.Refused(REDIRECTED)
-            404 -> ProwlarrCheck.Refused(NOT_PROWLARR)
-            else -> ProwlarrCheck.Refused(UNEXPECTED)
+            200 -> try { Reply.Received(decode(body.decodeToString(throwOnInvalidSequence = true))) }
+                catch (_: IOException) { Reply.Refused(malformed) }
+            401, 403 -> Reply.Refused(KEY_REFUSED)
+            in 300..399 -> Reply.Refused(REDIRECTED)
+            404 -> Reply.Refused(NOT_PROWLARR)
+            else -> Reply.Refused(UNEXPECTED)
         }
     }
 
