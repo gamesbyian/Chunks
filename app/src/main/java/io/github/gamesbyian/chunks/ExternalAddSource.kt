@@ -29,13 +29,13 @@ internal sealed interface ExternalAddSource {
     ) : ExternalAddSource {
         override fun toString(): String = "ExternalAddSource.TorrentDocument(private)"
 
-        fun review(resolver: android.content.ContentResolver, localSelected: Boolean = false,
+        suspend fun review(resolver: android.content.ContentResolver, localSelected: Boolean = false,
                    qBittorrentSelected: Boolean = false): PendingLocalAdd {
             readOnlyReview?.let {
                 require(localSelected || it.preview.infoHashV1 != null) { "Choose This device for v2." }
                 return it
             }
-            if (localSelected || qBittorrentSelected) return SharedTorrentDocument.readForFullReview(resolver, uri)
+            if (localSelected || qBittorrentSelected) return SharedTorrentDocument.readPickedLocal(resolver, uri)
             val document = SharedTorrentDocument.read(resolver, uri)
             return PendingLocalAdd(document.preview, document.bytes, uri)
         }

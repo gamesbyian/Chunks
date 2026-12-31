@@ -240,7 +240,7 @@ internal object LocalCrossSeedComparison {
     }
 
     suspend fun compareSelectedBatch(currentPort: () -> LocalDetailsPort?, hash: String, source: Source,
-                                     count: Int, read: (Int) -> SharedTorrentDocument.ComparisonInput): Batch =
+                                     count: Int, read: suspend (Int) -> SharedTorrentDocument.ComparisonInput): Batch =
         withContext(Dispatchers.IO) {
             val operation = currentCoroutineContext()
             compareBatch(currentPort, hash, source, count, cancelled = { !operation.isActive }, read = read)
@@ -249,9 +249,9 @@ internal object LocalCrossSeedComparison {
     /** Explicit local selection only. Retain reports, never original documents
      * or URIs; a source change invalidates the entire batch, not just its tail.
      */
-    fun compareBatch(currentPort: () -> LocalDetailsPort?, hash: String, source: Source, count: Int,
+    suspend fun compareBatch(currentPort: () -> LocalDetailsPort?, hash: String, source: Source, count: Int,
                      cancelled: () -> Boolean = { false },
-                     read: (Int) -> SharedTorrentDocument.ComparisonInput): Batch {
+                     read: suspend (Int) -> SharedTorrentDocument.ComparisonInput): Batch {
         if (count !in 1..MAX_BATCH_CANDIDATES) return Batch.TooMany
         try {
             val rows = ArrayList<Candidate>(count)

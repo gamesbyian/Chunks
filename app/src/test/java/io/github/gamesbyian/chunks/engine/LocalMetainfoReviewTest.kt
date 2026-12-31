@@ -308,7 +308,7 @@ class LocalMetainfoReviewTest {
         assertTrue(requireNotNull(native.status(hash)).stopped)
     }
 
-    @Test fun comparesImportedDefinitionsAgainstTheExactStoppedNativeRegistration() {
+    @Test fun comparesImportedDefinitionsAgainstTheExactStoppedNativeRegistration() = runBlocking<Unit> {
         val (torrent, save) = privateTorrent()
         val payload = File(save, "payload")
         val originalBytes = File(payload, "a.bin").readBytes()
@@ -412,7 +412,7 @@ class LocalMetainfoReviewTest {
         println("CHUNKS_LOCAL_CROSS_SEED_DEFINITIONS layouts=true changed_bytes=true old_registration_refused=true")
     }
 
-    @Test fun batchDiscardsCompletedCandidateWhenTheLiveRegistrationChanges() {
+    @Test fun batchDiscardsCompletedCandidateWhenTheLiveRegistrationChanges() = runBlocking<Unit> {
         val fixture = batchFixture()
         val replacement = newStoppedPort(fixture.torrent, fixture.place)
         val earlier = requireNotNull(fixture.port.status(fixture.hash))
@@ -433,7 +433,7 @@ class LocalMetainfoReviewTest {
         assertEquals(listOf(0, 1), opened)
     }
 
-    @Test fun batchDiscardsCompletedCandidateWhenOnlyThePlaceChanges() {
+    @Test fun batchDiscardsCompletedCandidateWhenOnlyThePlaceChanges() = runBlocking<Unit> {
         val fixture = batchFixture()
         val newPlace = temp.newFolder("other-place").absolutePath
         var placeChanged = false
@@ -452,7 +452,7 @@ class LocalMetainfoReviewTest {
         assertEquals(listOf(0, 1), opened)
     }
 
-    @Test fun cancellingAfterAReadSkipsItsComparisonAndAnyLaterOpen() {
+    @Test fun cancellingAfterAReadSkipsItsComparisonAndAnyLaterOpen() = runBlocking<Unit> {
         val fixture = batchFixture()
         var metainfoReads = 0
         val port = object : LocalDetailsPort by fixture.port {

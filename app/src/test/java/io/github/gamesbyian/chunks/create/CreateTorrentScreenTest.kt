@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.PickedDocumentFixture
+
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -356,7 +358,7 @@ class CreateTorrentScreenTest {
     }
 
     @Test fun aPeerCertificateRequirementIsChosenReviewedAndRemovedDeliberately() {
-        val provider = CertificateDocumentsFixture(ApplicationProvider.getApplicationContext<Context>(), temp.newFolder())
+        val provider = PickedDocumentFixture(ApplicationProvider.getApplicationContext<Context>(), temp.newFolder(), "application/x-x509-ca-cert")
         var request = -1
         val registry = object : androidx.activity.result.ActivityResultRegistryOwner {
             override val activityResultRegistry = object : androidx.activity.result.ActivityResultRegistry() {

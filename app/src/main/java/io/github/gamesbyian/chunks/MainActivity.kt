@@ -898,9 +898,7 @@ internal fun ChunksApp(
             val qBittorrentSelected = selected is UniversalAddRouteTarget.Protocol &&
                 combinedProtocolProfiles.any { it.id == selected.profileId && it.addOperations != null &&
                     it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT }
-            val reviewed = withContext(Dispatchers.IO) {
-                document.review(context.contentResolver, localSelected, qBittorrentSelected)
-            }
+            val reviewed = document.review(context.contentResolver, localSelected, qBittorrentSelected)
             val currentRemoteDraft = aliasScope.takeIf { it.isNotBlank() }
                 ?.let(remoteAddSessions::forAccount)
             if (incomingDocumentRead == document && reviewed.preview.infoHashV1 == null &&

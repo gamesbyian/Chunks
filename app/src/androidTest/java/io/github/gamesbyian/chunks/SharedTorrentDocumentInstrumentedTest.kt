@@ -58,7 +58,7 @@ class SharedTorrentDocumentInstrumentedTest {
         return uri
     }
 
-    @Test fun documentFixtureReadsExactBytesFromItsOwnProcess() {
+    @Test fun documentFixtureReadsExactBytesFromItsOwnProcess() = runBlocking<Unit> {
         val authority = FixtureDocumentsProvider.authority(context)
         val provider = requireNotNull(context.packageManager.resolveContentProvider(authority, 0))
         assertEquals("${context.packageName}:documents_fixture", provider.processName)
@@ -128,7 +128,7 @@ class SharedTorrentDocumentInstrumentedTest {
             Intent(Intent.ACTION_SEND_MULTIPLE).apply { type = "application/x-bittorrent" }))
     }
 
-    @Test fun genericBinaryOpaqueContentUriIsOnlyAnUnsubmittedSource() {
+    @Test fun genericBinaryOpaqueContentUriIsOnlyAnUnsubmittedSource() = runBlocking<Unit> {
         // A provider's document ID need not contain its display name.
         val opaque = Uri.parse("content://example.documents/document/734829")
         assertFalse(opaque.lastPathSegment.orEmpty().endsWith(".torrent"))
@@ -368,11 +368,11 @@ class SharedTorrentDocumentInstrumentedTest {
                 assertNull(empty.exactStatus(identity))
                 assertTrue(empty.list().isEmpty())
             }
-            assertArrayEquals(created.torrent, SharedTorrentDocument.readForFullReview(context.contentResolver, uri).bytes)
+            assertArrayEquals(created.torrent, SharedTorrentDocument.readPickedLocal(context.contentResolver, uri).bytes)
         } finally { assertTrue(root.deleteRecursively()) }
     }
 
-    @Test fun grantedDocumentUsesExistingStrictV1MetainfoParserOnly() {
+    @Test fun grantedDocumentUsesExistingStrictV1MetainfoParserOnly() = runBlocking<Unit> {
         val uri = document(goodBytes)
         val result = SharedTorrentDocument.read(context.contentResolver, uri)
         assertArrayEquals(goodBytes, result.bytes)
@@ -407,7 +407,7 @@ class SharedTorrentDocumentInstrumentedTest {
             reviewed.preview.infoHashV1)
     }
 
-    @Test fun invalidAndOversizedContentCannotProduceReviewedTorrent() {
+    @Test fun invalidAndOversizedContentCannotProduceReviewedTorrent() = runBlocking<Unit> {
         val bad = document("not bencoded torrent".toByteArray())
         try {
             SharedTorrentDocument.read(context.contentResolver, bad)

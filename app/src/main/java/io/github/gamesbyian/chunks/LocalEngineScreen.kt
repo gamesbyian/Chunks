@@ -409,9 +409,7 @@ internal fun LocalEngineScreen(
             else "Opening .torrent for review. Your current draft is kept until validation finishes."
         try {
             androidx.compose.runtime.snapshotFlow { busy }.first { !it }
-            val reviewed = if (shared) withContext(Dispatchers.IO) {
-                SharedTorrentDocument.readForFullReview(context.contentResolver, uri)
-            } else SharedTorrentDocument.readPickedLocal(context.contentResolver, uri)
+            val reviewed = SharedTorrentDocument.readPickedLocal(context.contentResolver, uri)
             if (sourceReadJob !== read) return null
             pending = reviewed
             // The independently validated user-selected document supersedes

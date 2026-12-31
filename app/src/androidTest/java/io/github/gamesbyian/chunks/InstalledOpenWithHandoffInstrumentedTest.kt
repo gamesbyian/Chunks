@@ -107,7 +107,7 @@ class InstalledOpenWithHandoffInstrumentedTest {
     private fun scenarioActivity(scenario: ActivityScenario<MainActivity>): ActivityHandle =
         ActivityHandle { block -> scenario.onActivity { block(it) } }
 
-    @Test fun readOnlyWatchedDocumentUsesTheRetainedReviewWithoutCleanupAuthority() {
+    @Test fun readOnlyWatchedDocumentUsesTheRetainedReviewWithoutCleanupAuthority() = kotlinx.coroutines.runBlocking<Unit> {
         val name = "watched-folder-review.bin"
         val watchedDocument = document(name)
         val review = SharedTorrentDocument.read(context.contentResolver, watchedDocument)

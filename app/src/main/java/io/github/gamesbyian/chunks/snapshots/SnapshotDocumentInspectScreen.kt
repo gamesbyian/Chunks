@@ -478,7 +478,7 @@ private fun MatchInventoryDocument(
         scope.launch {
             try {
                 val draft = withContext(Dispatchers.IO) {
-                    match(SharedTorrentDocument.readCandidate(context.contentResolver, uri))
+                    match(SharedTorrentDocument.readPickedCandidate(context.contentResolver, uri))
                 }
                 if (witness.current() && !latest.value(draft))
                     notice = "Check the current Add draft and pending requests first."
