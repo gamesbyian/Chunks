@@ -342,11 +342,14 @@ internal fun DiscoverScreen(
     fun search(query: String, page: IndexerPage? = null) {
         if (gate?.enabled != true || DiscoveryResults.changingEnabled.value) return
         if (savingSearchIds || selectedIndexers.isEmpty() || selectedNow() != selectedIndexers) return
-        if (page != null && selectedIndexers.any { page.request(it, query) == null }) return
-        DiscoveryResults.startSearch(query.trim(), page)
+        val words = IndexerQuery.read(query)
+        if (page != null && (words == null || selectedIndexers.any { !page.supports(it) })) return
+        val reviewedQuery = query.trim()
+        DiscoveryResults.startSearch(reviewedQuery, page)
+        if (words == null) return
         selectedIndexers.forEach { sub ->
-            val url = (if (page == null) sub.searchUrl(query) else page.request(sub, query)) ?: return@forEach
-            request(sub, url, DiscoveryResults.searches, query = query.trim().takeIf { page == null })
+            val url = (if (page == null) sub.searchUrl(words) else page.request(sub, words)) ?: return@forEach
+            request(sub, url, DiscoveryResults.searches, query = reviewedQuery.takeIf { page == null })
         }
     }
 
@@ -693,7 +696,8 @@ internal fun DiscoverScreen(
                         val existing = currentWatch.searches[sub.id]?.let(ScheduledIndexerSearch::parse)
                         var number by remember(sub, search, existing) { mutableStateOf(existing?.category?.toString().orEmpty()) }
                         val category = number.toIntOrNull()
-                        val valid = number.isEmpty() || (category in 1..99999 && IndexerPage(1, category).request(sub, search) != null)
+                        val hasWords = remember(search) { IndexerQuery.read(search) != null }
+                        val valid = number.isEmpty() || (category in 1..99999 && hasWords && IndexerPage(1, category).supports(sub))
                         if ('?' !in sub.url && '#' !in sub.url) {
                             OutlinedTextField(number, { number = it }, enabled = !watchSourceChanging,
                                 modifier = Modifier.testTag("chunks.discover.schedule.category"),

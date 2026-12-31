@@ -19,6 +19,19 @@ import java.util.UUID
  * and similar) searched on request. [url] may hold a private passkey and [apiKey] is a
  * credential scoped to this source alone (F06.08); neither is displayed or logged whole.
  */
+/** Normalize once per search. Build the encoded words only when a request will be issued. */
+internal class IndexerQuery private constructor(words: String) {
+    val encoded by lazy { encodeIndexerParameter(words) }
+
+    companion object {
+        fun read(query: String): IndexerQuery? = query.filterNot { it.isISOControl() }.trim()
+            .takeIf { it.isNotEmpty() && it.length <= FeedSubscription.MAX_QUERY }
+            ?.let(::IndexerQuery)
+    }
+}
+
+private fun encodeIndexerParameter(value: String) = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
 internal data class FeedSubscription(
     val id: String, val label: String, val url: String, val addedAtMillis: Long,
     val kind: Kind = Kind.FEED, val apiKey: String? = null,
@@ -30,15 +43,17 @@ internal data class FeedSubscription(
     val host: String get() = runCatching { java.net.URI(url).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
     override fun toString(): String = "FeedSubscription(id=$id, kind=$kind, host=$host, private url)"
 
-    /** Torznab `t=search` request for [query]; null for a feed or an empty or overlong query. */
-    fun searchUrl(query: String): String? {
-        if (kind != Kind.TORZNAB) return null
-        val credential = apiKey?.takeIf { validApiKey(it) } ?: return null
-        val q = query.filterNot { it.isISOControl() }.trim().takeIf { it.isNotEmpty() && it.length <= MAX_QUERY } ?: return null
-        fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+    fun canSearch(): Boolean = kind == Kind.TORZNAB && apiKey?.let(::validApiKey) == true
+
+    /** Torznab `t=search` request for the compiled words. The URL only leaves via the authorized request owner. */
+    fun searchUrl(query: IndexerQuery): String? {
+        if (!canSearch()) return null
+        val credential = checkNotNull(apiKey)
         val separator = if ('?' in url) "&" else "?"
-        return url + separator + "t=search&q=" + enc(q) + "&apikey=" + enc(credential)
+        return "$url${separator}t=search&q=${query.encoded}&apikey=${encodeIndexerParameter(credential)}"
     }
+
+    fun searchUrl(query: String): String? = IndexerQuery.read(query)?.let(::searchUrl)
 
     companion object {
         const val MAX_QUERY = 200

@@ -274,6 +274,10 @@ class DiscoveryFeedTest {
         assertEquals("https://p.example/1/api?t=search&q=distro%201.0%20%26%20more&apikey=k%2F%2Bey", indexer.searchUrl(" distro 1.0 & more "))
         assertEquals("https://p.example/api?x=1&t=search&q=a&apikey=k",
             indexer.copy(url = "https://p.example/api?x=1", apiKey = "k").searchUrl("a"))
+        val query = requireNotNull(IndexerQuery.read(" x & y "))
+        assertEquals(indexer.searchUrl(" x & y "), indexer.searchUrl(query))
+        assertEquals(IndexerPage(2, 8000).request(indexer, " x & y "), IndexerPage(2, 8000).request(indexer, query))
+        assertFalse(IndexerPage(2, 8000).supports(indexer.copy(apiKey = null)))
         assertNull(indexer.searchUrl("   ")); assertNull(indexer.searchUrl("q".repeat(FeedSubscription.MAX_QUERY + 1)))
         assertFalse(indexer.toString().contains("k/+ey"))
         assertFalse(FeedSubscription.validApiKey("has space")); assertTrue(FeedSubscription.validApiKey("abc123"))
