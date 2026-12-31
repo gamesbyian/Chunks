@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.storage
 
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 
 /** The source, journal state and readback evidence shared by folder delivery providers. */
@@ -124,6 +125,23 @@ internal object FolderDelivery {
             progress(at)
         }
         return Prefix.MATCHED
+    }
+
+    /** Send the suffix after the provider has checked the retained prefix and positioned both streams. */
+    fun writeRemaining(input: InputStream, output: OutputStream, offset: Long, size: Long, blockSize: Int,
+                       checkActive: () -> Unit, progress: (Long) -> Unit) {
+        if (offset == size) return
+        val buffer = ByteArray(minOf(size - offset, blockSize.toLong()).toInt())
+        var written = offset
+        while (written < size) {
+            checkActive()
+            val requested = minOf(size - written, buffer.size.toLong()).toInt()
+            val read = input.read(buffer, 0, requested)
+            if (read !in 1..requested) throw IOException("The file on this device changed")
+            output.write(buffer, 0, read)
+            written += read
+            progress(written)
+        }
     }
 
     /** Check freshly opened destination bytes. The provider owns the handle and its authorization. */
