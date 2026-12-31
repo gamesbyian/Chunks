@@ -14,22 +14,13 @@ internal object LocalPeerClasses {
     private val local = listOf("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.0.1",
         "169.254.0.1", "::1", "fc00::1", "fd00::1")
 
-    private inline fun <T> usingAddress(literal: String, block: (address) -> T): T {
-        val error = error_code()
-        try {
-            val value = address.from_string(literal, error)
-            try {
-                check(error.value() == 0)
-                return block(value)
-            } finally { value.delete() }
-        } finally { error.delete() }
-    }
-
     fun installGlobal(install: (ip_filter) -> Unit) {
         val filter = ip_filter()
         try {
-            fun range(first: String, last: String) = usingAddress(first) { begin ->
-                usingAddress(last) { end -> filter.add_rule(begin, end, GLOBAL) }
+            fun range(first: String, last: String) {
+                check(withNativePeerAddress(first) { begin ->
+                    withNativePeerAddress(last) { end -> filter.add_rule(begin, end, GLOBAL) }
+                } != null)
             }
             range("0.0.0.0", "255.255.255.255")
             range("::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
@@ -39,7 +30,7 @@ internal object LocalPeerClasses {
 
     /** Caller retains the native snapshot. Refuse partial or mixed answers. */
     fun globalForLan(filter: ip_filter): Boolean? {
-        fun mask(ip: String) = usingAddress(ip) { filter.access(it) }
+        fun mask(ip: String) = checkNotNull(withNativePeerAddress(ip) { filter.access(it) })
         if (ordinary.any { mask(it) != GLOBAL }) return null
         // The pinned Linux build already puts IPv6 link-local in the global class.
         val linkLocal = mask("fe80::1")
@@ -49,4 +40,15 @@ internal object LocalPeerClasses {
             else -> null
         }
     }
+}
+
+/** A native address and its parse error are owned by one synchronous observation. */
+internal inline fun <T : Any> withNativePeerAddress(literal: String, use: (address) -> T?): T? {
+    val error = error_code()
+    try {
+        val value = address.from_string(literal, error)
+        try {
+            return if (error.value() == 0) use(value) else null
+        } finally { value.delete() }
+    } finally { error.delete() }
 }
