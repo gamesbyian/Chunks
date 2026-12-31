@@ -1,9 +1,17 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
@@ -34,6 +42,32 @@ class TransferSwarmHealthTest {
         assertNull(facts.availabilityThousandths)
         assertEquals(1_250, SwarmHealthFacts.libtorrent(1, 1, 40, 7, 9, 1.25f).availabilityThousandths)
         assertNull(SwarmHealthFacts.libtorrent(1, 1, 0, 0, 1, Float.NaN).availabilityThousandths)
+    }
+
+    @Test fun reopeningHealthReportRequiresNewNameConsent() {
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    LocalTransferHealthExportPanel(emptyList(), stale = false)
+                }
+            }
+        }
+        val open = rule.onNodeWithText("Save download-health report")
+        val names = rule.onNodeWithText("Include original torrent names (may be sensitive)")
+        open.performClick()
+        names.performScrollTo().assertIsOff().performClick().assertIsOn()
+        rule.onNodeWithText("Close download-health report").performScrollTo().performClick()
+        open.performClick()
+        names.performScrollTo().assertIsOff()
+    }
+
+    @Test fun optionalSwarmNumbersRetainTheirExactIntegralRange() {
+        for (value in listOf(42.toByte(), 42.toShort(), 42, 42L, java.math.BigInteger.valueOf(42))) {
+            assertEquals(42, SwarmHealthFacts.count(value))
+        }
+        for (value in listOf(-1, 10_000_001L, 4.0, 1f, "42", java.math.BigDecimal("1.0"))) {
+            assertNull(SwarmHealthFacts.count(value))
+        }
     }
 
     @Test fun eachKindOfEvidenceHasItsOwnLine() {

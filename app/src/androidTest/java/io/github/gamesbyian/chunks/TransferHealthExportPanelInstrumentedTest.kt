@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -34,7 +36,11 @@ class TransferHealthExportPanelInstrumentedTest {
         compose.onNodeWithText("Transfer health, one observation").assertExists()
         compose.onNodeWithText("The queue is stale; the report will mark its evidence as stale.")
             .assertExists()
-        compose.onNodeWithText("Include original torrent names (may be sensitive)").assertExists()
+        val names = compose.onNodeWithText("Include original torrent names (may be sensitive)")
+        names.assertIsOff().performClick().assertIsOn()
+        compose.onNodeWithText("Close download-health report").performClick()
+        compose.onNodeWithText("Save download-health report").performClick()
+        names.assertIsOff()
         compose.onNodeWithText("Share download-health report").assertExists()
     }
 
