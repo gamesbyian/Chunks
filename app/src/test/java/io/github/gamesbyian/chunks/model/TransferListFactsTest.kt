@@ -39,7 +39,13 @@ class TransferListFactsTest {
         assertNull(facts.labels("a".repeat(1_025)))
     }
 
+    @Test fun trackerCountsCannotOverflowTheirReportedTotal() {
+        assertNull(TrackerFacts.of(Int.MAX_VALUE, Int.MAX_VALUE, 1, 0))
+        assertEquals(0, TrackerFacts.of(Int.MAX_VALUE, Int.MAX_VALUE, 0, 0)?.notContacted)
+    }
+
     @Test fun timeLeftNeedsAStartedTransferThatReceivesData() {
+        assertEquals(1L, row('1', left = Long.MAX_VALUE, speed = Long.MAX_VALUE).secondsLeft)
         assertEquals(4L, row('1', left = 301, speed = 100).secondsLeft)
         assertNull(row('1', left = 301, speed = 0).secondsLeft)
         assertNull(row('1', left = 0, speed = 100).secondsLeft)
