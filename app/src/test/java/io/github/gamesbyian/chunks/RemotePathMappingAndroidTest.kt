@@ -43,7 +43,7 @@ class RemotePathMappingAndroidTest {
         files.forEach { (n, b) -> File(share, "tv/Show/$n").apply { parentFile!!.mkdirs() }.writeBytes(b) }
         val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show",
             files.map { (n, b) -> TorrentMetainfoBuilder.Entry(listOf(n), b.size.toLong()) { b.inputStream() } }, pieceLength = 16 * 1024))
-        val tree = TestTreeProvider.install(share)
+        val tree = TestTreeProvider.install(share, reorderColumns = true)
         val torrent = ClientTorrent(fx.infoHashV1, "Show", ClientRunState.SEEDING, fx.totalBytes, fx.totalBytes, 0, 0, "/downloads/tv")
         val saf = SafMappedTree(context, tree)
 

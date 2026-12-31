@@ -49,7 +49,10 @@ class TestTreeProvider : DocumentsProvider() {
         return f
     }
 
-    private fun cursor(projection: Array<out String>?) = MatrixCursor(projection ?: COLUMNS)
+    private fun cursor(projection: Array<out String>?): MatrixCursor {
+        val columns = projection ?: COLUMNS
+        return MatrixCursor(if (reorderProjection) (listOf("provider_extra") + columns.reversed()).toTypedArray() else columns)
+    }
 
     private fun row(c: MatrixCursor, id: String) {
         val f = file(id)
@@ -68,6 +71,7 @@ class TestTreeProvider : DocumentsProvider() {
     companion object {
         const val AUTHORITY = "io.github.gamesbyian.chunks.test.tree"
         lateinit var root: File
+        private var reorderProjection = false
         private var onRootRead: () -> Unit = {}
         private var onChildrenRead: () -> Unit = {}
         private val COLUMNS = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -75,9 +79,10 @@ class TestTreeProvider : DocumentsProvider() {
 
         /** Registers the provider over [dir] and returns the tree URI of the whole share. */
         fun install(
-            dir: File, afterRootRead: () -> Unit = {}, onChildrenQuery: () -> Unit = {}
+            dir: File, reorderColumns: Boolean = false, afterRootRead: () -> Unit = {}, onChildrenQuery: () -> Unit = {}
         ): android.net.Uri {
             root = dir
+            reorderProjection = reorderColumns
             onRootRead = afterRootRead
             onChildrenRead = onChildrenQuery
             Robolectric.buildContentProvider(TestTreeProvider::class.java).create(ProviderInfo().apply {

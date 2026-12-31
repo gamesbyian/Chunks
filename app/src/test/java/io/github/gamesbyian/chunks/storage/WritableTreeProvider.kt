@@ -21,9 +21,9 @@ class WritableTreeProvider : DocumentsProvider() {
     override fun onCreate() = true
     override fun queryRoots(projection: Array<out String>?): Cursor = MatrixCursor(arrayOf(DocumentsContract.Root.COLUMN_ROOT_ID))
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor =
-        MatrixCursor(projection ?: COLUMNS).apply { row(this, documentId) }
+        cursor(projection).apply { row(this, documentId) }
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?, sortOrder: String?): Cursor =
-        MatrixCursor(projection ?: COLUMNS).apply {
+        cursor(projection).apply {
             (file(parentDocumentId).listFiles() ?: throw FileNotFoundException(parentDocumentId)).forEach { row(this, "$parentDocumentId/${it.name}") }
             duplicateListingFor?.takeIf { it.substringBeforeLast('/') == parentDocumentId }?.let { row(this, it) }
         }
@@ -62,6 +62,9 @@ class WritableTreeProvider : DocumentsProvider() {
         if (!id.startsWith("root") || !file.path.startsWith(root.canonicalPath) || !file.exists()) throw FileNotFoundException(id)
         return file
     }
+
+    private fun cursor(projection: Array<out String>?) =
+        MatrixCursor((listOf("provider_extra") + (projection ?: COLUMNS).reversed()).toTypedArray())
 
     private fun row(cursor: MatrixCursor, id: String) {
         val file = file(id)

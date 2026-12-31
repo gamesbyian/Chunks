@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
+import io.github.gamesbyian.chunks.storage.DocumentTreeRow
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
@@ -24,11 +25,12 @@ internal class SafMappedTree(
         if (!AndroidTreeReadGrants.hasRead(context, tree)) return@provider null
         val id = DocumentsContract.getTreeDocumentId(tree)
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-        resolver.query(uri, COLUMNS, null as android.os.Bundle?, directorySignal)?.use { c ->
+        resolver.query(uri, DocumentTreeRow.columns, null as android.os.Bundle?, directorySignal)?.use { c ->
             if (!c.moveToFirst()) return@use null
-            val reportedId = c.getString(0)
+            val row = DocumentTreeRow(c)
+            val reportedId = row.id
             if (requireReportedId && reportedId != id) return@use null
-            val root = node(reportedId ?: id, c)
+            val root = node(reportedId ?: id, row)
             if (requireReportedId && c.moveToNext()) null else root
         }
     }
@@ -37,14 +39,15 @@ internal class SafMappedTree(
     override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing = provider {
         require(rowLimit > 0)
         checkActive()
-        resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder.id), COLUMNS, null as android.os.Bundle?, directorySignal)?.use { c ->
+        resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder.id), DocumentTreeRow.columns, null as android.os.Bundle?, directorySignal)?.use { c ->
+            val row = DocumentTreeRow(c)
             val nodes = ArrayList<MappedTree.Node>()
             var examined = 0
             while (c.moveToNext()) {
                 checkActive()
                 if (examined == rowLimit) return@use MappedTree.Listing(nodes, examined, truncated = true)
                 examined++
-                c.getString(0)?.let { nodes.add(node(it, c)) }
+                row.id?.let { nodes.add(node(it, row)) }
             }
             MappedTree.Listing(nodes, examined, truncated = c.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
         } ?: throw IOException("This folder could not be listed")
@@ -81,14 +84,9 @@ internal class SafMappedTree(
         catch (error: UnsupportedOperationException) { throw IOException("The folder's app refused the read", error) }
         catch (error: android.os.OperationCanceledException) { throw IOException("The folder read was cancelled", error) }
 
-    private fun node(id: String, c: android.database.Cursor): MappedTree.Node {
-        val mime = c.getString(2)
-        return MappedTree.Node(id, c.getString(1).orEmpty(), mime == DocumentsContract.Document.MIME_TYPE_DIR,
-            if (c.isNull(3)) null else c.getLong(3), DocumentsContract.buildDocumentUriUsingTree(tree, id).toString(), mime)
-    }
-
-    private companion object {
-        val COLUMNS = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE)
+    private fun node(id: String, row: DocumentTreeRow): MappedTree.Node {
+        val mime = row.mime
+        return MappedTree.Node(id, row.name, mime == DocumentsContract.Document.MIME_TYPE_DIR, row.size,
+            DocumentsContract.buildDocumentUriUsingTree(tree, id).toString(), mime)
     }
 }
