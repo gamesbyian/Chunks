@@ -326,7 +326,7 @@ Expose **Fix for Plex** as an optional preset within file rename, bulk rename an
 
 ### Friendly queue-name editing and acceptance
 
-Canonical full Details (and the optional Add display name) offers Change/Edit list name, editable text, conservative explained suggestions (a confidently identified media "Title (Year)" first, then filename-derived), Save, Cancel and Use original name, for the exact authorized owner scope only; the original torrent name stays visible. The alias never renames the torrent, files, folders or remote objects; a real backing-file rename is a separate explicit operation (owner correction, 2026-11-12). A suggestion only fills the draft; editing locally never changes torrent metainfo, backing files or seeding. The original name remains visible and searchable, alias-aware sorting uses the displayed name. Dated test receipts are in the [archived note](archive/UX-2026-10-30-pre-reconciliation.md#friendly-queue-name-editing-and-acceptance), with current verification in [SPEC-COVERAGE](SPEC-COVERAGE.md).
+Canonical full Details (and the optional Add display name) offers Change/Edit list name, editable text, conservative explained suggestions (a confidently identified media "Title (Year)" first, then filename-derived), Save, Cancel and Use original name, for the exact authorized owner scope only; the original torrent name stays visible and copyable in the Name editor (Batch 11 item 7), not as duplicate text beneath the Details display name. The alias never renames the torrent, files, folders or remote objects; a real backing-file rename is a separate explicit operation (owner correction, 2026-11-12). A suggestion only fills the draft; editing locally never changes torrent metainfo, backing files or seeding. The original name remains accessible in Name and searchable, alias-aware sorting uses the displayed name. Dated test receipts are in the [archived note](archive/UX-2026-10-30-pre-reconciliation.md#friendly-queue-name-editing-and-acceptance), with current verification in [SPEC-COVERAGE](SPEC-COVERAGE.md).
 
 
 ## Privacy, opt-in capabilities and future surfaces
@@ -557,8 +557,8 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 
 ### Transfer cards (2026-12-28)
 
-- **Collapsed** is for watching: artwork, name, client, status, progress, rates, ratio and Details. The added date is not shown there unless the person chose it as a field.
-- **Expanded** adds the date added, size, bytes uploaded, connected peers and, while the client's list is live, a time estimate. A value that the client does not report says so.
+- **Collapsed** is for watching: artwork, name, client, status, progress, rates, ratio and Details. Connected peer count, exact size and added date are not shown there unless the person chooses the respective existing row-display option. Preserve existing saved views and settings.
+- **Expanded** adds the date added, size, bytes uploaded, connected peers and, while the client's list is live, a time estimate. A value that the client does not report says so. Batch 11 item 7 requires the same supplementary information hierarchy and styling in Details after the identical core summary; avoid duplicate facts if an optional collapsed field is enabled. See [binding name and supplemental statistics acceptance](design/TRANSFER-DETAILS-UNIFIED-IDENTITY.md#batch-11-original-name-and-supplementary-statistics).
 - **Six controls at most**, three across, or two with large text: Start or Stop, Limits, Priority, Files, Organize, Recheck. While the client reports an error, Diagnose takes the place of Organize.
 - Limits, Priority, Files, Organize and Diagnose open the matching Details view. Back from there returns to the list at the same place.
 - Recheck uses the same check as Details on this device, and the batch file check on a remote client. It sends one request and never repeats it. When it cannot be sent, pressing it says why.
