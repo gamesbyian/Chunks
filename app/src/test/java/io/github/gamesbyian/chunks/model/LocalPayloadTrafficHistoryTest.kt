@@ -19,7 +19,7 @@ class LocalPayloadTrafficHistoryTest {
         assertTrue(sample(19_000, 800, 80_000))
         assertEquals(listOf(false, false, true, true, false), history.snapshot().map { it.gap })
         assertEquals(listOf(false, false, false, false, true), history.snapshot().map { it.reset })
-        assertEquals(2_000L, history.typicalIntervalMillis())
+        assertEquals(2_000L, history.typicalIntervalMillis)
         assertEquals(800L, history.snapshot().last().downloaded)
     }
 
