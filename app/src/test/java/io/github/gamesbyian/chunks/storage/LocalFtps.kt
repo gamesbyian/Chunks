@@ -103,7 +103,8 @@ internal class LocalFtps(private val work: File, private val root: File, private
         }
     }
 
-    fun client(password: String = this.password, trusted: Boolean = true) = client(port, user, password, "/disk/", store.takeIf { trusted })
+    fun client(password: String = this.password, trusted: Boolean = true, owner: () -> Boolean = { true }) =
+        client(port, user, password, "/disk/", store.takeIf { trusted }, owner = owner)
 
     override fun close() = server.close()
 
@@ -126,7 +127,10 @@ internal class LocalFtps(private val work: File, private val root: File, private
         fun store(file: File): KeyStore = KeyStore.getInstance("PKCS12").apply { file.inputStream().use { load(it, PASSWORD) } }
 
         /** The production client, except that the name leads to this machine and only [trust] is trusted. */
-        fun client(port: Int, user: String, password: String, folder: String, trust: KeyStore?, name: String = NAME): FtpsClient {
+        fun client(
+            port: Int, user: String, password: String, folder: String, trust: KeyStore?, name: String = NAME,
+            owner: () -> Boolean = { true }
+        ): FtpsClient {
             val factory = trust?.let { from -> SSLContext.getInstance("TLS").apply { init(null, TrustManagerFactory
                 .getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(KeyStore.getInstance(KeyStore.getDefaultType()).apply {
                     load(null, null); setCertificateEntry("s", from.getCertificate("s")) }) }.trustManagers, null) } }
@@ -139,7 +143,8 @@ internal class LocalFtps(private val work: File, private val root: File, private
             } }
             // One factory for all connections of a client, as in the app, so TLS sessions can be resumed.
             val shared = factory?.socketFactory
-            return if (shared != null) FtpsClient(place, { listOf(public) }, sockets) { shared } else FtpsClient(place, { listOf(public) }, sockets)
+            return if (shared != null) FtpsClient(place, { listOf(public) }, sockets, owner) { shared }
+            else FtpsClient(place, { listOf(public) }, sockets, owner)
         }
     }
 }

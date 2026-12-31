@@ -228,8 +228,9 @@ internal class RecoverySignIns(
         if (!RememberedRemoteLogin(app).rememberingEnabled()) return@withContext Outcome(false, "Remembering sign-ins is off here. Turn it on first.")
         if (saved(server)) return@withContext Outcome(false, ALREADY)
         try {
-            if (!reachable(server)) Outcome(false, "The folder was not found on that server. Nothing was saved.")
-            else if (!current()) Outcome(false, CLOSED)
+            val found = reachable(server, current)
+            if (!current()) Outcome(false, CLOSED)
+            else if (!found) Outcome(false, "The folder was not found on that server. Nothing was saved.")
             else if (restored.add(server)) Outcome(true, "Signed in and saved. Choose it where you set up a delivery or a server folder.")
             else Outcome(false, "Signed in, but it could not be saved.")
         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
@@ -237,14 +238,15 @@ internal class RecoverySignIns(
         }
     }
 
-    private fun reachable(server: RecoveryFile.Server): Boolean {
+    private fun reachable(server: RecoveryFile.Server, current: () -> Boolean): Boolean {
         val dav = LocalFolderDeliveries.DavRoute.of(server.route)
         val place = dav?.place(server.password)
-        if (place is FtpsPlace) return LocalFolderDeliveries.ftps(place).use { it.kind(place.root) == FtpsClient.Kind.FOLDER }
-        if (dav != null) return WebDavReadTree(place as? WebDavPlace ?: return false, WebDavReadRoutes.server()) { true }.root() != null
+        if (place is FtpsPlace) return LocalFolderDeliveries.ftps(place, current).use { it.kind(place.root) == FtpsClient.Kind.FOLDER }
+        if (dav != null) return WebDavReadTree(place as? WebDavPlace ?: return false, WebDavReadRoutes.server(), current).root() != null
         val sftp = SftpReadRoutes.place(server.route) ?: return false
+        if (!current()) return false
         return LocalFolderDeliveries.open(sftp, server.password).use { session ->
-            SftpReadTree(sftp, session.route, session::live, session.login).use { it.root() != null }
+            SftpReadTree(sftp, session.route, { current() && session.live() }, session.login).use { it.root() != null }
         }
     }
 

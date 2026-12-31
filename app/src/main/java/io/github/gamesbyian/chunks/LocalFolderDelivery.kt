@@ -97,7 +97,7 @@ internal object LocalFolderDeliveries {
     @androidx.annotation.VisibleForTesting
     internal var dav: () -> WebDavDelivery = { WebDavDelivery() }
     @androidx.annotation.VisibleForTesting
-    internal var ftps: (FtpsPlace) -> FtpsClient = { FtpsClient(it) }
+    internal var ftps: (FtpsPlace, () -> Boolean) -> FtpsClient = { place, owner -> FtpsClient(place, owner = owner) }
 
     /** What writes to one folder on a WebDAV or FTPS server. */
     internal class ServerWriter(val run: (List<FolderDelivery.Member>, FolderDelivery.State, (Long) -> Unit) -> FolderDelivery.State,
@@ -105,7 +105,7 @@ internal object LocalFolderDeliveries {
 
     internal fun writer(place: ServerPlace, folder: String, current: () -> Boolean, record: (FolderDelivery.State) -> Unit) = when (place) {
         is WebDavPlace -> WebDavFolderDelivery(dav(), place, folder, current, record).let { ServerWriter(it::run, it::discard) }
-        is FtpsPlace -> FtpsFolderDelivery({ ftps(place) }, place.root, folder, current, record).let { ServerWriter(it::run, it::discard) }
+        is FtpsPlace -> FtpsFolderDelivery({ ftps(place, current) }, place.root, folder, current, record).let { ServerWriter(it::run, it::discard) }
     }
 
     val rules = mutableStateMapOf<String, Rule>()
