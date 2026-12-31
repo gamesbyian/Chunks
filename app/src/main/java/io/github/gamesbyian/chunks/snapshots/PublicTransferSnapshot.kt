@@ -56,12 +56,20 @@ internal fun usablePublicTrackerMagnet(link: String): Boolean {
     return trackers > 0
 }
 
-internal suspend fun publicTransferSnapshot(
-    source: SnapshotManifestV1.Source, selected: Pair<String, String>, created: Instant,
-    read: suspend (String) -> ClientTorrent?, fetch: suspend (String) -> ClientAddSource?, current: () -> Boolean, alias: String? = null
-): ByteArray {
+internal class ReviewedPublicSnapshot(
+    val bytes: ByteArray, private val selection: Pair<String, String>, private val link: String
+) {
+    /** The encoded archive is already checked. Sharing requires a fresh, exact source comparison. */
+    suspend fun matchesSource(
+        read: suspend (String) -> ClientTorrent?, fetch: suspend (String) -> ClientAddSource?, current: () -> Boolean
+    ): Boolean = readPublicMagnet(selection, read, fetch, current) == link
+}
+
+private suspend fun readPublicMagnet(
+    selected: Pair<String, String>, read: suspend (String) -> ClientTorrent?,
+    fetch: suspend (String) -> ClientAddSource?, current: () -> Boolean
+): String {
     val (hash, name) = selected
-    require(source.publicMagnetOnly)
     suspend fun verify() {
         check(current())
         val row = requireNotNull(read(hash))
@@ -71,14 +79,24 @@ internal suspend fun publicTransferSnapshot(
     val magnet = requireNotNull(fetch(hash) as? ClientAddSource.Magnet)
     require(magnet.infoHash == hash)
     verify()
-    val item = SnapshotManifestV1.Item(hash, name, SnapshotManifestV1.Recovery.MAGNET, magnet.uri,
+    return magnet.uri
+}
+
+internal suspend fun publicTransferSnapshot(
+    source: SnapshotManifestV1.Source, selected: Pair<String, String>, created: Instant,
+    read: suspend (String) -> ClientTorrent?, fetch: suspend (String) -> ClientAddSource?, current: () -> Boolean, alias: String? = null
+): ReviewedPublicSnapshot {
+    val (hash, name) = selected
+    require(source.publicMagnetOnly)
+    val link = readPublicMagnet(selected, read, fetch, current)
+    val item = SnapshotManifestV1.Item(hash, name, SnapshotManifestV1.Recovery.MAGNET, link,
         settings = alias?.let { SnapshotManifestV1.Settings(displayAlias = it) })
     val manifest = SnapshotManifestV1.Manifest("chunks-android", created.toString(), source, listOf(item))
     return withContext(Dispatchers.Default) {
         val bytes = SnapshotManifestV1.encode(manifest, emptyMap())
         val checked = SnapshotManifestV1.decode(bytes)
         SnapshotAddDraft.Magnet.prepare(checked, checked.manifest.items.single(), includeAlias = alias != null)
-        bytes
+        ReviewedPublicSnapshot(bytes, selected, link)
     }
 }
 
@@ -107,7 +125,7 @@ internal fun BiglyPublicSnapshot(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Jo
     }
 }
 
-private class ReviewedMagnet(val at: Instant, val bytes: ByteArray, val alias: String?, val revision: Int)
+private class ReviewedMagnet(val archive: ReviewedPublicSnapshot, val alias: String?, val revision: Int)
 
 @Composable
 private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1.Source, ownerCurrent: () -> Boolean,
@@ -165,8 +183,6 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
         "passkeys. No payload, folder or original .torrent is included.")
     val selection = fixed ?: chosen.entries.singleOrNull()?.toPair()
     if (selection != null && readingOwner.current()) {
-        suspend fun prepare(at: Instant, alias: String?, current: () -> Boolean) =
-            publicTransferSnapshot(source, selection, at, client::torrent, fetch, current, alias)
         fun review(includeAlias: Boolean) {
             runRead { current ->
                 val revision = TransferAliasStore.revision
@@ -178,10 +194,9 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
                     return@runRead
                 }
                 fun valid() = current() && (!includeAlias || TransferAliasStore.revision == revision)
-                val at = Instant.now()
-                val bytes = prepare(at, alias, ::valid)
+                val archive = publicTransferSnapshot(source, selection, Instant.now(), client::torrent, fetch, ::valid, alias)
                 check(valid())
-                ready = ReviewedMagnet(at, bytes, alias, revision)
+                ready = ReviewedMagnet(archive, alias, revision)
                 notice = ""
             }
         }
@@ -198,7 +213,7 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
         ready?.let { reviewed ->
             ReviewableAlertDialog(onDismissRequest = { if (!busy) ready = null },
                 title = { Text("Export one magnet fallback?") },
-                text = { Text("${selection.second}\n${selection.first}\n${reviewed.bytes.size} bytes\n" +
+                text = { Text("${selection.second}\n${selection.first}\n${reviewed.archive.bytes.size} bytes\n" +
                     reviewed.alias?.let { "Saved Chunks display name · $it\n" }.orEmpty() +
                     "This file includes the transfer name, v1 hash and tracker addresses that may contain passkeys. " +
                     "Choose a trusted place or app. Add needs peers to recover metadata and may fail.") },
@@ -212,9 +227,9 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
                             if (reviewed.alias != null) check(withContext(Dispatchers.IO) {
                                 TransferAliasStore(context).get(aliasScope, selection.first)
                             } == reviewed.alias)
-                            check(prepare(reviewed.at, reviewed.alias, ::same).contentEquals(reviewed.bytes) && same())
-                            if (toFile) SaveFile.start(context, file, "application/octet-stream", reviewed.bytes)
-                            else OwnedDiagnosticShare.shareReviewed(context, file, reviewed.bytes, "application/octet-stream", "magnet snapshot", ::same)
+                            check(reviewed.archive.matchesSource(client::torrent, fetch, ::same) && same())
+                            if (toFile) SaveFile.start(context, file, "application/octet-stream", reviewed.archive.bytes)
+                            else OwnedDiagnosticShare.shareReviewed(context, file, reviewed.archive.bytes, "application/octet-stream", "magnet snapshot", ::same)
                             ready = null
                             notice = if (toFile) "" else "Opened sharing. Saving depends on the receiving app."
                         }
