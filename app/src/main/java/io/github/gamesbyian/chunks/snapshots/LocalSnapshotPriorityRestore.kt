@@ -43,8 +43,11 @@ internal class LocalSnapshotPriorityRestore private constructor(
                 target.infoHash != entry.infoHashV1 || target.name != entry.originalName ||
                 entry.fileMappings.size !in 1..SnapshotFilePriorities.MAX_FILES)
                 return null
-            val actual = target.files.map { SnapshotFilePriorities.File(it.index, it.path, it.sizeBytes) }
-            if (entry.fileMappings.map { it.file } != actual) return null
+            if (entry.fileMappings.size != target.files.size || entry.fileMappings.indices.any { position ->
+                    val saved = entry.fileMappings[position].file
+                    val actual = target.files[position]
+                    saved.index != actual.index || saved.path != actual.path || saved.sizeBytes != actual.sizeBytes
+                }) return null
             return LocalSnapshotPriorityRestore(target.copy(files = target.files.toList()),
                 entry.fileMappings.toList())
         }

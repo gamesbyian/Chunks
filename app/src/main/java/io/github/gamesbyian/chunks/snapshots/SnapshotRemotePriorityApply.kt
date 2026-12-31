@@ -56,18 +56,21 @@ internal object SnapshotRemotePriorityApply {
     ): Result {
         val total = reviewed.changeCount
         fun result(outcome: Outcome, verified: Int = 0) = Result(outcome, verified, total)
-        if (!confirmed || EnvironmentSnapshots.serverIdOfAliasScope(accountScope) == null ||
-            !entry.infoHashV1.matches(Regex("[a-f0-9]{40}")) ||
+        if (!confirmed) return result(Outcome.REFUSED)
+        val account = EnvironmentSnapshots.serverIdOfAliasScope(accountScope) ?: return result(Outcome.REFUSED)
+        if (!entry.infoHashV1.matches(Regex("[a-f0-9]{40}")) ||
             entry.decision != SnapshotRestorePreviewV1.Decision.ALREADY_PRESENT ||
             reviewed.rows.size !in 1..SnapshotFilePriorities.MAX_FILES ||
             reviewed.rows.size != entry.fileMappings.size ||
-            reviewed.rows.map { SnapshotFilePriorities.Mapping(it.file, it.saved) } != entry.fileMappings ||
-            reviewed.rows.withIndex().any { (position, row) -> row.file.index != position } ||
+            reviewed.rows.indices.any { position ->
+                val row = reviewed.rows[position]
+                val saved = entry.fileMappings[position]
+                row.file.index != position || row.file != saved.file || row.saved != saved.level
+            } ||
             reviewed.unsupportedCount > 0 || !stillCurrent())
             return result(Outcome.REFUSED)
 
-        val key = EnvironmentSnapshots.serverIdOfAliasScope(accountScope)!!.value +
-            ":" + entry.infoHashV1
+        val key = "${account.value}:${entry.infoHashV1}"
         if (!inFlight.add(key)) return result(Outcome.REFUSED)
         var verified = 0
         try {
@@ -92,9 +95,9 @@ internal object SnapshotRemotePriorityApply {
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { null }
                 ?: return result(Outcome.STALE)
-            val current = SnapshotRemotePriorityComparison.plan(entry, first.first, first.second)
-                ?: return result(Outcome.STALE)
-            if (current.rows != reviewed.rows) return result(Outcome.STALE)
+            if (!SnapshotRemotePriorityComparison.matchesLayout(entry, first.first, first.second) ||
+                reviewed.rows.indices.any { first.second[it].priority != reviewed.rows[it].current.rTorrent })
+                return result(Outcome.STALE)
             if (total == 0) return result(Outcome.NO_CHANGES)
 
             for ((position, row) in reviewed.rows.withIndex()) {
@@ -126,9 +129,8 @@ internal object SnapshotRemotePriorityApply {
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { null }
                 ?: return result(Outcome.NEEDS_READ_ONLY_REVIEW, verified)
-            val compared = SnapshotRemotePriorityComparison.plan(entry, final.first, final.second)
-            return if (stillCurrent() && compared != null && compared.changeCount == 0 &&
-                compared.rows.size == reviewed.rows.size)
+            return if (SnapshotRemotePriorityComparison.matchesLayout(entry, final.first, final.second) &&
+                reviewed.rows.indices.all { final.second[it].priority == reviewed.rows[it].saved.rTorrent } && stillCurrent())
                 result(Outcome.VERIFIED, verified)
             else result(Outcome.NEEDS_READ_ONLY_REVIEW, verified)
         } finally {

@@ -108,6 +108,17 @@ class SnapshotRemotePriorityApplyTest {
     }
 
 
+    @Test fun successfulRepliesCannotHideAPriorityChangedBeforeFinalReadback() = runBlocking {
+        val fake = Fake(transfer, initial)
+        fake.beforeWrite = {
+            if (fake.writes.size == 2) fake.files = listOf(initial.first(), fake.files[1])
+        }
+        val result = apply(fake)
+        assertEquals(SnapshotRemotePriorityApply.Outcome.NEEDS_READ_ONLY_REVIEW, result.outcome)
+        assertEquals(2, result.verifiedWrites)
+        assertEquals(listOf(0, 1), fake.writes)
+    }
+
     @Test fun revokingExactAccountAfterOneVerifiedWriteHaltsRemainingFiles() = runBlocking {
         val fake = Fake(transfer, initial)
         var current = true

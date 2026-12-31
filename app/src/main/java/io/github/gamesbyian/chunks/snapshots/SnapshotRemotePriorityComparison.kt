@@ -25,26 +25,28 @@ internal class SnapshotRemotePriorityComparison private constructor(
             observed: RemoteTransfer?,
             files: List<RemoteFile>?
         ): SnapshotRemotePriorityComparison? {
-            if (entry.decision != SnapshotRestorePreviewV1.Decision.ALREADY_PRESENT ||
-                observed == null || files == null ||
-                !observed.hash.equals(entry.infoHashV1, ignoreCase = true) ||
-                observed.name != entry.originalName ||
-                entry.fileMappings.size !in 1..SnapshotFilePriorities.MAX_FILES ||
-                files.size != entry.fileMappings.size) return null
-            val mappings = entry.fileMappings
-            val indices = HashSet<Int>()
-            if (mappings.any { it.file.index < 0 || it.file.sizeBytes < 0 || !indices.add(it.file.index) }) return null
-
-            // rTorrent's f.path is relative to the torrent's root on common
-            // builds. Require one whole-list convention, not per-row guesses.
-            if (!SnapshotFilePriorities.matchesRTorrentLayout(mappings.size, entry.originalName, { mappings[it].file },
-                    { files[it].path }, { files[it].sizeBytes })) return null
-            val rows = List(mappings.size) { index ->
-                val saved = mappings[index]
+            if (observed == null || files == null || !matchesLayout(entry, observed, files)) return null
+            val rows = List(entry.fileMappings.size) { index ->
+                val saved = entry.fileMappings[index]
                 val level = SnapshotFilePriorities.rTorrentLevel(files[index].priority) ?: return null
                 Row(saved.file, saved.level, level)
             }
             return SnapshotRemotePriorityComparison(rows)
+        }
+
+        fun matchesLayout(
+            entry: SnapshotRestorePreviewV1.Entry, observed: RemoteTransfer, files: List<RemoteFile>
+        ): Boolean {
+            val mappings = entry.fileMappings
+            if (entry.decision != SnapshotRestorePreviewV1.Decision.ALREADY_PRESENT ||
+                !observed.hash.equals(entry.infoHashV1, ignoreCase = true) || observed.name != entry.originalName ||
+                mappings.size !in 1..SnapshotFilePriorities.MAX_FILES || files.size != mappings.size) return false
+            val indices = HashSet<Int>()
+            if (mappings.any { it.file.index < 0 || it.file.sizeBytes < 0 || !indices.add(it.file.index) }) return false
+
+            // rTorrent's relative paths must agree with one convention across the whole layout.
+            return SnapshotFilePriorities.matchesRTorrentLayout(mappings.size, entry.originalName, { mappings[it].file },
+                { files[it].path }, { files[it].sizeBytes })
         }
     }
 }
