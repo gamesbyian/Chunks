@@ -3,14 +3,10 @@ package io.github.gamesbyian.chunks.storage
 import android.net.Uri
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 
 /** Common filesystem and URI operations for non-exported app-private cache shares. */
 internal object PrivateShareFiles {
@@ -27,19 +23,6 @@ internal object PrivateShareFiles {
         }
         if (created) syncDirectory(path.parent)
         return path
-    }
-
-    /** Write through the caller's exclusively created descriptor. */
-    fun writeAndSync(channel: FileChannel, bytes: ByteArray) {
-        val buffer = ByteBuffer.wrap(bytes)
-        while (buffer.hasRemaining()) {
-            if (channel.write(buffer) <= 0) throw IOException("Share write made no progress")
-        }
-        channel.force(true)
-    }
-
-    fun syncDirectory(path: Path) {
-        FileChannel.open(path, StandardOpenOption.READ).use { it.force(true) }
     }
 
     fun uri(authority: String, name: String): Uri =

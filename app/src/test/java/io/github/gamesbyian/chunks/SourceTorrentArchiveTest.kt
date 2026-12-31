@@ -29,7 +29,7 @@ class SourceTorrentArchiveTest {
         val original = files.newFile("source.torrent").apply { writeBytes(raw) }
         val result = SourceTorrentArchive(root).apply(
             OriginalTorrentHandling.KEEP, OriginalTorrentOrigin.ANDROID_DOCUMENT,
-            raw, null)
+            raw, null).outcome
         assertEquals(SourceArchiveOutcome.OriginalKept, result)
         assertArrayEquals(raw, original.readBytes())
         assertFalse(File(root, SourceTorrentArchive.DIRECTORY).exists())
@@ -40,25 +40,25 @@ class SourceTorrentArchiveTest {
         val archive = SourceTorrentArchive(root)
         val negative = listOf(
             archive.apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, null),
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, null).outcome,
             archive.apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof(verified = false)),
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof(verified = false)).outcome,
             archive.apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof(environment = "")))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof(environment = "")).outcome)
         assertTrue(negative.all { it == SourceArchiveOutcome.UnverifiedAdd })
         assertEquals(SourceArchiveOutcome.NotEligible,
             archive.apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.MAGNET, raw, proof()))
+                OriginalTorrentOrigin.MAGNET, raw, proof()).outcome)
         assertEquals(SourceArchiveOutcome.NotEligible,
             archive.apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.FETCHED_HTTPS, raw, proof()))
+                OriginalTorrentOrigin.FETCHED_HTTPS, raw, proof()).outcome)
         assertEquals(SourceArchiveOutcome.IdentityMismatch,
             archive.apply(OriginalTorrentHandling.ARCHIVE,
                 OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof().copy(
-                    expectedInfoHashV1 = "f".repeat(40))))
+                    expectedInfoHashV1 = "f".repeat(40))).outcome)
         assertEquals(SourceArchiveOutcome.IdentityMismatch,
             archive.apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, "bad metadata".toByteArray(), proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, "bad metadata".toByteArray(), proof()).outcome)
         assertFalse(File(root, SourceTorrentArchive.DIRECTORY).exists())
     }
 
@@ -68,8 +68,12 @@ class SourceTorrentArchiveTest {
         val first = SourceTorrentArchive(root).apply(
             OriginalTorrentHandling.ARCHIVE,
             OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof())
-        assertTrue(first.toString(), first is SourceArchiveOutcome.ArchivedCopy)
-        val stored = first as SourceArchiveOutcome.ArchivedCopy
+        assertTrue(first.outcome.toString(), first.outcome is SourceArchiveOutcome.ArchivedCopy)
+        val stored = first.outcome as SourceArchiveOutcome.ArchivedCopy
+        val reviewed = requireNotNull(first.reviewed)
+        assertEquals("test.txt", reviewed.name)
+        assertEquals(raw.size.toLong(), reviewed.size)
+        assertEquals("$hash-${reviewed.sha256}.torrent", stored.relativeName)
         assertFalse("First commit must be distinguished from an existing copy",
             stored.alreadyPresent)
         assertTrue(stored.relativeName.startsWith(hash + "-"))
@@ -82,7 +86,7 @@ class SourceTorrentArchiveTest {
         assertEquals(hash, TorrentMetainfoReader.preview(target.readBytes()).infoHashV1)
         val second = SourceTorrentArchive(root).apply(
             OriginalTorrentHandling.ARCHIVE,
-            OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof())
+            OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome
         assertEquals(SourceArchiveOutcome.ArchivedCopy(stored.relativeName, true), second)
         assertEquals(1, requireNotNull(target.parentFile.listFiles()).size)
     }
@@ -91,14 +95,14 @@ class SourceTorrentArchiveTest {
         val root = privateDir()
         val archiver = SourceTorrentArchive(root)
         val result = archiver.apply(OriginalTorrentHandling.ARCHIVE,
-            OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof())
+            OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome
             as SourceArchiveOutcome.ArchivedCopy
         val target = File(File(root, SourceTorrentArchive.DIRECTORY), result.relativeName)
         val corrupt = "DO NOT OVERWRITE THIS FILE".toByteArray()
         target.writeBytes(corrupt)
         assertEquals(SourceArchiveOutcome.CorruptOrUnsafeArchive,
             archiver.apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome)
         assertArrayEquals(corrupt, target.readBytes())
     }
 
@@ -108,10 +112,10 @@ class SourceTorrentArchiveTest {
         val archiver = SourceTorrentArchive(root)
         assertEquals(SourceArchiveOutcome.UnverifiedAdd,
             archiver.apply(OriginalTorrentHandling.DELETE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof(verified = false)))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof(verified = false)).outcome)
         assertEquals(SourceArchiveOutcome.OriginalDeletionRequiresApproval,
             archiver.apply(OriginalTorrentHandling.DELETE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome)
         assertArrayEquals(raw, original.readBytes())
         assertFalse(File(root, SourceTorrentArchive.DIRECTORY).exists())
     }
@@ -123,14 +127,14 @@ class SourceTorrentArchiveTest {
         Files.createSymbolicLink(archivePath, outside.toPath())
         assertEquals(SourceArchiveOutcome.CorruptOrUnsafeArchive,
             SourceTorrentArchive(root).apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome)
         assertEquals(0, requireNotNull(outside.listFiles()).size)
         Files.delete(archivePath)
         Files.createDirectory(archivePath)
         File(archivePath.toFile(), "unrelated.txt").writeText("canary")
         assertEquals(SourceArchiveOutcome.CorruptOrUnsafeArchive,
             SourceTorrentArchive(root).apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome)
         assertEquals("canary", File(archivePath.toFile(), "unrelated.txt").readText())
     }
 
@@ -143,7 +147,7 @@ class SourceTorrentArchiveTest {
         }
         assertEquals(SourceArchiveOutcome.ArchiveFull,
             SourceTorrentArchive(root).apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome)
         assertEquals(SourceTorrentArchive.MAX_ARCHIVED_FILES,
             requireNotNull(directory.listFiles()).size)
     }
@@ -156,7 +160,7 @@ class SourceTorrentArchiveTest {
         }
         assertEquals(SourceArchiveOutcome.CorruptOrUnsafeArchive,
             SourceTorrentArchive(root).apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome)
         assertEquals(SourceTorrentArchive.MAX_ARCHIVED_FILES + 17,
             requireNotNull(directory.listFiles()).size)
     }
@@ -166,7 +170,7 @@ class SourceTorrentArchiveTest {
         val huge = ByteArray(TorrentMetainfoReader.MAX_BYTES + 1)
         assertEquals(SourceArchiveOutcome.IdentityMismatch,
             SourceTorrentArchive(root).apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, huge, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, huge, proof()).outcome)
         assertFalse(File(root, SourceTorrentArchive.DIRECTORY).exists())
     }
 
@@ -174,14 +178,14 @@ class SourceTorrentArchiveTest {
         val root = privateDir()
         val archive = SourceTorrentArchive(root)
         val confirmed = archive.apply(OriginalTorrentHandling.ARCHIVE,
-            OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()) as SourceArchiveOutcome.ArchivedCopy
+            OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome as SourceArchiveOutcome.ArchivedCopy
         val dir = File(root, SourceTorrentArchive.DIRECTORY)
         val target = File(dir, confirmed.relativeName)
         val unknown = File(dir, "unrelated-user-document.txt").apply { writeText("unsafe") }
         assertEquals("Dedup must inspect the entire directory, not only the target",
             SourceArchiveOutcome.CorruptOrUnsafeArchive,
             SourceTorrentArchive(root).apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome)
         assertArrayEquals(raw, target.readBytes())
         assertEquals("unsafe", unknown.readText())
         assertTrue(unknown.delete())
@@ -190,7 +194,7 @@ class SourceTorrentArchiveTest {
         Files.createSymbolicLink(File(dir, "other-symlink.torrent").toPath(), outside.toPath())
         assertEquals(SourceArchiveOutcome.CorruptOrUnsafeArchive,
             archive.apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, raw, proof()).outcome)
         assertArrayEquals(raw, target.readBytes())
         assertEquals("canary", outside.readText())
     }
@@ -217,7 +221,7 @@ class SourceTorrentArchiveTest {
                     val exact = TorrentMetainfoReader.preview(bytes).infoHashV1
                     SourceTorrentArchive(root).apply(OriginalTorrentHandling.ARCHIVE,
                         OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes,
-                        SourceAddVerification("local", exact, verifiedNew = true))
+                        SourceAddVerification("local", exact, verifiedNew = true)).outcome
                 }
             }
             assertTrue("Both independent archive instances must reach the quota race",
@@ -249,7 +253,7 @@ class SourceTorrentArchiveTest {
             val v1 = (created as? TorrentMetainfoBuilder.Result)?.infoHashV1
             val proof = SourceAddVerification("local", v1, true, v2)
             fun apply(proof: SourceAddVerification, handling: OriginalTorrentHandling) =
-                archive.apply(handling, OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof)
+                archive.apply(handling, OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof).outcome
             for (handling in listOf(OriginalTorrentHandling.ARCHIVE, OriginalTorrentHandling.DELETE)) {
                 val collision = v2.dropLast(1) + if (v2.last() == 'a') "b" else "a"
                 assertEquals(SourceArchiveOutcome.IdentityMismatch, apply(proof.copy(verifiedV2 = collision), handling))
@@ -268,6 +272,6 @@ class SourceTorrentArchiveTest {
             assertEquals(SourceArchiveOutcome.OriginalDeletionRequiresApproval, apply(proof, OriginalTorrentHandling.DELETE))
         }
         assertTrue(archive.apply(OriginalTorrentHandling.ARCHIVE, OriginalTorrentOrigin.ANDROID_DOCUMENT,
-            raw, proof()) is SourceArchiveOutcome.ArchivedCopy)
+            raw, proof()).outcome is SourceArchiveOutcome.ArchivedCopy)
     }
 }
