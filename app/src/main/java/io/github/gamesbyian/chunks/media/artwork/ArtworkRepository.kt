@@ -2,10 +2,6 @@ package io.github.gamesbyian.chunks.media.artwork
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.RectF
 import android.util.LruCache
 import io.github.gamesbyian.chunks.media.ArtworkCandidate
 import io.github.gamesbyian.chunks.media.ArtworkRole
@@ -23,8 +19,7 @@ sealed class ArtworkLoadResult {
 }
 
 /**
- * Safe decode + composition. Non-square art is never stretched or blindly cropped: near-square
- * images are centre-cropped by at most ~10%; others are fitted over a blurred fill of themselves.
+ * Bounds decoding and fits artwork without changing its aspect ratio.
  */
 object ArtworkComposer {
     fun decodeBounded(bytes: ByteArray, target: Int): Pair<Bitmap?, String?> {
@@ -38,31 +33,6 @@ object ArtworkComposer {
         val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
             ?: return null to "Image could not be decoded"
         return bmp to null
-    }
-
-    fun square(src: Bitmap, size: Int): Bitmap {
-        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-        val w = src.width.toFloat(); val h = src.height.toFloat()
-        val aspect = w / h
-        if (aspect in 0.9f..1.11f) {
-            val side = minOf(src.width, src.height)
-            val l = (src.width - side) / 2; val t = (src.height - side) / 2
-            canvas.drawBitmap(src, Rect(l, t, l + side, t + side), Rect(0, 0, size, size), paint)
-            return out
-        }
-        // Blurred fill: scale a tiny copy up (cheap, deterministic blur), dim it, then fit original.
-        val tiny = Bitmap.createScaledBitmap(src, maxOf(2, (12 * aspect).toInt().coerceAtMost(24)), maxOf(2, (12 / aspect).toInt().coerceAtMost(24)), true)
-        val coverScale = maxOf(size / w, size / h)
-        val cw = w * coverScale; val ch = h * coverScale
-        canvas.drawBitmap(tiny, null, RectF((size - cw) / 2, (size - ch) / 2, (size + cw) / 2, (size + ch) / 2), paint)
-        canvas.drawColor(0x66000000)
-        val fitScale = minOf(size / w, size / h)
-        val fw = w * fitScale; val fh = h * fitScale
-        canvas.drawBitmap(src, null, RectF((size - fw) / 2, (size - fh) / 2, (size + fw) / 2, (size + fh) / 2), paint)
-        tiny.recycle()
-        return out
     }
 
     fun fit(src: Bitmap, maxEdge: Int): Bitmap {
@@ -111,11 +81,16 @@ class ArtworkRepository(
      * inventory notification. Negative cache deadlines still govern failed image URLs.
      */
     fun hasCachedSquare(candidates: List<ArtworkCandidate>, role: ArtworkRole = ArtworkRole.SQUARE): Boolean =
-        ArtworkSelector.order(candidates, role).any { c ->
-            val k = key(c, role)
-            memory.get(k) != null || importedDisk.hasPlausibleProcessedJpeg(k) ||
-                disk.hasPlausibleProcessedJpeg(k)
-        }
+        ArtworkSelector.order(candidates, role).any { cachedDerivative(it, role) }
+
+    internal fun hasCachedArtwork(candidate: ArtworkCandidate, role: ArtworkRole): Boolean =
+        ArtworkSelector.supports(candidate.role, role) && cachedDerivative(candidate, role)
+
+    private fun cachedDerivative(candidate: ArtworkCandidate, role: ArtworkRole): Boolean {
+        val key = key(candidate, role)
+        return memory.get(key) != null || importedDisk.hasPlausibleProcessedJpeg(key) ||
+            (importedDisk !== disk && disk.hasPlausibleProcessedJpeg(key))
+    }
 
     private fun key(source: ArtworkCandidate, role: ArtworkRole) =
         ArtworkBytesPolicy.cacheKey(if (source.provider == io.github.gamesbyian.chunks.media.LOCAL_PROVIDER) source.url else "natural|" + source.url, role, if (role == ArtworkRole.SQUARE) SQUARE_SIZE else POSTER_EDGE)
@@ -168,16 +143,16 @@ class ArtworkRepository(
         if (check is ArtworkBytesCheck.Rejected) return null to check.reason
         val (decoded, err) = ArtworkComposer.decodeBounded(bytes, POSTER_EDGE)
         if (decoded == null) return null to (err ?: "Image could not be decoded")
-        val square = ArtworkComposer.fit(decoded, POSTER_EDGE)
-        if (square !== decoded) decoded.recycle()
-        val encoded = ArtworkComposer.encode(square)
+        val processed = ArtworkComposer.fit(decoded, POSTER_EDGE)
+        if (processed !== decoded) decoded.recycle()
+        val encoded = ArtworkComposer.encode(processed)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(encoded).toHexString(0, 20)
         val candidate = ArtworkCandidate(io.github.gamesbyian.chunks.media.LOCAL_PROVIDER, "local:$digest", ArtworkRole.SQUARE,
-            square.width, square.height)
+            processed.width, processed.height)
         val k = key(candidate, ArtworkRole.SQUARE)
         synchronized(mutationLock) {
             importedDisk.putPinned(k, encoded)
-            memory.put(k, square)
+            memory.put(k, processed)
         }
         return candidate to null
     }

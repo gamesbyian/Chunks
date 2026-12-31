@@ -1697,10 +1697,16 @@ class TransferMediaController(
         }
         // What is already saved comes first and needs no connection.
         val known = if (work != null) listOf(work) else shown.assignment?.suggestions.orEmpty().take(6)
-        val saved = known.flatMap { r -> r.artwork.map { it to r } }.filter { (c, _) ->
-            (if (c.role == ArtworkRole.BANNER) listOf(ArtworkRole.BANNER) else listOf(ArtworkRole.POSTER, ArtworkRole.SQUARE))
-                .any { artwork.hasCachedSquare(listOf(c), it) } }
-        for ((c, record) in saved) show(c, record, network = false)
+        for (record in known) for (candidate in record.artwork) {
+            ensureActive()
+            val cached = if (candidate.role == ArtworkRole.BANNER) {
+                artwork.hasCachedArtwork(candidate, ArtworkRole.BANNER)
+            } else {
+                artwork.hasCachedArtwork(candidate, ArtworkRole.POSTER) ||
+                    artwork.hasCachedArtwork(candidate, ArtworkRole.SQUARE)
+            }
+            if (cached) show(candidate, record, network = false)
+        }
         if (limit != null || query == null) return@coroutineScope
         for (source in sources) launch {
             val found = service.artworkFrom(source.id, work, query, s, net, current)
