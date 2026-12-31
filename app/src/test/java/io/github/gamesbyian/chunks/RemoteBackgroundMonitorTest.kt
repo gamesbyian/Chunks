@@ -78,6 +78,13 @@ class RemoteBackgroundMonitorTest {
 
     private fun entry() = RemoteBackgroundMonitor.Store(context).entries().single()
 
+    @Test fun anEmptyMonitorDoesNotReadSavedCredentials() = kotlinx.coroutines.runBlocking {
+        assertTrue(RemoteBackgroundMonitor.Store(context).reset())
+        val result = RemoteBackgroundMonitor.runOnce(context,
+            profiles = { error("An empty monitor does not need any saved profile") })
+        assertTrue(result.isEmpty())
+    }
+
     @Test fun aSupersededLoginDiscardsThePendingInventoryAndRetiresTheBatch() {
         val nextProfile = saved("https://next-seedbox.example/")
         saved = listOf(profile, nextProfile)

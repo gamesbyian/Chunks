@@ -120,16 +120,21 @@ internal object RemoteBackgroundMonitor {
             expected: Entry,
             change: (Entry) -> Entry,
             afterSave: (Entry) -> Unit = {}
-        ): Boolean = synchronized(LOCK) {
-            val all = entriesOrNull() ?: return@synchronized false
-            val index = all.indexOfFirst { it.profileId == expected.profileId }
-            if (index < 0) return@synchronized false
-            val current = all[index]
-            if (current.choicesOf(expected).copy(waitingFor = expected.waitingFor) != expected) return@synchronized false
-            val next = change(current).choicesOf(current).let {
+        ): Boolean = editEntry(expected.profileId, afterSave) { current ->
+            if (current.choicesOf(expected).copy(waitingFor = expected.waitingFor) != expected) return@editEntry null
+            change(current).choicesOf(current).let {
                 // A wait only describes the phone conditions under which the check started.
                 if (current.phone == expected.phone) it else it.copy(waitingFor = null)
             }
+        }
+
+        private fun editEntry(
+            profileId: String, afterSave: (Entry) -> Unit = {}, change: (Entry) -> Entry?
+        ): Boolean = synchronized(LOCK) {
+            val all = entriesOrNull() ?: return@synchronized false
+            val index = all.indexOfFirst { it.profileId == profileId }
+            if (index < 0) return@synchronized false
+            val next = change(all[index]) ?: return@synchronized false
             if (!write(all.toMutableList().apply { this[index] = next })) return@synchronized false
             afterSave(next)
             true
@@ -149,34 +154,20 @@ internal object RemoteBackgroundMonitor {
         }
 
         /** Keep or stop a traffic history for a monitored client; its observations are kept. */
-        fun setTraffic(profileId: String, on: Boolean): Boolean = synchronized(LOCK) {
-            val all = entriesOrNull() ?: return@synchronized false
-            if (all.none { it.profileId == profileId }) return@synchronized false
+        fun setTraffic(profileId: String, on: Boolean): Boolean = editEntry(profileId) { entry ->
             // Turning the history off forgets it.
-            if (!on && !traffic.clear(profileId)) return@synchronized false
-            write(all.map { if (it.profileId == profileId) it.copy(traffic = on) else it })
+            if (!on && !traffic.clear(profileId)) null else entry.copy(traffic = on)
         }
 
         /** Allow or stop background automation for a monitored client; its observations are kept. */
-        fun setAutomation(profileId: String, on: Boolean): Boolean = synchronized(LOCK) {
-            val all = entriesOrNull() ?: return@synchronized false
-            if (all.none { it.profileId == profileId }) return@synchronized false
-            write(all.map { if (it.profileId == profileId) it.copy(automation = on, feeds = on) else it })
-        }
+        fun setAutomation(profileId: String, on: Boolean): Boolean = editEntry(profileId) { it.copy(automation = on, feeds = on) }
 
         /** What this phone must be before this client's background automation runs. Remote transfers themselves go on. */
-        fun setPhone(profileId: String, unmetered: Boolean, charging: Boolean): Boolean = synchronized(LOCK) {
-            val all = entriesOrNull() ?: return@synchronized false
-            if (all.none { it.profileId == profileId }) return@synchronized false
-            write(all.map { if (it.profileId == profileId)
-                it.copy(phoneUnmetered = unmetered, phoneCharging = charging, waitingFor = null) else it })
+        fun setPhone(profileId: String, unmetered: Boolean, charging: Boolean): Boolean = editEntry(profileId) {
+            it.copy(phoneUnmetered = unmetered, phoneCharging = charging, waitingFor = null)
         }
 
-        fun setAlerts(profileId: String, alerts: Alerts): Boolean = synchronized(LOCK) {
-            val all = entriesOrNull() ?: return@synchronized false
-            if (all.none { it.profileId == profileId }) return@synchronized false
-            write(all.map { if (it.profileId == profileId) it.copy(alerts = alerts) else it })
-        }
+        fun setAlerts(profileId: String, alerts: Alerts): Boolean = editEntry(profileId) { it.copy(alerts = alerts) }
 
         /** Turns monitoring off for every client. */
         fun reset(): Boolean = synchronized(LOCK) { traffic.retain(emptySet()); write(emptyList()) }
@@ -338,6 +329,7 @@ internal object RemoteBackgroundMonitor {
         }
     ): List<Found> {
         val store = Store(context)
+        if (store.entriesOrNull().isNullOrEmpty() || cancelled()) return emptyList()
         val found = mutableListOf<Found>()
         val generation = RemoteCredentialLock.capture()
         fun active() = !cancelled() && RemoteCredentialLock.current(generation)
