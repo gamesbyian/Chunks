@@ -1,7 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
-import java.io.File
 import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.readAtMost
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -27,71 +28,70 @@ internal class LocalRenameJournal(private val directory: File) {
         val owner: TorrentIdentity? = null
     )
 
+    sealed interface Intent {
+        val owner: TorrentIdentity?
+    }
+
+    data class FileEntries(val entries: List<Entry>, override val owner: TorrentIdentity?) : Intent
+
     /** The intent of one folder rename: the folder's own identity and that of the folder holding it. */
     data class FolderEntry(
         val from: String, val to: String, val folder: LocalExclusiveRename.Folder,
-        val parent: LocalExclusiveRename.Folder, val owner: TorrentIdentity
-    )
+        val parent: LocalExclusiveRename.Folder, override val owner: TorrentIdentity
+    ) : Intent
 
     fun present(key: String): Boolean = !Files.notExists(file(key).toPath(), LinkOption.NOFOLLOW_LINKS)
 
-    /** Every file of the pending rename, or null when the intent is unreadable. */
-    fun readAll(key: String): List<Entry>? = try {
+    /** Read one complete intent, or null when it is absent or unreadable. */
+    fun read(key: String): Intent? = try {
         val path = file(key).toPath()
-        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) in 1..MAX_BYTES)
-        val lines = file(key).readText(Charsets.UTF_8).split('\n')
-        if (lines[0] != SEVERAL) listOfNotNull(read(key)).ifEmpty { null }
-        else {
-            val owner = requireNotNull(TorrentIdentity.decode(lines[1])).also { require(it.legacyLocator() == key) }
-            val count = lines[2].toInt()
-            require(count in 2..MAX_FILES && lines.size == 3 + count * FIELDS + 1 && lines.last().isEmpty())
-            lines.subList(3, lines.size - 1).chunked(FIELDS).map { fields ->
-                Entry(fields[0].toInt(), decode(fields[1]), decode(fields[2]),
-                    LocalExclusiveRename.Identity(LocalBackingIdentity(fields[3].toLong(), fields[4].toLong(),
-                        fields[5].toLong()), fields[6].toLong()),
-                    LocalExclusiveRename.Folder(fields[7].toLong(), fields[8].toLong()), owner)
-            }.also { entries ->
-                require(entries.all { it.index >= 0 && it.identity.backing.size >= 0 && it.from != it.to })
-                require(entries.distinctBy { it.index }.size == count)
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+        val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readAtMost(MAX_BYTES + 1) }
+        require(bytes.size in 1..MAX_BYTES && bytes.last() == '\n'.code.toByte())
+        val lines = bytes.toString(Charsets.UTF_8).split('\n')
+        val version = lines.first()
+        require(version == SEVERAL || bytes.size <= SINGLE_BYTES)
+        when (version) {
+            LEGACY, VERSION -> {
+                require(lines.size == if (version == LEGACY) 11 else 12)
+                val owner = if (version == LEGACY) null else decodeOwner(key, lines[10])
+                FileEntries(listOf(decodeEntry(lines, 1, owner)), owner)
             }
+            SEVERAL -> {
+                val owner = decodeOwner(key, lines[1])
+                val count = lines[2].toInt()
+                require(count in 2..MAX_FILES && lines.size == 4 + count * FIELDS)
+                val entries = List(count) { decodeEntry(lines, 3 + it * FIELDS, owner) }
+                require(entries.distinctBy { it.index }.size == count)
+                FileEntries(entries, owner)
+            }
+            FOLDER -> {
+                require(lines.size == 9)
+                FolderEntry(decode(lines[2]), decode(lines[3]),
+                    LocalExclusiveRename.Folder(lines[4].toLong(), lines[5].toLong()),
+                    LocalExclusiveRename.Folder(lines[6].toLong(), lines[7].toLong()), decodeOwner(key, lines[1]))
+                    .also { require(it.from != it.to) }
+            }
+            else -> null
         }
     } catch (_: Exception) { null }
 
-    fun read(key: String): Entry? = try {
-        val path = file(key).toPath()
-        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) in 1..65536L)
-        val lines = file(key).readText(Charsets.UTF_8).split('\n')
-        val owner = when {
-            lines.size == 11 && lines[0] == LEGACY && lines.last().isEmpty() -> null
-            lines.size == 12 && lines[0] == VERSION && lines.last().isEmpty() ->
-                requireNotNull(TorrentIdentity.decode(lines[10])).also { require(it.legacyLocator() == key) }
-            else -> error("Unreadable rename intent")
-        }
-        Entry(lines[1].toInt(), decode(lines[2]), decode(lines[3]),
-            LocalExclusiveRename.Identity(
-                LocalBackingIdentity(lines[4].toLong(), lines[5].toLong(), lines[6].toLong()), lines[7].toLong()),
-            LocalExclusiveRename.Folder(lines[8].toLong(), lines[9].toLong()), owner)
-            .takeIf { it.index >= 0 && it.identity.backing.size >= 0 && it.from != it.to }
-    } catch (_: Exception) { null }
+    private fun decodeEntry(lines: List<String>, start: Int, owner: TorrentIdentity?): Entry =
+        Entry(lines[start].toInt(), decode(lines[start + 1]), decode(lines[start + 2]),
+            LocalExclusiveRename.Identity(LocalBackingIdentity(lines[start + 3].toLong(), lines[start + 4].toLong(),
+                lines[start + 5].toLong()), lines[start + 6].toLong()),
+            LocalExclusiveRename.Folder(lines[start + 7].toLong(), lines[start + 8].toLong()), owner)
+            .also { require(it.index >= 0 && it.identity.backing.size >= 0 && it.from != it.to) }
 
-    /** False when the intent cannot be made durable or another intent is pending. */
+    private fun decodeOwner(key: String, value: String): TorrentIdentity =
+        requireNotNull(TorrentIdentity.decode(value)).also { require(it.legacyLocator() == key) }
+
     fun write(key: String, entry: Entry): Boolean = write(key, listOf(entry))
 
-    fun readFolder(key: String): FolderEntry? = try {
-        val path = file(key).toPath()
-        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) in 1..65536L)
-        val lines = file(key).readText(Charsets.UTF_8).split('\n')
-        require(lines.size == 9 && lines[0] == FOLDER && lines.last().isEmpty())
-        FolderEntry(decode(lines[2]), decode(lines[3]), LocalExclusiveRename.Folder(lines[4].toLong(), lines[5].toLong()),
-            LocalExclusiveRename.Folder(lines[6].toLong(), lines[7].toLong()),
-            requireNotNull(TorrentIdentity.decode(lines[1])).also { require(it.legacyLocator() == key) })
-            .takeIf { it.from != it.to }
-    } catch (_: Exception) { null }
-
     fun writeFolder(key: String, entry: FolderEntry): Boolean =
-        entry.owner.legacyLocator() == key && save(key, 65536L, listOf(FOLDER, entry.owner.encode(), encode(entry.from),
+        entry.owner.legacyLocator() == key && save(key, SINGLE_BYTES, listOf(FOLDER, entry.owner.encode(), encode(entry.from),
             encode(entry.to), entry.folder.device.toString(), entry.folder.inode.toString(),
-            entry.parent.device.toString(), entry.parent.inode.toString())) { readFolder(key) == entry }
+            entry.parent.device.toString(), entry.parent.inode.toString())) { read(key) == entry }
 
     /** One intent for all [entries]: they are later settled together, forward or back. */
     fun write(key: String, entries: List<Entry>): Boolean {
@@ -106,10 +106,12 @@ internal class LocalRenameJournal(private val directory: File) {
         }
         val fields = if (entries.size > 1) listOf(SEVERAL, requireNotNull(owner).encode(), entries.size.toString()) + files
             else listOf(if (owner == null) LEGACY else VERSION) + files + listOfNotNull(owner?.encode())
-        return save(key, if (entries.size > 1) MAX_BYTES else 65536L, fields) { readAll(key) == entries }
+        return save(key, if (entries.size > 1) MAX_BYTES else SINGLE_BYTES, fields) {
+            read(key) == FileEntries(entries, owner)
+        }
     }
 
-    private fun save(key: String, limit: Long, fields: List<String>, confirmed: () -> Boolean): Boolean {
+    private fun save(key: String, limit: Int, fields: List<String>, confirmed: () -> Boolean): Boolean {
         if (!KEY.matches(key) || present(key)) return false
         val target = file(key)
         return try {
@@ -147,7 +149,8 @@ internal class LocalRenameJournal(private val directory: File) {
     companion object {
         /** Files one rename may cover. */
         const val MAX_FILES = 64
-        private const val MAX_BYTES = 1L shl 20
+        private const val SINGLE_BYTES = 65_536
+        private const val MAX_BYTES = 1 shl 20
         private const val FIELDS = 9
         private const val SEVERAL = "chunks-file-rename-v5"
         private const val FOLDER = "chunks-folder-rename-v1"

@@ -4536,20 +4536,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                                 expected: TorrentIdentity): String? {
         val journal = renameJournal ?: return null
         if (!journal.present(key)) return null
-        val folder = journal.readFolder(key)
-        val entries = if (folder != null) emptyList() else journal.readAll(key) ?: return UNRESOLVED_RENAME
-        if (folder != null && folder.owner != expected) return UNRESOLVED_RENAME
+        val intent = journal.read(key) ?: return UNRESOLVED_RENAME
         // Legacy journals have only a SHA-1 locator. Never infer a v2 digest from it.
-        if (entries.any { it.owner == null && expected.v2 != null || it.owner != null && it.owner != expected })
-            return UNRESOLVED_RENAME
+        val owner = intent.owner
+        if (owner == null && expected.v2 != null || owner != null && owner != expected) return UNRESOLVED_RENAME
         if (expected.v2 != null && resumeEvents?.boundIdentity(key) != expected) return UNRESOLVED_RENAME
         val root = try { File(params.savePath).toPath() } catch (_: Exception) { null }
             ?.takeIf { it.isAbsolute } ?: return UNRESOLVED_RENAME
         if (fileRenamePlaceProblem(root.toString()) != null) return UNRESOLVED_RENAME
         // Every file is settled even when one cannot be; the intent stays until all of them are.
-        val settled = if (folder != null) listOf(settleFolderRename(folder, params, record, root))
-            else entries.map { settleRename(it, params, record, root) }
-        return if (settled.all { it } && journal.delete(key)) null else UNRESOLVED_RENAME
+        val settled = when (intent) {
+            is LocalRenameJournal.FolderEntry -> settleFolderRename(intent, params, record, root)
+            is LocalRenameJournal.FileEntries -> {
+                var allSettled = true
+                for (entry in intent.entries) {
+                    if (!settleRename(entry, params, record, root)) allSettled = false
+                }
+                allSettled
+            }
+        }
+        return if (settled && journal.delete(key)) null else UNRESOLVED_RENAME
     }
 
     private fun settleRename(entry: LocalRenameJournal.Entry, params: AddTorrentParams,
