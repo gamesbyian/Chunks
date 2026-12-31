@@ -24,6 +24,8 @@
 - **External card spacing (item 4):** halve (approximately 50% of the implemented Batch 10 values) the external horizontal inset from the left and right screen/scrollable content edges and vertical separation between consecutive transfer cards, including equivalent outer card-list top/bottom margins where applicable. Measure effective spacing, accounting for list/item padding rather than multiplying redundant margin owners. Preserve existing internal card padding, per-transfer silhouettes, artwork-to-text gap, stripe, independent Details line, swipe areas, accessibility targets and card contents. Leave header/footer dimensions and their own insets unchanged; do not narrow the Options cards or footer to match this new Transfers-only inset. Respect system safe insets, scrollbar/gesture reachability and scroll position.
 - **Shallower asymmetric viewport corners (item 5):** use the shared [scrolling viewport mask contract](../UX.md#batch-11-scrollable-viewport-masks). This is a change to the fixed mask geometry, not the card corner shape or list layout.
 
+- **Shared summary with Details (item 6):** the canonical card's core title/progress/percentage/status/client/speeds/ratio treatment is also the reference for the full Details header in poster, banner and no-art layouts. Reuse real common presentation components and formatting; preserve existing list-only affordances/preferences and responsive accessibility. [Shared summary and comparative acceptance](TRANSFER-DETAILS-UNIFIED-IDENTITY.md#batch-11-shared-transfer-summary).
+
 ## Information hierarchy (top to bottom)
 
 1. Existing compact Chunks wordmark and **Transfers** heading without dashboard-like dead space. Do not add a welcome hero when real transfers exist.
