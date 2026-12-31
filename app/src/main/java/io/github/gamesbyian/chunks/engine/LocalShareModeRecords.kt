@@ -6,7 +6,6 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.security.MessageDigest
-import io.github.gamesbyian.chunks.rpc.readAtMost
 import java.nio.file.StandardOpenOption
 
 /**
@@ -36,10 +35,11 @@ internal class LocalShareModeRecords(private val directory: File) {
 
     private fun parse(key: String): Record? {
         if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) return null
-        val path = file(key).toPath()
-        val pin = LocalExclusiveRename.observe(path)?.takeIf { it.links == 1 && it.identity.backing.size in 1L..MAX_BYTES.toLong() }
+        val target = file(key)
+        val path = target.toPath()
+        val pin = LocalExclusiveRename.observe(path)?.takeIf { it.links == 1 && it.identity.backing.size in 1L..MAX_BYTES }
             ?: return null
-        val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readAtMost(MAX_BYTES + 1) }
+        val bytes = LocalStateFileReader.read(target, MAX_BYTES) ?: return null
         if (bytes.size.toLong() != pin.identity.backing.size || LocalExclusiveRename.observe(path) != pin) return null
         val lines = bytes.decodeToString(throwOnInvalidSequence = true).split('\n')
         when (lines.first()) {
@@ -69,7 +69,7 @@ internal class LocalShareModeRecords(private val directory: File) {
             val body = listOf(HEADER, record.identity.encode(), record.place, record.priorities.joinToString(","), record.added.toString())
                 .joinToString("\n")
             val bytes = java.nio.ByteBuffer.wrap("$body\n${checksum(body)}".toByteArray())
-            if (bytes.remaining() > MAX_BYTES) return false
+            if (bytes.remaining().toLong() > MAX_BYTES) return false
             val parent = directory.toPath()
             if (Files.notExists(parent, NOFOLLOW_LINKS)) Files.createDirectory(parent)
             if (!Files.isDirectory(parent, NOFOLLOW_LINKS)) return false
@@ -104,6 +104,6 @@ internal class LocalShareModeRecords(private val directory: File) {
     private companion object {
         const val LEGACY = "chunks-share-mode-2"
         const val HEADER = "chunks-share-mode-3"
-        const val MAX_BYTES = 256 * 1024
+        const val MAX_BYTES = 256L * 1024
     }
 }

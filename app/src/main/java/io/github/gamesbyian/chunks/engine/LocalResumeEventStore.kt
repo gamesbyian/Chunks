@@ -160,7 +160,7 @@ internal class LocalResumeEventStore private constructor(
                 for ((seq, file) in groups[key].orEmpty().sortedBy { it.first }) {
                     if (broken) break
                     if (seq != state.sequence + 1L) { broken = true; break }
-                    val raw = LocalResumeFileReader.read(file, MAX_RECORD_BYTES)
+                    val raw = LocalStateFileReader.read(file, MAX_RECORD_BYTES)
                     val record = raw?.let { parse(it, key, seq) }
                     if (record == null || record.previousSha != state.previousSha) {
                         broken = true
@@ -174,7 +174,7 @@ internal class LocalResumeEventStore private constructor(
                     failures[key] = "$key.resume-event (unsafe/incomplete history)"
                     states[key] = State(Phase.CORRUPT)
                 } else if (state.phase == Phase.EMPTY && legacies.containsKey(key)) {
-                    val bytes = LocalResumeFileReader.read(legacies.getValue(key), MAX_PAYLOAD_BYTES.toLong())
+                    val bytes = LocalStateFileReader.read(legacies.getValue(key), MAX_PAYLOAD_BYTES.toLong())
                     if (bytes == null) {
                         failures[key] = "$key.resume (invalid legacy snapshot)"
                         states[key] = State(Phase.CORRUPT)

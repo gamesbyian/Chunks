@@ -16,7 +16,7 @@ class LocalResumeFileReaderTest {
         try {
             val contents = ByteArray(24_000) { (it % 251).toByte() }
             file.writeBytes(contents)
-            assertArrayEquals(contents, LocalResumeFileReader.read(file, 32_000))
+            assertArrayEquals(contents, LocalStateFileReader.read(file, 32_000))
             assertArrayEquals(contents, file.readBytes())
         } finally { file.delete() }
     }
@@ -26,13 +26,13 @@ class LocalResumeFileReaderTest {
         val folder = File(file.parentFile, "chunks-reader-" + file.name).apply { mkdirs() }
         try {
             file.writeBytes(byteArrayOf())
-            assertNull(LocalResumeFileReader.read(file, 32))
+            assertNull(LocalStateFileReader.read(file, 32))
             file.writeBytes(ByteArray(128) { 42 })
-            assertNull(LocalResumeFileReader.read(file, 64))
+            assertNull(LocalStateFileReader.read(file, 64))
             assertEquals(128L, file.length())
-            assertNull(LocalResumeFileReader.read(file, 0))
-            assertNull(LocalResumeFileReader.read(folder, 256))
-            assertNull(LocalResumeFileReader.read(File(folder, "missing.resume"), 256))
+            assertNull(LocalStateFileReader.read(file, 0))
+            assertNull(LocalStateFileReader.read(folder, 256))
+            assertNull(LocalStateFileReader.read(File(folder, "missing.resume"), 256))
         } finally { file.delete(); folder.delete() }
     }
 
@@ -42,8 +42,8 @@ class LocalResumeFileReaderTest {
         try {
             bad.writeBytes(byteArrayOf(5, 6, 7))
             good.writeBytes(byteArrayOf(1, 2, 3))
-            assertNull(LocalResumeFileReader.read(bad, 16) { throw IOException("provider disappeared") })
-            assertArrayEquals(byteArrayOf(1, 2, 3), LocalResumeFileReader.read(good, 16))
+            assertNull(LocalStateFileReader.read(bad, 16) { throw IOException("provider disappeared") })
+            assertArrayEquals(byteArrayOf(1, 2, 3), LocalStateFileReader.read(good, 16))
             assertArrayEquals(byteArrayOf(5, 6, 7), bad.readBytes())
         } finally { bad.delete(); good.delete() }
     }
@@ -52,10 +52,10 @@ class LocalResumeFileReaderTest {
         val file = File.createTempFile("chunks-resume-growth", ".resume")
         try {
             file.writeBytes(byteArrayOf(1))
-            assertNull(LocalResumeFileReader.read(file, 4) { ByteArrayInputStream(ByteArray(5)) })
+            assertNull(LocalStateFileReader.read(file, 4) { ByteArrayInputStream(ByteArray(5)) })
             // A stream which grows but stays under the absolute cap is still
             // not the file size recorded before opening it.
-            assertNull(LocalResumeFileReader.read(file, 16) { ByteArrayInputStream(ByteArray(5)) })
+            assertNull(LocalStateFileReader.read(file, 16) { ByteArrayInputStream(ByteArray(5)) })
             assertArrayEquals(byteArrayOf(1), file.readBytes())
         } finally { file.delete() }
     }
@@ -64,7 +64,7 @@ class LocalResumeFileReaderTest {
         val file = File.createTempFile("chunks-resume-short", ".resume")
         try {
             file.writeBytes(byteArrayOf(1, 2, 3, 4))
-            assertNull(LocalResumeFileReader.read(file, 16) {
+            assertNull(LocalStateFileReader.read(file, 16) {
                 ByteArrayInputStream(byteArrayOf(1, 2))
             })
             assertArrayEquals(byteArrayOf(1, 2, 3, 4), file.readBytes())
@@ -81,7 +81,7 @@ class LocalResumeFileReaderTest {
                 override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("read fault")
                 override fun close() { closed = true }
             }
-            assertNull(LocalResumeFileReader.read(file, 8) { stream })
+            assertNull(LocalStateFileReader.read(file, 8) { stream })
             assertTrue(closed)
         } finally { file.delete() }
     }
@@ -93,7 +93,7 @@ class LocalResumeFileReaderTest {
             val bytes = byteArrayOf(4, 8, 15, 16, 23, 42)
             external.writeBytes(bytes)
             java.nio.file.Files.createSymbolicLink(link.toPath(), external.toPath())
-            assertNull(LocalResumeFileReader.read(link, 64))
+            assertNull(LocalStateFileReader.read(link, 64))
             assertArrayEquals(bytes, external.readBytes())
         } finally {
             link.delete()

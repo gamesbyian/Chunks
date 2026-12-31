@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.model.TorrentIdentity
-import io.github.gamesbyian.chunks.rpc.readAtMost
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -44,10 +43,9 @@ internal class LocalRenameJournal(private val directory: File) {
 
     /** Read one complete intent, or null when it is absent or unreadable. */
     fun read(key: String): Intent? = try {
-        val path = file(key).toPath()
-        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-        val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readAtMost(MAX_BYTES + 1) }
-        require(bytes.size in 1..MAX_BYTES && bytes.last() == '\n'.code.toByte())
+        val bytes = LocalStateFileReader.read(file(key), MAX_BYTES.toLong())
+            ?: throw java.io.IOException("Rename intent is not readable")
+        require(bytes.last() == '\n'.code.toByte())
         val lines = bytes.toString(Charsets.UTF_8).split('\n')
         val version = lines.first()
         require(version == SEVERAL || bytes.size <= SINGLE_BYTES)
