@@ -898,15 +898,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 return
             }
             val key = synchronized(handles) {
-                val key = handles.entries.firstOrNull { it.value == handle }?.key ?: return
+                val registered = handles.entries.firstOrNull { it.value == handle } ?: return
                 if (browserPeer != 0) {
-                    browserSession(key, handle).apply {
+                    browserSession(registered.key, registered.value).apply {
                         peers = (peers + browserPeer).coerceIn(0, 1_000_000)
                         if (browserPeer > 0) connections = (connections + 1).coerceAtMost(1_000_000)
                     }
                     return
                 }
-                key
+                registered.key
             }
             if (alert is org.libtorrent4j.alerts.UrlSeedAlert) {
                 // Never retain or log the URL, redirect, HTTP response or native error message.
