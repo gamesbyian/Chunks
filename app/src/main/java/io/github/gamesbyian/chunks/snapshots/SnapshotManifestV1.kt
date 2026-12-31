@@ -115,11 +115,15 @@ internal object SnapshotManifestV1 {
     }
 
     /** Export-side entry point. No filesystem or network writes. */
-    fun encode(manifest: Manifest, metainfoByHash: Map<String, ByteArray>): ByteArray {
+    fun encode(manifest: Manifest, metainfoByHash: Map<String, ByteArray>): ByteArray =
+        SnapshotArchiveV1.encode(verifiedManifestJson(manifest, metainfoByHash), metainfoByHash)
+
+    internal fun archiveFingerprint(manifest: Manifest, metainfoByHash: Map<String, ByteArray>): String =
+        SnapshotArchiveV1.encodedFingerprint(verifiedManifestJson(manifest, metainfoByHash), metainfoByHash)
+
+    private fun verifiedManifestJson(manifest: Manifest, metainfoByHash: Map<String, ByteArray>): ByteArray {
         verify(manifest, metainfoByHash)
-        val bytes = manifestJson(manifest)
-        require(bytes.size <= MAX_MANIFEST_BYTES) { "Snapshot manifest too large" }
-        return SnapshotArchiveV1.encode(bytes, metainfoByHash)
+        return manifestJson(manifest).also { require(it.size <= MAX_MANIFEST_BYTES) { "Snapshot manifest too large" } }
     }
 
     /**
@@ -129,7 +133,7 @@ internal object SnapshotManifestV1 {
     fun definitionArchiveFingerprint(source: Verified): String {
         val manifest = source.manifest
         val projection = manifest.copy(bep52 = emptyList(), items = manifest.items.map { it.copy(settings = null) })
-        return SnapshotArchiveV1.digest(encode(projection, source.metainfoByHash.filterKeys(v1Hash::matches)))
+        return archiveFingerprint(projection, source.metainfoByHash.filterKeys(v1Hash::matches))
     }
 
     internal fun remainingManifestBytes(manifest: Manifest): Int =
