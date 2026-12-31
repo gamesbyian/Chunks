@@ -641,7 +641,7 @@ internal object FeedAutoIntake {
                 !it.paused && it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links) &&
                     (!background || it.localBackground) && (!closed || it.localClosed)
             }
-            fun ready(rule: Rule) = !rule.conditions.enabled || rule.conditions.unmet(device(rule.conditions)).isEmpty()
+            fun ready(rule: Rule) = !rule.conditions.enabled || rule.conditions.permits(device(rule.conditions))
             val due = rules.filter { rule -> clock().let { it >= rule.nextDueMillis && rule.inWindow(it) && ready(rule) } }
             // An unreadable journal could hide an earlier request: send nothing until the person clears it.
             if (due.isEmpty()) return 0

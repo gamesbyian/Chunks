@@ -43,9 +43,11 @@ internal fun activeLocalCalendarWindow(
     now: Instant, zone: ZoneId, days: Set<DayOfWeek>, start: LocalTime, end: LocalTime
 ): LocalCalendarWindow? {
     val date = now.atZone(zone).toLocalDate()
-    return listOf(date.minusDays(1), date).mapNotNull { day ->
+    fun active(day: LocalDate) =
         localCalendarWindowStartingOn(day, zone, days, start, end)?.takeIf { now >= it.start && now < it.end }
-    }.maxByOrNull { it.end }
+    val previous = active(date.minusDays(1))
+    val today = active(date)
+    return if (today == null || previous != null && previous.end >= today.end) previous else today
 }
 
 internal fun localCalendarWindowStartingOn(
