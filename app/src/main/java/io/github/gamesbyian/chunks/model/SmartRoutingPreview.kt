@@ -86,6 +86,22 @@ internal object SmartRoutingPreview {
         }
     }
 
+    /** The same stable priority order serves the saved policy's decisions and advisory views. */
+    class RuleOrder(rules: List<Rule>) {
+        init {
+            require(rules.size <= 500)
+            val ids = HashSet<String>(rules.size)
+            require(rules.all { ids.add(it.id) }) { "Duplicate routing rule IDs" }
+        }
+
+        val entries: List<IndexedValue<Rule>> = rules.withIndex().sortedByDescending { it.value.priority }
+    }
+
+    data class RuleSelection(
+        val match: IndexedValue<Rule>?,
+        val missing: Set<RoutingEvidenceField> = emptySet()
+    )
+
     data class Decision(
         val outcome: Outcome,
         val classification: Classification,
@@ -187,15 +203,27 @@ internal object SmartRoutingPreview {
             else conditions(rule.conditions)
         }
 
+        fun select(order: RuleOrder): RuleSelection {
+            var missing: MutableSet<RoutingEvidenceField>? = null
+            for (entry in order.entries) {
+                val assessed = assess(entry.value)
+                if (assessed.status == RoutingRuleStatus.MATCHED) return RuleSelection(entry)
+                if (assessed.missing.isNotEmpty()) {
+                    val fields = missing ?: linkedSetOf<RoutingEvidenceField>().also { missing = it }
+                    fields += assessed.missing
+                }
+            }
+            return RuleSelection(null, missing.orEmpty())
+        }
+
         /** A matching unavailable target never silently falls through to an unrelated server. */
         fun decide(
-            rules: List<Rule>,
+            order: RuleOrder,
             destinations: List<Destination>,
             explicitEnvironmentId: String? = null,
             fallbackEnvironmentId: String? = null
         ): Decision {
-            require(rules.size <= 500 && destinations.size <= 100)
-            require(rules.map { it.id }.toSet().size == rules.size) { "Duplicate routing rule IDs" }
+            require(destinations.size <= 100)
             val category = classification
             // Multiple descriptors of the same account are ambiguous authority.
             val targets = destinations.groupBy { it.environmentId }
@@ -207,13 +235,8 @@ internal object SmartRoutingPreview {
                 else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category,
                     reason = "explicit-exact-target-unavailable")
             }
-            val missing = linkedSetOf<RoutingEvidenceField>()
-            // Stable rule order breaks ties.
-            val chosen = rules.sortedByDescending { it.priority }.firstOrNull { rule ->
-                val match = assess(rule)
-                missing += match.missing
-                match.status == RoutingRuleStatus.MATCHED
-            }
+            val (selection, missing) = select(order)
+            val chosen = selection?.value
             if (chosen == null) {
                 if (fallbackEnvironmentId != null) {
                     val exact = targets[fallbackEnvironmentId]?.singleOrNull()
@@ -243,5 +266,5 @@ internal object SmartRoutingPreview {
         destinations: List<Destination>,
         explicitEnvironmentId: String? = null,
         fallbackEnvironmentId: String? = null
-    ): Decision = Observation(evidence).decide(rules, destinations, explicitEnvironmentId, fallbackEnvironmentId)
+    ): Decision = Observation(evidence).decide(RuleOrder(rules), destinations, explicitEnvironmentId, fallbackEnvironmentId)
 }

@@ -93,10 +93,9 @@ internal fun FileRoutingReview(result: SelectedFileSearch.Result, row: UnifiedTr
         var index by remember { mutableIntStateOf(0) }
         val winner by produceState<String?>(null) {
             value = withContext(Dispatchers.Default) {
-                val decision = SmartRoutingPreview.decide(input, policy.rules, emptyList())
-                val i = policy.rules.indexOfFirst { it.id == decision.ruleId }
-                if (i < 0) "No matching rule" else "First qualifying rule · ${i + 1} · " +
-                    (available[policy.rules[i].targetEnvironmentId] ?: "Destination unavailable")
+                val match = SmartRoutingPreview.Observation(input).select(policy.ruleOrder).match
+                if (match == null) "No matching rule" else "First qualifying rule · ${match.index + 1} · " +
+                    (available[match.value.targetEnvironmentId] ?: "Destination unavailable")
             }
         }
         Text(winner ?: "Comparing rules…")

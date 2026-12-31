@@ -34,6 +34,7 @@ internal class SmartRoutingPolicyStore(context: Context) {
         val autoSelect: Boolean = false,
         val leaveInPlace: Boolean = false
     ) {
+        val ruleOrder by lazy { SmartRoutingPreview.RuleOrder(rules) }
         val fallbackEnvironmentId get() = (fallback as? RoutingFallback.Target)?.environment?.value
     }
 
@@ -211,7 +212,7 @@ internal class SmartRoutingPolicyStore(context: Context) {
                 SmartRoutingPreview.classify(evidence),
                 reason = if (state == null) "saved-routing-policy-unavailable"
                     else "smart-routing-disabled")
-        return SmartRoutingPreview.decide(evidence, state.policy.rules, destinations,
+        return SmartRoutingPreview.Observation(evidence).decide(state.policy.ruleOrder, destinations,
             fallbackEnvironmentId = state.policy.fallbackEnvironmentId)
     }
 }
