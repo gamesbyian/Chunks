@@ -8,6 +8,8 @@
 
 **2026-12-07 scope expansion:** [BitTorrent protocol and client expansion](PROTOCOL-AND-CLIENT-EXPANSION.md) is the normative contract for v2/hybrid identity and verification, swarm merging, and additional remote adapter onboarding. Preserve established-client correctness; all adopted capabilities belong to the same goal. The [work queue](WORK-QUEUE.md) sets execution order.
 
+**Owner-approved language packs (2026-12-31):** [LP1–LP7 acceptance criteria](LANGUAGE-PACKS.md#acceptance-criteria) cover built-in English, actual pack/template import/export, partial and compatible older packs, hostile or malformed input, persistence/recovery, localization/RTL/accessibility and preservation of operation semantics. Pending; no implementation or acceptance evidence claimed. These are newly adopted product obligations, not a retrospective change to the fixed historical scoring projection.
+
 # Chunks acceptance and specification coverage
 
 **Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.

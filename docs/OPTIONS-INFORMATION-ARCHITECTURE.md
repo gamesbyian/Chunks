@@ -1,5 +1,7 @@
 > **Binding settings composition architecture (2026-11-15):** [SETTINGS-REGISTRY.md](SETTINGS-REGISTRY.md) establishes unique reusable setting definitions, typed per-scope instances, existing single-store authority, and declarative page placement. Preserve all existing immediate-apply rules and eight-category taxonomy. Initial code registry is metadata-only, not implemented generic Settings UI.
 
+> **LANGUAGE · owner 2026-12-31:** Options > Appearance & accessibility > Language owns the global searchable language selection and local language-pack import, export, translation template and removal. English is built-in and always recoverable; partial community packs and independent app locale are supported. Keep the eight-card taxonomy and existing settings owner. See the [binding language-pack specification and acceptance criteria](LANGUAGE-PACKS.md).
+
 # Chunks Options: canonical information architecture and UX contract
 
 > **Client vocabulary · owner 2026-11-15:** Label relevant user-visible settings **client** (e.g. *Show client colours*) rather than *environment*. Retain existing setting identity/persistence and actual connection semantics. Refer to [client terminology contract](design/CLIENT-TERMINOLOGY-AND-INCLUDED-SCOPE.md); avoid globally renaming technical keys.
