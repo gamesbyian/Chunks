@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteAddOutcome
 import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.StoppedRemoteAddPlan
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -177,8 +178,8 @@ internal class SnapshotRemoteDefinitionRestore(
             it.recovery == SnapshotManifestV1.Recovery.METAINFO
         }.sortedBy { it.infoHashV1 }
         if (originals.size !in 1..512 || !stillCurrent() || !authenticated()) return@readOrNull null
-        val initial = remote.listCompleteSessionTransfers().restoreInventory()?.hashes ?: return@readOrNull null
-        if (SnapshotTargetInventory.read(comparedHashes)?.hashes != initial) return@readOrNull null
+        val initial = completeTarget() ?: return@readOrNull null
+        if (SnapshotTargetInventory.read(comparedHashes)?.hashes != initial.inventory.hashes) return@readOrNull null
 
         // A selected Place need not remain browser-accessible to CHECK an old
         // attempt. Validation is local; unlike restore(), no folder operation
@@ -202,7 +203,7 @@ internal class SnapshotRemoteDefinitionRestore(
             expectedPlaces[hash] = expected
             val review = Review(this@SnapshotRemoteDefinitionRestore,
                 SnapshotRestoreOnceV1.itemArchiveFingerprint(archiveKey, hash),
-                original, initial, plan, expected, recoveryOnly = true)
+                original, initial.inventory.hashes, plan, expected, recoveryOnly = true)
             val journal = readOrNull { open(review, existingOnly = true) }
             val entry = journal?.entries()?.singleOrNull()
             val state = when {
@@ -217,7 +218,7 @@ internal class SnapshotRemoteDefinitionRestore(
                 ) -> PreviousState.NO_SUBMISSION_IN_THIS_JOURNAL
                 entry.placeFingerprint != placeKey(review) ->
                     PreviousState.DIFFERENT_REVIEWED_PLACE
-                else -> when (observe(review, requireNotNull(journal), acknowledgedNow = false)) {
+                else -> when (observe(review, requireNotNull(journal), acknowledgedNow = false, initial)) {
                     Outcome.VERIFIED, Outcome.OBSERVED_STOPPED -> PreviousState.VERIFIED_STOPPED
                     else -> PreviousState.UNRESOLVED
                 }
@@ -225,17 +226,15 @@ internal class SnapshotRemoteDefinitionRestore(
             found += PreviousItem(hash, original.originalName, state)
         }
         if (!stillCurrent() || !authenticated()) return@readOrNull null
-        val finalRows = remote.listCompleteSessionTransfers()
-        if (finalRows.restoreInventory()?.hashes != initial)
+        val finalTarget = completeTarget()
+        if (finalTarget == null || finalTarget.inventory.hashes != initial.inventory.hashes)
             return@readOrNull null
         // A later change to a verified item revokes the whole summary. No
         // identity-only end check can prove an earlier stopped/Place result.
         if (found.any { item ->
                 if (item.state != PreviousState.VERIFIED_STOPPED) false
                 else {
-                    val row = finalRows.singleOrNull { it.hash.equals(item.hash, true) }
-                    row == null || row.started || row.metadataPending == true ||
-                        row.name != item.name || row.directory != expectedPlaces[item.hash]
+                    !finalTarget.matchesStopped(item.hash, item.name, expectedPlaces[item.hash])
                 }
             }) return@readOrNull null
         PreviousReport(found)
@@ -250,7 +249,8 @@ internal class SnapshotRemoteDefinitionRestore(
     }
 
     private suspend fun observe(
-        review: Review, journal: SnapshotRestoreJournalV1, acknowledgedNow: Boolean
+        review: Review, journal: SnapshotRestoreJournalV1, acknowledgedNow: Boolean,
+        batchTarget: CompleteTarget? = null
     ): Outcome {
         val entry = journal.entries().single()
         if (entry.phase !in setOf(SnapshotRestoreJournalV1.Phase.IN_FLIGHT,
@@ -259,16 +259,16 @@ internal class SnapshotRemoteDefinitionRestore(
         if (!stillCurrent() || !authenticated()) return Outcome.UNCERTAIN
 
         val target = readOrNull {
-            val rows = remote.listCompleteSessionTransfers()
-            val exact = rows.singleOrNull { it.hash.equals(review.hash, true) }
-            if (exact == null || exact.started || exact.metadataPending == true ||
-                exact.name != review.name || exact.directory != review.expectedDirectory)
+            val current = batchTarget ?: completeTarget() ?: return@readOrNull null
+            if (!current.matchesStopped(review.hash, review.name, review.expectedDirectory))
                 return@readOrNull null
+            // The group roster is only a bracket. Every item still needs
+            // independent readback of exact identity, inactivity and Place.
             val independentlyStopped = remote.reconcileStoppedAdd(review.plan)
             if (independentlyStopped != RemoteAddOutcome.VerifiedStopped(
                     review.hash, review.expectedDirectory) || !stillCurrent() || !authenticated())
                 return@readOrNull null
-            rows.restoreInventory()
+            current.inventory
         } ?: return Outcome.UNCERTAIN
 
         val saved = readOrNull {
@@ -302,6 +302,22 @@ internal class SnapshotRemoteDefinitionRestore(
 
     private fun List<RemoteTransfer>.restoreInventory(): SnapshotTargetInventory? =
         SnapshotTargetInventory.read(this) { it.hash }
+
+    private class CompleteTarget(
+        val inventory: SnapshotTargetInventory,
+        private val rowsByHash: Map<String, RemoteTransfer>
+    ) {
+        fun matchesStopped(hash: String, name: String, directory: String?): Boolean {
+            val row = rowsByHash[hash] ?: return false
+            return !row.started && row.metadataPending != true && row.name == name && row.directory == directory
+        }
+    }
+
+    private suspend fun completeTarget(): CompleteTarget? {
+        val rows = remote.listCompleteSessionTransfers()
+        val inventory = rows.restoreInventory() ?: return null
+        return CompleteTarget(inventory, rows.associateBy { it.hash.lowercase(Locale.ROOT) })
+    }
 
     private suspend fun <T> readOrNull(read: suspend () -> T): T? = try {
         read()
