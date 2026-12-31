@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Row
+import io.github.gamesbyian.chunks.engine.LocalPayloadRates
 import io.github.gamesbyian.chunks.engine.LocalConnectionLimits
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
@@ -139,10 +141,8 @@ internal class LocalRateSampler(private val windowMs: Long = 60_000) {
     private var beforeChange: Pair<Long, Long>? = null
     private var beforeSeconds = 0L
 
-    fun add(at: Long, observed: List<LocalTransferStatus>) {
-        val running = observed.filterNot { it.stopped }
-        samples.addLast(Sample(at, running.sumOf { it.downloadPayloadRateBytesPerSecond.toLong() },
-            running.sumOf { it.uploadPayloadRateBytesPerSecond.toLong() }))
+    fun add(at: Long, rates: LocalPayloadRates) {
+        samples.addLast(Sample(at, rates.downloadBytesPerSecond, rates.uploadBytesPerSecond))
         while (samples.isNotEmpty() && at - samples.first().at > windowMs && changedAt == null) samples.removeFirst()
         while (samples.size > 2_000) samples.removeFirst()
     }
@@ -177,17 +177,19 @@ internal class LocalRateSampler(private val windowMs: Long = 60_000) {
 internal interface LocalConnectionPort {
     fun read(): Pair<LocalConnectionPreset, LocalConnectionPreset?>
     fun limits(): LocalConnectionLimits?
-    fun observed(): List<LocalTransferStatus>?
+    fun payloadRates(): LocalPayloadRates?
     fun choose(preset: LocalConnectionPreset): LocalConnectionTuning.Result
 }
 
 internal class EngineLocalConnectionPort(private val context: Context) : LocalConnectionPort {
-    private val store get() = LocalConnectionPresetStore(context)
+    private val store = LocalConnectionPresetStore(context)
     override fun read() = store.read()
     override fun limits() = LocalEngineHolder.current()?.connectionLimits()
-    override fun observed() = LocalEngineHolder.current()?.baseInventory()
-    override fun choose(preset: LocalConnectionPreset) =
-        LocalConnectionTuning.choose(LocalEngineHolder.current()?.connectionAccess(), store, preset, observed())
+    override fun payloadRates() = LocalEngineHolder.current()?.payloadRates()
+    override fun choose(preset: LocalConnectionPreset): LocalConnectionTuning.Result {
+        val current = LocalEngineHolder.current()
+        return LocalConnectionTuning.choose(current?.connectionAccess(), store, preset, current?.baseInventory())
+    }
 }
 
 @Composable
@@ -205,6 +207,7 @@ internal fun LocalConnectionPresetOptions(
     var limits by remember { mutableStateOf<LocalConnectionLimits?>(null) }
     var comparison by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var sampleRevision by remember { mutableIntStateOf(0) }
     var copying by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     suspend fun <T> io(fallback: T, work: () -> T): T = withContext(Dispatchers.IO) {
@@ -215,21 +218,29 @@ internal fun LocalConnectionPresetOptions(
     LaunchedEffect(Unit) {
         saved = io(null) { port.read() }
         while (true) {
-            val read = io<Pair<LocalConnectionLimits?, List<LocalTransferStatus>?>>(null to null) { port.limits() to port.observed() }
-            limits = read.first
-            read.second?.let { sampler.add(clock(), it) }
-            comparison = sampler.comparison()
+            if (!busy) {
+                val revision = sampleRevision
+                val read = io(null) { port.limits() to port.payloadRates() }
+                if (!busy && revision == sampleRevision) {
+                    limits = read?.first
+                    read?.second?.let { sampler.add(clock(), it) }
+                    comparison = sampler.comparison()
+                }
+            }
             delay(sampleEveryMs)
         }
     }
     fun choose(preset: LocalConnectionPreset) {
-        busy = true; message = null
+        busy = true
+        sampleRevision++
+        message = null
         scope.launch {
             val result = io<LocalConnectionTuning.Result>(LocalConnectionTuning.Result.Refused("The change could not be made.")) {
                 port.choose(preset) }
             message = when (result) {
                 is LocalConnectionTuning.Result.Applied -> {
                     sampler.markChange(clock())
+                    comparison = null
                     "${preset.label} is in use: ${LocalConnectionTuning.describe(result.before)} before, " +
                         "${LocalConnectionTuning.describe(result.after)} now, as the engine reports."
                 }

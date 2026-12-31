@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.engine.LocalPayloadRates
 import io.github.gamesbyian.chunks.engine.LocalConnectionLimits
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -67,7 +68,7 @@ class LocalConnectionTuningTest {
 
     @Test fun theSamplerComparesOnlyWithEnoughObservationsOnBothSides() {
         val sampler = LocalRateSampler()
-        fun s(rate: Int) = listOf(status(LocalTransferState.DOWNLOADING).copy(downloadPayloadRateBytesPerSecond = rate))
+        fun s(rate: Long) = LocalPayloadRates(rate, 0)
         sampler.add(0, s(1000)); sampler.add(2_000, s(1000)); sampler.add(4_000, s(1000))
         assertNull(sampler.comparison())
         sampler.markChange(5_000)
@@ -81,8 +82,9 @@ class LocalConnectionTuningTest {
     private class Port(val store: Store, val engine: Engine) : LocalConnectionPort {
         override fun read() = store.read()
         override fun limits() = engine.limits
-        override fun observed() = listOf<LocalTransferStatus>()
-        override fun choose(preset: LocalConnectionPreset) = LocalConnectionTuning.choose(engine, store, preset, observed())
+        override fun payloadRates() = LocalPayloadRates(0, 0)
+        override fun choose(preset: LocalConnectionPreset) =
+            LocalConnectionTuning.choose(engine, store, preset, emptyList())
     }
 
     private fun waitText(text: String) = rule.waitUntil(5_000) {
