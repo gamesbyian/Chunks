@@ -125,14 +125,16 @@ internal fun transferDetailCopyValues(
 internal fun TransferDetailCopyMenu(
     owner: DetailCopyOwner, transfer: UnifiedTransferObservation, observedAtEpochMillis: Long?
 ) {
-    val choices = transferDetailCopyValues(transfer, observedAtEpochMillis)
-    val clipboard = rememberInformationClipboard(owner.generation to choices, sensitive = true, owner.current)
     var open by remember(owner.generation) { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Copy transfer information")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val choices = remember(transfer, observedAtEpochMillis) {
+                transferDetailCopyValues(transfer, observedAtEpochMillis)
+            }
+            val clipboard = rememberInformationClipboard(owner.generation to choices, sensitive = true, owner.current)
             choices.forEach { (label, value) ->
                 DropdownMenuItem(
                     text = { Text(label) },
