@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.discovery
 
 import io.github.gamesbyian.chunks.normalServiceBase
 import android.content.Context
+import io.github.gamesbyian.chunks.ExactPreferenceRecord
 import android.util.Base64
 import androidx.compose.runtime.mutableIntStateOf
 import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
@@ -494,6 +495,12 @@ class DiscoverySavedFilterStore internal constructor(
     /** Background access requires a saved value that can be reopened securely. */
     @Synchronized fun confirmed(): List<String> = if (volatileOnly == null) list() else emptyList()
 
+    /** Reuse the opened words during this request pass only, while the exact sealed record still matches. */
+    internal fun confirmedForPass(): () -> List<String> {
+        val record = ExactPreferenceRecord(prefs, K_RECORD, decode = ::decodeWords)
+        return { synchronized(this) { if (volatileOnly == null) record.read().orEmpty() else emptyList() } }
+    }
+
     sealed class Saved {
         object Persisted : Saved()
         object MemoryOnly : Saved()
@@ -508,13 +515,14 @@ class DiscoverySavedFilterStore internal constructor(
         return if (persist(current + filter)) Saved.Persisted else Saved.MemoryOnly
     }
 
-    private fun readPersisted(): List<String>? {
-        return try {
-            val packed = prefs.getString(K_RECORD, null) ?: return emptyList()
-            val rows = JSONArray(String(SealedBlob.open(checkNotNull(keys.decryptionKey()), Base64.decode(packed, Base64.NO_WRAP)),
-                Charsets.UTF_8))
-            (0 until minOf(rows.length(), MAX)).map { rows.getString(it) }.mapNotNull(::normalize).distinct()
-        } catch (_: Exception) { null }
+    private fun readPersisted(): List<String>? = try {
+        prefs.getString(K_RECORD, null)?.let(::decodeWords).orEmpty()
+    } catch (_: Exception) { null }
+
+    private fun decodeWords(packed: String): List<String> {
+        val rows = JSONArray(String(SealedBlob.open(checkNotNull(keys.decryptionKey()), Base64.decode(packed, Base64.NO_WRAP)),
+            Charsets.UTF_8))
+        return (0 until minOf(rows.length(), MAX)).map { rows.getString(it) }.mapNotNull(::normalize).distinct()
     }
 
     internal class Added(val added: Int, val left: Int)

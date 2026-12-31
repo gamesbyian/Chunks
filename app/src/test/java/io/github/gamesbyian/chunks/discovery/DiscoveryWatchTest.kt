@@ -6,11 +6,13 @@ import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.AppNoticeChannel
 import io.github.gamesbyian.chunks.DownloadSignIn
+import io.github.gamesbyian.chunks.SealingKeys
 import io.github.gamesbyian.chunks.TorrentLinkHop
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import java.io.ByteArrayInputStream
 import java.net.InetAddress
 import java.net.URI
+import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,7 +38,7 @@ class DiscoveryWatchTest {
 
     @Before fun reset() {
         listOf("chunks_discovery_v1", DiscoveryWatchStore.PREFS, "chunks_discovery_seen_v1",
-            FeedSubscriptionStore.PREFS).forEach {
+            FeedSubscriptionStore.PREFS, DiscoverySavedFilterStore.SEARCH_PREFS).forEach {
             context.getSharedPreferences(it, 0).edit().clear().commit()
         }
         DiscoveryRuntime.resetForTest(); DiscoveryResults.clear()
@@ -317,7 +319,16 @@ class DiscoveryWatchTest {
         val ip = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
         val requests = mutableListOf<URI>()
         val notices = mutableListOf<Int>()
-        var saved = listOf(choice)
+        var decryptions = 0
+        val key = SecretKeySpec(ByteArray(32) { 4 }, "AES")
+        val keys = object : SealingKeys {
+            override fun encryptionKey() = key
+            override fun decryptionKey() = key.also { decryptions++ }
+            override fun erase() = Unit
+        }
+        val saved = DiscoverySavedFilterStore(context, keys, DiscoverySavedFilterStore.SEARCH_PREFS, "search")
+        fun restoreChoice() = assertEquals(DiscoverySavedFilterStore.Saved.Persisted, saved.add(choice))
+        restoreChoice()
         var body = rss("Stable first result")
         var removeDuringRequest = false
         var removeDuringLookup = false
@@ -326,13 +337,13 @@ class DiscoveryWatchTest {
         fun pass(now: Long) = DiscoveryWatch.runOnce(context, now = now,
             fetcher = { DiscoveryFeedFetcher(it, {
                 hostLookups++
-                if (removeDuringLookup) saved = emptyList()
+                if (removeDuringLookup) assertTrue(saved.remove(choice))
                 listOf(ip)
             }, transport({ body }, requests) {
-                if (removeDuringRequest) saved = emptyList()
+                if (removeDuringRequest) assertTrue(saved.remove(choice))
             }, { now }) },
             subscriptions = { listOf(indexer, unrelated) }, notifier = { notices += it },
-            savedFilters = { listOf("stable") }, savedSearches = { saved })
+            savedFilters = { listOf("stable") }, searchStore = saved)
 
         assertTrue(store.setSearchWatch(indexer.id, queryId) { true })
         assertTrue(store.setSettings(store.settings().copy(enabled = true, selectedSources = emptySet())))
@@ -343,6 +354,7 @@ class DiscoveryWatchTest {
         DiscoveryResults.searchQuery.value = "An unrelated manual search"
         DiscoveryResults.searchStates[unrelated.id] = FeedRefreshState.Refreshing
         assertEquals(0, pass(0))
+        assertEquals("One open for the snapshot, one at dispatch, and one before publication", 3, decryptions)
         assertEquals("t=search&q=Linux%20desktop&apikey=K", requests.single().rawQuery)
         assertEquals("idx.example", requests.single().host)
         assertEquals(queryId, DiscoveryResults.watchedSearches.getValue(indexer.id).queryId)
@@ -367,7 +379,7 @@ class DiscoveryWatchTest {
         assertEquals(0, pass(3 * hour))
         assertEquals(previousRequests, requests.size)
         removeDuringLookup = false
-        saved = listOf(choice)
+        restoreChoice()
         removeDuringRequest = true
         body = rss("Stable result after removal")
         assertEquals(0, pass(3 * hour))
@@ -377,7 +389,7 @@ class DiscoveryWatchTest {
         assertEquals(0, pass(4 * hour))
         assertEquals(count, requests.size)
         assertEquals(lookups, hostLookups)
-        saved = listOf(choice)
+        restoreChoice()
         removeDuringRequest = false
         val category = ScheduledIndexerSearch(queryId, 5000)
         for (bad in listOf("0", "100000", "05000", "+5000", "5000&cat=1", "1:1", ""))
@@ -397,10 +409,9 @@ class DiscoveryWatchTest {
         assertEquals(setOf(0, 1), reloaded.foregroundMatches(indexer, choice, result, { listOf("stable") }, 5000) { false })
         assertTrue(store.retireSearch(queryId) {
             assertEquals(emptyMap<String, String>(), store.settings().searches)
-            saved = emptyList()
-            true
+            saved.remove(choice)
         })
-        assertFalse(store.setSearchWatch(indexer.id, queryId) { choice in saved })
+        assertFalse(store.setSearchWatch(indexer.id, queryId) { choice in saved.confirmed() })
         assertEquals(emptyMap<String, String>(), store.settings().searches)
     }
 

@@ -508,7 +508,7 @@ internal object DiscoveryWatch {
         notifier: (Int) -> Unit = { notify(context, it) },
         publishRows: (() -> Unit) -> Unit = { it() },
         sourceStore: FeedSubscriptionStore = DiscoveryRuntime.sources(context),
-        savedSearches: () -> List<String> = { DiscoveryRuntime.searches(context).confirmed() }): Int {
+        searchStore: DiscoverySavedFilterStore? = null): Int {
         val gate = DiscoveryRuntime.gate(context)
         val store = DiscoveryWatchStore(context)
         val (watchTicket, settings) = store.beginWatch()
@@ -516,7 +516,10 @@ internal object DiscoveryWatch {
         fun watchActive() = !cancelled() && store.currentWatch(watchTicket) && gate.stillAllowed(ticket)
         if (!settings.enabled || !watchActive()) return 0
         val roster = subscriptions?.invoke() ?: sourceStore.list()
-        val queries = if (settings.searches.isEmpty()) emptyMap() else savedSearches().associateBy(DiscoveryWatchPolicy::filterIdentity)
+        val searches by lazy(LazyThreadSafetyMode.NONE) { searchStore ?: DiscoveryRuntime.searches(context) }
+        val currentWords by lazy(LazyThreadSafetyMode.NONE) { searches.confirmedForPass() }
+        val queries = if (settings.searches.isEmpty()) emptyMap() else
+            currentWords().associateBy(DiscoveryWatchPolicy::filterIdentity)
         val watchedQueries = roster.filter {
             it.id in settings.searches && it.kind == FeedSubscription.Kind.TORZNAB && it.apiKey != null &&
                 (subscriptions != null || sourceStore.confirmedIndexer(it))
@@ -540,17 +543,19 @@ internal object DiscoveryWatch {
             isSeen = seen::isSeen,
             fetch = { sub ->
                 val query = watchedQueries[sub.id]
-                if (query == null) f.refresh(sub.url, ticket, sub, ::active)
+                if (query == null) f.refresh(sub.url, ticket, sub, active = ::active)
                 else {
                     val url = ScheduledIndexerSearch.parse(settings.searches.getValue(sub.id))?.request(sub, query)
                     if (url == null) FeedFetch.Stopped
-                    else f.refresh(url, ticket, sub) { active() && query in savedSearches() && active() }
+                    else f.refresh(url, ticket, sub, verifyBeforeRequest = { query in searches.confirmed() }) {
+                        active() && query in currentWords() && active()
+                    }
                 }
             },
             onFetched = { sub, fetched, matches -> observations += sub.id to FeedRefreshState.Updated(
                 fetched.parse.feedTitle, fetched.parse.entries, fetched.fetchedAtMillis, fetched.parse.truncated,
                 sourceTickets[sub.id], matches) }, alertFilters = settings.alertFilters, watchedIndexers = watchedQueries.keys)
-        if (outcome.stopped || !active() || (watchedQueries.isNotEmpty() && !savedSearches().containsAll(watchedQueries.values)))
+        if (outcome.stopped || !active() || (watchedQueries.isNotEmpty() && !searches.confirmed().containsAll(watchedQueries.values)))
             return 0
 
         var publishedCount = 0

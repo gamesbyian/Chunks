@@ -59,6 +59,7 @@ class DiscoveryFeedFetcher private constructor(
 
     internal fun refresh(
         feedUrl: String, ticket: DiscoveryGate.Ticket, source: FeedSubscription? = null,
+        verifyBeforeRequest: (() -> Boolean)? = null,
         active: () -> Boolean = { true }
     ): FeedFetch {
         // Use the saved source kind for the entire redirect chain, never an untrusted URL parameter.
@@ -106,6 +107,7 @@ class DiscoveryFeedFetcher private constructor(
             if (!(if (origin(uri) == origin) HomeServices.admits(uri, addresses, HomeServices.Use.SOURCES)
                 else addresses.all(TorrentLinkAddressPolicy::allowed))) return FeedFetch.Refused(LOCAL_NETWORK)
             if (!current()) return FeedFetch.Stopped
+            if (verifyBeforeRequest != null && (!verifyBeforeRequest() || !current())) return FeedFetch.Stopped
             if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
             try {
                 route.transport.getSigned(uri, addresses, timeoutMs, headers) { current() && !expired() }.use { response ->

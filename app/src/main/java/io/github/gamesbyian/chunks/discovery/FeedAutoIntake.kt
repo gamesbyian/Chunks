@@ -880,7 +880,7 @@ internal object FeedAutoIntake {
         val fetcher = DiscoveryFeedFetcher.intake(gate)
         val signIns = io.github.gamesbyian.chunks.DownloadSignInSource.shared(context)
         return Runner(Store(context), gate, sources::list, filters::confirmed,
-            { sub, ticket, active -> fetcher.refresh(sub.url, ticket, sub, active) },
+            { sub, ticket, active -> fetcher.refresh(sub.url, ticket, sub, active = active) },
             device = { it.observeDevice(context) },
             sourceGuard = { sub ->
                 val ticket = sources.ticket(sub)
