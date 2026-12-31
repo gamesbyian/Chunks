@@ -31,7 +31,7 @@ internal class WatchedOrigin private constructor(val folder: Uri, val entry: Loc
         private fun portableName(name: String) = portable.matches(name) && !name.endsWith('.') && !name.endsWith(' ')
 
         // Called on the document reader's IO lane. Exclude tracker, web seed and DHT node lists.
-        fun eligible(folder: Uri, entry: LocalWatchedFolder.Entry, read: PendingLocalAdd): WatchedOrigin? {
+        fun eligible(folder: Uri, entry: LocalWatchedFolder.Entry, read: SharedTorrentDocument.Reviewed): WatchedOrigin? {
             val p = read.preview
             if (p.isPrivate || p.trackerCount != 0 || p.name.isBlank() ||
                 LocalOwnedAddFolder.normalizedName(p.name) != p.name) return null
@@ -122,7 +122,7 @@ internal class WatchedAddSchedule(
             try {
                 val fresh = store.review(origin.folder, origin.entry) { live() && mayRead() }?.readOnlyReview
                 val verified = fresh?.watchedOrigin != null && fresh.preview == draft.preview &&
-                    draft.stillMatchesReviewedSource(fresh.bytes) && draft.stillMatchesReviewedSource(draft.bytes) &&
+                    draft.sameReviewedSource(fresh) && draft.stillMatchesReviewedSource(draft.bytes) &&
                     destinationClear(destination, destination, draft.preview.name)
                 if (verified && conditions.enabled) unmet = conditions.unmet(readDevice(conditions), wallClock())
                 verified

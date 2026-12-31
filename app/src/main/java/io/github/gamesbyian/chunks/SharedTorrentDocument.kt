@@ -92,11 +92,18 @@ internal object SharedTorrentDocument {
     /** The selected document and the owning screen share the bounded provider read lifetime. */
     suspend fun readPickedLocal(
         resolver: ContentResolver, uri: Uri, current: () -> Boolean = { true }
+    ): PendingLocalAdd = preparePickedLocal(resolver, uri, current) { reviewed ->
+        PendingLocalAdd(reviewed.preview, reviewed.bytes, originalDocument = uri)
+    }
+
+    suspend fun preparePickedLocal(
+        resolver: ContentResolver, uri: Uri, current: () -> Boolean,
+        prepare: (Reviewed) -> PendingLocalAdd
     ): PendingLocalAdd {
         val bytes = readPickedCandidate(resolver, uri, current)
         return withContext(Dispatchers.Default) {
             if (!current()) throw IOException("Document review expired")
-            reviewLocalBytes(bytes, uri)
+            prepare(Reviewed(TorrentMetainfoReader.reviewLocalFile(bytes), bytes))
         }
     }
 
@@ -113,9 +120,6 @@ internal object SharedTorrentDocument {
         if (!current()) throw IOException("Document review expired")
         return bytes
     }
-
-    private fun reviewLocalBytes(bytes: ByteArray, uri: Uri): PendingLocalAdd =
-        PendingLocalAdd(TorrentMetainfoReader.reviewLocalFile(bytes), bytes, uri)
 
     /** Shared bounded parser for Android VIEW, SEND and the remote file picker. */
     internal fun readStream(input: java.io.InputStream): Reviewed = reviewAdd(boundedBytes(input))

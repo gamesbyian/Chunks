@@ -59,6 +59,7 @@ class LocalWatchedFolderTest {
         }
         document.writeBytes(bytes)
         val draft = requireNotNull(store.review(folder, entry)?.readOnlyReview)
+        assertNull(draft.originalDocument)
         fun timer() = WatchedAddSchedule(draft, target, 100L)
         suspend fun refusal(schedule: WatchedAddSchedule, time: Long = 100L, active: Boolean = true) {
             assertFalse(schedule.dispatch(store, { time }, { active }, { true }) { error("unexpected submission") })

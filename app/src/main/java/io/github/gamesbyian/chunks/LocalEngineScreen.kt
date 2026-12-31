@@ -161,6 +161,9 @@ internal class PendingLocalAdd(
     private val reviewedSourceSha256 =
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
 
+    fun sameReviewedSource(other: PendingLocalAdd): Boolean =
+        java.security.MessageDigest.isEqual(reviewedSourceSha256, other.reviewedSourceSha256)
+
     fun stillMatchesReviewedSource(candidate: ByteArray): Boolean =
         java.security.MessageDigest.isEqual(reviewedSourceSha256,
             java.security.MessageDigest.getInstance("SHA-256").digest(candidate))
