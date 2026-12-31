@@ -26,7 +26,7 @@ internal fun defaultTorrentLinkRoute(
 }
 
 /** FTPS owns its socket and only needs the selected traffic's resolver. */
-internal fun defaultTorrentLinkResolver(traffic: WebTraffic): (String) -> List<InetAddress> =
-    torrentLinkRouteOverride()?.resolve ?: traffic.lease().resolver(::resolveBySystem)
+internal fun WebTraffic.Lease.defaultTorrentLinkResolver(): (String) -> List<InetAddress> =
+    torrentLinkRouteOverride()?.resolve ?: resolver(::resolveBySystem)
 
 private fun resolveBySystem(host: String) = InetAddress.getAllByName(host).toList()

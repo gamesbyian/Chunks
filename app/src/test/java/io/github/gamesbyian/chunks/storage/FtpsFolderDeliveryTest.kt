@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.storage
 
+import io.github.gamesbyian.chunks.WebTraffic
 import io.github.gamesbyian.chunks.storage.FolderDelivery.State
 import java.io.File
 import java.io.IOException
@@ -17,6 +18,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** O094: the production FTPS delivery over real TLS, stopped at each recorded step, cut mid-file and continued. */
@@ -68,6 +70,30 @@ class FtpsFolderDeliveryTest {
                 stoppedAtEveryStep(disk, "/disk", server::client)
                 assertEquals("only the request for encryption is sent without it", listOf("PLAIN AUTH TLS"),
                     server.commands.filter { it.startsWith("PLAIN") }.distinct())
+            }
+        }
+    }
+
+    @Test fun aChangedRouteStopsNewCommandsOnAnAlreadyOpenConnection() {
+        WebTraffic.initialize(RuntimeEnvironment.getApplication())
+        val traffic = WebTraffic.DELIVERY
+        val previous = traffic.raw()
+        val root = temp.newFolder("route-server")
+        File(root, "disk").mkdir()
+        LocalFtps(temp.root, root).use { server ->
+            server.client().use { client ->
+                client.open()
+                val commands = server.commands.toList()
+                try {
+                    assertTrue(traffic.save(previous, "127.0.0.1:1081\nftps.test=93.184.216.34"))
+                    assertEquals("Route changed", assertThrows(IOException::class.java) {
+                        client.makeFolder("/disk/unreviewed")
+                    }.message)
+                    assertEquals(commands, server.commands.toList())
+                    assertFalse(File(root, "disk/unreviewed").exists())
+                } finally {
+                    assertTrue(traffic.save(traffic.raw(), previous))
+                }
             }
         }
     }

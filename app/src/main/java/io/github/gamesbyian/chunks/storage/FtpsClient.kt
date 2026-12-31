@@ -53,9 +53,9 @@ internal class FtpsPlace private constructor(val uri: URI, val user: String, int
  */
 internal class FtpsClient(
     private val place: FtpsPlace,
-    private val resolve: (String) -> List<InetAddress> = defaultTorrentLinkResolver(WebTraffic.DELIVERY),
+    resolve: ((String) -> List<InetAddress>)? = null,
     private val sockets: ((InetAddress, Int) -> Socket)? = null,
-    private val tls: () -> SSLSocketFactory = { SSLSocketFactory.getDefault() as SSLSocketFactory }
+    tls: () -> SSLSocketFactory = { SSLSocketFactory.getDefault() as SSLSocketFactory }
 ) : Closeable {
     enum class Kind { FILE, FOLDER }
 
@@ -68,19 +68,26 @@ internal class FtpsClient(
     }
 
     private val lease = WebTraffic.DELIVERY.lease()
+    private val resolve = resolve ?: lease.defaultTorrentLinkResolver()
+    private val tlsFactory by lazy(LazyThreadSafetyMode.NONE, tls)
     private val permitted = HomeServices.peerPermission(place.uri, HomeServices.Use.WEBDAV)
     private var address: InetAddress? = null
     private var plain: Socket? = null
     private var control: ControlChannel? = null
-    private var features = ""
+    private var supportsMlst = false
     private var protocol = "TLSv1.2"
 
-    private fun socket(ip: InetAddress, port: Int): Socket {
+    private fun requireCurrentRoute() {
         if (!lease.current()) throw IOException("Route changed")
+    }
+
+    private fun socket(ip: InetAddress, port: Int): Socket {
+        requireCurrentRoute()
         val made = sockets?.invoke(ip, port) ?: PinnedTorrentSocketFactory(setOf(ip), port, lease.route()?.forHost(place.host),
             permitted, namedPort = place.port).createSocket()
         try {
             made.keepAlive = true
+            requireCurrentRoute()
             made.connect(InetSocketAddress(ip, port), CONNECT_MS)
             made.soTimeout = REPLY_MS
         } catch (failure: Exception) {
@@ -96,7 +103,8 @@ internal class FtpsClient(
      * be resumed only once and an upload never receives another, so 1.3 is used only where the server refuses 1.2.
      */
     private fun secure(raw: Socket): SSLSocket {
-        val made = tls().createSocket(raw, place.host, place.port, true) as SSLSocket
+        requireCurrentRoute()
+        val made = tlsFactory.createSocket(raw, place.host, place.port, true) as SSLSocket
         made.sslParameters = made.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
         made.enabledProtocols = arrayOf(protocol)
         try { made.startHandshake() } catch (failure: SSLException) {
@@ -110,6 +118,7 @@ internal class FtpsClient(
 
     /** Signs in once. Everything else needs it first. */
     fun open(): FtpsClient {
+        requireCurrentRoute()
         if (control != null) return this
         val pinned = resolve(place.host)
         if (pinned.isEmpty() || !HomeServices.admits(place.uri, pinned, HomeServices.Use.WEBDAV)) throw IOException("The FTPS server is unavailable")
@@ -134,6 +143,7 @@ internal class FtpsClient(
         val raw = socket(ip, place.port).also { plain = it }
         if (place.port != IMPLICIT) {
             expect(reply(raw.getInputStream()), 220)
+            requireCurrentRoute()
             raw.getOutputStream().write("AUTH TLS\r\n".toByteArray())
             if (reply(raw.getInputStream()).code != 234)
                 throw FolderDelivery.Conflict("${place.host} does not offer encryption on port ${place.port}. Nothing was sent.")
@@ -148,7 +158,8 @@ internal class FtpsClient(
         val signedIn = if (user.code == 331) ask("PASS ${place.password}") else user
         if (signedIn.code == 530 || signedIn.code == 331 || signedIn.code == 332) throw WebDavDelivery.SignInRefused()
         expect(signedIn, 230, 202, 232)
-        features = ask("FEAT").takeIf { it.code == 211 }?.text.orEmpty().uppercase(Locale.ROOT)
+        val features = ask("FEAT").takeIf { it.code == 211 }?.text.orEmpty().uppercase(Locale.ROOT)
+        supportsMlst = MLST_FEATURE.containsMatchIn(features)
         if ("UTF8" in features) ask("OPTS UTF8 ON")
         expect(ask("PBSZ 0"), 200)
         if (ask("PROT P").code != 200) throw FolderDelivery.Conflict("${place.host} does not encrypt files. Nothing was sent.")
@@ -175,7 +186,7 @@ internal class FtpsClient(
             text.append(value).append('\n')
             val code = value.take(3)
             if (first == null) {
-                if (!Regex("[1-5][0-9]{2}( .*|-.*|)").matches(value)) throw IOException("Not an FTP server")
+                if (!REPLY_START.matches(value)) throw IOException("Not an FTP server")
                 first = code
                 if (value.getOrNull(3) != '-') return done(code, text)
             } else if (code == first && (value.length == 3 || value[3] == ' ')) return done(code, text)
@@ -190,6 +201,8 @@ internal class FtpsClient(
     private fun ask(command: String): Reply {
         require(command.none { it == '\r' || it == '\n' || it == '\u0000' })
         val output = (control ?: throw IOException("Not connected")).socket.outputStream
+        // Replies already requested still settle on this channel after a route change.
+        requireCurrentRoute()
         output.write((command + "\r\n").toByteArray())
         output.flush()
         return reply(input())
@@ -201,7 +214,7 @@ internal class FtpsClient(
     fun kind(path: String): Kind? {
         open()
         if (path.isEmpty()) return Kind.FOLDER
-        if (Regex("(?m)^ ?MLST\\b").containsMatchIn(features)) {
+        if (supportsMlst) {
             val found = ask("MLST $path")
             when (found.code) {
                 250 -> when (found.text.lines().getOrNull(1).orEmpty().trimStart().substringBefore(' ').lowercase(Locale.ROOT)
@@ -278,6 +291,8 @@ internal class FtpsClient(
     }
 
     private companion object {
+        val REPLY_START = Regex("[1-5][0-9]{2}( .*|-.*|)")
+        val MLST_FEATURE = Regex("(?m)^ ?MLST\\b")
         const val IMPLICIT = 990
         const val CONNECT_MS = 15_000
         const val REPLY_MS = 60_000
