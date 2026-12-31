@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.selection.selectable
@@ -15,15 +15,17 @@ import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
@@ -76,22 +78,35 @@ internal fun Checkbox(identity: String, checked: Boolean, onCheckedChange: ((Boo
                       enabled: Boolean = true) {
     val act = if (onCheckedChange == null) Modifier else Modifier.minimumInteractiveComponentSize().toggleable(checked,
         remember { MutableInteractionSource() }, choiceRipple(), enabled, Role.Checkbox, onCheckedChange)
-    val shape = remember(identity) { MouldedShape(identity, ChunksMoulds.Check) }
-    val fill = ColourRole.CONTROL_CHOICE.color
-    val mark = if (enabled) ChunksColors.OnAccent else MaterialTheme.colorScheme.surface
-    val edge = MaterialTheme.colorScheme.onSurfaceVariant
-    val off = MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED)
-    Canvas(modifier.then(act).padding(2.dp).requiredSize(ChoiceSize)) {
-        if (checked) {
-            drawPath(outline(shape), if (enabled) fill else off)
+    val active by rememberUpdatedState(checked)
+    val fill by rememberUpdatedState(if (enabled) ColourRole.CONTROL_CHOICE.color
+        else MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED))
+    val mark by rememberUpdatedState(if (enabled) ChunksColors.OnAccent else MaterialTheme.colorScheme.surface)
+    val edge by rememberUpdatedState(if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
+        else MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED))
+    val drawing = remember(identity) {
+        val shape = MouldedShape(identity, ChunksMoulds.Check)
+        Modifier.drawWithCache {
+            val margin = 1.dp.toPx()
+            val inside = Size(size.width - 2 * margin, size.height - 2 * margin)
+            val face = MouldedShapes.outline(shape.corners(size, this))
+            val frame = MouldedShapes.outline(shape.corners(inside, this)).apply { translate(Offset(margin, margin)) }
             val tick = Path().apply {
                 moveTo(size.width * .25f, size.height * .53f)
                 lineTo(size.width * .43f, size.height * .71f)
                 lineTo(size.width * .76f, size.height * .32f)
             }
-            drawPath(tick, mark, style = Stroke(2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        } else inset(1.dp.toPx()) { drawPath(outline(shape), if (enabled) edge else off, style = Stroke(2.dp.toPx())) }
+            val tickStroke = Stroke(2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val frameStroke = Stroke(2.dp.toPx())
+            onDrawBehind {
+                if (active) {
+                    drawPath(face, fill)
+                    drawPath(tick, mark, style = tickStroke)
+                } else drawPath(frame, edge, style = frameStroke)
+            }
+        }
     }
+    Spacer(modifier.then(act).padding(2.dp).requiredSize(ChoiceSize).then(drawing))
 }
 
 /** The one radio button: always round, with a dot when chosen. [identity] as for [Checkbox]. */
@@ -100,13 +115,25 @@ internal fun RadioButton(identity: String, selected: Boolean, onClick: (() -> Un
                          enabled: Boolean = true) {
     val act = if (onClick == null) Modifier else Modifier.minimumInteractiveComponentSize().selectable(selected,
         remember { MutableInteractionSource() }, choiceRipple(), enabled, Role.RadioButton, onClick)
-    val shape = remember(identity) { MouldedShapes.seed(identity) }
-    val ink = if (!enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED)
-        else if (selected) ColourRole.CONTROL_CHOICE.color else MaterialTheme.colorScheme.onSurfaceVariant
-    Canvas(modifier.then(act).padding(2.dp).requiredSize(ChoiceSize)) {
-        inset(1.dp.toPx()) { drawPath(MouldedShapes.round(shape, size), ink, style = Stroke(2.dp.toPx())) }
-        if (selected) inset(size.width * .27f) { drawPath(MouldedShapes.round(shape xor 0x2f, size), ink) }
+    val active by rememberUpdatedState(selected)
+    val ink by rememberUpdatedState(if (!enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED)
+        else if (selected) ColourRole.CONTROL_CHOICE.color else MaterialTheme.colorScheme.onSurfaceVariant)
+    val drawing = remember(identity) {
+        val seed = MouldedShapes.seed(identity)
+        Modifier.drawWithCache {
+            fun roundInset(seed: Int, margin: Float) =
+                MouldedShapes.round(seed, Size(size.width - 2 * margin, size.height - 2 * margin))
+                    .apply { translate(Offset(margin, margin)) }
+            val frame = roundInset(seed, 1.dp.toPx())
+            val dot = roundInset(seed xor 0x2f, size.width * .27f)
+            val stroke = Stroke(2.dp.toPx())
+            onDrawBehind {
+                drawPath(frame, ink, style = stroke)
+                if (active) drawPath(dot, ink)
+            }
+        }
     }
+    Spacer(modifier.then(act).padding(2.dp).requiredSize(ChoiceSize).then(drawing))
 }
 
 private val ChoiceSize = 20.dp
@@ -114,5 +141,3 @@ private const val DISABLED = .38f
 
 @Composable
 private fun choiceRipple() = ripple(bounded = false, radius = 20.dp)
-
-private fun DrawScope.outline(shape: MouldedShape): Path = MouldedShapes.outline(shape.corners(Size(size.width, size.height), this))
