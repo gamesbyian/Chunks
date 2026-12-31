@@ -101,7 +101,8 @@ internal class RemoteInventoryRefreshStore(context: Context) {
         RemoteInventoryRefresh.MANUAL
     }
 
-    fun save(mode: RemoteInventoryRefresh): Boolean = synchronized(lock) {
+    fun saveReviewed(reviewed: RemoteInventoryRefresh, mode: RemoteInventoryRefresh): Boolean = synchronized(lock) {
+        if (read() != reviewed) return@synchronized false
         unverified = true
         try {
             val saved = prefs.edit().putString("mode", mode.persisted).commit() && load() == mode
@@ -150,12 +151,13 @@ internal fun RemoteInventoryRefreshOptions(modifier: Modifier = Modifier) {
             val enabled = choice != null && !saving
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
                 selected = selected, enabled = enabled, role = Role.RadioButton, onClick = {
+                    val reviewed = choice ?: return@selectable
                     if (selected) return@selectable
                     saving = true
                     failed = false
                     coroutine.launch {
                         try {
-                            failed = !withContext(Dispatchers.IO) { store.save(mode) }
+                            failed = !withContext(Dispatchers.IO) { store.saveReviewed(reviewed, mode) }
                         } finally {
                             saving = false
                         }

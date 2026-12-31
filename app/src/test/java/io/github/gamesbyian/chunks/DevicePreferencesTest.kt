@@ -178,6 +178,15 @@ class DevicePreferencesTest {
         assertEquals(LocalRollingBudget.Settings(true, 30, limit, false), LocalRollingBudget.read(context).first)
     }
 
+    @Test fun aRefreshModeReviewedBeforeAnotherWriteCannotReplaceIt() {
+        val saved = RemoteInventoryRefreshStore(context)
+        val previous = saved.read()
+        val next = RemoteInventoryRefresh.entries.first { it != previous }
+        assertTrue(RemoteInventoryRefreshStore(context).saveReviewed(previous, next))
+        assertFalse(saved.saveReviewed(previous, RemoteInventoryRefresh.THIRTY_SECONDS))
+        assertEquals(next, saved.read())
+    }
+
     @Test fun aValueChangedAfterReviewIsKept() = offMain {
         assertTrue(LocalPeerListenPortStore(context).save(0, 6000))
         assertEquals(mapOf("network.localListenPort" to Result.CHANGED),

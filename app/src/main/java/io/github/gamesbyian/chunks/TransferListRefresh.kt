@@ -8,18 +8,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.delay
 
 /** One refresh that a person asked for. Automatic reads never show here. */
-internal class ListRefresh {
+internal class ListRefresh(private val read: () -> Unit = {}) {
     var active by mutableStateOf(false)
         private set
     /** The last requested refresh, until the next one: how many clients could not be read. */
     var failed by mutableStateOf<Int?>(null)
         private set
-    internal var read: () -> Unit = {}
 
     fun start() {
         if (active) return
@@ -39,9 +39,9 @@ internal class ListRefresh {
 
 @Composable
 internal fun rememberListRefresh(reading: Boolean, failed: Int, read: () -> Unit): ListRefresh {
-    val refresh = remember { ListRefresh() }
-    refresh.read = read
-    val failures by androidx.compose.runtime.rememberUpdatedState(failed)
+    val latestRead by rememberUpdatedState(read)
+    val refresh = remember { ListRefresh { latestRead() } }
+    val failures by rememberUpdatedState(failed)
     LaunchedEffect(refresh.active, reading) {
         if (refresh.active && !reading) {
             // Long enough to be seen, and for the device's own list to be read again.

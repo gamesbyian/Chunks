@@ -316,7 +316,7 @@ class CombinedSavedServersTest {
         CombinedViewPreferences(context).save(io.github.gamesbyian.chunks.model.UnifiedTransferQuery())
         val refresh = RemoteInventoryRefreshStore(context)
         val previous = refresh.read()
-        assertTrue(refresh.save(RemoteInventoryRefresh.MANUAL))
+        assertTrue(refresh.saveReviewed(previous, RemoteInventoryRefresh.MANUAL))
         try {
             val readsA = AtomicInteger(0)
             val readsB = AtomicInteger(0)
@@ -358,7 +358,7 @@ class CombinedSavedServersTest {
             assertEquals(0, readsA.get())
             assertEquals(1, readsB.get())
         } finally {
-            assertTrue(refresh.save(previous))
+            assertTrue(refresh.saveReviewed(RemoteInventoryRefresh.MANUAL, previous))
         }
     }
 
