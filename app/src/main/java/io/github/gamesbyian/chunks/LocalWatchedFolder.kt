@@ -233,15 +233,15 @@ internal class LocalWatchedFolder(
         val fresh = scan(folder, includePending = false) { mayRead() && selectedGeneration(folder) == generation } as? Scan.Listed ?: return null
         if (entry !in fresh.files || selectedGeneration(folder) != generation || !mayRead()) return null
         return try {
-            val read = SharedTorrentDocument.readPickedLocal(app.contentResolver, entry.uri) {
-                mayRead() && selectedGeneration(folder) == generation
+            val read = SharedTorrentDocument.preparePickedLocal(app.contentResolver, entry.uri,
+                current = { mayRead() && selectedGeneration(folder) == generation }) { preview, bytes ->
+                PendingLocalAdd(preview, bytes, watchedOrigin = WatchedOrigin.eligible(folder, entry, preview, bytes))
             }
             currentCoroutineContext().ensureActive()
             if (entry.sizeBytes != null && entry.sizeBytes != read.bytes.size.toLong()) return null
             if (!mayRead() || selectedGeneration(folder) != generation ||
                 !AndroidTreeReadGrants.hasRead(app, folder)) return null
-            ExternalAddSource.TorrentDocument(entry.uri, PendingLocalAdd(read.preview, read.bytes,
-                watchedOrigin = WatchedOrigin.eligible(folder, entry, read)))
+            ExternalAddSource.TorrentDocument(entry.uri, read)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: IOException) {
