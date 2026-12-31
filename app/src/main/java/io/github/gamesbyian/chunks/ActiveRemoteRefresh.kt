@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.launch
 
 /** When the connected rTorrent client was last read, whoever asked, and how many reads in a row have failed. */
 internal class ActiveRemoteReads {
@@ -50,16 +49,16 @@ internal fun ActiveRemoteRefresh(session: Any?, reads: ActiveRemoteReads, state:
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val current by rememberUpdatedState(state)
     val latestRefresh by rememberUpdatedState(refresh)
-    LaunchedEffect(session, reads, lifecycle, mode) {
+    LaunchedEffect(session, reads) {
         if (session == null) return@LaunchedEffect
         reads.attached()
-        launch {
-            snapshotFlow { current.loading() to current.failed() }.collect { (loading, failed) ->
-                reads.observe(loading, failed, SystemClock.elapsedRealtime())
-            }
+        snapshotFlow { current.loading() to current.failed() }.collect { (loading, failed) ->
+            reads.observe(loading, failed, SystemClock.elapsedRealtime())
         }
-        // Manual stops only the timer: a manual read that works still ends the retry delay.
-        if (mode?.periodMillis == null) return@LaunchedEffect
+    }
+    // The request observer stays attached across refresh-mode changes, including Manual.
+    LaunchedEffect(session, reads, lifecycle, mode) {
+        if (session == null || mode?.periodMillis == null) return@LaunchedEffect
         lifecycle.pollRemoteInventory { now ->
             if (current.mayRead() && mode.due(current.loading(), reads.failures, current.hasListing(),
                     reads.lastAttempt, now, current.signInRefused())) {

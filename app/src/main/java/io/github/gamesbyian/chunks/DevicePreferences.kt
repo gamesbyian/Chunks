@@ -93,7 +93,7 @@ internal object DevicePreferences {
         withContext(Dispatchers.Main.immediate) { ColourChoices.choose(context, target, reviewed) }
     }
     private val refresh = PreferenceOwner(NOW, { RemoteInventoryRefreshStore(it).read() }) { context, reviewed, target ->
-        RemoteInventoryRefreshStore(context).let { it.read() == reviewed && it.save(target) }
+        RemoteInventoryRefreshStore(context).saveReviewed(reviewed, target)
     }
     private val media = PreferenceOwner(NOW, { ChunksMedia.get(it).loadSettings() }) { context, reviewed, target ->
         ChunksMedia.get(context).updateReviewedSettings(reviewed, target)
