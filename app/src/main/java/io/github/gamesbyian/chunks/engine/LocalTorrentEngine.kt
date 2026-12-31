@@ -1785,7 +1785,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun proxyReadsBack(proxy: LocalPeerProxy): Boolean =
-        awaitPeerNetworkReadback(3_000) { matchesRunningProxy(proxy) }
+        awaitNativeReadback(3_000) { matchesRunningProxy(proxy) }
 
     private fun matchesRunningProxy(proxy: LocalPeerProxy): Boolean =
         peerNetwork.matchesProxy(session.settings(), proxy) &&
@@ -1848,7 +1848,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 dhtReadbackGeneration++
                 session.applySettings(peerNetwork.proxy(wanted))
             }
-            verified = awaitPeerNetworkReadback(3_000) {
+            verified = awaitNativeReadback(3_000) {
                 synchronized(this) {
                     if (pendingPeerNetworkReadback !== ticket) return LocalPeerProxyChange.UNCONFIRMED
                     if (!matchesRunningProxy(wanted)) return@synchronized false
@@ -1889,7 +1889,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun routeReadsBack(route: LocalRequiredRoute, timeoutMs: Long): Boolean =
-        awaitPeerNetworkReadback(timeoutMs) {
+        awaitNativeReadback(timeoutMs) {
             matchesBoundRoute(route, listenValue(peerNetwork.listenBase(route)))
         }
 
@@ -1898,12 +1898,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             session.isPaused == route.held &&
             (if (route.held) listenPort() == 0 && sslListenPort() == 0 else listenPort() > 0)
 
-    private inline fun awaitPeerNetworkReadback(timeoutMs: Long, matches: () -> Boolean): Boolean {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+    /** Some setters only publish native state asynchronously and provide no settlement alert. */
+    private inline fun awaitNativeReadback(timeoutMs: Long, matches: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (true) {
             if (matches()) return true
-            if (System.nanoTime() >= deadline) return false
-            Thread.sleep(25)
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0L) return false
+            java.util.concurrent.TimeUnit.NANOSECONDS.sleep(minOf(25_000_000L, remaining))
         }
     }
 
@@ -1954,7 +1956,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 wanted
             }
             val bound = checkNotNull(route)
-            return awaitPeerNetworkReadback(readbackTimeoutMs) {
+            return awaitNativeReadback(readbackTimeoutMs) {
                 synchronized(this) {
                     if (pendingPeerNetworkReadback !== ticket) return false
                     if (!matchesBoundRoute(bound, listen)) return@synchronized false
@@ -5376,20 +5378,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun awaitSourceReadback(
         key: String, handle: TorrentHandle, owner: SourceRegistration, timeoutMs: Long,
         matches: (TorrentHandle) -> Boolean
-    ): Boolean {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        while (true) {
-            try {
-                synchronized(this) {
-                    if (!started || handles[key] !== handle || !handle.isValid ||
-                        nativeReviewTokens[key] != owner.native.token) return false
-                    if (matches(handle)) return sourceRegistration(key, handle) == owner
-                }
-            } catch (_: Exception) {
-                // A failed native observation cannot confirm the edit.
+    ): Boolean = awaitNativeReadback(timeoutMs) {
+        try {
+            synchronized(this) {
+                if (!started || handles[key] !== handle || !handle.isValid ||
+                    nativeReviewTokens[key] != owner.native.token) return false
+                if (matches(handle)) return sourceRegistration(key, handle) == owner
+                false
             }
-            if (System.nanoTime() >= deadline) return false
-            Thread.sleep(25)
+        } catch (_: Exception) {
+            // A failed native observation cannot confirm the edit.
+            false
         }
     }
 
@@ -5618,8 +5617,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 handle.addTracker(AnnounceEntry(address).also { it.tier(tier.toShort()) })
             }
         } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
+        awaitNativeReadback(readbackTimeoutMs) {
             try {
                 synchronized(this) {
                     if (browserNetworkProtected()) return LocalBrowserShareOutcome.NETWORK_PROTECTED
@@ -5630,11 +5628,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         try { handle.forceReannounce(0, index) } catch (_: Exception) { }
                         return LocalBrowserShareOutcome.STARTED
                     }
+                    false
                 }
             } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
-            if (System.nanoTime() >= deadline) return LocalBrowserShareOutcome.UNCONFIRMED
-            Thread.sleep(25)
         }
+        return LocalBrowserShareOutcome.UNCONFIRMED
     }
 
     private fun browserNetworkProtected(): Boolean =
@@ -5656,9 +5654,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
             }
         } catch (_: Exception) { return LocalBrowserShareOutcome.UNCONFIRMED }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
-            val clear = try {
+        val clear = awaitNativeReadback(readbackTimeoutMs) {
+            try {
                 synchronized(this) {
                     if (!browserTrackersCleared(key, handle)) false else {
                         endBrowserShare(key)
@@ -5666,10 +5663,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     }
                 }
             } catch (_: Exception) { false }
-            if (clear) return LocalBrowserShareOutcome.STOPPED
-            if (System.nanoTime() >= deadline) return LocalBrowserShareOutcome.UNCONFIRMED
-            Thread.sleep(25)
         }
+        return if (clear) LocalBrowserShareOutcome.STOPPED else LocalBrowserShareOutcome.UNCONFIRMED
     }
 
     /** Called under the engine lock. Return the exact native registration only if it needs readback. */
@@ -5706,23 +5701,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** A network mutation can keep its admission ticket while yielding the monitor between samples. */
     private fun awaitBrowserRetirement(
         pending: MutableMap<String, TorrentHandle>, current: () -> Boolean
-    ): Boolean {
-        val deadline = System.nanoTime() + 2_000_000_000L
-        while (true) {
-            synchronized(this) {
-                if (!started || !current()) return false
-                pending.entries.removeAll { (key, handle) ->
-                    val cleared = try { browserTrackersCleared(key, handle) } catch (_: Exception) { false }
-                    if (cleared) browserShares.remove(key)
-                    cleared
-                }
-                if (pending.isEmpty()) {
-                    clearUnusedBrowserStun()
-                    return true
-                }
+    ): Boolean = awaitNativeReadback(2_000) {
+        synchronized(this) {
+            if (!started || !current()) return false
+            pending.entries.removeAll { (key, handle) ->
+                val cleared = try { browserTrackersCleared(key, handle) } catch (_: Exception) { false }
+                if (cleared) browserShares.remove(key)
+                cleared
             }
-            if (System.nanoTime() >= deadline) return false
-            Thread.sleep(25)
+            if (pending.isEmpty()) {
+                clearUnusedBrowserStun()
+                true
+            } else false
         }
     }
 
@@ -7313,9 +7303,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             }
         } catch (_: Exception) { return LocalDiscoveryOutcome.UNCONFIRMED }
         val (dispatched, wanted) = applied
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
-            val matched = try {
+        val matched = awaitNativeReadback(readbackTimeoutMs) {
+            try {
                 synchronized(this) {
                     if (!started || handles[key] !== dispatched || !dispatched.isValid ||
                         nativeReviewTokens[key] != wanted.registration) return LocalDiscoveryOutcome.UNCONFIRMED
@@ -7325,10 +7314,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     }
                 }
             } catch (_: Exception) { return LocalDiscoveryOutcome.UNCONFIRMED }
-            if (matched) break
-            if (System.nanoTime() >= deadline) return LocalDiscoveryOutcome.UNCONFIRMED
-            Thread.sleep(25)
         }
+        if (!matched) return LocalDiscoveryOutcome.UNCONFIRMED
         if (config.stateDirectory == null) return LocalDiscoveryOutcome.APPLIED
         // A pending request can be narrowed live, but has no metadata checkpoint yet.
         val verified = owner != null && saveAndVerifySources(dispatched, owner) { record ->
@@ -7423,12 +7410,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
             }
         } catch (_: Exception) { return LocalUploadOnlyOutcome.UNCONFIRMED }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (uploadOnlyFlags(infoHash) != (expectFlag to on)) {
-            if (!registrationCurrent(original) || System.nanoTime() >= deadline) return LocalUploadOnlyOutcome.UNCONFIRMED
-            Thread.sleep(25)
+        val matched = awaitNativeReadback(readbackTimeoutMs) {
+            val flagsMatch = uploadOnlyFlags(infoHash) == (expectFlag to on)
+            if (!registrationCurrent(original)) return LocalUploadOnlyOutcome.UNCONFIRMED
+            flagsMatch
         }
-        if (!registrationCurrent(original)) return LocalUploadOnlyOutcome.UNCONFIRMED
+        if (!matched) return LocalUploadOnlyOutcome.UNCONFIRMED
         if (config.stateDirectory == null) return LocalUploadOnlyOutcome.APPLIED
         val saved = saveResumeDataFor(infoHash, 3_000L, expected)
         if (!registrationCurrent(original) || uploadOnlyFlags(infoHash) != (expectFlag to on))
