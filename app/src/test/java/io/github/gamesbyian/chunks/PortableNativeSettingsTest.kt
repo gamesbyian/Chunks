@@ -91,6 +91,7 @@ class PortableNativeSettingsTest {
         assertEquals(values, PortableNativeSettings.parse(client, text))
         assertEquals(mapOf("piece_memory_bytes" to 134_218_752L, "file_pool" to 256L),
             PortableNativeSettings.parse(client, header + "file_pool=256\nmemory_limit=131073"))
+        assertNull(PortableNativeSettings.parse(client, header + "memory_limit=131073\nfile_pool=256"))
         assertTrue(PortableNativeSettings.compare(client, values, values).any { "3435973836 bytes" in it })
         for (invalid in listOf("memory_limit=9223372036854775807", "memory_limit=1024\npiece_memory_bytes=1048576",
             "piece_memory_bytes=1048575", "piece_memory_bytes=68719476737", "piece_memory_bytes=0"))
@@ -173,6 +174,8 @@ class PortableNativeSettingsTest {
         assertNull(PortableNativeSettings.parse(aria, snapshot.replace("SETTINGS-V1", "SETTINGS-V2")))
         assertNull(PortableNativeSettings.parse(aria, snapshot + "\nrpc-secret=123"))
         assertNull(PortableNativeSettings.parse(aria, snapshot + "\nretry-wait=15"))
+        assertNull(PortableNativeSettings.parse(aria, snapshot.substringBefore('\n') +
+            "\nretry-wait=15\nbt-max-peers=100"))
         assertNull(PortableNativeSettings.parse(aria, snapshot.replace("retry-wait=15", "retry-wait=601")))
         assertNull(PortableNativeSettings.parse(aria, snapshot.replace("retry-wait=15", "retry-wait=015")))
         assertNull(PortableNativeSettings.parse(aria, "x".repeat(PortableNativeSettings.MAX_CHARS + 1)))
