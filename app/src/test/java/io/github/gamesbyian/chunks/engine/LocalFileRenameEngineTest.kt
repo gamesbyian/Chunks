@@ -744,8 +744,7 @@ class LocalFileRenameEngineTest {
         val journal = LocalRenameJournal(File(f.state, "file-renames"))
         val entry = LocalRenameJournal.FolderEntry(season, "Show/Season 01", source.folder, source.parent, source.owner.identity)
         assertTrue(journal.writeFolder(f.hash, entry))
-        assertEquals(entry, journal.readFolder(f.hash))
-        assertEquals(null, journal.readAll(f.hash))
+        assertEquals(entry, journal.read(f.hash))
         Files.move(File(f.place, season).toPath(), File(f.place, "Show/Season 01").toPath())
         val cold = engine(f.state)
         wait(20_000) { cold.status(f.hash) != null }

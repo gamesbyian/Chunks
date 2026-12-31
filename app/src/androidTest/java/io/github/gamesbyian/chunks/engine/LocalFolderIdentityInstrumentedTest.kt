@@ -256,7 +256,7 @@ class LocalFolderIdentityInstrumentedTest {
             LocalTorrentEngine(config).use { engine ->
                 engine.start()
                 assertEquals(LocalCommandOutcome.REFUSED, engine.resume(locator).outcome)
-                assertEquals(intent, journal.read(locator))
+                assertEquals(LocalRenameJournal.FileEntries(listOf(intent), intent.owner), journal.read(locator))
                 assertFalse(after.exists())
                 assertArrayEquals(bytes, before.readBytes())
             }
