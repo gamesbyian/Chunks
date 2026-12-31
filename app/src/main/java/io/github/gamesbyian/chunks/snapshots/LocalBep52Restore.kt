@@ -51,7 +51,7 @@ internal object LocalBep52Restore {
         val source = archive.manifest
         val definitions = source.copy(items = source.items.map { it.copy(settings = null) },
             bep52 = source.bep52.map { it.copy(displayAlias = null, filePriorities = null) })
-        return SnapshotArchiveV1.digest(SnapshotManifestV1.encode(definitions, archive.metainfoByHash))
+        return SnapshotManifestV1.archiveFingerprint(definitions, archive.metainfoByHash)
     }
 
     // The key stays stable across Place changes and legacy path-only receipts. Neither

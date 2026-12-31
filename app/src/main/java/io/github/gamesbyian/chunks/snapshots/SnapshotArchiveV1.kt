@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -79,6 +80,23 @@ internal object SnapshotArchiveV1 {
     }
 
     fun encode(manifestJson: ByteArray, metainfoByHash: Map<String, ByteArray>): ByteArray {
+        val output = ByteArrayOutputStream()
+        writeArchive(manifestJson, metainfoByHash, output)
+        return output.toByteArray()
+    }
+
+    /** Compute the historical archive digest without retaining the compressed ZIP. */
+    fun encodedFingerprint(manifestJson: ByteArray, metainfoByHash: Map<String, ByteArray>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val output = object : OutputStream() {
+            override fun write(value: Int) = digest.update(value.toByte())
+            override fun write(bytes: ByteArray, offset: Int, length: Int) = digest.update(bytes, offset, length)
+        }
+        writeArchive(manifestJson, metainfoByHash, output)
+        return digest.digest().toHexString()
+    }
+
+    private fun writeArchive(manifestJson: ByteArray, metainfoByHash: Map<String, ByteArray>, output: OutputStream) {
         checkManifest(manifestJson)
         require(metainfoByHash.size <= MAX_TORRENTS) { "Too many torrent definitions" }
         val members = linkedMapOf(MANIFEST_NAME to manifestJson.copyOf())
@@ -98,19 +116,35 @@ internal object SnapshotArchiveV1 {
             "Snapshot payload is too large"
         }
         val checksums = receipt(members, members.mapValues { (_, bytes) -> digest(bytes) })
-        return ByteArrayOutputStream().use { output ->
-            ZipOutputStream(output).use { zip ->
-                for ((path, bytes) in members + (CHECKSUM_NAME to checksums)) {
-                    val entry = ZipEntry(path).apply { time = 0L }
-                    zip.putNextEntry(entry)
-                    zip.write(bytes)
-                    zip.closeEntry()
-                }
-            }
-            output.toByteArray().also {
-                require(it.size <= MAX_ARCHIVE_BYTES) { "Compressed snapshot is too large" }
+        ZipOutputStream(BoundedArchiveOutput(output)).use { zip ->
+            for ((path, bytes) in members + (CHECKSUM_NAME to checksums)) {
+                val entry = ZipEntry(path).apply { time = 0L }
+                zip.putNextEntry(entry)
+                zip.write(bytes)
+                zip.closeEntry()
             }
         }
+    }
+
+    private class BoundedArchiveOutput(private val output: OutputStream) : OutputStream() {
+        private var remaining = MAX_ARCHIVE_BYTES
+
+        private fun reserve(count: Int) {
+            require(count <= remaining) { "Compressed snapshot is too large" }
+            remaining -= count
+        }
+
+        override fun write(value: Int) {
+            reserve(1)
+            output.write(value)
+        }
+
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            reserve(length)
+            output.write(bytes, offset, length)
+        }
+
+        override fun close() = output.close()
     }
 
     /**

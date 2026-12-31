@@ -17,8 +17,10 @@ class SnapshotArchiveV1Test {
 
     @Test fun canonicalBoundedArchiveRoundTripsAndIsDeterministic() {
         val sample = "d4:infod4:name4:testee".toByteArray()
-        val archive = SnapshotArchiveV1.encode(manifest, mapOf(hash to sample))
-        assertArrayEquals(archive, SnapshotArchiveV1.encode(manifest, mapOf(hash to sample)))
+        val definitions = mapOf(hash to sample)
+        val archive = SnapshotArchiveV1.encode(manifest, definitions)
+        assertArrayEquals(archive, SnapshotArchiveV1.encode(manifest, definitions))
+        assertEquals(SnapshotArchiveV1.digest(archive), SnapshotArchiveV1.encodedFingerprint(manifest, definitions))
         val decoded = SnapshotArchiveV1.decode(archive)
         assertArrayEquals(manifest, decoded.manifestJson)
         assertEquals(setOf(hash), decoded.metainfoByHash.keys)
