@@ -24,7 +24,7 @@ class LocalSnapshotBatchStoppedRestoreReviewTest {
 
     private fun source(hash: String, name: String) =
         SnapshotVerifiedTorrentDocumentV1.Prepared(
-            hash, name, "chunks-" + hash.take(12) + ".torrent", byteArrayOf(1))
+            hash, name, "chunks-" + hash.take(12) + ".torrent", byteArrayOf(1), multiFile = false)
 
     @Test fun fullBatchRequiresOneExplicitEnabledDestinationConfirmation() {
         val approved = mutableStateOf(false)

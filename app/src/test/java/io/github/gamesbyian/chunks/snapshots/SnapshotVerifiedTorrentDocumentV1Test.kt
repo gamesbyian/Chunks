@@ -87,6 +87,25 @@ class SnapshotVerifiedTorrentDocumentV1Test {
         assertThrows(IllegalArgumentException::class.java) { source.addSource(hash, null) }
     }
 
+    @Test fun embeddedBep52DefinitionKeepsWholeBytesAndTheCheckedPreview() {
+        for (kind in listOf("v2", "hybrid")) {
+            val bytes = requireNotNull(javaClass.getResourceAsStream("/bep52/$kind.torrent")).use { it.readBytes() }
+            val expected = TorrentMetainfoReader.reviewLocalFile(bytes)
+            val hash = requireNotNull(expected.v2InfoHash)
+            val row = SnapshotManifestV1.Bep52Inventory(expected.identity, expected.name, hasDefinition = true)
+            val source = SnapshotManifestV1.decode(SnapshotManifestV1.encode(
+                SnapshotManifestV1.Manifest("chunks-android", "2026-10-27T19:00:00Z",
+                    SnapshotManifestV1.Source.LOCAL, emptyList(), listOf(row)), mapOf(hash to bytes)))
+            val (preview, original) = source.addSource(hash, row)
+            assertEquals(expected, preview)
+            assertArrayEquals(bytes, original)
+            original[0] = 0
+            assertArrayEquals(bytes, source.originalDefinition(row))
+            source.metainfoByHash.getValue(hash)[0] = 0
+            reject { source.addSource(hash, row) }
+        }
+    }
+
     @Test fun exportsOriginalExactVerifiedBytesWithoutLeakingTitleInFilename() {
         val source = verified()
         val prepared = SnapshotVerifiedTorrentDocumentV1.prepare(source, hash)
