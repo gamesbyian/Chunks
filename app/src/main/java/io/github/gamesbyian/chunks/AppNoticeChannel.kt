@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 
 /** Android's stable channel IDs and descriptions, shared by notification producers and Settings. */
 internal enum class AppNoticeChannel(
@@ -25,11 +27,20 @@ internal enum class AppNoticeChannel(
 
     fun register(manager: NotificationManager) = manager.createNotificationChannel(androidChannel(defaultImportance))
 
+    enum class Access { AVAILABLE, APP_BLOCKED, CHANNEL_BLOCKED, UNAVAILABLE }
+
     /** Android creates a missing channel when this feature first posts. */
-    fun mayPost(context: Context): Boolean = try {
+    fun mayPost(context: Context): Boolean = access(context) == Access.AVAILABLE
+
+    fun access(context: Context): Access = try {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.areNotificationsEnabled() && manager.getNotificationChannel(id)?.importance != NotificationManager.IMPORTANCE_NONE
-    } catch (_: RuntimeException) { false }
+        when {
+            manager == null -> Access.UNAVAILABLE
+            !manager.areNotificationsEnabled() -> Access.APP_BLOCKED
+            manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE -> Access.CHANNEL_BLOCKED
+            else -> Access.AVAILABLE
+        }
+    } catch (_: RuntimeException) { Access.UNAVAILABLE }
 
     private fun androidChannel(importance: Int) =
         NotificationChannel(id, label, importance).apply { description = this@AppNoticeChannel.description }
@@ -71,3 +82,11 @@ internal enum class AppNoticeChannel(
     }
 }
 
+
+
+internal fun openNotificationSettings(context: Context, channel: String?): String? = try {
+    val intent = if (channel == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+    context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+    null
+} catch (_: RuntimeException) { "Android notification settings could not be opened." }

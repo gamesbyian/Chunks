@@ -554,6 +554,9 @@ class DiscoverScreenTest {
             rule.onAllNodesWithTag("chunks.discover.watch_status").fetchSemanticsNodes().size == 1
         }
         rule.onNodeWithTag("chunks.discover.watch_status").assertExists()
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Open feed notification settings").fetchSemanticsNodes().size == 1
+        }
         list.performScrollToNode(hasText("Open feed notification settings"))
         rule.onNodeWithText("Open feed notification settings").assertHeightIsAtLeast(48.dp).assertIsEnabled()
         assertEquals("choosing background checks sends nothing now", 1, requests.size)

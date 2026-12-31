@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
 import io.github.gamesbyian.chunks.AppNoticeChannel
+import io.github.gamesbyian.chunks.openNotificationSettings
 import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
@@ -8,10 +9,6 @@ import io.github.gamesbyian.chunks.exactValues
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import io.github.gamesbyian.chunks.ReviewableAlertDialog
 import io.github.gamesbyian.chunks.SecurePasswordInput
-import android.app.NotificationManager
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -61,7 +58,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.ExternalAddSource
 import io.github.gamesbyian.chunks.DownloadSignIn
 import io.github.gamesbyian.chunks.SelectableInformation
@@ -911,33 +909,28 @@ private fun BackgroundChecksSection(
 @Composable
 private fun FeedNotificationAccess() {
     val context = LocalContext.current
-    val manager = remember(context) { context.getSystemService(NotificationManager::class.java) } ?: return
-    var notificationState by remember(manager) { mutableStateOf(feedNotificationState(manager)) }
-    var settingsUnavailable by remember { mutableStateOf(false) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationState = feedNotificationState(manager) }
-    val (appBlocked, channelBlocked) = notificationState
-    if (!appBlocked && !channelBlocked) return
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var access by remember(context, lifecycle) { mutableStateOf<AppNoticeChannel.Access?>(null) }
+    var settingsError by remember(context) { mutableStateOf<String?>(null) }
+    LaunchedEffect(context, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            access = withContext(Dispatchers.IO) { AppNoticeChannel.DISCOVERY.access(context) }
+        }
+    }
+    val channel = when (access) {
+        AppNoticeChannel.Access.APP_BLOCKED -> null
+        AppNoticeChannel.Access.CHANNEL_BLOCKED -> AppNoticeChannel.DISCOVERY.id
+        else -> return
+    }
 
     Text("Feed notifications are blocked in Android settings. You can still refresh and review your feeds in Discover.",
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    OutlinedButton(onClick = {
-        val destination = if (appBlocked) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-        else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_CHANNEL_ID, AppNoticeChannel.DISCOVERY.id)
-        settingsUnavailable = try {
-            context.startActivity(destination.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-            false
-        } catch (_: ActivityNotFoundException) { true } catch (_: SecurityException) { true }
-    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open feed notification settings") }
-    if (settingsUnavailable) Text("Android notification settings could not be opened.",
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    OutlinedButton(onClick = { settingsError = openNotificationSettings(context, channel) },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open feed notification settings") }
+    settingsError?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
-
-private fun feedNotificationState(manager: NotificationManager): Pair<Boolean, Boolean> =
-    !manager.areNotificationsEnabled() to
-        (manager.getNotificationChannel(AppNoticeChannel.DISCOVERY.id)?.importance == NotificationManager.IMPORTANCE_NONE)
 
 /**
  * Saved filters as chips: each says how many current results it matches that the person has
