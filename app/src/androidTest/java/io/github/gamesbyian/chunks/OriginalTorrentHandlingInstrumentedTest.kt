@@ -231,7 +231,8 @@ class OriginalTorrentHandlingInstrumentedTest {
             waitFor { rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_ORIGINAL_DELETE_CONFIRM))
                 .fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag(ChunksSemantics.ADD_ORIGINAL_DELETE_CONFIRM).performScrollTo().performClick()
-            waitForText("moved into Chunks")
+            // A successful Archive-and-remove can close Add before a status label is rendered.
+            waitFor { !stillReadable(document) }
         }
         if (stillReadable(document)) fail("The confirmed original must be gone")
         val archived = File(context.filesDir, SourceTorrentArchive.DIRECTORY).listFiles().orEmpty()
