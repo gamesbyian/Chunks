@@ -18,13 +18,11 @@ static bool appendFixtureBytes(void *context, const unsigned char *data, size_t 
 static int decodeFixture(const std::string &directory, size_t limit,
                          std::vector<unsigned char> &decoded) {
     if (limit != 1048 && limit != 1047) return 2;
-    const std::string first = directory + "/Verified.part1.rar";
+    const std::vector<std::string> names{directory + "/Verified.part1.rar", directory + "/Verified.part2.rar"};
     std::vector<unsigned char> bytes;
-    DecodeCallbacks w(appendFixtureBytes, &bytes, limit);
-    w.next.push_back(directory + "/Verified.part2.rar");
-    w.nextWide.emplace_back(w.next[0].begin(), w.next[0].end());
+    DecodeCallbacks w(names, appendFixtureBytes, &bytes, limit);
     RAROpenArchiveDataEx open{};
-    open.ArcName = const_cast<char *>(first.c_str());
+    open.ArcName = const_cast<char *>(names.front().c_str());
     open.OpenMode = RAR_OM_EXTRACT;
     open.Callback = receive;
     open.UserData = reinterpret_cast<LPARAM>(&w);
@@ -58,9 +56,9 @@ static int decodeFixture(const std::string &directory, size_t limit,
     // bytes to the callback. RAR_EXTRACT is deliberately never called.
     status = RARProcessFile(handle, RAR_TEST, nullptr, nullptr);
     if (status != ERAR_SUCCESS || w.refused || w.written != 1048 ||
-        w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size()) {
+        !w.allVolumesSeen()) {
         std::fprintf(stderr, "test refused: %d bytes=%zu narrow=%zu wide=%zu\n",
-                     status, w.written, w.narrowSeen, w.wideSeen);
+                     status, w.written, w.nextNarrow - 1, w.nextWide - 1);
         return finish(3);
     }
     RARHeaderDataEx end{};
@@ -91,21 +89,17 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
     if (!legacy && kind != "modern4" && kind != "modern5" && (!compressed4 || !manifest)) return 2;
     const size_t expectedBytes = compressed4 ? compressed4OutputBytes : 207050;
     if (limit != expectedBytes && limit != expectedBytes - 1) return 2;
-    const std::vector<std::string> names = compressed4Legacy ? compressed4LegacyVolumes :
+    std::vector<std::string> names = compressed4Legacy ? compressed4LegacyVolumes :
         compressed4 ? compressed4Volumes : legacy ?
         std::vector<std::string>{"rar3-old.rar", "rar3-old.r00", "rar3-old.r01"} :
         (kind == "modern4" ?
             std::vector<std::string>{"rar3-vols.part1.rar", "rar3-vols.part2.rar", "rar3-vols.part3.rar"} :
             std::vector<std::string>{"rar5-vols.part1.rar", "rar5-vols.part2.rar", "rar5-vols.part3.rar"});
+    for (auto &name : names) name = root + "/" + name;
     std::vector<unsigned char> bytes;
-    DecodeCallbacks w(output ? output : appendFixtureBytes, output ? outputContext : &bytes, limit);
-    for (size_t i = 1; i < names.size(); ++i) {
-        w.next.push_back(root + "/" + names[i]);
-        w.nextWide.emplace_back(w.next.back().begin(), w.next.back().end());
-    }
-    std::string first = root + "/" + names[0];
+    DecodeCallbacks w(names, output ? output : appendFixtureBytes, output ? outputContext : &bytes, limit);
     RAROpenArchiveDataEx open{};
-    open.ArcName = const_cast<char *>(first.c_str());
+    open.ArcName = const_cast<char *>(names.front().c_str());
     open.OpenMode = RAR_OM_EXTRACT;
     open.Callback = receive;
     open.UserData = reinterpret_cast<LPARAM>(&w);
@@ -166,7 +160,7 @@ static int decodeCorpus(const std::string &root, const std::string &kind,
         w.limit = limit;
     }
     if (count == 0 || (!manifest && count != 2) || w.written != expectedBytes || w.refused ||
-        w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size())
+        !w.allVolumesSeen())
         return finish(3);
     if (finish(0) != 0) return 3;
     if (manifest) *manifest = members.wire();

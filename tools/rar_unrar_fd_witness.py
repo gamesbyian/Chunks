@@ -33,8 +33,8 @@ def sealed_reader(data):
             count = os.write(writer, data[offset:])
             require(count > 0, "short write")
             offset += count
-        fcntl.fcntl(writer, fcntl.F_ADD_SEALS, 15)
-        require(fcntl.fcntl(writer, fcntl.F_GET_SEALS) & 15 == 15, "seal proof")
+        fcntl.fcntl(writer, getattr(fcntl, "F_ADD_SEALS", 1033), 15)
+        require(fcntl.fcntl(writer, getattr(fcntl, "F_GET_SEALS", 1034)) & 15 == 15, "seal proof")
         reader = os.open(f"/proc/self/fd/{writer}", os.O_RDONLY | os.O_CLOEXEC)
         try:
             require(os.fstat(reader).st_ino == os.fstat(writer).st_ino, "reader identity")
