@@ -59,9 +59,16 @@ internal class BiglyBtFolderView(
     /** The plugin cannot list a folder. Both rename requests below leave a file that already has the new name alone. */
     override suspend fun showsOnlyFirst(existing: String, absent: String): Boolean {
         val (now, job) = requireNotNull(reports.current(target))
-        val shown = now.reportedFiles(job).map { job.reportedDirectory?.trimEnd('/') + "/" + it.path }
-        fun has(path: String) = shown.any { it == path || it.startsWith("$path/") }
-        return has(existing) && !has(absent)
+        val root = job.reportedDirectory?.trimEnd('/') ?: return false
+        val existingPrefix = "$existing/"
+        val absentPrefix = "$absent/"
+        var found = false
+        for (file in now.reportedFiles(job)) {
+            val path = "$root/${file.path}"
+            if (path == absent || path.startsWith(absentPrefix)) return false
+            if (path == existing || path.startsWith(existingPrefix)) found = true
+        }
+        return found
     }
 
     override suspend fun rename(hash: String, change: ClientRename) {
@@ -89,14 +96,18 @@ internal class BiglyBtFolderView(
         throw ClientRefusedException("BiglyBT kept the old name. Something may already have the new one")
 
     override suspend fun moveFilesProblem(hash: String): String? = if (own(target, client.reportedFiles(hash)) != null) null
-        else "For a transfer of one file, BiglyBT can lose the file when the new folder already has one with that name, " +
-            "so Chunks does not ask it to move one."
+        else SINGLE_FILE_MOVE_REFUSAL
 
     override suspend fun setLocation(hash: String, directory: String, moveData: Boolean) {
         mine(hash)
         if (!moveData && !target.notRunning) throw ClientRefusedException("Stop the transfer before you choose its folder")
         val folder = own(target, client.reportedFiles(hash))
-        if (moveData && folder == null) throw ClientRefusedException(requireNotNull(moveFilesProblem(hash)))
+        if (moveData && folder == null) throw ClientRefusedException(SINGLE_FILE_MOVE_REFUSAL)
         reports.setFolder(target, if (folder == null) directory else directory.trimEnd('/') + "/" + folder, moveData)
+    }
+    private companion object {
+        const val SINGLE_FILE_MOVE_REFUSAL =
+            "For a transfer of one file, BiglyBT can lose the file when the new folder already has one with that name, " +
+                "so Chunks does not ask it to move one."
     }
 }
