@@ -14,14 +14,42 @@ interface MediaByteSource {
     val size: Long
     /** Up to [length] bytes at [offset]; fewer at end of file. */
     fun read(offset: Long, length: Int): ByteArray
+
+    /** Reads into a caller-owned working buffer. The caller discards it if verification fails. */
+    fun readInto(offset: Long, target: ByteArray, start: Int, length: Int): Int {
+        require(start >= 0 && length >= 0 && length <= target.size - start)
+        val bytes = read(offset, length)
+        if (bytes.size > length) throw IOException("Media source exceeded requested range")
+        bytes.copyInto(target, start)
+        return bytes.size
+    }
 }
 
 class FileMediaByteSource(private val file: File) : MediaByteSource {
     override val size: Long get() = file.length()
     override fun read(offset: Long, length: Int): ByteArray = RandomAccessFile(file, "r").use { f ->
-        if (offset < 0 || offset >= f.length()) return ByteArray(0)
-        val n = minOf(length.toLong(), f.length() - offset).toInt()
-        val b = ByteArray(n); f.seek(offset); f.readFully(b); b
+        val count = f.readableCount(offset, length)
+        ByteArray(count).also { if (count > 0) f.readAt(offset, it, 0, count) }
+    }
+
+    override fun readInto(offset: Long, target: ByteArray, start: Int, length: Int): Int {
+        require(start >= 0 && length >= 0 && length <= target.size - start)
+        return RandomAccessFile(file, "r").use { file ->
+            file.readableCount(offset, length).also { count ->
+                if (count > 0) file.readAt(offset, target, start, count)
+            }
+        }
+    }
+
+    private fun RandomAccessFile.readableCount(offset: Long, length: Int): Int {
+        require(length >= 0)
+        val size = this.length()
+        return if (offset in 0 until size) minOf(length.toLong(), size - offset).toInt() else 0
+    }
+
+    private fun RandomAccessFile.readAt(offset: Long, target: ByteArray, start: Int, count: Int) {
+        seek(offset)
+        readFully(target, start, count)
     }
 }
 
@@ -30,6 +58,15 @@ class ByteArrayMediaByteSource(private val bytes: ByteArray) : MediaByteSource {
     override fun read(offset: Long, length: Int): ByteArray {
         if (offset < 0 || offset >= bytes.size) return ByteArray(0)
         return bytes.copyOfRange(offset.toInt(), minOf(bytes.size.toLong(), offset + length).toInt())
+    }
+
+    override fun readInto(offset: Long, target: ByteArray, start: Int, length: Int): Int {
+        require(start >= 0 && length >= 0 && length <= target.size - start)
+        if (offset !in 0 until size) return 0
+        val from = offset.toInt()
+        val count = minOf(length, bytes.size - from)
+        bytes.copyInto(target, start, from, from + count)
+        return count
     }
 }
 

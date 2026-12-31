@@ -226,16 +226,34 @@ internal class LocalPreviewReader(
         cache[piece]?.let { return it }
         val slices = source.slices(piece) ?: return null
         val bytes = ByteArray(slices.sumOf { it.length })
-        var at = 0
-        if (!stream(slices, 0, bytes.size) { chunk, count -> chunk.copyInto(bytes, at, 0, count); at += count }) return null
+        if (!readRange(slices, 0, bytes)) return null
         if (!source.matches(piece, bytes)) return null
         cache[piece] = bytes
         while (cache.size > CACHED_PIECES) cache.remove(cache.keys.first())
         return bytes
     }
 
-    /** Bytes [from, until) of one piece in order, with zeros for pad files. False when they cannot all be read. */
-    private fun stream(slices: List<LocalArchivePiecePlan.Slice>, from: Int, until: Int, sink: (ByteArray, Int) -> Unit): Boolean {
+    private fun readRange(slices: List<LocalArchivePiecePlan.Slice>, from: Int, target: ByteArray): Boolean {
+        var at = 0
+        return stream(slices, from, from + target.size) { file, offset, length ->
+            readChunk(file, offset, target, at, length).also { at += it }
+        }
+    }
+
+    private fun readChunk(file: LocalTransferFile, offset: Long, target: ByteArray, start: Int, length: Int): Int {
+        if (file.index < 0) {
+            target.fill(0, start, start + length)
+            return length
+        }
+        val reader = readers[file.index] ?: (open(file) ?: return 0).also { readers[file.index] = it }
+        return reader.readInto(offset, target, start, length)
+    }
+
+    /** Visit only the requested bytes of a piece, using file-relative offsets. */
+    private inline fun stream(
+        slices: List<LocalArchivePiecePlan.Slice>, from: Int, until: Int,
+        read: (LocalTransferFile, Long, Int) -> Int
+    ): Boolean {
         var start = 0
         for (slice in slices) {
             var done = maxOf(0, from - start)
@@ -243,17 +261,14 @@ internal class LocalPreviewReader(
             while (done < end) {
                 if (closed) return false
                 val count = minOf(CHUNK_BYTES, end - done)
-                val chunk = if (slice.file.index < 0) ByteArray(count) else {
-                    val reader = readers[slice.file.index] ?: (open(slice.file) ?: return false).also { readers[slice.file.index] = it }
-                    reader.read(slice.offset + done, count)
-                }
-                if (chunk.isEmpty() || chunk.size > count) return false
-                sink(chunk, chunk.size)
-                done += chunk.size
+                val actual = read(slice.file, slice.offset + done, count)
+                if (actual !in 1..count) return false
+                done += actual
             }
+            if (until - start <= slice.length) return true
             start += slice.length
         }
-        return until <= start
+        return false
     }
 
     private fun verifiedBlock(source: LocalPreviewSource, piece: Int, block: Int): ByteArray? {
@@ -265,7 +280,10 @@ internal class LocalPreviewReader(
             val (update, matches) = source.sum(piece) ?: return null
             val found = ArrayList<ByteArray>()
             var position = 0
-            val read = stream(slices, 0, size) { chunk, count ->
+            val chunk = ByteArray(minOf(CHUNK_BYTES, size))
+            val read = stream(slices, 0, size) { file, offset, length ->
+                val count = readChunk(file, offset, chunk, 0, length)
+                if (count !in 1..length) return null
                 update(chunk, count)
                 var at = 0
                 while (at < count) {
@@ -275,6 +293,7 @@ internal class LocalPreviewReader(
                     position += take
                     if (position % blockBytes == 0 || position == size) found += sha.digest()
                 }
+                count
             }
             if (!read || !matches()) return null
             found.also {
@@ -285,8 +304,7 @@ internal class LocalPreviewReader(
         val from = block * blockBytes
         if (block !in seen.indices) return null
         val bytes = ByteArray(minOf(blockBytes, size - from))
-        var at = 0
-        if (!stream(slices, from, from + bytes.size) { chunk, count -> chunk.copyInto(bytes, at, 0, count); at += count }) return null
+        if (!readRange(slices, from, bytes)) return null
         if (!MessageDigest.isEqual(sha.digest(bytes), seen[block])) {
             // Written over since the check: the whole piece has to prove itself again.
             proven.remove(piece)
