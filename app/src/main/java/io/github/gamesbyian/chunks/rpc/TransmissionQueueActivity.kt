@@ -33,7 +33,7 @@ internal data class TransmissionQueueActivity private constructor(private val ro
         val after = when (target) {
             is QueueTarget.StoredSlots -> {
                 val saved = ClientQueueEditor.storedSlots(reviewed, field) ?: return null
-                return listOf("Saved $mode slots · $saved → ${target.count}",
+                return listOf("Saved ${mode.first} slots · $saved → ${target.count}",
                     "The queue stays unlimited. No slots are added or removed now.")
             }
             QueueTarget.Unlimited -> Long.MAX_VALUE

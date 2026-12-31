@@ -225,13 +225,7 @@ internal class RemoteAdmission private constructor(
             array: JSONArray, version: String? = null): RemoteAdmission {
             require(array.length() <= ReviewedQueueRoster.MAX_ROWS)
             val full = QBittorrentReportedIdentity.roster(array)
-            val downloads = JSONArray()
-            for (index in 0 until array.length()) {
-                val row = array.getJSONObject(index)
-                if (row.exactFilePath("state").endsWith("UP")) ReviewedQueueRoster.requireSeedRegistration(row, full)
-                else downloads.put(row)
-            }
-            val order = ReviewedQueueRoster.qBittorrent(owner, downloads, full)
+            ReviewedQueueRoster.validateQBittorrentAdmissionOrder(array, full)
             val rows = (0 until array.length()).map { i ->
                 val row = array.getJSONObject(i)
                 val id = row.exactFilePath("hash")
@@ -256,8 +250,10 @@ internal class RemoteAdmission private constructor(
                 val name = row.exactFilePath("name")
                 require(name.length <= 2048 && name.none { it.isISOControl() || it.category in
                     setOf(CharCategory.FORMAT, CharCategory.LINE_SEPARATOR, CharCategory.PARAGRAPH_SEPARATOR) })
+                val seed = row.exactFilePath("state").endsWith("UP")
+                if (!seed) require(ClientHashes.requireHash(id) == id)
                 val key = Key(id, name, requireNotNull(row.exactFileInteger("added_on")),
-                    if (row.exactFilePath("state").endsWith("UP")) 0L else requireNotNull(order.position(id)).toLong(), row.exactFilePath("save_path"),
+                    requireNotNull(row.exactFileInteger("priority")), row.exactFilePath("save_path"),
                     row.getString("download_path"), size, registration = full[id])
                 val progress = exactProgressFraction(row.opt("progress"))?.let { "${(it * 100).toInt()}%" } ?: "Unknown progress"
                 fun rate(field: String) = row.exactFileInteger(field)?.takeIf { it >= 0 }?.let { "$it B/s" } ?: "unknown"
