@@ -37,7 +37,7 @@ internal class FinishInOrderRunner(private val port: Port) {
         data class Applied(val record: FinishInOrderRecord, val plan: Decision.Plan) : Step()
         data class Suspended(val record: FinishInOrderRecord) : Step()
         data class Reconciled(val record: FinishInOrderRecord) : Step()
-        /** Storage refused the write-ahead journal; nothing was sent to the engine. */
+        /** The last durable record remains authoritative, including any still-pending write. */
         data class StorageFailed(val record: FinishInOrderRecord) : Step()
     }
 
@@ -56,8 +56,7 @@ internal class FinishInOrderRunner(private val port: Port) {
                 val suspended = current.copy(suspendedReason =
                     (identityProblem ?: "Invalid interrupted priority journal") +
                     ". The interrupted change cannot be confirmed. Review the files before resuming.")
-                return if (port.save(infoHash, suspended)) Step.Suspended(suspended)
-                else Step.StorageFailed(current)
+                return persist(infoHash, current, suspended, { Step.Suspended(it) })
             }
             val reconciled = when {
                 current.pending.all { byIndex[it.index]?.file?.priority == it.requestedPriority } ->
@@ -73,9 +72,9 @@ internal class FinishInOrderRunner(private val port: Port) {
                     "An earlier priority change was interrupted and only partly landed. " +
                     "Review the file priorities, then resume Finish in Order.")
             }
-            if (!port.save(infoHash, reconciled)) return Step.StorageFailed(current)
-            return if (reconciled.suspendedReason != null) Step.Suspended(reconciled)
-                else Step.Reconciled(reconciled)
+            return persist(infoHash, current, reconciled) {
+                if (it.suspendedReason != null) Step.Suspended(it) else Step.Reconciled(it)
+            }
         }
 
         val decision = FinishInOrderPlanner.plan(current.policy, observed,
@@ -83,8 +82,7 @@ internal class FinishInOrderRunner(private val port: Port) {
         if (decision is Decision.Refused) {
             val suspended = current.copy(suspendedReason = decision.reason +
                 ". Choose the order again to continue.")
-            port.save(infoHash, suspended)
-            return Step.Suspended(suspended)
+            return persist(infoHash, current, suspended, { Step.Suspended(it) })
         }
         val plan = decision as Decision.Plan
         var record = current
@@ -97,12 +95,12 @@ internal class FinishInOrderRunner(private val port: Port) {
             // Already matching: adopt them as the baseline for manual-edit detection.
             if (plan.desired.any { (index, priority) -> record.lastApplied[index] != priority })
                 record = record.copy(lastApplied = record.lastApplied + plan.desired)
-            if (record != current) port.save(infoHash, record)
+            if (record != current && !port.save(infoHash, record)) return Step.StorageFailed(current)
             syncSequential(infoHash, record)?.let { return Step.Suspended(it) }
             return Step.Idle(record, plan)
         }
         val journaled = record.copy(pending = plan.changes)
-        if (!port.save(infoHash, journaled)) return Step.StorageFailed(record)
+        if (!port.save(infoHash, journaled)) return Step.StorageFailed(current)
         val outcome = try {
             port.apply(infoHash, journaled, plan.changes)
         } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -127,23 +125,23 @@ internal class FinishInOrderRunner(private val port: Port) {
                     "Chunks stopped Finish in Order because a reviewed file changed or " +
                     "native backing-file safety could not be verified. " +
                     "Review the transfer and its download location before resuming.")
-                if (port.save(infoHash, blocked)) Step.Suspended(blocked)
-                else Step.StorageFailed(record)
+                persist(infoHash, journaled, blocked, { Step.Suspended(it) })
             }
-            LocalFileBatchOutcome.NOT_FOUND -> {
-                port.save(infoHash, record)
-                Step.Idle(record, null)
-            }
+            LocalFileBatchOutcome.NOT_FOUND -> persist(infoHash, journaled, record) { Step.Idle(it, null) }
             LocalFileBatchOutcome.UNCERTAIN -> {
                 // Keep the journal so a later observation can tell what landed.
                 val suspended = journaled.copy(suspendedReason =
                     "Chunks could not confirm the last priority change. Nothing will be " +
                     "retried automatically; review the files, then resume.")
-                port.save(infoHash, suspended)
-                Step.Suspended(suspended)
+                persist(infoHash, journaled, suspended, { Step.Suspended(it) })
             }
         }
     }
+
+    private inline fun persist(
+        infoHash: String, before: FinishInOrderRecord, after: FinishInOrderRecord,
+        confirmed: (FinishInOrderRecord) -> Step
+    ): Step = if (port.save(infoHash, after)) confirmed(after) else Step.StorageFailed(before)
 
     /**
      * Sequential Playback is derived from the policy, so the flag is reconciled
