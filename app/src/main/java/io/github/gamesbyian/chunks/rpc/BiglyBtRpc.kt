@@ -272,7 +272,7 @@ internal class BiglyBtRpc(
         val instance = session.instance
         suspend fun observe(tag: Long): BiglyBtLimits {
             val values = arguments(exchange(accessor("session-get", fields, tag), session.authorization, session.csrf), tag)
-            val queue = BiglyBtQueueRoster.read(queueRows(session, tag + 1), splitStart).withoutLiveCounters()
+            val queue = BiglyBtQueueRoster.read(queueRows(session, tag + 1), splitStart)
             return BiglyBtLimits.from(queueBinding, instance, queue, values)
         }
         val first = observe(12L)
@@ -373,21 +373,18 @@ internal class BiglyBtRpc(
         if (review.binding !== queueBinding)
             return@withContext ClientOperationOutcome.Refused(hash, "Review this authenticated BiglyBT queue again")
         val reviewed = review.roster
-        val expected = reviewed.move(row, move)?.withoutLiveCounters()
+        val expected = reviewed.move(row, move)?
             ?: return@withContext ClientOperationOutcome.Refused(hash, "Review a complete BiglyBT queue first")
-        // Running jobs keep moving bytes. Their registration, folder, state and rank must still be the reviewed ones.
-        val before = reviewed.withoutLiveCounters()
-        suspend fun read(session: Session, tag: Long) = readQueue(session, tag).withoutLiveCounters()
         val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
             ?: return@withContext ClientOperationOutcome.Refused(hash, "A queue move needs an authorized receipt")
         var dispatched = false
         try {
             val session = authenticate()
-            if (session.instance != review.instance || read(session, QUEUE_TAG) != before)
+            if (session.instance != review.instance || readQueue(session, QUEUE_TAG) != reviewed)
                 return@withContext ClientOperationOutcome.Refused(hash, "The BiglyBT queue changed. Review it again.")
             val selected = queueRows(session, QUEUE_SELECTED_TAG, row.id)
             if (selected.length() != 1 || !reviewed.selectedMatches(selected.getJSONObject(0), row) ||
-                read(session, QUEUE_PREWRITE_TAG) != before)
+                readQueue(session, QUEUE_PREWRITE_TAG) != reviewed)
                 return@withContext ClientOperationOutcome.Refused(hash, "The selected BiglyBT registration changed.")
             val request = JSONObject().put("method", move.method).put("tag", QUEUE_WRITE_TAG)
                 .put("arguments", JSONObject().put("ids", JSONArray().put(row.id))).toString().toByteArray(Charsets.UTF_8)
@@ -395,7 +392,7 @@ internal class BiglyBtRpc(
             boundary.beforeWrite()
             dispatched = true
             arguments(exchange(request, session.authorization, session.csrf), QUEUE_WRITE_TAG)
-            if (read(session, QUEUE_READBACK_TAG) == expected) ClientOperationOutcome.Verified(hash, null)
+            if (readQueue(session, QUEUE_READBACK_TAG) == expected) ClientOperationOutcome.Verified(hash, null)
             else ClientOperationOutcome.Pending(hash, null, "The BiglyBT queue did not match the requested order.")
         } catch (cancel: CancellationException) {
             throw cancel
@@ -409,8 +406,7 @@ internal class BiglyBtRpc(
         BiglyBtQueueRoster.read(queueRows(session, tag))
 
     private suspend fun queueRows(session: Session, tag: Long, id: Long? = null): JSONArray {
-        val fields = BiglyBtQueueRoster.fields + listOf("totalSize", "sizeWhenDone", "leftUntilDone")
-        return arguments(exchange(accessor("torrent-get", fields, tag, id),
+        return arguments(exchange(accessor("torrent-get", BiglyBtQueueRoster.fields, tag, id),
             session.authorization, session.csrf), tag).optJSONArray("torrents")
             ?: throw IOException("Could not read the complete BiglyBT queue")
     }

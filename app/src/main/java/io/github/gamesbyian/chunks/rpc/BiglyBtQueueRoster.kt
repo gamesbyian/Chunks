@@ -34,16 +34,8 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
             it.isISOControl() || it.isBidiFormattingOrLineSeparator()
         } } ?: "Job name unavailable"
 
-        /** A running job's counters move between reads; a stopped one's must not. */
-        internal fun withoutLiveCounters() = if (stopped) this else
-            copy(downloaded = downloaded?.let { 0L }, uploaded = uploaded?.let { 0L })
-
         override fun toString() = "BiglyBT queue row (redacted)"
     }
-
-    /** For client-wide settings that do not depend on what each job has transferred. */
-    fun withoutLiveCounters() =
-        if (allStoppedAndKnown) this else BiglyBtQueueRoster(rows.map(Row::withoutLiveCounters), seedCount)
 
     /** Every job is identified, so a move can be checked against all of them, running ones included. */
     val movable = rows.isNotEmpty() && rows.all(Row::known)
@@ -62,7 +54,7 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
         val position = rows.indexOf(row) + 1
         if (position < 1) return false
         val (rank, observed) = readRow(raw, rows.size)
-        if (rank != rank(position) || observed.withoutLiveCounters() != row.withoutLiveCounters()) return false
+        if (rank != rank(position) || observed != row) return false
         return seedCount == null || isSeed(raw) == (position > downloads)
     }
 
@@ -90,7 +82,8 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
     companion object {
         const val MAX_ROWS = 512
         val fields = listOf("queuePosition", "hashString", "id", "name", "status", "metadataPercentComplete",
-            "downloadDir", "torrentFile", "addedDate", "downloadedEver", "uploadedEver", "error", "isForced")
+            "downloadDir", "torrentFile", "addedDate", "downloadedEver", "uploadedEver", "error", "isForced",
+            "totalSize", "sizeWhenDone", "leftUntilDone")
         private val hashPattern = Regex("[A-Fa-f0-9]{40}")
 
         /** Native ranks can repeat across seed and download queues. Never infer a move order across groups. */
@@ -141,7 +134,7 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
             return left == 0L
         }
 
-        fun readRow(row: JSONObject, rosterSize: Int): Pair<Int, Row> {
+        private fun readRow(row: JSONObject, rosterSize: Int): Pair<Int, Row> {
             val position = row.exactFileInteger("queuePosition")?.takeIf { it in 1..rosterSize.toLong() }?.toInt()
                 ?: throw IOException("Invalid BiglyBT queue position")
             val hash = row.text("hashString", 40)?.takeIf(hashPattern::matches)
@@ -157,11 +150,16 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
             // and an error can both look stopped in the normalized status.
             val stopped = status == 0L && row.exactFileInteger("status.biglybt") == 70L &&
                 row.exactFileInteger("error") == 0L && row.opt("isForced") == false
+            // Running counters can advance between reads. Keep their validity as
+            // registration evidence, and retain the exact counts for a confirmed stop.
+            fun counter(field: String): Long? {
+                val value = row.exactFileInteger(field)?.takeIf { it >= 0 } ?: return null
+                return if (stopped) value else 0L
+            }
             return position to Row(hash, id, name, stopped, metadata.compareTo(BigDecimal.ONE) == 0,
                 row.text("downloadDir", 4096), row.text("torrentFile", 4096),
                 row.exactFileInteger("addedDate")?.takeIf { it > 0 },
-                row.exactFileInteger("downloadedEver")?.takeIf { it >= 0 },
-                row.exactFileInteger("uploadedEver")?.takeIf { it >= 0 })
+                counter("downloadedEver"), counter("uploadedEver"))
         }
 
         private fun JSONObject.text(field: String, max: Int) =
