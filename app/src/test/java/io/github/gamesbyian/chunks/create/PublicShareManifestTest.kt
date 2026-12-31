@@ -121,6 +121,7 @@ class PublicShareManifestTest {
         val last = PublicShareManifest.review(TorrentMetainfoBuilder.build(request(hybrid = true)), false, "B", "", instant)
         val json = PublicShareManifest.collectionBytes(listOf(first, last)).decodeToString()
         assertEquals(listOf(first.magnet, last.magnet), PublicShareManifest.previews(json)?.map { it.magnet })
+        assertTrue(PublicShareManifest.previews(byteArrayOf(0xc3.toByte(), 0x28)) == null)
         for (invalid in listOf(
             json.replace(last.magnet, first.magnet),
             json.replace(last.magnet, last.magnet + "&tr=private"),

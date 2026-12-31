@@ -22,7 +22,7 @@ internal class PublicShareManifest private constructor(
 ) {
     /** How the action history names this torrent on this device. */
     internal fun recordIdentity() = identity.storedIdentity()
-    val shareId = "urn:chunks:share:" + identity.encode()
+    val shareId = ID_PREFIX + identity.encode()
     val magnet = buildString {
         append("magnet:?")
         identity.v1?.let { append("xt=urn:btih:").append(it) }
@@ -37,8 +37,6 @@ internal class PublicShareManifest private constructor(
     /** Only a previously reviewed public entry may be revised; identity is immutable. */
     fun revise(title: String, description: String, reviewedAt: Instant): PublicShareManifest =
         checkedEntry(identity, title, description, reviewedAt)
-
-    private fun atomEntry() = PublicShareAtom.Entry(shareId, title, description, magnet, reviewedAt)
 
     private fun json() = JSONObject()
         .put("id", shareId)
@@ -76,7 +74,8 @@ internal class PublicShareManifest private constructor(
             val pinnedDigest = expectedDigest?.let {
                 sha256(bytes).takeIf { digest -> digest == it } ?: return null
             }
-            val text = bytes.decodeToString(throwOnInvalidSequence = true)
+            val text = try { bytes.decodeToString(throwOnInvalidSequence = true) }
+                catch (_: java.nio.charset.CharacterCodingException) { return null }
             if (atomOnly && !text.startsWith("<?xml")) return null
             val items = parseItems(text) ?: return null
             return CollectionPreview(items, pinnedDigest ?: sha256(bytes))
@@ -119,7 +118,7 @@ internal class PublicShareManifest private constructor(
                 items += checkedEntry(identity, title, description, updated)
             }
             // Includes the feed membership ID, exact magnet parameters, order and visibility metadata.
-            require(PublicShareAtom.text(items.map(PublicShareManifest::atomEntry)) == text)
+            require(PublicShareAtom.text(items) == text)
             return items
         }
 
@@ -138,7 +137,7 @@ internal class PublicShareManifest private constructor(
             require(entries.isNotEmpty())
             return when (format) {
                 PublicShareExportFormat.JSON -> collectionJson(entries).toString(2).toByteArray(Charsets.UTF_8)
-                PublicShareExportFormat.ATOM -> PublicShareAtom.encode(entries.map(PublicShareManifest::atomEntry))
+                PublicShareExportFormat.ATOM -> PublicShareAtom.encode(entries)
             }
         }
 
@@ -222,18 +221,20 @@ internal class PublicShareManifest private constructor(
             return PublicShareManifest(identity, name, detail, reviewedAt)
         }
 
-        private fun validText(value: String, multiline: Boolean): Boolean =
-            PublicShareAtom.xmlText(value) && value.indices.all { index ->
-                val c = value[index]
-                when {
-                    Character.isHighSurrogate(c) ->
-                        index + 1 < value.length && Character.isLowSurrogate(value[index + 1])
-                    Character.isLowSurrogate(c) ->
-                        index > 0 && Character.isHighSurrogate(value[index - 1])
-                    c.isISOControl() -> multiline && (c == '\n' || c == '\t')
-                    else -> true
+        private fun validText(value: String, multiline: Boolean): Boolean {
+            var index = 0
+            while (index < value.length) {
+                val point = value.codePointAt(index)
+                val valid = when (point) {
+                    9, 10 -> multiline
+                    in 0x20..0x7e, in 0xa0..0xd7ff, in 0xe000..0xfffd, in 0x10000..0x10ffff -> true
+                    else -> false
                 }
+                if (!valid) return false
+                index += Character.charCount(point)
             }
+            return true
+        }
     }
 }
 
