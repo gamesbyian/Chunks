@@ -956,21 +956,8 @@ internal fun CombinedTransfersScreen(
     // session, saved-profile roster and privacy state, not merely to a hash.
     // Preserve independent browse/sort state when a session changes, but never
     // carry an armed cross-environment Start/Stop confirmation into the next.
-    val batchIdentity = CombinedBatchViewIdentity(
-        signedInServer = serverId,
-        authenticatedScope = server?.aliasScope,
-        authenticatedSession = server?.authenticatedSession,
-        savedScopes = (savedProfiles.map { it.id to it.aliasScope } +
-            protocolProfiles.map { it.id to it.identityWitness }).sortedBy { it.first },
-        // Selections outlast a visit to another app. Losing a grant ends them, and an armed
-        // confirmation ends with every departure on its own (CombinedBatchSection).
-        privacyEpoch = privacyVisibilityRevision.toString(),
-        localVisible = localPrivacy.mayShow,
-        serverVisible = serverPrivacy?.mayShow,
-        savedVisibility = (savedPrivacy.map { (id, decision) -> id.value to decision.mayShow } +
-            protocolProfiles.map { it.id to (it.environment in protocolAllowed) })
-            .sortedBy { it.first }
-    )
+    val batchIdentity = combinedBatchViewIdentity(serverId, server, savedProfiles, protocolProfiles,
+        privacyVisibilityRevision, localPrivacy, serverPrivacy, savedPrivacy, protocolAllowed)
     val latestBatchIdentity = rememberUpdatedState(batchIdentity)
     val capacityDialog = remember(batchIdentity) { LocalCapacityDialog() }
     capacityDialog.Host()
@@ -991,47 +978,9 @@ internal fun CombinedTransfersScreen(
                 onOpenTransfer(key)
             }) else null
 
-    // Keyed on data only: MainActivity rebuilds the server source (and its lifecycle lambdas) each frame.
-    val observedSources = remember(inventory.localFrame, inventory.localConfirmed, inventory.localRunning, inventory.localObservedAt, localPrivacy,
-        server?.aliasScope, server?.transfers, server?.stale, server?.fullView, server?.observedAtEpochMillis,
-        serverPrivacy, savedPrivacy, activeSavedScopes, listings,
-        protocolSources.sources, now, batchControls.batchRunning, batchControls.quickRunning,
-        LocalMutationFence.revision.blocksMutations()) { buildList {
-        // A quick row command is fenced exactly like a batch run: its pre-command rows are stale.
-        val commandInFlight = batchControls.batchRunning || batchControls.quickRunning != null
-        // The ticker invalidates old reads; use the actual clock when a newer
-        // observation arrives between ticks so it is not mistaken for a future read.
-        val snapshotNow = System.currentTimeMillis()
-        val localStale = inventory.localFrame.stale || LocalMutationFence.revision.blocksMutations() || commandInFlight
-        val local = if (inventory.localRunning || inventory.localConfirmed) EnvironmentSnapshots.local(
-            inventory.localFrame.copy(stale = localStale), inventory.localConfirmed,
-            locked = !localPrivacy.mayShow, observedAtEpochMillis = inventory.localObservedAt)
-        else EnvironmentTransferSnapshot(EnvironmentSnapshots.LOCAL,
-            if (localPrivacy.mayShow) EnvironmentAvailability.OFFLINE else EnvironmentAvailability.LOCKED,
-            false, null, emptyList())
-        add(local)
-        if (server != null && serverId != null) {
-            add(EnvironmentSnapshots.server(serverId, server.transfers, connected = true,
-                stale = server.stale || commandInFlight,
-                locked = serverPrivacy?.mayShow != true, fullView = server.fullView,
-                observedAtEpochMillis = server.observedAtEpochMillis, nowEpochMillis = snapshotNow)
-            )
-        }
-        savedProfiles.filter { EnvironmentId(it.id) != serverId }.forEach { profile ->
-            val id = EnvironmentId(profile.id)
-            val listing = activeSavedScopes[id]?.let { witness ->
-                listings[id]?.takeIf { it.sourceAliasScope == witness }
-            }
-            val observed = listing?.observedAtEpochMillis
-            val locked = savedPrivacy[id]?.mayShow == false
-            add(EnvironmentSnapshots.server(id, listing?.transfers.orEmpty(), connected = observed != null,
-                stale = listing?.let { savedListingIsStale(it, snapshotNow) } == true,
-                locked = locked, fullView = true, observedAtEpochMillis = observed, nowEpochMillis = snapshotNow)
-            )
-        }
-        addAll(protocolSources.sources)
-    }
-    }
+    val observedSources = rememberCombinedObservedSources(inventory, localPrivacy, server, serverId,
+        serverPrivacy, savedProfiles, savedPrivacy, activeSavedScopes, listings,
+        protocolSources.sources, now, batchControls)
     val liveReaders = liveProgressReaders(server?.takeIf { serverPrivacy?.mayShow == true }, serverId,
         savedProfiles.filter { activeSavedScopes[EnvironmentId(it.id)] == it.aliasScope && it.aliasScope != null },
         protocolProfiles.filter { it.environment in protocolAllowed })
@@ -1040,28 +989,8 @@ internal fun CombinedTransfersScreen(
         else if (protocolSources.listings.containsKey(id)) protocolSources.reload(id)
         else loadSavedServers(loadable.filter { it.id == id.value })
     })
-    // Resolve labels only from explicitly authorized owner scopes. An account
-    // or privacy change makes a previous alias map unusable immediately, even
-    // before the new asynchronous read has finished.
-    val aliasScopes = buildMap<EnvironmentId, String> {
-        if (localPrivacy.mayShow) put(EnvironmentSnapshots.LOCAL, TransferCollectionStore.LOCAL_ENGINE_SCOPE)
-        if (serverId != null && server != null && serverPrivacy?.mayShow == true) {
-            put(serverId, server.aliasScope)
-        }
-        // Transmission/qBittorrent/Deluge: only while this exact profile's privacy gate allows it.
-        protocolProfiles.forEach { profile ->
-            if (profile.environment in protocolAllowed) put(profile.environment, profile.aliasScope)
-        }
-        savedProfiles.forEach { profile ->
-            val scope = profile.aliasScope ?: return@forEach
-            val id = EnvironmentId(profile.id)
-            if (id != serverId && savedPrivacy[id]?.mayShow == true &&
-                activeSavedScopes[id] == scope &&
-                EnvironmentSnapshots.serverIdOfAliasScope(scope) == id) {
-                put(id, scope)
-            }
-        }
-    }
+    val aliasScopes = combinedAuthorizedAliasScopes(localPrivacy, serverId, server, serverPrivacy,
+        protocolProfiles, protocolAllowed, savedProfiles, savedPrivacy, activeSavedScopes)
     val availableViewEnvironments = rawSources.asSequence().filter {
         it.environment in aliasScopes && (it.environment == EnvironmentSnapshots.LOCAL ||
             it.availability == EnvironmentAvailability.LIVE || it.availability == EnvironmentAvailability.STALE)
@@ -1167,7 +1096,7 @@ internal fun CombinedTransfersScreen(
         onDispose { probeBinding?.let(detailProbes::retire) }
     }
 
-    var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
+    val actionActivity = rememberCombinedActionActivity(focusedKey, batchIdentity, privacyVisibilityRevision)
     // One Remove for a list row and for Details. The choice is offered for one transfer at a time and
     // never survives leaving the app or a lock; the removal itself outlives both surfaces.
     val removalAsk = remember(batchIdentity, privacyRevision) { mutableStateOf<String?>(null) }
@@ -1193,14 +1122,11 @@ internal fun CombinedTransfersScreen(
             else -> protocolPrivacyScopes[key.environment]
         }
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) },
-        explain = { recoveryActivity = StripItem("removal", it, false, justNow = true) })
+        explain = { actionActivity.recovery.value = StripItem("removal", it, false, justNow = true) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
-    var protocolActionActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
-    var batchRecoveryActivity by rememberRecoveryStripItem(batchIdentity, privacyVisibilityRevision)
-    val naming = rememberAutoNaming()
     val activityItems = combinedTransferActivity(appActivity, addActivityByEnvironment, addReveal, onReviewAdd,
         aliasScopes.keys, labels, rowLabels, listRefresh, sources, sourcesByEnvironment, batchControls,
-        localPrivacy.mayShow, listOfNotNull(naming.report, recoveryActivity, batchRecoveryActivity, protocolActionActivity))
+        localPrivacy.mayShow, actionActivity.items())
 
 
     // Quick Start/Stop for one expanded row uses the SAME canonical command path as batch
@@ -1582,8 +1508,8 @@ internal fun CombinedTransfersScreen(
                     isOwnerCurrent = { protocolOwnerCurrent(profile) },
                     remoteFolderPicker = mappingFolderPicker,
                     copyOwner = copyOwner,
-                    recoveryActivity = { recoveryActivity = it },
-                    operationActivity = { protocolActionActivity = it }
+                    recoveryActivity = { actionActivity.recovery.value = it },
+                    operationActivity = { actionActivity.protocol.value = it }
                 )
                 if (focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                     val createOperations = requireNotNull(profile.operations)
@@ -1754,7 +1680,7 @@ internal fun CombinedTransfersScreen(
                             moveTargets = outbound + addOnlyTargets,
                             moveConnections = moveConnections,
                             moveOnly = true,
-                            operationActivity = { protocolActionActivity = it },
+                            operationActivity = { actionActivity.protocol.value = it },
                             localQueueGeneration = legacyQueueRegistration,
                             routingRegistration = details.observation?.let { row ->
                                 val token = row.localRegistration
@@ -1806,7 +1732,7 @@ internal fun CombinedTransfersScreen(
                             snapshotRevision = owner.snapshotRevision,
                             onMutationStarted = mutation.begin,
                             onSettled = mutation.settled,
-                            recoveryActivity = { recoveryActivity = it },
+                            recoveryActivity = { actionActivity.recovery.value = it },
                             recoveryOwnerCurrent = {
                                 val live = latestDetailScope.value
                                 live.focus == focusedKey && live.serverMayShow && live.serverId == focusedKey.environment &&
@@ -1923,7 +1849,7 @@ internal fun CombinedTransfersScreen(
                             moveTargets = connectedTargets + addOnlyTargets,
                             moveConnections = moveConnections,
                             moveOnly = true,
-                            operationActivity = { protocolActionActivity = it },
+                            operationActivity = { actionActivity.protocol.value = it },
                             suggestedTarget = moveSuggestionFor(connectedTargets),
                             routingMetadataPending = details.observation?.metadataPending,
                             suggestForFiles = { names -> moveSuggestionFor(connectedTargets, names) },
@@ -2209,7 +2135,7 @@ internal fun CombinedTransfersScreen(
                         onSelecting = batchControls::toggleSelecting,
                         highlight = highlight, fileMode = fileMode
                     ) {
-                        AutoNameButton(naming, !fileMode) {
+                        AutoNameButton(actionActivity.naming, !fileMode) {
                             if (searched == null) null else NamingView(result.transfers, aliasScopes) {
                                 latestBatchIdentity.value == batchIdentity && TransferPrivacyPolicyStore.revision == policyRevision &&
                                     TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
@@ -2656,7 +2582,7 @@ internal fun CombinedTransfersScreen(
         )
         if (more && serverPrivacy?.mayShow == true) CombinedSelectionRecoveryAction(
             server, serverId, batchControls.selected, result.transfers, !batchControls.batchRunning,
-            batchRecoveryActivity, { batchRecoveryActivity = it }
+            actionActivity.batch.value, { actionActivity.batch.value = it }
         ) { expectedServer ->
             val live = latestDetailScope.value
             latestBatchIdentity.value == batchIdentity && live.serverMayShow &&
@@ -2664,7 +2590,7 @@ internal fun CombinedTransfersScreen(
         }
         if (more && batchControls.selected.size in 2..8) CombinedTransmissionSelectionRecovery(
             protocolProfiles, protocolAllowed, sourcesByEnvironment, batchControls.selected, result.transfers,
-            !batchControls.batchRunning, batchRecoveryActivity, { batchRecoveryActivity = it },
+            !batchControls.batchRunning, actionActivity.batch.value, { actionActivity.batch.value = it },
             onChanged = { protocolSources.reload(it) }
         ) { profile -> latestBatchIdentity.value == batchIdentity && protocolOwnerCurrent(profile) }
         if ((more && batchControls.selected.isNotEmpty()) || clientMove.working)
@@ -2715,6 +2641,141 @@ internal fun CombinedTransfersScreen(
     } // measured footer + viewport
     }
 }
+
+/** Keep the existing snapshot assembly and its large remember key list out of the root DEX method. */
+@Composable
+private fun rememberCombinedObservedSources(
+    inventory: CombinedLocalInventory,
+    localPrivacy: TransferPrivacyVisibility,
+    server: CombinedServerSource?,
+    serverId: EnvironmentId?,
+    serverPrivacy: TransferPrivacyVisibility?,
+    savedProfiles: List<CombinedSavedProfile>,
+    savedPrivacy: Map<EnvironmentId, TransferPrivacyVisibility>,
+    activeSavedScopes: Map<EnvironmentId, String>,
+    listings: Map<EnvironmentId, SavedServerListing>,
+    protocolSnapshots: Collection<EnvironmentTransferSnapshot>,
+    now: Long,
+    batchControls: CombinedBatchViewControls
+): List<EnvironmentTransferSnapshot> {
+    // Keyed on data only: MainActivity rebuilds the server source (and its lifecycle lambdas) each frame.
+    return remember(inventory.localFrame, inventory.localConfirmed, inventory.localRunning, inventory.localObservedAt, localPrivacy,
+        server?.aliasScope, server?.transfers, server?.stale, server?.fullView, server?.observedAtEpochMillis,
+        serverPrivacy, savedPrivacy, activeSavedScopes, listings,
+        protocolSnapshots, now, batchControls.batchRunning, batchControls.quickRunning,
+        LocalMutationFence.revision.blocksMutations()) { buildList {
+        // A quick row command is fenced exactly like a batch run: its pre-command rows are stale.
+        val commandInFlight = batchControls.batchRunning || batchControls.quickRunning != null
+        // The ticker invalidates old reads; use the actual clock when a newer
+        // observation arrives between ticks so it is not mistaken for a future read.
+        val snapshotNow = System.currentTimeMillis()
+        val localStale = inventory.localFrame.stale || LocalMutationFence.revision.blocksMutations() || commandInFlight
+        val local = if (inventory.localRunning || inventory.localConfirmed) EnvironmentSnapshots.local(
+            inventory.localFrame.copy(stale = localStale), inventory.localConfirmed,
+            locked = !localPrivacy.mayShow, observedAtEpochMillis = inventory.localObservedAt)
+        else EnvironmentTransferSnapshot(EnvironmentSnapshots.LOCAL,
+            if (localPrivacy.mayShow) EnvironmentAvailability.OFFLINE else EnvironmentAvailability.LOCKED,
+            false, null, emptyList())
+        add(local)
+        if (server != null && serverId != null) {
+            add(EnvironmentSnapshots.server(serverId, server.transfers, connected = true,
+                stale = server.stale || commandInFlight,
+                locked = serverPrivacy?.mayShow != true, fullView = server.fullView,
+                observedAtEpochMillis = server.observedAtEpochMillis, nowEpochMillis = snapshotNow)
+            )
+        }
+        savedProfiles.filter { EnvironmentId(it.id) != serverId }.forEach { profile ->
+            val id = EnvironmentId(profile.id)
+            val listing = activeSavedScopes[id]?.let { witness ->
+                listings[id]?.takeIf { it.sourceAliasScope == witness }
+            }
+            val observed = listing?.observedAtEpochMillis
+            val locked = savedPrivacy[id]?.mayShow == false
+            add(EnvironmentSnapshots.server(id, listing?.transfers.orEmpty(), connected = observed != null,
+                stale = listing?.let { savedListingIsStale(it, snapshotNow) } == true,
+                locked = locked, fullView = true, observedAtEpochMillis = observed, nowEpochMillis = snapshotNow)
+            )
+        }
+        addAll(protocolSnapshots)
+    }
+    }
+}
+
+private fun combinedAuthorizedAliasScopes(
+    localPrivacy: TransferPrivacyVisibility,
+    serverId: EnvironmentId?,
+    server: CombinedServerSource?,
+    serverPrivacy: TransferPrivacyVisibility?,
+    protocolProfiles: List<CombinedReadOnlyProtocolProfile>,
+    protocolAllowed: Set<EnvironmentId>,
+    savedProfiles: List<CombinedSavedProfile>,
+    savedPrivacy: Map<EnvironmentId, TransferPrivacyVisibility>,
+    activeSavedScopes: Map<EnvironmentId, String>
+): Map<EnvironmentId, String> {
+    // Resolve labels only from explicitly authorized owner scopes. An account
+    // or privacy change makes a previous alias map unusable immediately, even
+    // before the new asynchronous read has finished.
+    return buildMap<EnvironmentId, String> {
+        if (localPrivacy.mayShow) put(EnvironmentSnapshots.LOCAL, TransferCollectionStore.LOCAL_ENGINE_SCOPE)
+        if (serverId != null && server != null && serverPrivacy?.mayShow == true) {
+            put(serverId, server.aliasScope)
+        }
+        // Transmission/qBittorrent/Deluge: only while this exact profile's privacy gate allows it.
+        protocolProfiles.forEach { profile ->
+            if (profile.environment in protocolAllowed) put(profile.environment, profile.aliasScope)
+        }
+        savedProfiles.forEach { profile ->
+            val scope = profile.aliasScope ?: return@forEach
+            val id = EnvironmentId(profile.id)
+            if (id != serverId && savedPrivacy[id]?.mayShow == true &&
+                activeSavedScopes[id] == scope &&
+                EnvironmentSnapshots.serverIdOfAliasScope(scope) == id) {
+                put(id, scope)
+            }
+        }
+    }
+}
+
+private fun combinedBatchViewIdentity(
+    serverId: EnvironmentId?, server: CombinedServerSource?,
+    savedProfiles: List<CombinedSavedProfile>, protocolProfiles: List<CombinedReadOnlyProtocolProfile>,
+    privacyVisibilityRevision: Int, localPrivacy: TransferPrivacyVisibility,
+    serverPrivacy: TransferPrivacyVisibility?, savedPrivacy: Map<EnvironmentId, TransferPrivacyVisibility>,
+    protocolAllowed: Set<EnvironmentId>
+): CombinedBatchViewIdentity {
+    return CombinedBatchViewIdentity(
+        signedInServer = serverId,
+        authenticatedScope = server?.aliasScope,
+        authenticatedSession = server?.authenticatedSession,
+        savedScopes = (savedProfiles.map { it.id to it.aliasScope } +
+            protocolProfiles.map { it.id to it.identityWitness }).sortedBy { it.first },
+        // Selections outlast a visit to another app. Losing a grant ends them, and an armed
+        // confirmation ends with every departure on its own (CombinedBatchSection).
+        privacyEpoch = privacyVisibilityRevision.toString(),
+        localVisible = localPrivacy.mayShow,
+        serverVisible = serverPrivacy?.mayShow,
+        savedVisibility = (savedPrivacy.map { (id, decision) -> id.value to decision.mayShow } +
+            protocolProfiles.map { it.id to (it.environment in protocolAllowed) })
+            .sortedBy { it.first }
+    )
+}
+
+private class CombinedActionActivity(
+    val recovery: androidx.compose.runtime.MutableState<StripItem?>,
+    val protocol: androidx.compose.runtime.MutableState<StripItem?>,
+    val batch: androidx.compose.runtime.MutableState<StripItem?>,
+    val naming: AutoNaming
+) {
+    fun items(): List<StripItem> = listOfNotNull(naming.report, recovery.value, batch.value, protocol.value)
+}
+
+@Composable
+private fun rememberCombinedActionActivity(
+    focus: UnifiedTransferKey?, batchIdentity: CombinedBatchViewIdentity, visibility: Int
+): CombinedActionActivity = CombinedActionActivity(
+    rememberRecoveryStripItem(focus, visibility), rememberRecoveryStripItem(focus, visibility),
+    rememberRecoveryStripItem(batchIdentity, visibility), rememberAutoNaming()
+)
 
 @Composable
 private fun CombinedSelectionRecoveryAction(
