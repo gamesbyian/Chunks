@@ -89,6 +89,13 @@ internal interface LocalSpaceGuardJournal {
 /** Device-private settings and the at-most-once hold journal. */
 internal class LocalSpaceGuardStore(context: Context) : LocalSpaceGuardJournal {
     private val prefs = context.applicationContext.getSharedPreferences("chunks_local_space_guard_v1", Context.MODE_PRIVATE)
+    private val savedMarks = ExactPreferenceRecord(prefs, K_MARKS, "{}") { source ->
+        val json = JSONObject(source)
+        json.keys().asSequence().mapNotNull { hash ->
+            runCatching { hash to LocalSpaceGuardPolicy.Mark.valueOf(json.getString(hash)) }.getOrNull()
+        }.toMap()
+    }
+
 
     data class State(
         val settings: LocalSpaceGuardPolicy.Settings,
@@ -100,10 +107,7 @@ internal class LocalSpaceGuardStore(context: Context) : LocalSpaceGuardJournal {
     }
 
     override fun read(): State = try {
-        val json = JSONObject(prefs.getString(K_MARKS, "{}") ?: "{}")
-        val marks = json.keys().asSequence().mapNotNull { hash ->
-            runCatching { hash to LocalSpaceGuardPolicy.Mark.valueOf(json.getString(hash)) }.getOrNull()
-        }.toMap()
+        val marks = requireNotNull(savedMarks.read())
         State(LocalSpaceGuardPolicy.Settings(prefs.getBoolean(K_ENABLED, false),
             prefs.getLong(K_FLOOR, LocalSpaceGuardPolicy.DEFAULT_FLOOR).coerceIn(256L * 1024 * 1024, 1024 * LocalSpaceGuardPolicy.GIB),
             prefs.getBoolean(K_LIMITS, false)),

@@ -7,7 +7,7 @@ import io.github.gamesbyian.chunks.DeviceTransferConditions
 import io.github.gamesbyian.chunks.CompletionHours
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.fullDispatchHistories
-import io.github.gamesbyian.chunks.DispatchPreference
+import io.github.gamesbyian.chunks.ExactPreferenceRecord
 import io.github.gamesbyian.chunks.decodeDispatchIds
 import io.github.gamesbyian.chunks.encodeDispatchIds
 import io.github.gamesbyian.chunks.retainDispatches
@@ -237,15 +237,15 @@ internal object FeedAutoIntake {
     class Store(context: Context) {
         private val prefs = context.applicationContext.getSharedPreferences("chunks_feed_auto_intake_v1", Context.MODE_PRIVATE)
 
-        private val savedRules = DispatchPreference(prefs, K_RULES, "{}") { source ->
+        private val savedRules = ExactPreferenceRecord(prefs, K_RULES, "{}") { source ->
             val json = JSONObject(source)
             json.keys().asSequence().associateWith { id -> decodeRule(id, json.getJSONObject(id)) }
         }
-        private val savedJournal = DispatchPreference(prefs, K_JOURNAL, "[]") { source ->
+        private val savedJournal = ExactPreferenceRecord(prefs, K_JOURNAL, "[]") { source ->
             val json = JSONArray(source)
             List(json.length()) { index -> decodeRecord(json.getJSONObject(index)) }
         }
-        private val savedDispatches = DispatchPreference(prefs, K_SENT, "{}") { source ->
+        private val savedDispatches = ExactPreferenceRecord(prefs, K_SENT, "{}") { source ->
             decodeDispatchIds(source, ::isIdentity)
         }
 

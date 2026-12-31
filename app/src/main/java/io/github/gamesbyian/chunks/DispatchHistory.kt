@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks
 
-import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -32,28 +31,6 @@ internal fun fullDispatchHistories(
             (saved.asSequence() + recovered.asSequence()).distinct().take(MAX_DISPATCHES).count() == MAX_DISPATCHES) {
             add(owner)
         }
-    }
-}
-
-/** Reuses a read-only decode only while the exact preference value is current. Called under the store's lock. */
-internal class DispatchPreference<T : Any>(
-    private val preferences: SharedPreferences,
-    private val key: String,
-    private val empty: String,
-    private val decode: (String) -> T,
-) {
-    private var source: String? = null
-    private var value: T? = null
-
-    fun read(): T? = try {
-        val latest = preferences.getString(key, empty) ?: empty
-        if (latest != source) {
-            value = decode(latest)
-            source = latest
-        }
-        value
-    } catch (_: Exception) {
-        null
     }
 }
 

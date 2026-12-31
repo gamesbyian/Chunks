@@ -16,6 +16,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -37,12 +38,16 @@ class LocalSpaceGuardOptionsTest {
         assertFalse("no floor without consent", store.read().settings.enabled)
         assertTrue(store.setSettings(LocalSpaceGuardPolicy.Settings(true, 5 * LocalSpaceGuardPolicy.GIB)))
         assertTrue(store.writeMarks(mapOf("a".repeat(40) to LocalSpaceGuardPolicy.Mark.HELD), 123L))
-        val back = LocalSpaceGuardStore(context).read()
+        val back = store.read()
+        assertSame(back.marks, store.read().marks)
         assertEquals(LocalSpaceGuardPolicy.Settings(true, 5 * LocalSpaceGuardPolicy.GIB), back.settings)
         assertEquals(1, back.held); assertEquals(123L, back.lastFreeBytes)
         prefs.edit().putString("marks", "{not json").commit()
-        val broken = LocalSpaceGuardStore(context).read()
+        val broken = store.read()
         assertFalse("an unreadable journal never starts new holds", broken.settings.enabled)
+        assertTrue(broken.marks.isEmpty())
+        assertTrue(LocalSpaceGuardStore(context).writeMarks(mapOf("b".repeat(40) to LocalSpaceGuardPolicy.Mark.ATTEMPT), 123L))
+        assertEquals(mapOf("b".repeat(40) to LocalSpaceGuardPolicy.Mark.ATTEMPT), store.read().marks)
     }
 
     @Test fun switchFloorAndHeldStatusAreShownAndSaved() {
