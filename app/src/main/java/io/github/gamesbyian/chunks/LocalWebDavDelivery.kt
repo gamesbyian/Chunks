@@ -504,8 +504,9 @@ internal object LocalWebDavDelivery {
 
     private fun v1PiecesMatch(source: Source, input: InputStream, current: () -> Boolean): Boolean {
         val proof = source.proof ?: return false
-        val pieceHashes = TorrentMetainfoReader.v1PieceHashes(proof)
-        val preview = TorrentMetainfoReader.preview(proof)
+        val plan = TorrentMetainfoReader.v1PieceLayout(proof)
+        val pieceHashes = plan.digests
+        val preview = plan.preview
         if (preview.infoHashV1 != source.transfer.infoHash) return false
         val window = if (preview.files.isEmpty()) {
             if (source.memberPath != preview.name || source.size != preview.sizeBytes) return false

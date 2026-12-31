@@ -49,7 +49,7 @@ class TorrentMetainfoReaderTest {
         val document = torrent(large)
         assertTrue(document.size > 9_000_000)
         assertEquals(pieces * 8_388_608L, TorrentMetainfoReader.preview(document).sizeBytes)
-        assertEquals(hashes.length, TorrentMetainfoReader.v1PieceHashes(document).size)
+        assertEquals(hashes.length, TorrentMetainfoReader.v1PieceLayout(document).digests.size)
     }
 
     @Test fun readsMultiFileWithFileCountsAndSizes() {

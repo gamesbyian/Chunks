@@ -257,21 +257,26 @@ object TorrentMetainfoReader {
         } catch (_: Exception) { null }
     }
 
-    /** The v1 SHA-1 piece digests (20 bytes each) of metainfo that [preview] accepts. */
-    internal fun v1PieceHashes(bytes: ByteArray): ByteArray {
+    internal class V1PieceLayout(val preview: TorrentMetainfoPreview, val digests: ByteArray)
+
+    /** Return the layout and its piece sequence from the same validated v1 dictionary. */
+    internal fun v1PieceLayout(bytes: ByteArray): V1PieceLayout {
         val reader = Reader(bytes)
         val root = reader.readRoot()
-        reader.previewV1(root)
-        val info = root["info"] as Map<*, *>
-        return info["pieces"] as ByteArray
+        return V1PieceLayout(reader.previewV1(root), pieceDigests(root))
     }
 
-    /** Piece signatures for an exact reviewed definition. Hybrid payloads also require BEP 52 verification. */
+    /** Piece signatures from an exact reviewed definition. Hybrids also validate the complete BEP 52 layout. */
     internal fun reviewedPieceHashes(bytes: ByteArray, expected: TorrentMetainfoPreview): ByteArray {
-        require(reviewForAdd(bytes) == expected)
-        val info = Reader(bytes).readRoot()["info"] as Map<*, *>
-        return (info["pieces"] as ByteArray).copyOf()
+        val hybrid = expected.v2InfoHash != null
+        val reader = Reader(bytes, canonicalBinaryKeys = hybrid)
+        val root = reader.readRoot()
+        val observed = if (hybrid) reader.previewHybridForAdd(root) else reader.previewV1(root)
+        require(observed == expected)
+        return pieceDigests(root)
     }
+
+    private fun pieceDigests(root: Map<String, Any>): ByteArray = (root["info"] as Map<*, *>)["pieces"] as ByteArray
 
     // XMWebUI also accepts Vuze components through torrent-add. Only forward
     // ordinary v1 dictionaries, never client state or alternate instructions.
@@ -441,7 +446,11 @@ object TorrentMetainfoReader {
     fun reviewForAdd(bytes: ByteArray): TorrentMetainfoPreview {
         previewForV1Intake(bytes)?.let { return it }
         val reader = Reader(bytes, canonicalBinaryKeys = true)
-        val checked = inspectCheckedV2(reader, reader.readRoot())
+        return reader.previewHybridForAdd(reader.readRoot())
+    }
+
+    private fun Reader.previewHybridForAdd(root: Map<String, Any>): TorrentMetainfoPreview {
+        val checked = inspectCheckedV2(this, root)
         val hybrid = requireNotNull(checked.hybrid) { V2_ONLY_ADD_REFUSED }
         return hybrid.copy(v2InfoHash = checked.layout.identity.v2)
     }
