@@ -79,13 +79,14 @@ internal class TransferActionStore(
             for (key in keys) {
                 var matches: MutableList<TransferAction>? = null
                 for (identity in key.actionIdentities()) {
-                    val history = byTransfer[historyKey(key.environment.value, identity, digest)] ?: continue
+                    val stored = historyKey(key.environment.value, identity, digest) ?: continue
+                    val history = byTransfer[stored] ?: continue
                     val records = matches ?: mutableListOf<TransferAction>().also { matches = it }
                     records.addAll(history)
                 }
-                if (matches != null) {
-                    matches.sortBy { it.id }
-                    put(key, matches)
+                matches?.let { records ->
+                    records.sortBy { it.id }
+                    put(key, records)
                 }
             }
         }
