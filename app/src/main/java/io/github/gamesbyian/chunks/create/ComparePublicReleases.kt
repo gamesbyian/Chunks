@@ -20,11 +20,12 @@ internal fun PublicReleaseListing.compareProfiles(entry: PublicShareManifest,
     if (!targets.keys.containsAll(lookups) || targets.size !in 2..4 || targets.keys.distinctBy { it.repository }.size != targets.size ||
         pages.any { (profile, page) -> profile !in targets || page !in 1..100 } ||
         targets.values.any { !PublicReleaseListing.segment.matches(it) }) return null
+    val draft = PublicReleaseListing.Draft(entry)
     val results = linkedMapOf<PublicPublisherProfile, Result>()
     for ((profile, tag) in targets) {
         if (!current()) return null
         results[profile] = try {
-            inspect(profile.repository, profile.login, tag, entry, page = pages[profile] ?: 1,
+            inspect(profile.repository, profile.login, tag, draft, page = pages[profile] ?: 1,
                 checkMissingTag = profile in lookups, current = current).outcome
         } catch (cancel: CancellationException) {
             throw cancel

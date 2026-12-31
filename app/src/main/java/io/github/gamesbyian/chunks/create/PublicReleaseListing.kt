@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.TorrentLinkRoute
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
@@ -13,11 +14,14 @@ import java.net.URI
 import org.json.JSONObject
 
 /** Public releases on root-hosted Gitea or GitHub.com. No write token or authenticated fallback. */
-internal class PublicReleaseListing(
-    resolve: ((String) -> List<InetAddress>)? = null,
-    transport: TorrentLinkTransport? = null
-) {
-    private val route = defaultTorrentLinkRoute(WebTraffic.PUBLISHING, resolve = resolve, transport = transport)
+internal class PublicReleaseListing(private val route: TorrentLinkRoute) {
+    constructor(resolve: ((String) -> List<InetAddress>)? = null, transport: TorrentLinkTransport? = null) :
+        this(defaultTorrentLinkRoute(WebTraffic.PUBLISHING, resolve = resolve, transport = transport))
+
+    class Draft(entry: PublicShareManifest) {
+        val title = entry.title
+        val body = PublicReleaseListing.body(entry)
+    }
 
     enum class Result(val description: String) {
         INVALID("Check the public repository URL, login, tag and page."),
@@ -48,7 +52,11 @@ internal class PublicReleaseListing(
             item.optJSONObject("author")?.opt("login") == author && item.opt("html_url") == url
 
     fun inspect(repo: String, author: String, tag: String, entry: PublicShareManifest, page: Int = 1, checkMissingTag: Boolean = false,
-                current: () -> Boolean): Inspection {
+                current: () -> Boolean): Inspection =
+        inspect(repo, author, tag, Draft(entry), page, checkMissingTag, current)
+
+    internal fun inspect(repo: String, author: String, tag: String, draft: Draft, page: Int,
+                         checkMissingTag: Boolean = false, current: () -> Boolean): Inspection {
         val uri = repository(repo) ?: return Inspection(Result.INVALID)
         if (!segment.matches(author) || !segment.matches(tag) || page !in 1..100) return Inspection(Result.INVALID)
         if (!current()) return Inspection(Result.UNCONFIRMED)
@@ -60,8 +68,14 @@ internal class PublicReleaseListing(
 
         val list = ExactRpcJson.arrayBody(read(base, query, current) ?: return Inspection(Result.UNCONFIRMED))
         if (!current()) return Inspection(Result.UNCONFIRMED)
-        val candidates = (0 until list.length()).map { list.getJSONObject(it) }.filter { it.opt("tag_name") == tag }
-        if (candidates.isEmpty()) {
+        var item: JSONObject? = null
+        for (index in 0 until list.length()) {
+            val row = list.getJSONObject(index)
+            if (row.opt("tag_name") != tag) continue
+            if (item != null) return Inspection(Result.UNCONFIRMED)
+            item = row
+        }
+        if (item == null) {
             if (!checkMissingTag) return Inspection(Result.ABSENT)
             var missing = false
             val raw = read(base, "/tags/$tag", current, onMissing = { missing = true })
@@ -71,7 +85,6 @@ internal class PublicReleaseListing(
             if (!target(release)) return Inspection(Result.WRONG_TARGET)
             return Inspection(if ((exactWireInteger(release.opt("id")) ?: 0L) > 0) Result.TAG_VISIBLE else Result.UNCONFIRMED)
         }
-        val item = candidates.singleOrNull() ?: return Inspection(Result.UNCONFIRMED)
         val id = exactWireInteger(item.opt("id")) ?: return Inspection(Result.UNCONFIRMED)
         if (id <= 0 || !target(item)) return Inspection(Result.WRONG_TARGET)
         val detail = ExactRpcJson.objectBody(read(base, "/$id", current) ?: return Inspection(Result.UNCONFIRMED))
@@ -79,9 +92,9 @@ internal class PublicReleaseListing(
             item.opt("name") != detail.opt("name") || item.opt("body") != detail.opt("body")) return Inspection(Result.UNCONFIRMED)
         val title = detail.opt("name") as? String ?: return Inspection(Result.UNCONFIRMED)
         val description = detail.opt("body") as? String ?: return Inspection(Result.UNCONFIRMED)
-        val sameBody = description.replace("\r\n", "\n") == body(entry)
+        val sameBody = description.replace("\r\n", "\n") == draft.body
         val outcome = when {
-            title != entry.title -> if (sameBody) Result.TITLE else Result.BOTH
+            title != draft.title -> if (sameBody) Result.TITLE else Result.BOTH
             !sameBody -> Result.BODY
             else -> Result.MATCH
         }

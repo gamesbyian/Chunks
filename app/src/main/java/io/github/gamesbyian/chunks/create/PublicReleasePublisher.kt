@@ -22,11 +22,10 @@ import org.json.JSONObject
  */
 internal class PublicReleasePublisher(
     resolve: ((String) -> List<InetAddress>)? = null,
-    transport: TorrentLinkTransport? = null,
-    listing: PublicReleaseListing? = null
+    transport: TorrentLinkTransport? = null
 ) {
     private val route = defaultTorrentLinkRoute(WebTraffic.PUBLISHING, resolve = resolve, transport = transport)
-    private val listing = listing ?: PublicReleaseListing(route.resolve, route.transport)
+    private val listing = PublicReleaseListing(route)
 
     enum class Action { PUBLISH, REVISE, WITHDRAW }
 
@@ -60,14 +59,16 @@ internal class PublicReleasePublisher(
             current: () -> Boolean): Report {
         val uri = PublicReleaseListing.repository(repo)
         if (uri == null || !PublicReleaseListing.segment.matches(author) || !PublicReleaseListing.segment.matches(tag) ||
-            page !in 1..100 || !TOKEN.matches(token) || PublicReleaseListing.topic(entry.title, PublicReleaseListing.body(entry)) != entry.magnet)
+            page !in 1..100 || !TOKEN.matches(token))
             return Report(Outcome.INVALID, null)
+        val draft = PublicReleaseListing.Draft(entry)
+        if (PublicReleaseListing.topic(draft.title, draft.body) != entry.magnet) return Report(Outcome.INVALID, null)
         val github = repo.startsWith("https://github.com/")
         fun stillReviewed(observed: PublicReleaseListing.Observation?): Boolean =
             reviewed != null && observed != null && reviewed.id == observed.id &&
                 reviewed.revision == observed.preview()?.revision
         val inspection = try {
-            listing.inspect(repo, author, tag, entry, if (action == Action.PUBLISH) 1 else page,
+            listing.inspect(repo, author, tag, draft, if (action == Action.PUBLISH) 1 else page,
                 checkMissingTag = action == Action.PUBLISH, current = current)
         } catch (cancel: CancellationException) {
             throw cancel
@@ -113,7 +114,7 @@ internal class PublicReleasePublisher(
         // These APIs do not guarantee a conditional PATCH. Another editor can still race the write.
         if (action != Action.PUBLISH) {
             val fresh = try {
-                listing.inspect(repo, author, tag, entry, page, current = current)
+                listing.inspect(repo, author, tag, draft, page, current = current)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -123,9 +124,9 @@ internal class PublicReleasePublisher(
                 return Report(Outcome.NOT_READY, fresh.outcome)
         }
         val (target, body) = when (action) {
-            Action.PUBLISH -> URI("$releases") to JSONObject().put("tag_name", tag).put("name", entry.title)
-                .put("body", PublicReleaseListing.body(entry)).put("draft", false).put("prerelease", false)
-            Action.REVISE -> URI("$releases/$id") to JSONObject().put("name", entry.title).put("body", PublicReleaseListing.body(entry))
+            Action.PUBLISH -> URI("$releases") to JSONObject().put("tag_name", tag).put("name", draft.title)
+                .put("body", draft.body).put("draft", false).put("prerelease", false)
+            Action.REVISE -> URI("$releases/$id") to JSONObject().put("name", draft.title).put("body", draft.body)
             Action.WITHDRAW -> URI("$releases/$id") to JSONObject().put("draft", true)
         }
         val bytes = body.toString().encodeToByteArray()
@@ -146,7 +147,7 @@ internal class PublicReleasePublisher(
         }
         // Read back without the token whatever the reply said. The write is never repeated here.
         val readback = try {
-            listing.inspect(repo, author, tag, entry, if (action == Action.PUBLISH) 1 else page,
+            listing.inspect(repo, author, tag, draft, if (action == Action.PUBLISH) 1 else page,
                 checkMissingTag = action == Action.WITHDRAW, current = current)
         } catch (cancel: CancellationException) {
             throw cancel
