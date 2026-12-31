@@ -20,6 +20,9 @@ import io.github.gamesbyian.chunks.media.ChunksMedia
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -226,6 +229,26 @@ class DevicePreferencesTest {
         val result = DevicePreferences.apply(context, owner, listOf(field), mapOf(field.id to "off"), mapOf(field.id to "on"))
         assertEquals(mapOf(field.id to Result.CHANGED), result)
         assertEquals(1, reads)
+    }
+
+    @Test fun cancellationBeforeAnOwnerStartsLeavesItsPreferenceUntouched() = offMain {
+        val key = "peer.dscp"
+        val before = DevicePreferences.read(context, setOf(key))
+        coroutineScope {
+            launch {
+                cancel()
+                DevicePreferences.apply(context, before, mapOf(key to "10"))
+            }.join()
+        }
+        assertEquals(before, DevicePreferences.read(context, setOf(key)))
+    }
+
+    @Test fun aTargetWithoutAnObservedReviewCannotWrite() = offMain {
+        val owner = PreferenceOwner<Int>("", { -1 }) { _, _, _ -> error("An unread field cannot be written") }
+        val field = DevicePreference(owner, SettingsRegistry.localDht, 0, PreferenceCodec.number(0..1),
+            { it }, { _, next -> next })
+        val result = DevicePreferences.apply(context, owner, listOf(field), emptyMap(), mapOf(field.id to "1"))
+        assertEquals(mapOf(field.id to Result.NOT_SAVED), result)
     }
 
     @Test fun aFailedSaveIsNeverReportedAsSavedAndALiveOneIsUnconfirmed() = offMain {

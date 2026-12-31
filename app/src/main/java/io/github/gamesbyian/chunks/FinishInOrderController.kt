@@ -258,23 +258,51 @@ internal class FinishInOrderStore(
 
     private fun categoryKey(category: FinishOrderCategory) = "category_v1:$scopeDigest:${category.name}"
 
-    fun categoryDefault(category: FinishOrderCategory): Boolean? = try {
-        prefs.all[categoryKey(category)] as? Boolean
-    } catch (_: RuntimeException) { null }
+    private fun readCategoryDefault(category: FinishOrderCategory): Boolean? {
+        val key = categoryKey(category)
+        return if (prefs.contains(key)) prefs.getBoolean(key, false) else null
+    }
+
+    fun categoryDefault(category: FinishOrderCategory): Boolean? = synchronized(policyLock) {
+        try { readCategoryDefault(category) } catch (_: RuntimeException) { null }
+    }
+
+    fun categoryDefaults(): Map<FinishOrderCategory, Boolean>? = synchronized(policyLock) {
+        try {
+            buildMap {
+                for (category in FinishOrderCategory.entries)
+                    readCategoryDefault(category)?.let { put(category, it) }
+            }
+        } catch (_: RuntimeException) { null }
+    }
 
     fun forReview(category: FinishOrderCategory?, fallback: Boolean): Boolean =
         category?.let(::categoryDefault) ?: fallback
 
     fun saveCategoryDefault(category: FinishOrderCategory, expected: Boolean?, next: Boolean?): Boolean =
-        synchronized(policyLock) {
-            try {
+        saveCategoryDefaults(listOf(category), mapOf(category to expected), mapOf(category to next))
+
+    fun saveCategoryDefaults(expected: Map<FinishOrderCategory, Boolean>, next: Map<FinishOrderCategory, Boolean>): Boolean =
+        saveCategoryDefaults(FinishOrderCategory.entries, expected, next)
+
+    private fun saveCategoryDefaults(
+        categories: List<FinishOrderCategory>,
+        expected: Map<FinishOrderCategory, Boolean?>,
+        next: Map<FinishOrderCategory, Boolean?>
+    ): Boolean = synchronized(policyLock) {
+        try {
+            if (categories.any { readCategoryDefault(it) != expected[it] }) return@synchronized false
+            val changed = categories.filter { next[it] != expected[it] }
+            if (changed.isEmpty()) return@synchronized true
+            val edit = prefs.edit()
+            for (category in changed) {
                 val key = categoryKey(category)
-                if (prefs.all[key] != expected) return@synchronized false
-                val edit = prefs.edit()
-                if (next == null) edit.remove(key) else edit.putBoolean(key, next)
-                edit.commit() && categoryDefault(category) == next
-            } catch (_: RuntimeException) { false }
-        }
+                val value = next[category]
+                if (value == null) edit.remove(key) else edit.putBoolean(key, value)
+            }
+            edit.commit() && categories.all { readCategoryDefault(it) == next[it] }
+        } catch (_: RuntimeException) { false }
+    }
 
     internal data class ScheduledPolicies(
         val unattributed: Boolean,
