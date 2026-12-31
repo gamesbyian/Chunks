@@ -380,7 +380,7 @@ internal fun RemoteFilesOnThisDevice(
             proofs = {
                 val (torrent, metainfo) = readTransfer()
                 if (torrent == null) FileProofs.None("$clientLabel no longer lists this transfer.")
-                else FileProofs.Some(listOf(FileProof(torrent, metainfo, readFiles(), registered)))
+                else FileProofs.Some(FileProof(torrent, metainfo, readFiles(), registered))
             },
             changed = { found = emptyList() }, login = { savedLogin(context, clientId) }) { rule, proof, check ->
             checkedRoot = proof.torrent.downloadDirectory?.let { rule to it }

@@ -531,8 +531,8 @@ internal fun RemoteFileActions(clientId: String, clientLabel: String, hash: Stri
                     proofs = { withContext(Dispatchers.IO) {
                         val row = transfer(hash)
                         if (row == null) FileProofs.None("$place no longer lists this transfer.")
-                        else FileProofs.Some(listOf(FileProof(row, metainfo(hash),
-                            try { client.finishedFiles(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }, registered)))
+                        else FileProofs.Some(FileProof(row, metainfo(hash),
+                            try { client.finishedFiles(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }, registered))
                     } }, login = { savedLogin(context, clientId) }, begin = true, ready = ready, lease = { latestOwner?.current() == true }) { _, _, _ -> }
                 FileAccessStatus(access)
             }
