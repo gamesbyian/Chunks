@@ -86,8 +86,13 @@ class LiveProgressTest {
             assertEquals(0, reads.get())
             observed.value = source()
         }
-        rule.mainClock.advanceTimeBy(100)
-        rule.waitUntil(5_000) { reads.get() == 1 }
+        // Pump Compose and the IO reply as the other cadence cases do, while staying below the idle interval.
+        repeat(6) {
+            rule.mainClock.advanceTimeBy(100)
+            rule.waitForIdle()
+            Thread.sleep(4)
+        }
+        assertEquals(1, reads.get())
     }
 
     @Test fun aChosenSlowerRefreshIsRespected() {
