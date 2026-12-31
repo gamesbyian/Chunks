@@ -895,7 +895,7 @@ class LocalTorrentEngineTest {
             Thread.sleep(100)
             readback = approved.payloadReadback()
         }
-        assertEquals("Native completion=" + approved.nativeCompletion?.get() +
+        assertEquals("Native completion=" + approved.nativeDeletionResult() +
             ", observed alerts=" + instance.nativeDeletionAlertCounts(),
             LocalDeleteDataReadback.ABSENT, readback)
         for (name in source.files.keys) assertFalse(File(source.root, name).exists())
@@ -929,7 +929,7 @@ class LocalTorrentEngineTest {
             Thread.sleep(100)
             readback = receipt.payloadReadback()
         }
-        assertEquals("Native alert=" + receipt.nativeCompletion?.get() +
+        assertEquals("Native alert=" + receipt.nativeDeletionResult() +
             ", observed/unmatched alerts=" + instance.nativeDeletionAlertCounts() +
             ", exact surviving files=" + receipt.targets.count { it.exists() },
             LocalDeleteDataReadback.NATIVE_FAILED, readback)
@@ -984,7 +984,7 @@ class LocalTorrentEngineTest {
             Thread.sleep(100)
             observed = receipt.payloadReadback()
         }
-        assertEquals("Native alert=" + receipt.nativeCompletion?.get() +
+        assertEquals("Native alert=" + receipt.nativeDeletionResult() +
             ", observed/unmatched alerts=" + instance.nativeDeletionAlertCounts() +
             ", exact surviving files=" + receipt.targets.count { it.exists() },
             LocalDeleteDataReadback.ABSENT, observed)
@@ -995,16 +995,27 @@ class LocalTorrentEngineTest {
     @Test fun deleteReceiptRequiresNativeConfirmationEvenWhenPathsAreAlreadyAbsent() {
         val empty = temp.newFile("already-gone.txt")
         assertTrue(empty.delete())
-        val native = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        val native = kotlinx.coroutines.CompletableDeferred<Boolean?>()
         val receipt = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REQUESTED,
             listOf(empty), nativeCompletion = native)
         assertEquals(LocalDeleteDataReadback.UNAVAILABLE, receipt.payloadReadback())
-        native.set(false)
+        native.complete(false)
         assertEquals(LocalDeleteDataReadback.NATIVE_FAILED, receipt.payloadReadback())
-        native.set(true)
-        assertEquals(LocalDeleteDataReadback.ABSENT, receipt.payloadReadback())
+        val successful = receipt.copy(nativeCompletion = kotlinx.coroutines.CompletableDeferred<Boolean?>(true))
+        assertEquals(LocalDeleteDataReadback.ABSENT, successful.payloadReadback())
         empty.writeText("still here")
-        assertEquals(LocalDeleteDataReadback.STILL_PRESENT, receipt.payloadReadback())
+        assertEquals(LocalDeleteDataReadback.STILL_PRESENT, successful.payloadReadback())
+    }
+
+    @Test fun aTimedOutDeletionWaitDoesNotRetireTheNativeReceipt() = kotlinx.coroutines.runBlocking {
+        val target = temp.newFile("later-delete.txt")
+        val native = kotlinx.coroutines.CompletableDeferred<Boolean?>()
+        val receipt = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REQUESTED, listOf(target), nativeCompletion = native)
+        assertEquals(LocalDeleteDataReadback.UNAVAILABLE, io.github.gamesbyian.chunks.awaitDeleteReadback(receipt, 1))
+        assertFalse(native.isCompleted)
+        assertTrue(target.delete())
+        native.complete(true)
+        assertEquals(LocalDeleteDataReadback.ABSENT, io.github.gamesbyian.chunks.awaitDeleteReadback(receipt, 1_000))
     }
 
     @Test fun deleteDataRefusesInvalidReviewedIdentityWithoutMutatingPayload() {

@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.io.File
@@ -589,11 +591,15 @@ data class LocalDeleteDataReceipt(
     val dispatch: LocalDeleteDataDispatch,
     val targets: List<File> = emptyList(),
     val reason: String? = null,
-    internal val nativeCompletion: AtomicReference<Boolean?>? = null
+    internal val nativeCompletion: CompletableDeferred<Boolean?>? = null
 ) {
     /** Free space on the files' volume just before the request, and once they were confirmed absent. */
     internal var volumeBefore: io.github.gamesbyian.chunks.DownloadsSpaceChange? = null
     @Volatile internal var volumeAfter: io.github.gamesbyian.chunks.DownloadsSpaceChange? = null
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal fun nativeDeletionResult(): Boolean? =
+        nativeCompletion?.takeIf { it.isCompleted }?.getCompleted()
 
     /** Independent read-only witness, including pre-existing ordinary payload files. */
     fun payloadReadback(): LocalDeleteDataReadback {
@@ -602,7 +608,7 @@ data class LocalDeleteDataReceipt(
             return LocalDeleteDataReadback.UNAVAILABLE
         // JNI removal is asynchronous. Mere absence before a matching native
         // deletion alert cannot certify this delete-data operation.
-        when (nativeCompletion?.get()) {
+        when (nativeDeletionResult()) {
             true -> Unit
             false -> return LocalDeleteDataReadback.NATIVE_FAILED
             null -> return LocalDeleteDataReadback.UNAVAILABLE
@@ -802,7 +808,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // Asynchronous native confirmation is never inferred from a vanished
     // session row. Each receipt owns the exact pending flag installed before
     // submitting its single delete_files request.
-    private data class PendingDelete(val owner: TorrentIdentity, val completion: AtomicReference<Boolean?>)
+    private data class PendingDelete(val owner: TorrentIdentity, val completion: CompletableDeferred<Boolean?>)
     private val pendingNativeDeletions = ConcurrentHashMap<String, PendingDelete>()
 
     // Alert dispatch cannot acquire the engine monitor. A prefix only selects a candidate.
@@ -815,7 +821,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             deleteAlertsUnmatched.incrementAndGet()
             return
         }
-        pending.completion.set(success)
+        pending.completion.complete(success)
     }
 
     private val deleteAlertsObserved = java.util.concurrent.atomic.AtomicInteger()
@@ -7851,7 +7857,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (prepared.padParent?.let { !Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) } == true ||
                     prepared.auxiliary.any { !LocalExclusiveRename.absent(it.toPath()) })
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A padding or part file appeared")
-                val completion = AtomicReference<Boolean?>(null)
+                val completion = CompletableDeferred<Boolean?>()
                 val pending = PendingDelete(prepared.owner, completion)
                 if (pendingNativeDeletions.putIfAbsent(prepared.key, pending) != null)
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A prior deletion is still unresolved")
@@ -9328,6 +9334,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         proxyReadbackHeld = false
         // The old alert thread is joined. An unresolved receipt stays unknown
         // forever and cannot consume an alert belonging to a later session.
+        pendingNativeDeletions.values.forEach { it.completion.complete(null) }
         pendingNativeDeletions.clear()
         pendingVerifiedAdds.clear()
         unresolvedVerifiedRestores.clear()
