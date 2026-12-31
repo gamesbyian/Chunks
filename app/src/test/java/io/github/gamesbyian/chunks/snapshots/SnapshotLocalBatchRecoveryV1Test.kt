@@ -37,7 +37,7 @@ class SnapshotLocalBatchRecoveryV1Test {
                 ?: jobs.keys.toList()
         }
         override fun observedStoppedPlace(infoHashV1: String): File? = jobs[infoHashV1]
-        override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean {
+        override fun submitStopped(original: SnapshotRestoreOnceV1.FrozenOriginal, chosenPlace: File): Boolean {
             submissions++
             error("Batch recovery must never submit, Stop, Start or delete")
         }

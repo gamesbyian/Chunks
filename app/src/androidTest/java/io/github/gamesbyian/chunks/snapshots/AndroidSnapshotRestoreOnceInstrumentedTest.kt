@@ -65,7 +65,7 @@ class AndroidSnapshotRestoreOnceInstrumentedTest {
                         override fun completeHashes() = emptyList<String>()
                         override fun observedStoppedPlace(infoHashV1: String) = destination
                         override fun submitStopped(
-                            originalTorrent: ByteArray, chosenPlace: File
+                            original: SnapshotRestoreOnceV1.FrozenOriginal, chosenPlace: File
                         ): Boolean { throw AssertionError("duplicate native Add must not run") }
                     }))
             assertFalse(File(destination, "public-fixture.bin").exists())

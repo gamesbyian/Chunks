@@ -40,13 +40,28 @@ internal object SnapshotRestoreOnceV1 {
         JOURNAL_BLOCKED
     }
 
+    /** Full original bytes are captured and checked before either one Add or an entire batch. */
+    class FrozenOriginal private constructor(val infoHashV1: String, private val bytes: ByteArray) {
+        fun copyBytes(): ByteArray = bytes.copyOf()
+
+        companion object {
+            fun read(reviewed: SnapshotVerifiedTorrentDocumentV1.Prepared): FrozenOriginal {
+                // An infohash alone does not cover tracker URLs and other top-level fields.
+                val frozen = reviewed.copyVerifiedBytes()
+                val preview = TorrentMetainfoReader.preview(frozen)
+                require(preview.infoHashV1 == reviewed.infoHashV1 && preview.name == reviewed.originalName)
+                return FrozenOriginal(preview.infoHashV1, frozen)
+            }
+        }
+    }
+
     interface LocalTarget {
         /** Must be one successful COMPLETE engine inventory; null means unavailable. */
         fun completeHashes(): List<String>?
         /** Independently observed stopped transfer's actual save directory. */
         fun observedStoppedPlace(infoHashV1: String): File?
         /** An attempted native Add. False is uncertain, never proof of no mutation. */
-        fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean
+        fun submitStopped(original: FrozenOriginal, chosenPlace: File): Boolean
     }
 
     fun localEngine(engine: LocalTorrentEngine): LocalTarget = object : LocalTarget {
@@ -69,7 +84,7 @@ internal object SnapshotRestoreOnceV1 {
                     if (infoHashV1 in submitted && (attempted == null || !engine.registrationCurrent(attempted)))
                         return null
                     val proof = engine.readVerifiedInfohashes(infoHashV1)
-                    engine.status(infoHashV1)?.takeIf {
+                    engine.status(infoHashV1, readAvailability = false, readTrackers = false)?.takeIf {
                         proof != null && proof.identity.v1 == infoHashV1 && proof.identity.v2 == null &&
                             (attempted == null || proof.nativeRegistration == attempted.nativeReviewToken) &&
                             it.nativeReviewToken == proof.nativeRegistration && it.stopped &&
@@ -79,13 +94,13 @@ internal object SnapshotRestoreOnceV1 {
             }
             catch (_: Exception) { null }
 
-        override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean =
+        override fun submitStopped(original: FrozenOriginal, chosenPlace: File): Boolean =
             try {
                 synchronized(engine) {
                     if (submitted.values.any { it == null || !engine.registrationCurrent(it) }) return false
-                    val hash = TorrentMetainfoReader.preview(originalTorrent).infoHashV1
+                    val hash = original.infoHashV1
                     submitted[hash] = null
-                    val added = engine.addStoppedChecked(originalTorrent, chosenPlace) as? LocalAddResult.AddedStopped
+                    val added = engine.addStoppedChecked(original.copyBytes(), chosenPlace) as? LocalAddResult.AddedStopped
                         ?: return false
                     if (added.status.infoHash != hash || added.status.identityUnresolved ||
                         added.status.verifiedV2Identity != null) return false
@@ -171,23 +186,28 @@ internal object SnapshotRestoreOnceV1 {
         target: LocalTarget
     ): Outcome {
         if (!userApproved) return Outcome.REFUSED
-        if (!reviewedPlaceMatches(chosenPlace, verifiedPlaceFingerprint))
-            return Outcome.REFUSED
-        val hash = reviewed.infoHashV1
-        // The infohash covers the info dictionary, leaving tracker URLs and
-        // other top-level fields outside it. Recheck the full original bytes.
-        val frozenSource = try { reviewed.copyVerifiedBytes() }
-            catch (_: IllegalArgumentException) { return Outcome.REFUSED }
-        val preview = try { TorrentMetainfoReader.preview(frozenSource) }
+        val original = try { FrozenOriginal.read(reviewed) }
             catch (_: Exception) { return Outcome.REFUSED }
-        if (preview.infoHashV1 != hash || preview.name != reviewed.originalName)
-            return Outcome.REFUSED
-        val frozen = SnapshotTargetInventory.read(frozenHashes) ?: return Outcome.STALE_TARGET
-        if (hash in frozen.hashes) return Outcome.STALE_TARGET
+        return executeFrozen(journal, original, chosenPlace, verifiedPlaceFingerprint,
+            SnapshotTargetInventory.read(frozenHashes)?.hashes, target)
+    }
+
+    internal fun executeFrozen(
+        journal: SnapshotRestoreJournalV1,
+        original: FrozenOriginal,
+        chosenPlace: File,
+        verifiedPlaceFingerprint: String,
+        expectedHashes: Set<String>?,
+        target: LocalTarget
+    ): Outcome {
+        if (!reviewedPlaceMatches(chosenPlace, verifiedPlaceFingerprint)) return Outcome.REFUSED
+        val hash = original.infoHashV1
+        if (expectedHashes == null || expectedHashes.size > SnapshotTargetInventory.MAX_ROWS || hash in expectedHashes)
+            return Outcome.STALE_TARGET
         val observed = SnapshotTargetInventory.read(try { target.completeHashes() }
             catch (_: Exception) { null })
             ?: return Outcome.STALE_TARGET
-        if (observed.hashes != frozen.hashes || hash in observed.hashes) return Outcome.STALE_TARGET
+        if (observed.hashes != expectedHashes) return Outcome.STALE_TARGET
 
         // Do not rewrite an IN_FLIGHT/ACK_UNVERIFIED record even if a later
         // inventory appears absent. The user can use the journal's separate
@@ -210,7 +230,7 @@ internal object SnapshotRestoreOnceV1 {
         }
 
         val acknowledged = try {
-            target.submitStopped(frozenSource.copyOf(), chosenPlace)
+            target.submitStopped(original, chosenPlace)
         } catch (_: Exception) { false }
         if (acknowledged) {
             // A successful command return is still not an independently
