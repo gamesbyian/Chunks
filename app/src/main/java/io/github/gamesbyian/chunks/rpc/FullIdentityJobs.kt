@@ -54,7 +54,7 @@ internal interface FullIdentitySeedPort {
     /** Checks the bytes already in place for a stopped registration that holds nothing yet. */
     suspend fun checkExistingData(expected: QBittorrentReportedIdentity): ClientOperationOutcome
     suspend fun reportedTransfer(expected: QBittorrentReportedIdentity): ClientTorrent?
-    /** Starts exactly this registration if it is stopped and complete, its files proved against [definition] first. */
+    /** Starts the exact stopped, complete job after checking [definition]. A verified receipt carries the observed job. */
     suspend fun startReported(expected: QBittorrentReportedIdentity, definition: ByteArray): ClientOperationOutcome
     /** Where this running job takes peers, as the client itself reports it. */
     suspend fun reportedPeerSource(identity: TorrentIdentity, label: String, host: String): RemotePeerSource

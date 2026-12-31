@@ -109,8 +109,11 @@ internal object RemoteCreateSeed {
             return send(TransferActionKind.RECHECK) { client.checkExistingData(expected) }
         }
         override suspend fun row() = registered?.let { client.reportedTransfer(it) }
-        override suspend fun start(folder: String) =
-            if (send(TransferActionKind.START) { client.startReported(requireNotNull(registered), created.torrent) } is ClientOperationOutcome.Verified) row() else null
+        override suspend fun start(folder: String): ClientTorrent? {
+            val expected = requireNotNull(registered)
+            val result = send(TransferActionKind.START) { client.startReported(expected, created.torrent) }
+            return (result as? ClientOperationOutcome.Verified)?.observed?.takeIf { it.reportedBep52 == expected }
+        }
     }
 
     /** The files as a client expects them inside its download folder. */

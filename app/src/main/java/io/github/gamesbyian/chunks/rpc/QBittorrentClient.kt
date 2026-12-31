@@ -2171,15 +2171,18 @@ internal class QBittorrentClient(
             if (version !in fullIdentityVersions) return refused()
             val generation = loginGeneration
             if (selection != null && reviewedGeneration !== generation) return refused()
+            suspend fun currentRow(): ClientTorrent {
+                val row = info(null).singleOrNull { it.reportedBep52 == expected }
+                if (row == null || generation !== loginGeneration) throw IOException("Registration changed")
+                return row
+            }
             suspend fun current(): ClientRunState {
                 if (metadataOnly) {
                     val state = metadataRunState(expected)
                     if (generation !== loginGeneration) throw IOException("Session changed")
                     return state
                 }
-                val row = info(null).singleOrNull { it.reportedBep52 == expected }
-                if (row == null || generation !== loginGeneration) throw IOException("Registration changed")
-                return row.runState
+                return currentRow().runState
             }
             val running = setOf(ClientRunState.DOWNLOADING, ClientRunState.SEEDING)
             suspend fun eligible() = when {
@@ -2215,12 +2218,13 @@ internal class QBittorrentClient(
             // The WebUI publishes cached state asynchronously. Poll only the observation.
             var waiting = false
             repeat(8) {
-                val observed = if (metadataOnly && start) startedMagnet(expected, generation) else current()
+                val row = if (metadataOnly) null else currentRow()
+                val observed = row?.runState ?: if (start) startedMagnet(expected, generation) else current()
                 waiting = start && observed == ClientRunState.QUEUED
                 if (if (start) observed in running || metadataOnly && observed == ClientRunState.METADATA else observed == ClientRunState.STOPPED &&
                     (!metadataOnly || current() == ClientRunState.STOPPED))
                     return if (selection == null || selectionMatches(expected, selection, generation))
-                        ClientOperationOutcome.Verified(key, null)
+                        ClientOperationOutcome.Verified(key, row.takeIf { completeOnly })
                     else ClientOperationOutcome.Pending(key, null, "Check the running file selection in qBittorrent")
                 if (it < 7) kotlinx.coroutines.delay(500)
             }
