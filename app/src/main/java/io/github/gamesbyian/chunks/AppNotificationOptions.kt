@@ -2,8 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.app.NotificationManager
 import android.content.Context
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -36,16 +34,18 @@ private data class AppNotificationStatus(
     val appEnabled: Boolean,
     /** Android's importance for each category; a category Android has not created yet is missing. */
     val importance: Map<String, Int>,
-    val discoveryEnabled: Boolean,
-    val watch: DiscoveryWatchStore.Settings
+    val discovery: DiscoveryNoticeSettings
 )
+
+private data class DiscoveryNoticeSettings(val enabled: Boolean, val watch: DiscoveryWatchStore.Settings)
+
+private fun discoveryNoticeSettings(context: Context, store: DiscoveryWatchStore = DiscoveryWatchStore(context)) =
+    DiscoveryNoticeSettings(DiscoveryRuntime.gate(context).enabled, store.settings())
 
 private fun notificationStatus(context: Context): AppNotificationStatus {
     val manager = context.getSystemService(NotificationManager::class.java)
     val channels = manager?.let(AppNoticeChannel::ensureLocalEvents).orEmpty()
-    return AppNotificationStatus(manager?.areNotificationsEnabled() == true,
-        channels,
-        DiscoveryRuntime.gate(context).enabled, DiscoveryWatchStore(context).settings())
+    return AppNotificationStatus(manager?.areNotificationsEnabled() == true, channels, discoveryNoticeSettings(context))
 }
 
 @Composable
@@ -60,7 +60,8 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?, 
         if (!visible) return@LaunchedEffect
         val beforeRead = editRevision
         val observed = withContext(Dispatchers.IO) { notificationStatus(context) }
-        if (!saving && editRevision == beforeRead) status = observed
+        val discovery = if (!saving && editRevision == beforeRead) observed.discovery else status?.discovery
+        if (discovery != null) status = observed.copy(discovery = discovery)
     }
     val current = status ?: run { Text("Reading Android notification settings…"); return }
 
@@ -78,7 +79,7 @@ SettingsCard {
 
 SettingsCard {
     Text("Discovery", style = MaterialTheme.typography.titleSmall)
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = current.watch.notifyNewItems,
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = current.discovery.watch.notifyNewItems,
         enabled = !saving, role = Role.Switch, onValueChange = { enabled ->
             if (saving) return@toggleable
             saving = true
@@ -86,19 +87,20 @@ SettingsCard {
             scope.launch {
                 try {
                     val (confirmed, fresh) = withContext(Dispatchers.IO) {
-                        DiscoveryWatchStore(context).setNotifications(enabled) to notificationStatus(context)
+                        val store = DiscoveryWatchStore(context)
+                        store.setNotifications(enabled) to discoveryNoticeSettings(context, store)
                     }
-                    status = fresh
+                    status = status?.copy(discovery = fresh)
                     message = if (confirmed) null else "The feed alert preference could not be confirmed."
                 } finally { saving = false }
             }
         }).testTag("chunks.options.discovery_notifications"), verticalAlignment = Alignment.CenterVertically) {
         Text("Notify about new feed items", modifier = Modifier.weight(1f))
-        ChunksSwitch(identity = "feed-alerts", checked = current.watch.notifyNewItems, onCheckedChange = null)
+        ChunksSwitch(identity = "feed-alerts", checked = current.discovery.watch.notifyNewItems, onCheckedChange = null)
     }
     Text(when {
-        !current.discoveryEnabled || !current.watch.enabled -> "Feed alerts wait until Discovery and background checks are enabled."
-        !current.watch.notifyNewItems -> "New items will be available to review in Discover."
+        !current.discovery.enabled || !current.discovery.watch.enabled -> "Feed alerts wait until Discovery and background checks are enabled."
+        !current.discovery.watch.notifyNewItems -> "New items will be available to review in Discover."
         else -> channelStatus(current.appEnabled, current.importance[AppNoticeChannel.DISCOVERY.id])
     }, style = MaterialTheme.typography.bodySmall)
     if (current.importance[AppNoticeChannel.DISCOVERY.id] != null) {
@@ -136,10 +138,3 @@ private fun channelStatus(appEnabled: Boolean, importance: Int?): String = when 
     importance < NotificationManager.IMPORTANCE_DEFAULT -> "Android shows these silently."
     else -> "Android shows these with sound."
 }
-
-internal fun openNotificationSettings(context: Context, channel: String?): String? = try {
-    val intent = if (channel == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-        else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
-    context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-    null
-} catch (_: RuntimeException) { "Android notification settings could not be opened." }
