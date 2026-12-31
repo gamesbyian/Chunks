@@ -18,18 +18,17 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.RelatedTransferCandidate
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
-import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 
 /**
- * Similar Transfers for Combined details. Inventory comes only from the already displayed,
+ * Similar Transfers for Local, rTorrent and Combined details. Inventory comes only from the already displayed,
  * privacy-authorized sources (a LOCKED source contributes nothing). The controller owns relation
  * evidence; this host does not register a new automatic media observer or perform an RPC.
  * [onOpen] navigates to the exact environment + transfer.
  */
 @Composable
 internal fun SimilarTransfersHost(
-    transfer: UnifiedTransferObservation,
-    sources: List<EnvironmentTransferSnapshot>,
+    transfer: UnifiedTransferKey,
+    observedSources: @Composable () -> List<EnvironmentTransferSnapshot>,
     environmentLabel: (EnvironmentId) -> String?,
     environmentColor: (EnvironmentId) -> Color,
     onOpen: (UnifiedTransferKey) -> Unit,
@@ -38,29 +37,32 @@ internal fun SimilarTransfersHost(
     val controller = LocalTransferMediaController.current ?: return
     val prefs by controller.presentation.collectAsState()
     if (!prefs.showSimilarTransfers) return
-    val authorized = remember(sources, transfer.key.environment, prefs.similarSameEnvironmentOnly) {
-        sources.filter { source ->
-            source.availability != EnvironmentAvailability.LOCKED &&
-                (!prefs.similarSameEnvironmentOnly || source.environment == transfer.key.environment)
-        }.flatMap { source -> source.transfers.map { it to source } }
-            .associateBy { it.first.key }
+    val sources = observedSources()
+    val authorized = remember(sources, transfer.environment, prefs.similarSameEnvironmentOnly) {
+        buildMap {
+            for (source in sources) {
+                if (source.availability == EnvironmentAvailability.LOCKED ||
+                    prefs.similarSameEnvironmentOnly && source.environment != transfer.environment) continue
+                for (row in source.transfers) put(row.key, row to source)
+            }
+        }
     }
     // A details route can temporarily outlive its authorized inventory. Do not query or render
     // relations for a source no longer present in that inventory.
-    if (transfer.key !in authorized) return
+    if (transfer !in authorized) return
     val assignmentRevision by controller.assignmentRevision.collectAsState()
     val visibleKeys = authorized.keys
     // Reset old results synchronously when the exact scope or stored evidence changes, rather
     // than displaying a previous query while the new asynchronous read runs. The revision also
     // covers corrections to other transfers and same-provider-record episode/season corrections.
-    var candidates by remember(controller, transfer.key, visibleKeys, assignmentRevision) {
+    var candidates by remember(controller, transfer, visibleKeys, assignmentRevision) {
         mutableStateOf<List<RelatedTransferCandidate>>(emptyList())
     }
-    LaunchedEffect(controller, transfer.key, visibleKeys, assignmentRevision) {
-        candidates = controller.similarFor(transfer.key, visibleKeys,
+    LaunchedEffect(controller, transfer, visibleKeys, assignmentRevision) {
+        candidates = controller.similarFor(transfer, visibleKeys,
             sameEnvironmentOnly = prefs.similarSameEnvironmentOnly)
     }
-    key(transfer.key) {
+    key(transfer) {
         SimilarTransfersSection(
             candidates = candidates,
             defaultLimit = prefs.similarPreviewCount,
@@ -69,29 +71,10 @@ internal fun SimilarTransfersHost(
                 val label = environmentLabel(key.environment) ?: return@SimilarTransfersSection null
                 SimilarTransferDisplay(name = row.displayName, environmentName = label,
                     environmentColor = environmentColor(key.environment), statusText = transferAtAGlance(row),
-                    stale = !source.canClaimCompleteLiveInventory)
+                    stale = source.availability != EnvironmentAvailability.LIVE || source.observedAtEpochMillis == null)
             },
             onOpen = { target -> if (target in visibleKeys) onOpen(target) },
             modifier = modifier
         )
     }
-}
-
-/** The local's own list as a Similar Transfers source (same-environment scope in local details). */
-internal fun localSimilarSource(transfers: List<io.github.gamesbyian.chunks.engine.LocalTransferStatus>, stale: Boolean): EnvironmentTransferSnapshot {
-    val env = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
-    val rows = transfers.distinctBy { it.infoHash.lowercase() }.mapNotNull {
-        runCatching { io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(env, it) }.getOrNull()
-    }
-    return EnvironmentTransferSnapshot(env, if (stale) EnvironmentAvailability.STALE else EnvironmentAvailability.LIVE,
-        !stale, System.currentTimeMillis(), rows)
-}
-
-/** One authenticated rTorrent list as a Similar Transfers source (same-environment scope in its cards). */
-internal fun remoteSimilarSource(environment: EnvironmentId, transfers: List<io.github.gamesbyian.chunks.rpc.RemoteTransfer>, stale: Boolean): EnvironmentTransferSnapshot {
-    val rows = transfers.distinctBy { it.hash.lowercase() }.mapNotNull {
-        runCatching { io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromRTorrent(environment, it) }.getOrNull()
-    }
-    return EnvironmentTransferSnapshot(environment, if (stale) EnvironmentAvailability.STALE else EnvironmentAvailability.LIVE,
-        !stale, System.currentTimeMillis(), rows)
 }

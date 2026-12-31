@@ -1496,15 +1496,18 @@ internal fun TransfersScreen(
                 moveScope = aliasScope,
                 finishInOrderScope = aliasScope,
                 // Same-account relations; opening one filters this list to that exact transfer.
-                similar = serverEnvironment?.let { envId -> {
-                    val source = remember(list, stale, loading) {
-                        remoteSimilarSource(io.github.gamesbyian.chunks.model.EnvironmentId(envId), list, stale || loading)
-                    }
-                    source.transfers.firstOrNull { it.key.infoHash == transfer.hash.lowercase() }?.let { self ->
-                        SimilarTransfersHost(self, listOf(source),
+                similar = serverEnvironment?.let { environment -> {
+                    remoteTransferKey(environment, transfer.hash)?.let { key ->
+                        SimilarTransfersHost(key, observedSources = {
+                            remember(key.environment, list, stale, loading, view, progressObservedAt) {
+                                listOf(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.server(
+                                    key.environment, list, connected = true, stale = stale || loading,
+                                    locked = false, fullView = view == "main", observedAtEpochMillis = progressObservedAt))
+                            }
+                        },
                             environmentLabel = { environmentLabel },
                             environmentColor = { ChunksColors.Blue },
-                            onOpen = { key -> onQuery(key.infoHash) })
+                            onOpen = { target -> onQuery(target.infoHash) })
                     }
                 } }
             )
