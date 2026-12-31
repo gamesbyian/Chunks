@@ -54,6 +54,7 @@ CASES = {
         "create-share-review": PKG + "InstalledCreateShareHandoffInstrumentedTest#externalCreateShareStaysInReadOnlyReviewAfterActivityRecreation",
         "lan-seed-tracker": PKG + "InstalledCreateShareHandoffInstrumentedTest#installedLocalTrackerAdvertisesOnlyTheVerifiedSeedAndClosesOnBackground",
         "saved-profile-edit-owner": PKG + "RememberedRemoteProfileRosterInstrumentedTest#savedProfileOwnerRenamesAndForgetsOnlyTheReviewedAccount",
+        "completion-app-review": PKG + "LocalCompletionHandoffInstrumentedTest#foregroundApprovalSendsOnlyReviewedSummaryToSeparateTestUid",
         "completion-webhook-review": PKG + "LocalCompletionHandoffInstrumentedTest#foregroundWebhookReviewReservesAndConsumesOneExactEvent",
         "local-add-recent-owner": PKG + "LocalAddDestinationContinuityInstrumentedTest#oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation",
         "local-place-resolver-owner": PKG + "LocalAddPlaceResolutionOwnershipInstrumentedTest#cancelledResolverCannotPublishAResolvedPlace",

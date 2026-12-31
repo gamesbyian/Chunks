@@ -65,6 +65,7 @@ on:
           - former-saf-publication
           - lan-seed-tracker
           - saved-profile-edit-owner
+          - completion-app-review
           - completion-webhook-review
           - local-add-recent-owner
           - local-place-resolver-owner
