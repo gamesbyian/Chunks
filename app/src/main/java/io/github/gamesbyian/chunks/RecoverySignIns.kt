@@ -13,13 +13,13 @@ import io.github.gamesbyian.chunks.storage.FtpsClient
 import io.github.gamesbyian.chunks.storage.FtpsPlace
 import io.github.gamesbyian.chunks.storage.WebDavPlace
 import io.github.gamesbyian.chunks.storage.SftpReadTree
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 
 /**
@@ -176,13 +176,12 @@ internal class RecoverySignIns(
                     return@withContext Outcome(false, "This device has another certificate choice for this address. It was kept.")
                 ClientTrustLookup.Unreadable -> return@withContext Outcome(false, "This device's certificate choice for this address cannot be read.")
             }
-            kept = withTimeout(60_000) { signIn(client, current) }
+            kept = signIn(client, current)
+                ?: return@withContext Outcome(false, "The client did not answer in time. Nothing was saved.")
             if (kept) Outcome(true, "Signed in and saved.")
             else if (!current()) Outcome(false, CLOSED)
             else if (conflict(client) == Conflict.SAVED) Outcome(false, ALREADY)
             else Outcome(false, "Signed in, but it could not be saved. There may be too many saved connections, or another connection was started.")
-        } catch (_: TimeoutCancellationException) {
-            Outcome(false, "The client did not answer in time. Nothing was saved.")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
@@ -197,28 +196,39 @@ internal class RecoverySignIns(
         }
     }
 
-    private suspend fun signIn(client: RecoveryFile.Client, current: () -> Boolean): Boolean {
-        /** Checked with the save itself, so no other sign-in for this account can be replaced in between. */
-        fun keep(save: () -> Boolean): Boolean = synchronized(RemoteCredentialLock.monitor) {
-            current() && conflict(client) != Conflict.SAVED && save()
-        }
+    /** Only the read-only proof has a deadline. An admitted preference commit reports its own settlement. */
+    private suspend fun signIn(client: RecoveryFile.Client, current: () -> Boolean): Boolean? {
         val ticket = RemoteCredentialLock.beginConnection()
         val credentials = client.credentials
-        return when (client.kind) {
-            RemoteBackendKind.RTORRENT -> {
-                verifiedSavedProfileMainInventory(credentials)
-                keep { clients.saveVerifiedIfCurrent(credentials, ticket, client.label) }
+        val save = withTimeoutOrNull<() -> Boolean>(60_000) {
+            when (client.kind) {
+                RemoteBackendKind.RTORRENT -> {
+                    verifiedSavedProfileMainInventory(credentials)
+                    val store: () -> Boolean = { clients.saveVerifiedIfCurrent(credentials, ticket, client.label) }
+                    store
+                }
+                RemoteBackendKind.BIGLYBT -> {
+                    val read = BiglyAccount.Read.authenticate(BiglyAccount(credentials, client.label, ticket))
+                    val store: () -> Boolean = { otherClients.saveInventory(read, ticket, client.label) }
+                    store
+                }
+                else -> {
+                    val found = RemoteProtocolConnect.connect(client.kind, credentials.endpoint, credentials.username,
+                        credentials.password, client.daemon.orEmpty())
+                    val store: () -> Boolean = {
+                        // A redirect to a different account or daemon cannot satisfy this recovery record.
+                        found.configuration.credentials == credentials && found.configuration.delugeDaemonHostId == client.daemon &&
+                            otherClients.saveVerified(client.kind, credentials, client.daemon, found.read.snapshot,
+                                found.read.capabilities, ticket, client.label)
+                    }
+                    store
+                }
             }
-            RemoteBackendKind.BIGLYBT -> {
-                val read = BiglyAccount.Read.authenticate(BiglyAccount(credentials, client.label, ticket))
-                keep { otherClients.saveInventory(read, ticket, client.label) }
-            }
-            else -> {
-                val found = RemoteProtocolConnect.connect(client.kind, credentials.endpoint, credentials.username, credentials.password, client.daemon.orEmpty())
-                // The file names one exact account. An address that turns into another one is not it.
-                found.configuration.credentials == credentials && found.configuration.delugeDaemonHostId == client.daemon &&
-                    keep { otherClients.saveVerified(client.kind, credentials, client.daemon, found.read.snapshot, found.read.capabilities, ticket, client.label) }
-            }
+        } ?: return null
+        val caller = currentCoroutineContext()
+        return synchronized(RemoteCredentialLock.monitor) {
+            caller.ensureActive()
+            current() && conflict(client) != Conflict.SAVED && save()
         }
     }
 
