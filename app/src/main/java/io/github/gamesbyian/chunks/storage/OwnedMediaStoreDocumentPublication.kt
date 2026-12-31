@@ -12,7 +12,6 @@ import android.system.Os
 import android.system.OsConstants
 import java.io.IOException
 import java.io.InputStream
-import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -88,12 +87,14 @@ internal object OwnedMediaStoreDocumentPublication {
         return stem.substring(0, at)
     }
 
-    fun flatMemberMime(name: String): String? =
-        documentTypes[extension(name, REQUESTED_STEM)] ?: if (name.substringAfterLast('.') in mediaTypes)
-            zipMemberMime(name) else null
-
-    fun zipMemberMime(name: String): String? {
+    fun flatMemberMime(name: String): String? {
         val extension = extension(name, REQUESTED_STEM)
+        return documentTypes[extension] ?: if (extension in mediaTypes) zipMemberMimeForExtension(extension) else null
+    }
+
+    fun zipMemberMime(name: String): String? = zipMemberMimeForExtension(extension(name, REQUESTED_STEM))
+
+    private fun zipMemberMimeForExtension(extension: String): String? {
         val platformType = when {
             Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> normalizedSubtitleTypes[extension]
             Build.VERSION.SDK_INT == 37 && extension == "vtt" -> normalizedSubtitleTypes[extension]
@@ -129,7 +130,7 @@ internal object OwnedMediaStoreDocumentPublication {
         if (extension in documentTypes) return mime in documentTypes.values
         return if (publishedName) mediaTypes[extension] == mime || normalizedSubtitleTypes[extension] == mime ||
             platformMediaType(extension) == mime
-        else zipMemberMime(name) == mime
+        else zipMemberMimeForExtension(extension) == mime
     }
 
     private fun extension(name: String, limit: Int): String {
@@ -157,11 +158,6 @@ internal object OwnedMediaStoreDocumentPublication {
         val pending: Int,
         val size: Long
     )
-
-    private fun shaHex(bytes: ByteArray): String =
-        hex(MessageDigest.getInstance("SHA-256").digest(bytes))
-
-    private fun hex(bytes: ByteArray): String = bytes.toHexString()
 
     private fun row(resolver: ContentResolver, uri: Uri): Row {
         val columns = arrayOf(
@@ -263,31 +259,9 @@ internal object OwnedMediaStoreDocumentPublication {
             if (!OsConstants.S_ISREG(stat.st_mode) ||
                 stat.st_size != expectedSize)
                 throw IOException("MediaStore reopened object type or physical length disagrees")
-            if (readDescriptorDigest(descriptor.fileDescriptor, expectedSize, cancelled) != expectedSha256)
+            if (PinnedRegularFile.digest(descriptor.fileDescriptor, expectedSize, cancelled) != expectedSha256)
                 throw IOException("Independent MediaStore readback did not match original bytes")
         }
-    }
-
-    /** Hash the exact bytes of an already identified descriptor without changing its file offset. */
-    internal fun readDescriptorDigest(
-        descriptor: java.io.FileDescriptor, expectedSize: Long, cancelled: () -> Boolean = { false }
-    ): String {
-        require(expectedSize >= 0)
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(expectedSize.coerceIn(1L, CHUNK.toLong()).toInt())
-        var position = 0L
-        while (position < expectedSize) {
-            if (cancelled()) throw IOException("MediaStore readback was cancelled")
-            val requested = minOf(buffer.size.toLong(), expectedSize - position).toInt()
-            val count = Os.pread(descriptor, buffer, 0, requested, position)
-            if (count !in 1..requested) throw IOException("MediaStore readback ended unexpectedly")
-            digest.update(buffer, 0, count)
-            position += count
-        }
-        val extra = Os.pread(descriptor, buffer, 0, 1, position)
-        if (cancelled()) throw IOException("MediaStore readback was cancelled")
-        if (extra != 0) throw IOException("Independent MediaStore readback did not match original bytes")
-        return hex(digest.digest())
     }
 
     fun publish(
@@ -299,7 +273,7 @@ internal object OwnedMediaStoreDocumentPublication {
     ): Receipt {
         require(bytes.size <= MAX_BYTES) { "Oversized standalone export" }
         return publishVerified(context, requestedName, mime, bytes.inputStream(), bytes.size.toLong(),
-            shaHex(bytes), cancelled = cancelled)
+            sha256(bytes), cancelled = cancelled)
     }
 
     /**
@@ -368,11 +342,11 @@ internal object OwnedMediaStoreDocumentPublication {
                 val stat = Os.fstat(out.fileDescriptor)
                 if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_size != 0L)
                     throw IOException("New MediaStore row is not an empty regular file")
-                val chunk = ByteArray(CHUNK)
+                val chunk = ByteArray(expectedSize.coerceIn(1L, CHUNK.toLong()).toInt())
                 var offset = 0L
                 while (offset < expectedSize) {
                     if (cancelled()) throw IOException("Export was cancelled; pending row preserved")
-                    val remaining = minOf(CHUNK.toLong(), expectedSize - offset).toInt()
+                    val remaining = minOf(chunk.size.toLong(), expectedSize - offset).toInt()
                     val read = input.read(chunk, 0, remaining)
                     if (read !in 1..remaining) throw IOException("Verified source ended or stopped making progress")
                     var written = 0
@@ -393,7 +367,7 @@ internal object OwnedMediaStoreDocumentPublication {
             // through a freshly opened FD, before any unpend mutation.
             stage(Stage.PENDING_READBACK)
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 1)
-            readIndependent(resolver, returned, expectedSize, expectedSha256)
+            readIndependent(resolver, returned, expectedSize, expectedSha256, cancelled)
             journal.bytesSynced()
             if (cancelled()) throw IOException("Export cancelled; verified row left pending")
             journal.publicationRequested()
