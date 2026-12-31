@@ -4,6 +4,8 @@ import android.util.AtomicFile
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 
 /** Flush checked record bytes before committing an app-private AtomicFile replacement. */
 internal inline fun AtomicFile.writeDurableRecord(
@@ -24,6 +26,20 @@ internal inline fun AtomicFile.writeDurableRecord(
     } finally {
         if (!committed) failWrite(stream)
     }
+}
+
+/** Write the body and its SHA-256 trailer without buffering a second copy of the record. */
+internal inline fun AtomicFile.writeChecksummedRecord(
+    beforeCommit: () -> Unit = {}, write: (DataOutputStream) -> Unit
+): ByteArray {
+    val digest = MessageDigest.getInstance("SHA-256")
+    lateinit var checksum: ByteArray
+    writeDurableRecord(beforeCommit) { record ->
+        write(DataOutputStream(DigestOutputStream(record, digest)))
+        checksum = digest.digest()
+        record.write(checksum)
+    }
+    return checksum
 }
 
 /** Require independent readback when a caller will act on the durable replacement. */

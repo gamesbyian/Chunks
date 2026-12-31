@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.util.AtomicFile
 import io.github.gamesbyian.chunks.model.*
+import io.github.gamesbyian.chunks.storage.writeChecksummedRecord
 import java.io.*
 import java.security.MessageDigest
 import java.util.UUID
@@ -341,9 +342,10 @@ internal class MultiJobStore(root: File) {
             return@synchronized emptyList()
         }
         require(data.size >= 32)
-        val bytes = data.copyOf(data.size - 32)
-        require(MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(data.copyOfRange(bytes.size, data.size)))
-        DataInputStream(bytes.inputStream()).use { input ->
+        val payloadSize = data.size - 32
+        val digest = MessageDigest.getInstance("SHA-256").apply { update(data, 0, payloadSize) }.digest()
+        require(digest.indices.all { digest[it] == data[payloadSize + it] })
+        DataInputStream(data.inputStream(0, payloadSize)).use { input ->
             val version = input.readInt().also { require(it in 1..10) }
             List(input.readInt().also { require(it in 0..100) }) {
                 val id = UUID.fromString(input.readUTF())
@@ -409,8 +411,7 @@ internal class MultiJobStore(root: File) {
                 require(prior.copy(updatedAt = next.updatedAt, paused = next.paused, archived = next.archived) == next)
             }
         }
-        val buffer = ByteArrayOutputStream()
-        DataOutputStream(buffer).use { output ->
+        file.writeChecksummedRecord(beforeCommit = { revision = Any() }) { output ->
             val results = after.any { task -> task.jobs.any { it.results.isNotEmpty() } }
             val listings = results || after.any { task -> task.jobs.any { it.listedAt != null || it.requireListing } }
             val decisions = listings || after.any { it.decision != null }
@@ -489,17 +490,6 @@ internal class MultiJobStore(root: File) {
                     }
                 }
             }
-        }
-        val bytes = buffer.toByteArray()
-        revision = Any()
-        val stream = file.startWrite()
-        try {
-            stream.write(bytes)
-            stream.write(MessageDigest.getInstance("SHA-256").digest(bytes))
-            file.finishWrite(stream)
-        } catch (failure: IOException) {
-            file.failWrite(stream)
-            throw failure
         }
         check(read() == after)
     }
