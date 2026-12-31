@@ -25,11 +25,10 @@ static unsigned reviewedRuntimeSeconds(uint64_t inputBytes, uint64_t outputBytes
 
 
 struct DecodeCallbacks {
-    DecodeCallbacks(WriteDecoded sink, void *context, size_t maxBytes)
-        : limit(maxBytes), output(sink), outputContext(context) {}
+    DecodeCallbacks(const std::vector<std::string> &roster, WriteDecoded sink, void *context, size_t maxBytes)
+        : volumes(roster), limit(maxBytes), output(sink), outputContext(context) {}
 
-    std::vector<std::string> next;
-    std::vector<std::wstring> nextWide;
+    const std::vector<std::string> &volumes;
     size_t limit;
     size_t written = 0;
     WriteDecoded const output;
@@ -38,10 +37,19 @@ struct DecodeCallbacks {
     const signed char *password = nullptr;
     size_t passwordLength = 0;
     unsigned requests = 0;
-    size_t narrowSeen = 0;
-    size_t wideSeen = 0;
+    size_t nextNarrow = 1;
+    size_t nextWide = 1;
     bool refused = false;
+
+    bool allVolumesSeen() const { return nextNarrow == volumes.size() && nextWide == volumes.size(); }
 };
+
+// Both notification encodings report the same synthetic ASCII path.
+static bool sameVolume(const std::string &expected, const wchar_t *actual) {
+    for (size_t i = 0; i < expected.size(); ++i)
+        if (static_cast<wchar_t>(expected[i]) != actual[i]) return false;
+    return actual[expected.size()] == L'\0';
+}
 
 static int CALLBACK receive(UINT message, LPARAM user, LPARAM p1, LPARAM p2) {
     auto &w = *reinterpret_cast<DecodeCallbacks *>(user);
@@ -59,16 +67,16 @@ static int CALLBACK receive(UINT message, LPARAM user, LPARAM p1, LPARAM p2) {
         } catch (...) { return refuse(); }
         return 1;
     case UCM_CHANGEVOLUME:
-        if (p2 != RAR_VOL_NOTIFY || !p1 || w.narrowSeen >= w.next.size() ||
-            w.next[w.narrowSeen] != reinterpret_cast<const char *>(p1))
+        if (p2 != RAR_VOL_NOTIFY || !p1 || w.nextNarrow >= w.volumes.size() ||
+            w.volumes[w.nextNarrow] != reinterpret_cast<const char *>(p1))
             return refuse();
-        ++w.narrowSeen;
+        ++w.nextNarrow;
         return 1;
     case UCM_CHANGEVOLUMEW:
-        if (p2 != RAR_VOL_NOTIFY || !p1 || w.wideSeen >= w.nextWide.size() ||
-            w.nextWide[w.wideSeen] != reinterpret_cast<const wchar_t *>(p1))
+        if (p2 != RAR_VOL_NOTIFY || !p1 || w.nextWide >= w.volumes.size() ||
+            !sameVolume(w.volumes[w.nextWide], reinterpret_cast<const wchar_t *>(p1)))
             return refuse();
-        ++w.wideSeen;
+        ++w.nextWide;
         return 1;
     case UCM_NEEDPASSWORDW: {
         if (w.refused || !p1 || !w.password || !w.passwordLength || w.passwordLength > 64 ||
@@ -105,13 +113,9 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
     manifest.clear();
     if (names.empty() || names.size() > reviewedMaxVolumes || limit == 0 ||
         limit > reviewedMaxOutput || !output || runtime == 0) return 3;
-    DecodeCallbacks w(output, context, limit);
+    DecodeCallbacks w(names, output, context, limit);
     w.password = password;
     w.passwordLength = length;
-    for (size_t i = 1; i < names.size(); ++i) {
-        w.next.push_back(names[i]);
-        w.nextWide.emplace_back(names[i].begin(), names[i].end());
-    }
     RAROpenArchiveDataEx open{};
     open.ArcName = const_cast<char *>(names.front().c_str());
     open.OpenMode = RAR_OM_EXTRACT;
@@ -157,7 +161,7 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
         if ((h.Flags & RHDF_ENCRYPTED) && unpacked > 0) testedEncryptedBytes = true;
         w.limit = limit;
     }
-    if (members.wire().empty() || (length && (!w.requests || !testedEncryptedBytes)) || w.refused || w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size())
+    if (members.wire().empty() || (length && (!w.requests || !testedEncryptedBytes)) || w.refused || !w.allVolumesSeen())
         return 3;
     if (RARCloseArchive(archive.release()) != ERAR_SUCCESS) return 3;
     manifest = std::move(members).takeWire();
