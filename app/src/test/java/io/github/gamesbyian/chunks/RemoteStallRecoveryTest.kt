@@ -28,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -54,12 +55,16 @@ class RemoteStallRecoveryTest {
         var stops = 0
         var reads = 0
         var present = true
+        var duplicate = false
         var failed = false
         var starts = 0
         var staysBroken = false
         private fun row() = ClientTorrent(hash, "One", state, done?.let { 100L }, done, rate, 0L, "/fixture", stoppedByError = failed)
         override suspend fun torrent(hash: String) = row().takeIf { present }
-        override suspend fun torrents() = listOf(row()).filter { present }.also { reads++ }
+        override suspend fun torrents(): List<ClientTorrent> {
+            reads++
+            return if (!present) emptyList() else List(if (duplicate) 2 else 1) { row() }
+        }
         override suspend fun reannounce(hash: String) { asked++; reply() }
         override suspend fun setStarted(hash: String, started: Boolean) {
             if (started) { starts++; reply(); if (!staysBroken) { failed = false; state = ClientRunState.DOWNLOADING } }
@@ -214,6 +219,39 @@ class RemoteStallRecoveryTest {
         assertEquals("another owner reads and sends nothing", 0, sparse.stops)
     }
 
+    @Test fun rearmingTheSameWatchNeedsFreshForegroundAndBackgroundEvidence() = runBlocking {
+        val client = Client("d7".repeat(20))
+        val store = RemoteStallStore(context)
+        val newWatch = RemoteStallWatch("client", "account", client.hash, RemoteStallAction.STOP, background = true)
+        assertTrue(store.arm(newWatch, now))
+        val first = requireNotNull(store.find("client", client.hash))
+        run(client, 9)
+        val sample = requireNotNull(RemoteStallRecovery.evidence(first))
+        store.keepBackgroundEvidence(first, sample)
+        assertEquals(sample, store.backgroundEvidence(first))
+        assertTrue(store.cancel(first))
+        assertTrue(store.arm(newWatch, now))
+        val second = requireNotNull(store.find("client", client.hash))
+        assertNotEquals(first.consent, second.consent)
+        assertNull(RemoteStallRecovery.evidence(second))
+        assertNull(store.backgroundEvidence(second))
+        run(client, 2)
+        assertEquals(0, client.stops)
+    }
+
+    @Test fun duplicateInventoryRowsCannotSupplyAStallWindow() = runBlocking {
+        val client = Client("d8".repeat(20))
+        val store = arm(client, RemoteStallAction.STOP)
+        run(client, 9)
+        client.duplicate = true
+        run(client, 2)
+        assertEquals(0, client.stops)
+        assertEquals(State.WATCHING, store.find("client", client.hash)?.state)
+        client.duplicate = false
+        run(client, 2)
+        assertEquals(0, client.stops)
+    }
+
     @Test fun backgroundChecksCompareWhatThePreviousCheckSavedAndOnlyForAWatchAllowedThere() = runBlocking {
         val client = Client("e1".repeat(20))
         val store = RemoteStallStore(context)
@@ -226,7 +264,8 @@ class RemoteStallRecoveryTest {
         assertTrue(store.arm(watch, now))
         check(0); check(30)
         assertEquals("not allowed in the background", 0, client.reads)
-        assertTrue(store.replace(watch, watch.copy(background = true)))
+        val saved = requireNotNull(store.find("client", client.hash))
+        assertTrue(store.replace(saved, saved.copy(background = true)))
         check(0)
         assertEquals("one check proves nothing", 0, client.asked)
         client.done = 50
