@@ -24,15 +24,25 @@ internal object SnapshotFilePriorities {
             if (file.padding) null else File(index, file.path, file.sizeBytes)
         }
 
-    /**
-     * Some rTorrent builds report f.path relative to the torrent root. Strip
-     * only the verified metainfo name, never an arbitrary first component:
-     * a coincidental suffix must not authorize a saved priority mapping.
-     */
-    fun relativeToTorrentRoot(file: File, originalName: String): String? {
+    /** Match one convention across the complete rTorrent file list, using only the metainfo root. */
+    inline fun matchesRTorrentLayout(
+        count: Int, originalName: String, expected: (Int) -> File,
+        path: (Int) -> String, size: (Int) -> Long
+    ): Boolean {
         val prefix = "$originalName/"
-        return file.path.takeIf { it.startsWith(prefix) && it.length > prefix.length }
-            ?.removePrefix(prefix)
+        var full = true
+        var relative = true
+        for (index in 0 until count) {
+            val saved = expected(index)
+            if (saved.sizeBytes != size(index)) return false
+            val actual = path(index)
+            full = full && saved.path == actual
+            relative = relative && actual.isNotEmpty() && saved.path.startsWith(prefix) &&
+                saved.path.length - prefix.length == actual.length &&
+                saved.path.regionMatches(prefix.length, actual, 0, actual.length)
+            if (!full && !relative) return false
+        }
+        return true
     }
 
     /** BEP 52 records contain only payload members. Match every native path and
@@ -57,6 +67,8 @@ internal object SnapshotFilePriorities {
         else -> null
     }
 
+    fun rTorrentLevel(priority: Int): Level? = Level.entries.firstOrNull { it.rTorrent == priority }
+
     suspend fun capture(
         preview: TorrentMetainfoPreview,
         source: SnapshotManifestV1.Source,
@@ -67,25 +79,18 @@ internal object SnapshotFilePriorities {
         if (expected.size !in 1..minOf(MAX_FILES, filesLeft)) return null
         val observed = readFiles() ?: return null
         if (observed.size != expected.size) return null
-        // rTorrent's standard f.path is relative to the torrent root. Layouts must use a consistent convention.
-        val full = expected.indices.all { observed[it].file == expected[it] }
-        if (!full) {
-            if (source != SnapshotManifestV1.Source.RTORRENT) return null
-            if (!expected.indices.all {
-                    val file = expected[it]
-                    val actual = observed[it].file
-                    val path = relativeToTorrentRoot(file, preview.name)
-                    path != null && actual.path == path && actual.index == file.index && actual.sizeBytes == file.sizeBytes
-                }) return null
-        }
+        val matches = if (source == SnapshotManifestV1.Source.RTORRENT) {
+            expected.indices.all { expected[it].index == observed[it].file.index } &&
+                matchesRTorrentLayout(expected.size, preview.name, { expected[it] },
+                    { observed[it].file.path }, { observed[it].file.sizeBytes })
+        } else expected.indices.all { observed[it].file == expected[it] }
+        if (!matches) return null
         return observed.map { row ->
-            if (source == SnapshotManifestV1.Source.QBITTORRENT) qBittorrentLevel(row.priority) ?: return null
-            else Level.entries.singleOrNull {
-                row.priority == when (source) {
-                    SnapshotManifestV1.Source.LOCAL -> it.local
-                    SnapshotManifestV1.Source.RTORRENT -> it.rTorrent
-                    else -> null
-                }
+            when (source) {
+                SnapshotManifestV1.Source.LOCAL -> Level.entries.firstOrNull { it.local == row.priority }
+                SnapshotManifestV1.Source.QBITTORRENT -> qBittorrentLevel(row.priority)
+                SnapshotManifestV1.Source.RTORRENT -> rTorrentLevel(row.priority)
+                else -> null
             } ?: return null
         }
     }

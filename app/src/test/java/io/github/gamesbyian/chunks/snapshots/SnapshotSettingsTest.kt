@@ -66,10 +66,11 @@ class SnapshotSettingsTest {
             it.copy(path = it.path.replace("root/", "foreign/"))
         })
         assertNull(SnapshotFilePriorities.capture(foreignRoot, remote) { relativeRows })
-        assertEquals("a", SnapshotFilePriorities.relativeToTorrentRoot(
-            SnapshotFilePriorities.File(0, "root/a", 2), "root"))
-        assertNull(SnapshotFilePriorities.relativeToTorrentRoot(
-            SnapshotFilePriorities.File(0, "foreign/a", 2), "root"))
+        assertEquals(listOf(SnapshotFilePriorities.Level.HIGH, SnapshotFilePriorities.Level.SKIP),
+            SnapshotFilePriorities.capture(preview, remote) { listOf(row(0, "root/a", 2), row(2, "root/b", 0)) })
+        assertNull(SnapshotFilePriorities.capture(preview, remote) {
+            listOf(relativeRows.first(), row(1, "b", 0))
+        })
     }
 
     @Test fun captureReadsOnlyRequestedSettingsAndSkipsFileRequestsThatCannotFit() = runBlocking {
