@@ -29,6 +29,21 @@ class DexNullCheckWitnessTests(unittest.TestCase):
                     "488b: invoke-virtual/range {v343}, Lio/X;.getMetadataKnown:()Z")
         self.assertEqual(scan(text, "gamesbyian"), [])
 
+    def test_reading_another_compose_property_after_a_check_is_benign(self):
+        def after_check(call):
+            return dump("1660: move-result-object v3", "1661: if-eqz v3, 167c // +001b", f"1663: {call}")
+        owner = "Lio/github/gamesbyian/chunks/MainActivityKt;"
+        state = "Landroidx/compose/runtime/MutableState;"
+        self.assertEqual(scan(after_check(
+            f"invoke-static/range {{v266}}, {owner}.ChunksApp$lambda$153:({state})Ljava/lang/String; // method@8ad3"), "gamesbyian"), [])
+        # Only that generated accessor. Other calls through a high register still count.
+        for call in (f"invoke-static/range {{v266}}, {owner}.describe:({state})Ljava/lang/String;",
+                     f"invoke-static/range {{v266}}, {owner}.ChunksApp$lambda$153:(Lio/X;)Ljava/lang/String;",
+                     f"invoke-static/range {{v266 .. v267}}, {owner}.ChunksApp$lambda$153:({state}Lio/X;)V",
+                     f"invoke-virtual/range {{v266}}, {owner}.ChunksApp$lambda$153:({state})Ljava/lang/String;",
+                     "invoke-interface/range {v266}, Landroidx/compose/runtime/State;.getValue:()Ljava/lang/Object;"):
+            self.assertEqual(len(scan(after_check(call), "gamesbyian")), 1, call)
+
     def test_library_methods_and_low_receivers_are_ignored(self):
         library = dump("0c7d: check-cast v0, LFoo;", "0f11: if-eqz v0, 0f1a",
                        "0f13: invoke-virtual/range {v256}, LFoo;.bar:()V").replace("gamesbyian", "example")

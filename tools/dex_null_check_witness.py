@@ -10,6 +10,9 @@ installed run crashed with an NPE; no JVM/Robolectric test can see it (#2163).
 This flags that signature: a null branch on vA immediately followed by a range invoke whose receiver
 vB >= v256 differs from vA, where vA was last written by an object-producing instruction. Branches
 on an int/boolean flag (`if (flag && x.call())`) are the common benign shape and are not flagged.
+Nor is a following read of a Compose `by` property (`if (a != null && b)`): the compiler's own static
+accessor `...$lambda$N(State)` takes the state holder, a local that is never null and never checked,
+so its register says nothing about the check before it. Every other static or instance call counts.
 The scan is linear (it ignores control flow), so it is a witness, not a verifier.
 
   dex_null_check_witness.py APK [--package io.github.gamesbyian]
@@ -29,6 +32,7 @@ METHOD = re.compile(r"\|\[[0-9a-f]+\] (\S+):\(")
 INSTRUCTION = re.compile(r"\|([0-9a-f]{4}): (\S+) (.*)")
 NO_DESTINATION = ("invoke", "if-", "return", "throw", "goto", "packed", "sparse", "fill", "filled",
                   "aput", "iput", "sput", "monitor", "nop")
+DELEGATE_READ = re.compile(r"\{v\d+\}, (L[\w/$]+;)\.[\w$]+\$lambda\$\d+:\(Landroidx/compose/runtime/(?:Mutable)?State;\)")
 OBJECT_WRITES = ("move-object", "move-result-object", "check-cast", "new-instance", "new-array",
                  "const-string", "const-class", "iget-object", "sget-object", "aget-object")
 
@@ -50,7 +54,8 @@ def scan(dump: str, package: str) -> list[tuple[str, str, int, int, str]]:
             checked_at, checked = pending
             writer = last.get(checked, "")
             if (receiver >= 256 and receiver != checked and method and package in method
-                    and writer.startswith(OBJECT_WRITES)):
+                    and writer.startswith(OBJECT_WRITES)
+                    and not (op == "invoke-static/range" and DELEGATE_READ.match(args))):
                 suspects.append((method, checked_at, checked, receiver, writer))
         pending = None
         if op in ("if-eqz", "if-nez"):
