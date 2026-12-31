@@ -27,8 +27,8 @@ class PublicShareAtomDiscoveryTest {
         var address = "https://feeds.example/public/share.atom"
         val digest = "a".repeat(40)
         val magnet = "magnet:?xt=urn:btih:$digest"
-        val bytes = PublicShareAtom.encode(listOf(PublicShareAtom.Entry("urn:chunks:share:1:$digest:",
-            "Example", "Checked", magnet, Instant.parse("2026-12-13T12:00:00Z"))))
+        val bytes = PublicShareAtom.encode(listOf(reviewedAtomEntry(digest, null, "Example", "Checked",
+            Instant.parse("2026-12-13T12:00:00Z"))))
         var active = true
         var payload = bytes
         var statusCode = 200
