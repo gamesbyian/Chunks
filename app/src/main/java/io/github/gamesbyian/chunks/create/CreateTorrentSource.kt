@@ -126,7 +126,8 @@ internal class CreateTorrentSource private constructor(
                     if (c.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
                         throw IOException("The folder is still loading. Try again when the file list is ready.")
                 } ?: error("This folder could not be listed")
-                for ((id, childName, folder, size) in rows.sortedBy { it.name }) {
+                rows.sortBy { it.name }
+                for ((id, childName, folder, size) in rows) {
                     read.checkActive()
                     val childPath = path + childName
                     if (folder) walk(id, childPath)

@@ -65,6 +65,19 @@ class CreateTorrentScreenTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Torrent created").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun filteredFileChoiceKeepsTheOriginalCatalogIndex() {
+        screen(source("Series"))
+        rule.onNodeWithText("Review files to include · 7 of 7").performScrollTo().performClick()
+        rule.onNodeWithText("Filter paths without changing selection").performScrollTo().performTextInput(" episode 6 ")
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("Include only file 6").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Include only file 1").assertDoesNotExist()
+        rule.onNodeWithText("Include only file 6").performScrollTo().performClick()
+        rule.onNodeWithText("Hide file choices · 1 of 7").assertExists()
+        rule.onNodeWithText("Include only file 6").assertDoesNotExist()
+    }
+
     @Test fun cancellingAHeldBuildRetiresItsProgressAndCannotPublishAnExport() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)

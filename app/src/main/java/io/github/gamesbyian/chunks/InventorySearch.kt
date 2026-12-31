@@ -48,7 +48,7 @@ internal fun <T : Any> rememberTransferInventorySearch(
 
 /** Drop the previous result slot and cancel its work when the query or observed inputs change. */
 @Composable
-private fun <T : Any> rememberBackgroundInventorySearch(
+internal fun <T : Any> rememberBackgroundInventorySearch(
     rawQuery: String,
     vararg inputs: Any?,
     search: (() -> Unit) -> T
