@@ -41,7 +41,7 @@ class TmdbProvider(private val credential: () -> String?) : MediaMetadataProvide
         return api.search(
             "$path?query=${ProviderHttp.enc(query.title)}$yearParam&include_adult=false"
         ) { json ->
-            val results = json.get("results") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema("Missing results")
+            val results = json.get("results") as? Json.Arr ?: return@search MediaProviderOutcome.BadSchema("Missing results")
             val candidates = results.items.take(10).mapNotNull { r ->
                 val id = r["id"]?.long ?: return@mapNotNull null
                 if (r["adult"]?.bool == true) return@mapNotNull null
