@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.Units
+import io.github.gamesbyian.chunks.rememberBackgroundInventorySearch
 
 @Composable
 internal fun CreationFileReview(source: CreateTorrentSource, enabled: Boolean, change: (CreateTorrentSource) -> Unit) {
@@ -40,19 +41,20 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
     Text("Only checked paths will be hashed and shared. Keep at least one file. Changing the selection resets web seeds, alignment, DHT nodes and public torrent links.")
     OutlinedTextField(query, { query = it.take(256); page = 0 }, label = { Text("Filter paths without changing selection") },
         singleLine = true, enabled = enabled)
-    val search = query
-    val visible by key(search) { produceState<List<Int>?>(null, search, catalog) {
-        val filter = search.trim()
-        value = null
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            catalog.indices.filter { filter.isEmpty() || catalog[it].path.joinToString("/").contains(filter, true) }
-        }
-    } }
-    val indices = visible ?: return
-    if (indices.isEmpty()) Text("No matching paths. Other files remain selected.")
+    val filter = query.trim()
+    val matches = if (filter.isEmpty()) null else {
+        rememberBackgroundInventorySearch(filter, catalog) { checkActive ->
+            catalog.indices.filter { index ->
+                checkActive()
+                catalog[index].path.joinToString("/").contains(filter, ignoreCase = true)
+            }
+        } ?: return
+    }
+    val count = matches?.size ?: catalog.size
+    if (count == 0) Text("No matching paths. Other files remain selected.")
     val start = page * 12
-    for (position in start until minOf(start + 12, indices.size)) {
-        val index = indices[position]
+    for (position in start until minOf(start + 12, count)) {
+        val index = matches?.get(position) ?: position
         val entry = catalog[index]
         val included = source.included(index)
         val editable = enabled && (!included || source.selectedCount > 1)
@@ -66,11 +68,11 @@ private fun FileChoices(source: CreateTorrentSource, enabled: Boolean, change: (
             Text("Include only file ${index + 1}")
         }
     }
-    if (indices.size > 12) {
-        Text("Page ${page + 1} of ${(indices.size + 11) / 12}")
+    if (count > 12) {
+        Text("Page ${page + 1} of ${(count + 11) / 12}")
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton({ if (page > 0) page-- }, place, enabled = enabled && page > 0) { Text("Previous paths") }
-            OutlinedButton({ if ((page + 1) * 12 < indices.size) page++ }, place, enabled = enabled && start + 12 < indices.size) { Text("Next paths") }
+            OutlinedButton({ if ((page + 1) * 12 < count) page++ }, place, enabled = enabled && start + 12 < count) { Text("Next paths") }
         }
     }
 }
