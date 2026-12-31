@@ -46,12 +46,14 @@ internal object LocalQueueCatalog {
             checkActive()
             when (filter) {
                 LocalQueueFilter.ALL -> true
-                LocalQueueFilter.RUNNING -> !item.stopped && item.state in setOf(
+                LocalQueueFilter.RUNNING -> !item.stopped && when (item.state) {
                     LocalTransferState.DOWNLOADING,
                     LocalTransferState.DOWNLOADING_METADATA,
                     LocalTransferState.CHECKING,
                     LocalTransferState.FINISHED,
-                    LocalTransferState.SEEDING)
+                    LocalTransferState.SEEDING -> true
+                    LocalTransferState.UNKNOWN -> false
+                }
                 LocalQueueFilter.STOPPED -> item.stopped
                 LocalQueueFilter.COMPLETE -> item.metadataKnown &&
                     item.wantedBytes > 0 && item.progressPpm >= 1_000_000
