@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.util.AtomicFile
 import io.github.gamesbyian.chunks.model.*
+import io.github.gamesbyian.chunks.storage.readChecksummedRecord
 import io.github.gamesbyian.chunks.storage.writeChecksummedRecord
 import java.io.*
 import java.security.MessageDigest
@@ -337,67 +338,66 @@ internal class MultiJobStore(root: File) {
     fun current(token: Any) = token === revision
 
     fun read(): List<MultiJobTask> = synchronized(lock) {
-        val data = try { file.readFully() } catch (missing: FileNotFoundException) {
+        try {
+            file.readChecksummedRecord(::readTasks).first
+        } catch (missing: FileNotFoundException) {
             if (file.baseFile.exists()) throw missing
-            return@synchronized emptyList()
+            emptyList()
         }
-        require(data.size >= 32)
-        val payloadSize = data.size - 32
-        val digest = MessageDigest.getInstance("SHA-256").apply { update(data, 0, payloadSize) }.digest()
-        require(digest.indices.all { digest[it] == data[payloadSize + it] })
-        DataInputStream(data.inputStream(0, payloadSize)).use { input ->
-            val version = input.readInt().also { require(it in 1..10) }
-            List(input.readInt().also { require(it in 0..100) }) {
-                val id = UUID.fromString(input.readUTF())
-                val title = input.readUTF()
-                val next = input.readUTF()
-                val marked = input.readBoolean()
-                val jobs = List(input.readInt().also { require(it in 1..500) }) {
-                    val key = UnifiedTransferKey.restore(EnvironmentId(input.readUTF()), input.readUTF())
-                    TaskJob(key, input.readUTF(), input.readLong().takeUnless { it == -1L }, version >= 4 && input.readBoolean(),
-                        if (version >= 9) input.readLong().takeUnless { it == -1L } else null,
-                        version >= 9 && input.readBoolean(),
-                        if (version < 10) emptyMap() else buildMap {
-                            repeat(input.readUnsignedByte()) {
-                                require(put(TaskEvidence.valueOf(input.readUTF()),
-                                    TaskResult(input.readBoolean(), input.readLong().takeUnless { it == -1L })) == null)
-                            }
-                        })
-                }
-                if (version == 1) MultiJobTask(title, next, jobs, id, marked, createdAt = null)
-                else {
-                    val archived = input.readBoolean()
-                    val created = input.readLong().takeUnless { it == -1L }
-                    val updated = input.readLong().takeUnless { it == -1L }
-                    val checkpoint = if (!input.readBoolean()) null else TaskCheckpoint(
-                        input.readInt(), input.readLong(), TaskCheckpoint.Phase.valueOf(input.readUTF()),
-                        input.readInt().takeUnless { it == -1 }, input.readUTF().ifEmpty { null })
-                    val steps = if (version < 3) emptyList() else List(input.readInt().also { require(it in 0..32) }) {
-                        val owner = jobs[input.readInt().also { require(it in jobs.indices) }]
-                        ManualMilestone(owner.key, input.readUTF(), input.readBoolean(), UUID.fromString(input.readUTF()),
-                            input.readLong(), List(input.readInt().also { require(it in 0..16) }) {
-                                val state = if (version >= 6) ManualProgress.valueOf(input.readUTF())
-                                    else ManualProgress.legacy(input.readBoolean())
-                                state to input.readLong()
-                            })
-                    }
-                    val prior: Map<EnvironmentId, String> = if (version < 5) emptyMap() else buildMap {
-                        repeat(input.readInt().also { require(it in 0..500) }) {
-                            require(put(EnvironmentId(input.readUTF()), input.readUTF()) == null)
+    }
+
+    private fun readTasks(input: DataInputStream): List<MultiJobTask> {
+        val version = input.readInt().also { require(it in 1..10) }
+        return List(input.readInt().also { require(it in 0..100) }) {
+            val id = UUID.fromString(input.readUTF())
+            val title = input.readUTF()
+            val next = input.readUTF()
+            val marked = input.readBoolean()
+            val jobs = List(input.readInt().also { require(it in 1..500) }) {
+                val key = UnifiedTransferKey.restore(EnvironmentId(input.readUTF()), input.readUTF())
+                TaskJob(key, input.readUTF(), input.readLong().takeUnless { it == -1L }, version >= 4 && input.readBoolean(),
+                    if (version >= 9) input.readLong().takeUnless { it == -1L } else null,
+                    version >= 9 && input.readBoolean(),
+                    if (version < 10) emptyMap() else buildMap {
+                        repeat(input.readUnsignedByte()) {
+                            require(put(TaskEvidence.valueOf(input.readUTF()),
+                                TaskResult(input.readBoolean(), input.readLong().takeUnless { it == -1L })) == null)
                         }
-                    }
-                    MultiJobTask(title, next, jobs, id, marked, checkpoint, archived, created, updated, steps, prior,
-                        paused = version >= 7 && input.readUnsignedByte().also { require(it in 0..1) } == 1,
-                        decision = if (version < 8) null else when (input.readUnsignedByte()) {
-                            0 -> null
-                            1 -> TaskDecision(UUID.fromString(input.readUTF()), input.readUTF(),
-                                input.readLong(), ManualProgress.valueOf(input.readUTF()))
-                            else -> error("Invalid decision flag")
+                    })
+            }
+            if (version == 1) MultiJobTask(title, next, jobs, id, marked, createdAt = null)
+            else {
+                val archived = input.readBoolean()
+                val created = input.readLong().takeUnless { it == -1L }
+                val updated = input.readLong().takeUnless { it == -1L }
+                val checkpoint = if (!input.readBoolean()) null else TaskCheckpoint(
+                    input.readInt(), input.readLong(), TaskCheckpoint.Phase.valueOf(input.readUTF()),
+                    input.readInt().takeUnless { it == -1 }, input.readUTF().ifEmpty { null })
+                val steps = if (version < 3) emptyList() else List(input.readInt().also { require(it in 0..32) }) {
+                    val owner = jobs[input.readInt().also { require(it in jobs.indices) }]
+                    ManualMilestone(owner.key, input.readUTF(), input.readBoolean(), UUID.fromString(input.readUTF()),
+                        input.readLong(), List(input.readInt().also { require(it in 0..16) }) {
+                            val state = if (version >= 6) ManualProgress.valueOf(input.readUTF())
+                                else ManualProgress.legacy(input.readBoolean())
+                            state to input.readLong()
                         })
                 }
-            }.also { tasks ->
-                require(input.read() == -1 && tasks.distinctBy { it.id }.size == tasks.size)
+                val prior: Map<EnvironmentId, String> = if (version < 5) emptyMap() else buildMap {
+                    repeat(input.readInt().also { require(it in 0..500) }) {
+                        require(put(EnvironmentId(input.readUTF()), input.readUTF()) == null)
+                    }
+                }
+                MultiJobTask(title, next, jobs, id, marked, checkpoint, archived, created, updated, steps, prior,
+                    paused = version >= 7 && input.readUnsignedByte().also { require(it in 0..1) } == 1,
+                    decision = if (version < 8) null else when (input.readUnsignedByte()) {
+                        0 -> null
+                        1 -> TaskDecision(UUID.fromString(input.readUTF()), input.readUTF(),
+                            input.readLong(), ManualProgress.valueOf(input.readUTF()))
+                        else -> error("Invalid decision flag")
+                    })
             }
+        }.also { tasks ->
+            require(tasks.distinctBy { it.id }.size == tasks.size)
         }
     }
 

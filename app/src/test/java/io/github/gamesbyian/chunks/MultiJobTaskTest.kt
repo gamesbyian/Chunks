@@ -118,8 +118,14 @@ class MultiJobTaskTest {
         assertThrows(IllegalStateException::class.java) { store.save(tasks, emptyList()) }
         assertEquals(edited, store.read())
         val file = File(root, "multi-job-tasks")
+        val record = file.readBytes()
         file.appendBytes(byteArrayOf(1))
         assertThrows(IllegalArgumentException::class.java) { store.save(emptyList(), tasks) }
+        file.writeBytes(record.copyOf(record.size - 1))
+        assertThrows(java.io.EOFException::class.java) { store.read() }
+        record[record.lastIndex] = (record.last().toInt() xor 1).toByte()
+        file.writeBytes(record)
+        assertThrows(IllegalArgumentException::class.java) { store.read() }
     }
 
     @Test fun requiresEveryOwnerAndExactLiveJob() {
