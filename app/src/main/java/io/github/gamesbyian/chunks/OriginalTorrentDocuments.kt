@@ -4,9 +4,9 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
+import io.github.gamesbyian.chunks.storage.openableDocumentName
 import java.io.FileNotFoundException
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -53,9 +53,7 @@ internal object OriginalTorrentDocuments {
 
     /** Display name only, for the confirmation; never logged or persisted. */
     fun displayName(resolver: ContentResolver, document: Uri): String = try {
-        resolver.query(document, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
+        resolver.openableDocumentName(document)
     } catch (_: Exception) { null }?.takeIf { it.isNotBlank() }?.take(160) ?: "this .torrent file"
 
     /**

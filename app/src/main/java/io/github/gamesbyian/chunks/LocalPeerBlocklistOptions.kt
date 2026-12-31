@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks
 
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +26,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.storage.openableDocumentName
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +47,7 @@ internal class EngineLocalBlocklistPort(private val context: android.content.Con
     override fun review(uri: Uri): LocalPeerBlocklists.Review {
         val resolver = context.contentResolver
         val name = try {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getString(0) else null
-            }
+            resolver.openableDocumentName(uri)
         } catch (_: Exception) { null } ?: "Chosen file"
         val input = resolver.openInputStream(uri) ?: return LocalPeerBlocklists.Review.Refused("The file could not be opened.")
         return LocalPeerBlocklists.review(name, input, System.currentTimeMillis())

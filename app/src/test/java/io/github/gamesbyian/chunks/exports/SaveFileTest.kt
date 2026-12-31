@@ -78,6 +78,17 @@ class SaveFileTest {
         assertNotNull(SaveFile.write(resolver, Uri.fromFile(fresh), bytes))
     }
 
+    @Test fun providerSizeIsReadByNameBeforeWritingAnEmptyStream() {
+        val file = temp.newFile("reported-nonempty")
+        provider.metadata = {
+            android.database.MatrixCursor(arrayOf("extra", android.provider.OpenableColumns.SIZE)).apply {
+                addRow(arrayOf(0, 7L))
+            }
+        }
+        assertNotNull(SaveFile.write(resolver, uri(file), bytes))
+        assertEquals(0L, file.length())
+    }
+
     @Test fun aChangedTruncatedOrLongerReadbackIsNeverReportedSaved() {
         val original = ByteArray(20_000) { it.toByte() }
         val mismatches = listOf(
