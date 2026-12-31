@@ -1074,102 +1074,18 @@ internal fun ChunksApp(
     // remote attempt's status. An alias never authorizes a server operation.
     val activeAddDisplayName = compactUniversalAddTargetLabels(
         activeAddRemoteName, otherSavedAddTargets).first
-    // Smart Routing: read the persisted policy off the composition thread
-    // whenever Add is shown; suggest from the reviewed source's own names.
-    val routingAddVisible = section == Section.ADD_CHOOSE
-    var routingPolicy by remember(routingAddVisible) {
-        mutableStateOf<io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Policy?>(null)
-    }
-    LaunchedEffect(routingAddVisible) {
-        if (!routingAddVisible) return@LaunchedEffect
-        routingPolicy = withContext(Dispatchers.IO) {
-            (runCatching { io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore(context).read() }.getOrNull()
-                as? io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Read.Ready)?.policy
-        }
-    }
-    // A configuration change must not let routing override the person's
-    // exact client selection for the same retained source.
-    var routingAutoAppliedFor by retainedAddOwner.routingAutoAppliedFor
-    var routingPersonChoiceFor by retainedAddOwner.routingPersonChoiceFor
     val connectedRTorrentId = io.github.gamesbyian.chunks.model.EnvironmentSnapshots
         .serverIdOfAliasScope(aliasScope)?.value?.takeIf { server != null && verifiedAddRemoteScope != null }
-    // A retained file is evidence only while it is the active source.
-    // rTorrent can explicitly reselect its reviewed file over the same text.
-    val preparingRemoteSource = addTargetIsAuthenticated && remoteHandoff() != null
-    val routingRemoteReview = if (addTargetIsAuthenticated && !preparingRemoteSource)
-        remoteAddSessions.forAccount(aliasScope) else null
-    val routingSource = AddRouting.source(
-        preparingRemoteSource = preparingRemoteSource,
-        addTargetIsAuthenticated = addTargetIsAuthenticated,
-        remoteReviewedFile = routingRemoteReview?.selectedTorrent,
-        remoteFileStillCurrent = routingRemoteReview?.let {
-            it.useFile && it.selectedBytes != null && it.textAtFileSelection == magnet
-        } == true,
-        draftBlank = magnet.isBlank(),
-        localReviewedFile = localReviewedTorrent.value?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)
-    val routingText = magnet.takeUnless { preparingRemoteSource || routingSource != null }.orEmpty()
-    val (routingMagnetHash, routingMagnetName, routingHosts) = remember(routingText) {
-        val parsed = MagnetDraftCheck.inspect(routingText) as? MagnetDraftCheck.Valid
-        Triple(parsed?.infoHash, parsed?.displayName, parsed?.let {
-            io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetTrackerHosts(it.normalized)
-        })
-    }
-    // Capability-aware candidacy: each protocol client's own live session,
-    // read off the main thread only while Add is shown and routing is on.
-    val routingEnabled = routingAddVisible && routingPolicy?.enabled == true
-    val localRoutingPlace = rememberLocalRoutingPlace(routingEnabled, localAddPlace.value)
-    val routingSessions = rememberAddRoutingSessions(routingEnabled, combinedProtocolProfiles)
-    val routingRTorrent = server.takeIf { connectedRTorrentId != null && !stale }
-    val routingRTorrentPlace = rememberRTorrentRoutingDefault(routingEnabled, routingRTorrent)
-    val routingResult = remember(routingPolicy, routingSource, routingMagnetHash, routingMagnetName, connectedRTorrentId,
-        combinedProtocolProfiles, activeAddRemoteName, routingSessions, routingRTorrent, routingRTorrentPlace,
-        localAddStart.value, addAliasDraft.value, localRoutingPlace, routingHosts) {
-        val candidates = AddRouting.candidates(
-            connectedRTorrentId = connectedRTorrentId, rTorrentLabel = activeAddRemoteName,
-            rTorrentLive = routingRTorrent != null, rTorrentPlaceKnown = routingRTorrentPlace != null,
-            protocolProfiles = combinedProtocolProfiles, protocolSessions = routingSessions,
-            magnetSource = routingSource == null, startNow = localAddStart.value, localPlaceKnown = localRoutingPlace)
-        io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.evaluate(routingPolicy,
-            routingSource?.name ?: routingMagnetName,
-            routingSource?.let { source ->
-                if (source.files.isEmpty() && source.fileCount == 1) listOf(source.name)
-                else source.files.filterNot { it.padding }.map { it.path }
-            }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts ?: routingHosts, sizeBytes = routingSource?.sizeBytes,
-            sourcePresent = routingSource != null || routingMagnetHash != null, displayName = addAliasDraft.value,
-            privateTorrent = routingSource?.isPrivate)
-    }
-    val routingSuggestion = (routingResult as?
-        io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.Result.Suggested)?.suggestion
-    // The one handler for using a suggestion: the person's tap on the chip, or
-    // the explicit opt-in pre-selection below. A target choice is a draft edit.
-    fun useRoutingSuggestion() {
-        when (val target = AddRouting.targetFor(routingSuggestion?.environmentId, connectedRTorrentId,
-            combinedProtocolProfiles, protocolAddAttempt.busy, protocolAddAttempt.profileId)) {
-            null -> Unit
-            AddRouting.Target.Local -> selectLocalAddTarget()
-            AddRouting.Target.AuthenticatedRTorrent -> selectAuthenticatedAddTarget()
-            is AddRouting.Target.Protocol -> {
-                addDestination = UniversalAddRouteTarget.Protocol(target.profileId)
-                section = Section.ADD_CHOOSE
-            }
+    val routingUi = rememberRootAddRoutingUi(
+        retainedAddOwner, section, localSnapshotAddReview, addTargetUnavailable,
+        addChoicesEnabled, addTargetIsAuthenticated, connectedRTorrentId,
+        combinedProtocolProfiles, activeAddRemoteName, server, stale, aliasScope,
+        localAddPlace.value, localAddStart.value, ::selectLocalAddTarget, ::selectAuthenticatedAddTarget,
+        selectProtocolTarget = { id ->
+            addDestination = UniversalAddRouteTarget.Protocol(id)
+            section = Section.ADD_CHOOSE
         }
-    }
-    val routingSourceKey = routingSource?.routingKey() ?: routingMagnetHash
-    val routingSuggestionIsSelected = AddRouting.isSelected(routingSuggestion?.environmentId,
-        addProtocolTargetId, addTargetIsAuthenticated, connectedRTorrentId,
-        localSelected = addDestination == UniversalAddRouteTarget.Local)
-    LaunchedEffect(routingSuggestion?.environmentId, routingSourceKey, routingPolicy?.autoSelect,
-        section, localSnapshotAddReview, addTargetUnavailable) {
-        if (section != Section.ADD_CHOOSE || localSnapshotAddReview || addTargetUnavailable)
-            return@LaunchedEffect
-        if (io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.shouldPreselect(
-                routingPolicy, routingSuggestion, routingSourceKey, routingAutoAppliedFor, routingPersonChoiceFor,
-                routingSuggestionIsSelected,
-                addInFlight = protocolAddAttempt.busy || !addChoicesEnabled)) {
-            routingAutoAppliedFor = routingSourceKey
-            useRoutingSuggestion()
-        }
-    }
+    )
     fun selectSavedRTorrentForm(profile: RememberedRemoteProfileRoster.Profile) {
         // Explicitly choosing another saved account abandons an
         // older Add-return promise. Re-selecting the same account
@@ -1393,18 +1309,18 @@ internal fun ChunksApp(
                 pendingSharedMagnet = null
                 sharedTorrentError = null
             },
-            onLocal = { routingPersonChoiceFor = routingSourceKey; selectLocalAddTarget() },
-            onAuthenticatedRemote = { routingPersonChoiceFor = routingSourceKey; selectAuthenticatedAddTarget() },
+            onLocal = { routingUi.recordPersonChoice(); selectLocalAddTarget() },
+            onAuthenticatedRemote = { routingUi.recordPersonChoice(); selectAuthenticatedAddTarget() },
             protocolDestinations = protocolAddDestinations(combinedProtocolProfiles),
-            routingSuggestion = routingSuggestion?.let { it.label to it.basis },
-            routingSuggestionSelected = routingSuggestionIsSelected,
-            onUseRoutingSuggestion = { useRoutingSuggestion() },
+            routingSuggestion = routingUi.suggestion,
+            routingSuggestionSelected = routingUi.selected,
+            onUseRoutingSuggestion = routingUi.useSuggestion,
             selectedProtocolId = addProtocolTargetId,
             chosenSavedId = chosenAddProfile?.id?.takeIf { !addTargetIsAuthenticated },
             localSelected = addDestination == UniversalAddRouteTarget.Local,
             showDraftOptions = !addTargetUnavailable,
             onProtocol = { id ->
-                routingPersonChoiceFor = routingSourceKey
+                routingUi.recordPersonChoice()
                 if (!protocolAddAttempt.busy || protocolAddAttempt.profileId == id) {
                     addDestination = UniversalAddRouteTarget.Protocol(id)
                     section = Section.ADD_CHOOSE
@@ -1413,7 +1329,7 @@ internal fun ChunksApp(
             onConnectSaved = { requested ->
                 val profile = savedProfiles.firstOrNull { it.id == requested }
                 if (profile != null && !loading) {
-                    routingPersonChoiceFor = routingSourceKey
+                    routingUi.recordPersonChoice()
                     val requestedScope = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)
                     if (server != null && aliasScope == requestedScope) {
                         // The current authenticated profile already owns the
@@ -1608,7 +1524,7 @@ internal fun ChunksApp(
                     else LocalMoveServer(aliasScope) { hash ->
                         TransferMoveObservations.server(connectedRemote, hash)
                     },
-                lateCopyTargets = if (pane != LocalPane.ADD || routingPolicy?.enabled != true) emptyList() else
+                lateCopyTargets = if (pane != LocalPane.ADD || !routingUi.policyEnabled) emptyList() else
                     savedConnections.lateProtocolCopyTargets(combinedProtocolProfiles) + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
                     else ProtocolMoveTarget(connectedRTorrentId, "rTorrent", connectionWitness = connectedRemote,
                         ownerCurrent = { server === connectedRemote }) {
@@ -2950,6 +2866,145 @@ internal fun ChunksApp(
             activeDestination = footerDestinationForVisibleScreen(section.name, server != null, screensBehind.lastOrNull()?.name)
         )
     }
+}
+
+/** Read-only projection of the existing Add routing owner, with its narrow selection callbacks.
+ * Keep routing observation and Compose's inline remember machinery outside the oversized
+ * ChunksApp method. No new persisted state or authority is introduced. */
+private class RootAddRoutingUi(
+    val suggestion: Pair<String, String>?,
+    val selected: Boolean,
+    val policyEnabled: Boolean,
+    val useSuggestion: () -> Unit,
+    val recordPersonChoice: () -> Unit
+)
+
+@Composable
+private fun rememberRootAddRoutingUi(
+    retainedAddOwner: LocalAddAttemptOwner,
+    section: Section,
+    localSnapshotAddReview: Boolean,
+    addTargetUnavailable: Boolean,
+    addChoicesEnabled: Boolean,
+    addTargetIsAuthenticated: Boolean,
+    connectedRTorrentId: String?,
+    combinedProtocolProfiles: List<CombinedReadOnlyProtocolProfile>,
+    activeAddRemoteName: String?,
+    server: RTorrentRemote?,
+    stale: Boolean,
+    aliasScope: String,
+    localAddPlace: String?,
+    localAddStart: Boolean,
+    selectLocalAddTarget: () -> Unit,
+    selectAuthenticatedAddTarget: () -> Unit,
+    selectProtocolTarget: (String) -> Unit
+): RootAddRoutingUi {
+    // Smart Routing: read the persisted policy off the composition thread
+    // whenever Add is shown; suggest from the reviewed source's own names.
+    val context = LocalContext.current
+    val addDestination = retainedAddOwner.addDestination.value
+    val addProtocolTargetId = (addDestination as? UniversalAddRouteTarget.Protocol)?.profileId
+    val protocolAddAttempt = retainedAddOwner.protocolAttempt
+    val remoteAddSessions = retainedAddOwner.remoteSessions
+    val magnet = retainedAddOwner.sourceDraft.value
+    val localReviewedTorrent = retainedAddOwner.reviewedTorrent
+    val addAliasDraft = retainedAddOwner.aliasDraft
+    val routingAddVisible = section == Section.ADD_CHOOSE
+    var routingPolicy by remember(routingAddVisible) {
+        mutableStateOf<io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Policy?>(null)
+    }
+    LaunchedEffect(routingAddVisible) {
+        if (!routingAddVisible) return@LaunchedEffect
+        routingPolicy = withContext(Dispatchers.IO) {
+            (runCatching { io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore(context).read() }.getOrNull()
+                as? io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Read.Ready)?.policy
+        }
+    }
+    // A configuration change must not let routing override the person's
+    // exact client selection for the same retained source.
+    var routingAutoAppliedFor by retainedAddOwner.routingAutoAppliedFor
+    var routingPersonChoiceFor by retainedAddOwner.routingPersonChoiceFor
+    // A retained file is evidence only while it is the active source.
+    // rTorrent can explicitly reselect its reviewed file over the same text.
+    val preparingRemoteSource = addTargetIsAuthenticated && retainedAddOwner.remoteHandoff != null
+    val routingRemoteReview = if (addTargetIsAuthenticated && !preparingRemoteSource)
+        remoteAddSessions.forAccount(aliasScope) else null
+    val routingSource = AddRouting.source(
+        preparingRemoteSource = preparingRemoteSource,
+        addTargetIsAuthenticated = addTargetIsAuthenticated,
+        remoteReviewedFile = routingRemoteReview?.selectedTorrent,
+        remoteFileStillCurrent = routingRemoteReview?.let {
+            it.useFile && it.selectedBytes != null && it.textAtFileSelection == magnet
+        } == true,
+        draftBlank = magnet.isBlank(),
+        localReviewedFile = localReviewedTorrent.value?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)
+    val routingText = magnet.takeUnless { preparingRemoteSource || routingSource != null }.orEmpty()
+    val (routingMagnetHash, routingMagnetName, routingHosts) = remember(routingText) {
+        val parsed = MagnetDraftCheck.inspect(routingText) as? MagnetDraftCheck.Valid
+        Triple(parsed?.infoHash, parsed?.displayName, parsed?.let {
+            io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetTrackerHosts(it.normalized)
+        })
+    }
+    // Capability-aware candidacy: each protocol client's own live session,
+    // read off the main thread only while Add is shown and routing is on.
+    val routingEnabled = routingAddVisible && routingPolicy?.enabled == true
+    val localRoutingPlace = rememberLocalRoutingPlace(routingEnabled, localAddPlace)
+    val routingSessions = rememberAddRoutingSessions(routingEnabled, combinedProtocolProfiles)
+    val routingRTorrent = server.takeIf { connectedRTorrentId != null && !stale }
+    val routingRTorrentPlace = rememberRTorrentRoutingDefault(routingEnabled, routingRTorrent)
+    val routingResult = remember(routingPolicy, routingSource, routingMagnetHash, routingMagnetName, connectedRTorrentId,
+        combinedProtocolProfiles, activeAddRemoteName, routingSessions, routingRTorrent, routingRTorrentPlace,
+        localAddStart, addAliasDraft.value, localRoutingPlace, routingHosts) {
+        val candidates = AddRouting.candidates(
+            connectedRTorrentId = connectedRTorrentId, rTorrentLabel = activeAddRemoteName,
+            rTorrentLive = routingRTorrent != null, rTorrentPlaceKnown = routingRTorrentPlace != null,
+            protocolProfiles = combinedProtocolProfiles, protocolSessions = routingSessions,
+            magnetSource = routingSource == null, startNow = localAddStart, localPlaceKnown = localRoutingPlace)
+        io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.evaluate(routingPolicy,
+            routingSource?.name ?: routingMagnetName,
+            routingSource?.let { source ->
+                if (source.files.isEmpty() && source.fileCount == 1) listOf(source.name)
+                else source.files.filterNot { it.padding }.map { it.path }
+            }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts ?: routingHosts, sizeBytes = routingSource?.sizeBytes,
+            sourcePresent = routingSource != null || routingMagnetHash != null, displayName = addAliasDraft.value,
+            privateTorrent = routingSource?.isPrivate)
+    }
+    val routingSuggestion = (routingResult as?
+        io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.Result.Suggested)?.suggestion
+    // The one handler for using a suggestion: the person's tap on the chip, or
+    // the explicit opt-in pre-selection below. A target choice is a draft edit.
+    fun useRoutingSuggestion() {
+        when (val target = AddRouting.targetFor(routingSuggestion?.environmentId, connectedRTorrentId,
+            combinedProtocolProfiles, protocolAddAttempt.busy, protocolAddAttempt.profileId)) {
+            null -> Unit
+            AddRouting.Target.Local -> selectLocalAddTarget()
+            AddRouting.Target.AuthenticatedRTorrent -> selectAuthenticatedAddTarget()
+            is AddRouting.Target.Protocol -> {
+                selectProtocolTarget(target.profileId)
+            }
+        }
+    }
+    val routingSourceKey = routingSource?.routingKey() ?: routingMagnetHash
+    val routingSuggestionIsSelected = AddRouting.isSelected(routingSuggestion?.environmentId,
+        addProtocolTargetId, addTargetIsAuthenticated, connectedRTorrentId,
+        localSelected = addDestination == UniversalAddRouteTarget.Local)
+    LaunchedEffect(routingSuggestion?.environmentId, routingSourceKey, routingPolicy?.autoSelect,
+        section, localSnapshotAddReview, addTargetUnavailable) {
+        if (section != Section.ADD_CHOOSE || localSnapshotAddReview || addTargetUnavailable)
+            return@LaunchedEffect
+        if (io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.shouldPreselect(
+                routingPolicy, routingSuggestion, routingSourceKey, routingAutoAppliedFor, routingPersonChoiceFor,
+                routingSuggestionIsSelected,
+                addInFlight = protocolAddAttempt.busy || !addChoicesEnabled)) {
+            routingAutoAppliedFor = routingSourceKey
+            useRoutingSuggestion()
+        }
+    }
+    return RootAddRoutingUi(
+        routingSuggestion?.let { it.label to it.basis }, routingSuggestionIsSelected,
+        routingPolicy?.enabled == true, ::useRoutingSuggestion,
+        { routingPersonChoiceFor = routingSourceKey }
+    )
 }
 
 internal fun readableFailure(failure: Exception): String = when (failure) {
