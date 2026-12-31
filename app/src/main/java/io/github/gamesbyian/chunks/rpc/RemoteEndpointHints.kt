@@ -6,15 +6,6 @@ import java.net.URI
 object RemoteEndpointHints {
     private val rutorrentRoot = Regex("(?i)/rutorrent[0-9]{0,3}$")
 
-    private val ambiguousPathEscape =
-        Regex("(?i)%(?:25)*(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)")
-    private val dotTraversalSegment =
-        Regex("(?i)(?:^|/)(?:\\.|%(?:25)*2e){1,2}(?:/|$)")
-
-    /** A reverse proxy may decode the raw path repeatedly before selecting an account mount. */
-    internal fun stableMountPath(rawPath: String): Boolean =
-        !ambiguousPathEscape.containsMatchIn(rawPath) && !dotTraversalSegment.containsMatchIn(rawPath)
-
     fun rpcAddress(input: String): String {
         // URI parsing errors embed the original input, which may contain a
         // pasted token or password. Refuse with a fixed, nonsecret message.
@@ -43,3 +34,12 @@ object RemoteEndpointHints {
         return URI.create("${uri.scheme.lowercase()}://${uri.rawAuthority}$mapped").toASCIIString()
     }
 }
+
+private val ambiguousPathEscape =
+    Regex("(?i)%(?:25)*(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)")
+private val dotTraversalSegment =
+    Regex("(?i)(?:^|/)(?:\\.|%(?:25)*2e){1,2}(?:/|$)")
+
+/** A reverse proxy may decode the raw path repeatedly before selecting an account mount. */
+internal fun stableRemoteMountPath(rawPath: String): Boolean =
+    !ambiguousPathEscape.containsMatchIn(rawPath) && !dotTraversalSegment.containsMatchIn(rawPath)

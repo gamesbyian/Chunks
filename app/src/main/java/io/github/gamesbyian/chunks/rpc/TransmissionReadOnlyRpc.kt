@@ -279,8 +279,6 @@ internal class TransmissionReadOnlyRpc(
     internal companion object {
         const val MAX_BODY = ClientJsonPost.FILE_SEARCH_REPLY_MAX
         val HASH = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
-        val ESCAPED_SEPARATOR = Regex("(?i)%(?:25)*(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)")
-        val DOT_SEGMENT = Regex("(?i)(?:^|/)(?:\\.|%(?:25)*2e){1,2}(?:/|$)")
 
         fun validateEndpoint(raw: String): URI {
             val uri = try { URI(raw) } catch (_: Exception) {
@@ -296,8 +294,7 @@ internal class TransmissionReadOnlyRpc(
             require(!uri.host.isNullOrEmpty() && uri.userInfo == null &&
                 uri.rawQuery == null && uri.rawFragment == null &&
                 path.startsWith("/") && path.length in 2..2048 &&
-                !ESCAPED_SEPARATOR.containsMatchIn(path) &&
-                !DOT_SEGMENT.containsMatchIn(path)) {
+                stableRemoteMountPath(path)) {
                 "Invalid or ambiguous Transmission RPC endpoint"
             }
             return uri

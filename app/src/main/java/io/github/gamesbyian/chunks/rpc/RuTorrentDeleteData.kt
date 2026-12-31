@@ -9,18 +9,12 @@ internal object RuTorrentDeleteData {
     // authenticated tenant prefix and numbered instance; never guess another
     // mount or fall back to a primary instance for a destructive operation.
     private val mount = Regex("^/(?:[^/]+/)*rutorrent[0-9]{0,3}/plugins/httprpc/action\\.php$")
-    private val encodedSeparatorOrControl =
-        Regex("(?i)%(?:25)*(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)")
-    private val traversalSegment =
-        Regex("(?i)(?:^|/)(?:\\.|%(?:25)*2e){1,2}(?:/|$)")
-
     fun endpoint(rpc: URI): URI? {
         val raw = rpc.rawPath.orEmpty()
         if (raw.length !in 1..2048 || !mount.matches(raw) ||
             rpc.host.isNullOrBlank() || rpc.rawUserInfo != null ||
             rpc.rawQuery != null || rpc.rawFragment != null ||
-            raw.contains("//") || encodedSeparatorOrControl.containsMatchIn(raw) ||
-            traversalSegment.containsMatchIn(raw)) return null
+            raw.contains("//") || !stableRemoteMountPath(raw)) return null
         // Preserve the raw spelling, including harmless encoded tenant names.
         // Rebuilding with URI's component constructor would double-encode %20.
         val path = raw.removeSuffix("httprpc/action.php") + "erasedata/action.php"
