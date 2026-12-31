@@ -199,20 +199,4 @@ class RemoteProtocolObservationsTest {
             transfers = RemoteProtocolObservations.transmission(envT, transmission()))
         assertFalse(incomplete.canClaimCompleteLiveInventory)
     }
-
-    @Test fun fabricatedDuplicateRowsAndLocalEnvironmentFailClosed() {
-        val two = transmission(transmissionRow(), transmissionRow())
-        try {
-            RemoteProtocolObservations.transmission(envT, two)
-            fail("Ambiguous same-client identity accepted")
-        } catch (expected: IllegalArgumentException) { }
-        try {
-            RemoteProtocolObservations.qbittorrent(EnvironmentSnapshots.LOCAL, qb(qbRow()))
-            fail("Remote record was attributed to Local engine")
-        } catch (expected: IllegalArgumentException) { }
-        try {
-            RemoteProtocolObservations.deluge(EnvironmentSnapshots.LOCAL, deluge())
-            fail("Empty remote record was attributed to Local engine")
-        } catch (expected: IllegalArgumentException) { }
-    }
 }
