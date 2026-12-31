@@ -29,9 +29,10 @@ internal fun rememberCollectionMemberships(
         TransferCollectionStore.membershipRevision.collectLatest {
             result.value = withContext(Dispatchers.IO) {
                 val worker = currentCoroutineContext()
+                val inventory = store.inventory()
                 identities.associateWith { identity ->
                     worker.ensureActive()
-                    store.forTransfer(scope, identity)
+                    inventory.forTransfer(scope, identity)
                 }
             }
         }

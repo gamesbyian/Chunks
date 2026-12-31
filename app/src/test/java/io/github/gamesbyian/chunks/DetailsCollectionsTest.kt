@@ -89,6 +89,18 @@ class DetailsCollectionsTest {
         }
     }
 
+    @Test fun anInventoryProjectsOnePreferenceObservationAcrossAnEdit() {
+        val store = TransferCollectionStore(context)
+        val local = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        assertTrue(store.add(serverScope, hash, "Remote"))
+        assertTrue(store.add(local, hash, "Device"))
+        val earlier = store.inventory()
+        assertTrue(store.add(serverScope, hash, "New"))
+        assertEquals(listOf("Remote"), earlier.forTransfer(serverScope, hash))
+        assertEquals(listOf("Device"), earlier.forTransfer(local, hash))
+        assertEquals(listOf("New", "Remote"), store.inventory().forTransfer(serverScope, hash))
+    }
+
     @Test fun saveReplacesTheReviewedSetOnlyWhenEveryChangeIsValidAndAuthorized() {
         val store = TransferCollectionStore(context)
         assertTrue(store.add(serverScope, hash, "Old name"))
