@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.ClockMinute
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +31,7 @@ private val touch = Modifier.heightIn(min = 48.dp)
 internal fun rTorrentDailyLimitsLines(window: Window): List<String> {
     fun rate(kib: Long) = if (kib == 0L) "unlimited" else "$kib KiB/s"
     fun rates(value: Rates) = "Download ${rate(value.downKiB)} · Upload ${rate(value.upKiB)}"
-    return listOf("From ${scheduleTime(window.from)} · ${rates(window.during)}", "From ${scheduleTime(window.to)} · ${rates(window.after)}")
+    return listOf("From ${ClockMinute.format(window.from)} · ${rates(window.during)}", "From ${ClockMinute.format(window.to)} · ${rates(window.after)}")
 }
 
 /**
@@ -115,8 +116,8 @@ private fun RTorrentDailyLimitsReview(text: String, cancel: () -> Unit, apply: (
 @Composable
 private fun RTorrentDailyLimitsEdit(label: String, existing: Window?, cancel: () -> Unit, apply: (Window) -> Unit) {
     fun shown(kib: Long?) = kib?.takeIf { it > 0 }?.toString().orEmpty()
-    var from by remember { mutableStateOf(existing?.let { scheduleTime(it.from) }.orEmpty()) }
-    var to by remember { mutableStateOf(existing?.let { scheduleTime(it.to) }.orEmpty()) }
+    var from by remember { mutableStateOf(existing?.let { ClockMinute.format(it.from) }.orEmpty()) }
+    var to by remember { mutableStateOf(existing?.let { ClockMinute.format(it.to) }.orEmpty()) }
     var duringDown by remember { mutableStateOf(shown(existing?.during?.downKiB)) }
     var duringUp by remember { mutableStateOf(shown(existing?.during?.upKiB)) }
     var afterDown by remember { mutableStateOf(shown(existing?.after?.downKiB)) }
@@ -133,7 +134,7 @@ private fun RTorrentDailyLimitsEdit(label: String, existing: Window?, cancel: ()
         fun kib(text: String) = if (text.isEmpty()) 0L else text.toLongOrNull()?.takeIf { it > 0 }
         return Rates(kib(down) ?: return null, kib(up) ?: return null)
     }
-    val next = parseTime(from)?.let { start -> parseTime(to)?.let { end ->
+    val next = ClockMinute.parse(from.trim(), allowShortHour = true)?.let { start -> ClockMinute.parse(to.trim(), allowShortHour = true)?.let { end ->
         rates(duringDown, duringUp)?.let { during -> rates(afterDown, afterUp)?.let { Window(start, end, during, it) } } } }?.takeIf { it.valid }
     DailyField("First time (HH:MM, client time)", from, false) { from = it }
     DailyField("Download limit from then (KiB/s)", duringDown, true) { duringDown = it }

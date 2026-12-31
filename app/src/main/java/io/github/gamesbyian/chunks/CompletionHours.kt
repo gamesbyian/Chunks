@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.ClockMinute
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import java.time.LocalTime
@@ -14,12 +15,10 @@ internal data class CompletionHours(val start: LocalTime, val end: LocalTime) {
     override fun toString() = "$start-$end"
 
     companion object {
-        private val minute = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")
-        fun time(text: String): LocalTime? = text.takeIf(minute::matches)?.let { LocalTime.parse(it) }
         fun parse(text: String): CompletionHours? {
             if (text.length != 11 || text[5] != '-') return null
-            val from = time(text.take(5)) ?: return null
-            val until = time(text.takeLast(5)) ?: return null
+            val from = ClockMinute.localTime(text.take(5)) ?: return null
+            val until = ClockMinute.localTime(text.takeLast(5)) ?: return null
             return if (from == until) null else CompletionHours(from, until)
         }
     }

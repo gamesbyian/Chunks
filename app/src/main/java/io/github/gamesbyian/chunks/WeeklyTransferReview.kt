@@ -25,10 +25,10 @@ internal data class WeeklyTransferReview(
         require(day > handled)
         return copy(handled = day, history = (listOf(Decision(day, filter, requested)) + history).take(14))
     }
-    val until get() = java.time.LocalTime.ofSecondOfDay(lastMinute * 60L).toString()
+    val until get() = ClockMinute.format(lastMinute)
     init { require(days.isNotEmpty() && minimum in 1..500 && handled in -1L..(Long.MAX_VALUE / DAY)) }
     init { require(filter != UnifiedTransferFilter.ALL && startMinute in 0..1439) }
-    val time get() = java.time.LocalTime.ofSecondOfDay(startMinute * 60L).toString()
+    val time get() = ClockMinute.format(startMinute)
 
     fun matches(snapshot: EnvironmentTransferSnapshot, now: Long): Int? {
         val observed = freshLocalTime(snapshot, now) ?: return null

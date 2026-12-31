@@ -188,12 +188,10 @@ private fun WeeklyReviewEditor(before: WeeklyTransferReview?, busy: Boolean, can
         FilterChip(day in days, { days = if (day in days) days - day else days + day },
             label = { Text(day.name) }, modifier = button, enabled = !busy)
     }
-    val minute = time.takeIf { it.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")) }
-        ?.let { java.time.LocalTime.parse(it).toSecondOfDay() / 60 }
+    val minute = ClockMinute.parse(time)
     OutlinedTextField(time, { time = it.take(5) }, enabled = !busy, singleLine = true, isError = minute == null,
         label = { Text("From UTC time (HH:mm)") })
-    val last = end.takeIf { it.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")) }
-        ?.let { java.time.LocalTime.parse(it).toSecondOfDay() / 60 }?.takeIf { minute != null && it >= minute }
+    val last = ClockMinute.parse(end)?.takeIf { minute != null && it >= minute }
     OutlinedTextField(end, { end = it.take(5) }, enabled = !busy, singleLine = true, isError = last == null,
         label = { Text("Through UTC minute on the same day (HH:mm)") })
     Text("The last 14 decisions keep the date, filter and choice until replaced or the review is removed.")
