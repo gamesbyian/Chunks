@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.Bep52FileHasher
 import io.github.gamesbyian.chunks.model.sortedByNaturalPath
 import android.content.Context
 import android.content.Intent
@@ -609,7 +610,7 @@ internal object LocalCrossSeedComparison {
         var files = 0
             private set
 
-        private fun hasher() = v2?.let { io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder.V2FileHasher(it.pieceLength.toInt()) }
+        private fun hasher() = v2?.let { Bep52FileHasher(it.pieceLength.toInt()) }
 
         /** A wrong root is a mismatch. False when the definition does not describe this file. */
         private fun close(member: TorrentMetainfoFile): Boolean {
@@ -622,7 +623,7 @@ internal object LocalCrossSeedComparison {
         }
 
         private fun payload(buffer: ByteArray, count: Int, from: Int): Boolean {
-            root?.update(if (from == 0) buffer else buffer.copyOfRange(from, from + count), count)
+            root?.update(buffer, count, start = from)
             if (!pieces.pure) return pieces.accept(buffer, count, from)
             pieces.acceptV2Piece(count, true)
             return true
