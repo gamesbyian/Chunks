@@ -34,6 +34,18 @@ class RoutingHistoryTest {
         assertTrue(reopened.read().getOrThrow()!!.pendingNames.isEmpty())
     }
 
+    @Test fun oversizedEvidenceStaysUnreadableAndCannotBeReplacedByAnotherAttempt() {
+        val work = root.resolve("route-size-test").apply { mkdirs() }
+        val history = RoutingHistory(work, "source", "destination", hash)
+        assertNotNull(history.begin(RoutingHistory.Match.MANUAL))
+        val record = requireNotNull(work.listFiles()).single()
+        val oversized = ByteArray(16 * 1024 + 1) { 'x'.code.toByte() }
+        record.writeBytes(oversized)
+        assertTrue(history.review().unreadable)
+        assertNull(history.begin(RoutingHistory.Match.MANUAL))
+        assertArrayEquals(oversized, record.readBytes())
+    }
+
     @Test fun presentationOutcomeRemainsDirectionalAfterRecheckingAndRequiresVerifiedCopy() {
         val history = RoutingHistory(root, "one", "two", hash)
         for (art in io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt.values()) {
@@ -122,7 +134,10 @@ class RoutingHistoryTest {
         assertNull(reopened.begin(RoutingHistory.Match.AUTOMATIC))
         val manual = requireNotNull(reopened.begin(RoutingHistory.Match.MANUAL))
         assertTrue(history.settle(manual, RoutingHistory.Copy.REFUSED, null))
-        assertEquals(done, reopened.earlierAutomatic().getOrThrow())
+        val review = reopened.review()
+        assertFalse(review.unreadable)
+        assertEquals(manual.id, review.latest?.id)
+        assertEquals(done, review.earlierAutomatic)
         assertNull(RoutingHistory(root, "one", "two", hash).begin(RoutingHistory.Match.AUTOMATIC))
         assertNull(RoutingHistory.decode("1|${first.id}|1|MANUAL|REQUESTED|UNCHECKED|0").evidence)
     }
