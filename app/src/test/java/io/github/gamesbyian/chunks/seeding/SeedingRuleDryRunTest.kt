@@ -28,7 +28,7 @@ class SeedingRuleDryRunTest {
             "a" to SeedingController.Assignment(ratio2, SeedingResolution.Source.DEFAULT, null),
             "b" to SeedingController.Assignment(ratio1, SeedingResolution.Source.RULE, "new"),
             "c" to SeedingController.Assignment(null, null, null))
-        val r = SeedingRuleDryRun.evaluate(draft, listOf(club), "local", SeedingPolicy(), transfers) { frozen[it] }
+        val r = SeedingRuleDryRun.evaluate(draft, listOf(club), "local", transfers) { frozen[it] }
         assertEquals(SeedingRuleDryRun.Result(7, 1, 4, 4, 1, 1, 1, 1, emptyMap()), r)
         val text = SeedingRuleDryRun.describe(r, "This device").joinToString("\n")
         assertEquals("""
@@ -45,7 +45,7 @@ class SeedingRuleDryRunTest {
         val broad = rule("broad", "example.org", ratio2)
         val draftNew = rule("new", "tracker.example.org", ratio1)
         val t = listOf(facts("a", "tracker.example.org"), facts("b", "tracker.example.org"))
-        val appended = SeedingRuleDryRun.evaluate(draftNew, listOf(broad), "local", SeedingPolicy(), t) { null }
+        val appended = SeedingRuleDryRun.evaluate(draftNew, listOf(broad), "local", t) { null }
         assertEquals(mapOf("BROAD" to 2), appended.takenBy)
         assertEquals(0, appended.wouldApply)
         assertTrue(SeedingRuleDryRun.describe(appended, "This device")
@@ -54,7 +54,7 @@ class SeedingRuleDryRunTest {
         val edited = rule("new", "tracker.example.org", SeedingPolicy(ratioGoal = BigDecimal("3")))
         val saved = listOf(draftNew, broad)
         assertEquals(listOf(edited, broad), edited.inSavedOrder(saved))
-        assertEquals(2, SeedingRuleDryRun.evaluate(edited, saved, "local", SeedingPolicy(), t) { null }.wouldApply)
+        assertEquals(2, SeedingRuleDryRun.evaluate(edited, saved, "local", t) { null }.wouldApply)
     }
 
     @Test fun draftAndSavedOrderShareOneTrackerObservationForEachTransfer() {
@@ -69,18 +69,18 @@ class SeedingRuleDryRunTest {
         val winner = rule("broad", "example.org", ratio2)
         val draft = rule("draft", "example.org", ratio1)
         val t = listOf(SeedingController.Facts("a", 2_000, urls, false))
-        val summary = SeedingRuleDryRun.evaluate(draft, listOf(winner), "local", SeedingPolicy(), t) { null }
+        val summary = SeedingRuleDryRun.evaluate(draft, listOf(winner), "local", t) { null }
         assertEquals(mapOf(winner.name to 1), summary.takenBy)
         assertEquals(urls.size, reads)
     }
 
     @Test fun anUnknownPrivateFlagIsPendingAndOtherEnvironmentsAreNeverChecked() {
         val privateOnly = rule("p", "example.org", ratio1, privateOnly = true)
-        val r = SeedingRuleDryRun.evaluate(privateOnly, emptyList(), "local", SeedingPolicy(),
+        val r = SeedingRuleDryRun.evaluate(privateOnly, emptyList(), "local",
             listOf(facts("a", "example.org", null), facts("b", "example.org", false), facts("c", "example.org", true))) { null }
         assertEquals(1, r.pending); assertEquals(1, r.matching)
         val boxOnly = rule("x", "example.org", ratio1, envs = setOf("box"))
-        val none = SeedingRuleDryRun.evaluate(boxOnly, emptyList(), "local", SeedingPolicy(), listOf(facts("a", "example.org"))) { null }
+        val none = SeedingRuleDryRun.evaluate(boxOnly, emptyList(), "local", listOf(facts("a", "example.org"))) { null }
         assertEquals(0, none.matching)
         assertEquals("None of them match this rule.", SeedingRuleDryRun.describe(none, "This device")[1])
     }

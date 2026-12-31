@@ -28,17 +28,21 @@ object SeedingRuleApply {
     }
 
     fun plan(
-        rule: SeedingRule, saved: List<SeedingRule>, environment: String, default: SeedingPolicy,
+        rule: SeedingRule, saved: List<SeedingRule>, environment: String,
         transfers: List<SeedingController.Facts>, assignment: (String) -> SeedingController.Assignment?
     ): Plan {
         if (!rule.appliesTo(environment)) return Plan(environment, rule, emptyList())
         val after = rule.inSavedOrder(saved).filter { it.appliesTo(environment) }
         val changes = transfers.mapNotNull { t ->
-            val r = SeedingRuleEngine.resolveTrackerRules(TrackerHosts.observed(t.trackerUrls), t.isPrivate, after, default)
-            if (r.source != SeedingResolution.Source.RULE || r.ruleId != rule.id) return@mapNotNull null
+            val hosts = TrackerHosts.observed(t.trackerUrls) ?: return@mapNotNull null
+            val match = SeedingRuleEngine.selectTrackerRule(hosts, t.isPrivate, after) as? SeedingRuleEngine.TrackerChoice.Match
+                ?: return@mapNotNull null
+            if (after[match.index].id != rule.id) return@mapNotNull null
             val frozen = assignment(t.infoHash) ?: return@mapNotNull null
             val policy = frozen.policy ?: return@mapNotNull null
-            if (policy == rule.policy) null else Change(t.infoHash, frozen, r.reasons, r.conflicts)
+            if (policy == rule.policy) return@mapNotNull null
+            val result = SeedingRuleEngine.explainTrackerMatch(hosts, t.isPrivate, after, match)
+            Change(t.infoHash, frozen, result.reasons, result.conflicts)
         }
         return Plan(environment, rule, changes)
     }

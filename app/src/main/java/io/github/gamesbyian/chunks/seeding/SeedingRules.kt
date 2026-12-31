@@ -138,7 +138,10 @@ object TrackerHosts {
 
     fun matches(host: String, domain: String): Boolean {
         val d = domain.lowercase(Locale.ROOT).trim().trimEnd('.')
-        return d.isNotEmpty() && (host == d || host.endsWith(".$d"))
+        if (d.isEmpty()) return false
+        val offset = host.length - d.length
+        return (offset == 0 && host == d) ||
+            (offset > 0 && host[offset - 1] == '.' && host.regionMatches(offset, d, 0, d.length))
     }
 
     internal fun observed(urls: List<String>?): Set<String>? = urls?.mapNotNullTo(LinkedHashSet(), ::host)
@@ -233,46 +236,62 @@ object SeedingRuleEngine {
         return resolveTrackerRules(TrackerHosts.observed(facts.trackerUrls), facts.isPrivate, usable, default)
     }
 
-    /** Resolve rules already scoped to one exact environment against one normalized observation. */
-    internal fun resolveTrackerRules(
-        hosts: Set<String>?, privateTorrent: Boolean?, applicable: List<SeedingRule>, default: SeedingPolicy
+    internal sealed interface TrackerChoice {
+        data object PendingTrackers : TrackerChoice
+        data object PendingPrivacy : TrackerChoice
+        data object Default : TrackerChoice
+        data class Match(val index: Int, val host: String) : TrackerChoice
+    }
+
+    private fun observedHost(hosts: Set<String>, rule: SeedingRule): String? =
+        hosts.firstOrNull { host -> rule.trackerDomains.any { TrackerHosts.matches(host, it) } }
+
+    /** One precedence rule for enforcement, count-only previews and reviewed application plans. */
+    internal fun selectTrackerRule(
+        hosts: Set<String>?, privateTorrent: Boolean?, applicable: List<SeedingRule>
+    ): TrackerChoice {
+        if (hosts == null) return TrackerChoice.PendingTrackers
+        for ((index, rule) in applicable.withIndex()) {
+            val requiredPrivacy = rule.privateOnly
+            if (requiredPrivacy != null && privateTorrent != null && requiredPrivacy != privateTorrent) continue
+            val hit = observedHost(hosts, rule) ?: continue
+            // An unknown earlier matching rule cannot let a later known rule win.
+            if (requiredPrivacy != null && privateTorrent == null) return TrackerChoice.PendingPrivacy
+            return TrackerChoice.Match(index, hit)
+        }
+        return TrackerChoice.Default
+    }
+
+    /** Build disclosures only where callers need the matched rule's actual policy and conflicts. */
+    internal fun explainTrackerMatch(
+        hosts: Set<String>, privateTorrent: Boolean?, applicable: List<SeedingRule>, match: TrackerChoice.Match
     ): SeedingResolution {
-        if (hosts == null) return SeedingResolution(default, SeedingResolution.Source.PENDING, null,
-            listOf("Tracker details are not known yet; the default applies until they are."))
-        var winner: SeedingRule? = null
-        var winningHost = ""
-        var conflicts: MutableList<String>? = null
-        for (rule in applicable) {
-            val hit = hosts.firstOrNull { host -> rule.trackerDomains.any { TrackerHosts.matches(host, it) } }
-                ?: continue
-            if (rule.privateOnly != null) {
-                // A magnet may disclose trackers before metainfo's private flag.
-                // Missing private/public evidence cannot satisfy either condition.
-                // An earlier known match keeps its precedence, but an unknown
-                // higher-priority match blocks lower rules from silently winning.
-                if (privateTorrent == null) {
-                    if (winner == null) return SeedingResolution(
-                        default, SeedingResolution.Source.PENDING, null,
-                        listOf("The private/public torrent flag is not verified yet; " +
-                            "a matching tracker rule needs it. No seeding rule was selected."))
-                    continue
-                }
-                if (rule.privateOnly != privateTorrent) continue
-            }
-            if (winner == null) {
-                winner = rule
-                winningHost = hit
-            } else if (rule.policy != winner.policy) {
-                val others = conflicts ?: mutableListOf<String>().also { conflicts = it }
-                others += rule.name
+        val winner = applicable[match.index]
+        val conflicts = buildList {
+            for (index in match.index + 1 until applicable.size) {
+                val rule = applicable[index]
+                if (rule.policy != winner.policy && (rule.privateOnly == null || rule.privateOnly == privateTorrent) &&
+                    observedHost(hosts, rule) != null) add(rule.name)
             }
         }
-        if (winner == null) return SeedingResolution(default, SeedingResolution.Source.DEFAULT, null,
-            listOf(if (hosts.isEmpty()) "No tracker, so no rule matched; the default applies."
-                else "No rule matched ${hosts.size} tracker host(s); the default applies."))
         return SeedingResolution(winner.policy, SeedingResolution.Source.RULE, winner.id,
-            listOf("Tracker host $winningHost matches ${winner.name}"), conflicts.orEmpty())
+            listOf("Tracker host ${match.host} matches ${winner.name}"), conflicts)
     }
+
+    private fun resolveTrackerRules(
+        hosts: Set<String>?, privateTorrent: Boolean?, applicable: List<SeedingRule>, default: SeedingPolicy
+    ): SeedingResolution = when (val choice = selectTrackerRule(hosts, privateTorrent, applicable)) {
+        TrackerChoice.PendingTrackers -> SeedingResolution(default, SeedingResolution.Source.PENDING, null,
+            listOf("Tracker details are not known yet; the default applies until they are."))
+        TrackerChoice.PendingPrivacy -> SeedingResolution(default, SeedingResolution.Source.PENDING, null,
+            listOf("The private/public torrent flag is not verified yet; " +
+                "a matching tracker rule needs it. No seeding rule was selected."))
+        TrackerChoice.Default -> SeedingResolution(default, SeedingResolution.Source.DEFAULT, null,
+            listOf(if (requireNotNull(hosts).isEmpty()) "No tracker, so no rule matched; the default applies."
+                else "No rule matched ${hosts.size} tracker host(s); the default applies."))
+        is TrackerChoice.Match -> explainTrackerMatch(requireNotNull(hosts), privateTorrent, applicable, choice)
+    }
+
 }
 
 /** Tiny local formatter so this package needs nothing from the UI layer. */

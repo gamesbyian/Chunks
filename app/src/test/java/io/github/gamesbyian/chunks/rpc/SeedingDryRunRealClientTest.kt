@@ -93,12 +93,12 @@ class SeedingDryRunRealClientTest {
             val environment = "remote:dryrun"
             val draft = SeedingRule("dry", "Dry run", true, setOf(domain), policy = SeedingPolicy(ratioGoal = BigDecimal("1")),
                 environments = setOf(environment), knownEnvironments = setOf(environment))
-            val result = SeedingRuleDryRun.evaluate(draft, emptyList(), environment, SeedingPolicy(),
+            val result = SeedingRuleDryRun.evaluate(draft, emptyList(), environment,
                 snapshot.transfers.filter { it.infoHash == public.infoHashV1 || it.infoHash == private.infoHashV1 }) { null }
             assertEquals("the domain rule matches the public and the private fixture", 2, result.matching)
             assertEquals(2, result.wouldApply)
             val publicOnly = draft.copy(id = "pub", privateOnly = false)
-            val pub = SeedingRuleDryRun.evaluate(publicOnly, emptyList(), environment, SeedingPolicy(),
+            val pub = SeedingRuleDryRun.evaluate(publicOnly, emptyList(), environment,
                 snapshot.transfers.filter { it.infoHash == public.infoHashV1 || it.infoHash == private.infoHashV1 }) { null }
             assertEquals("a public-only rule still matches only the public fixture", 1, pub.matching)
             // Read-only: the same transfers in the same run states afterwards.

@@ -600,11 +600,11 @@ private fun CurrentTransfersCheck(
                     is SeedingDryRunRead.Unavailable -> listOf(read.message)
                     is SeedingDryRunRead.Ready -> {
                         if (!environment.previewOnly) {
-                            plan = SeedingRuleApply.plan(draft, savedRules, environment.id, default,
+                            plan = SeedingRuleApply.plan(draft, savedRules, environment.id,
                                 read.snapshot.transfers, read.snapshot.assignment)
                             applyStore = read.snapshot.applyStore
                         }
-                        currentTransferLines(draft, savedRules, default, environment, read.snapshot)
+                        currentTransferLines(draft, savedRules, environment, read.snapshot)
                     }
                 }
             } catch (e: CancellationException) { throw e
@@ -721,10 +721,10 @@ internal fun applyReceiptMessage(receipt: SeedingRuleApply.Receipt?, planned: In
 }
 
 internal fun currentTransferLines(
-    draft: SeedingRule, savedRules: List<SeedingRule>, default: SeedingPolicy, environment: SeedingEnvironment,
+    draft: SeedingRule, savedRules: List<SeedingRule>, environment: SeedingEnvironment,
     snapshot: SeedingDryRunSnapshot
 ): List<String> {
-    val result = SeedingRuleDryRun.evaluate(draft, savedRules, environment.id, default,
+    val result = SeedingRuleDryRun.evaluate(draft, savedRules, environment.id,
         snapshot.transfers, snapshot.assignment)
     val lines = if (environment.previewOnly) mutableListOf(
         "Preview on ${environment.label} · ${result.checked} transfers checked",
@@ -741,7 +741,7 @@ internal fun currentTransferLines(
         // later rule even when the draft itself needs only the tracker host.
         if (savedRules.takeWhile { it.id != draft.id }.any { it.appliesTo(environment.id) }) {
             val first = listOf(draft) + savedRules.filterNot { it.id == draft.id }
-            val alternative = SeedingRuleDryRun.evaluate(draft, first, environment.id, default,
+            val alternative = SeedingRuleDryRun.evaluate(draft, first, environment.id,
                 snapshot.transfers) { null }
             lines.add(lines.lastIndex, "If placed first, this rule would win ${alternative.wouldApply} " +
                 "instead of ${result.wouldApply}. Unknown results would change from ${result.pending} to ${alternative.pending}.")

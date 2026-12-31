@@ -84,7 +84,7 @@ class ApplyToExistingInteropTest {
 
             val snapshot = requireNotNull(LiveSeedingDryRunSource.collect(
                 ProtocolSeedingPort(ops, activationBaseline = false), { true }) { null })
-            val plan = SeedingRuleApply.plan(rule, listOf(rule), environment, default, snapshot.transfers, store::get)
+            val plan = SeedingRuleApply.plan(rule, listOf(rule), environment, snapshot.transfers, store::get)
             assertEquals("only the matching managed transfer", listOf(target.infoHashV1), plan.changes.map { it.infoHash })
             assertEquals(SeedingRuleApply.Receipt(1, 0, 0), SeedingRuleApply.apply(plan, rule, store))
 

@@ -31,7 +31,7 @@ class ReportedRuleHostsTest {
         val rule = SeedingRule("test", "Test", true, setOf("a.example"), policy = policy, environments = setOf("client"))
         val facts = SeedingController.Facts("a".repeat(40), 0L, listOf("https://a.example/"), null)
         fun check(privateOnly: Boolean?) = SeedingRuleDryRun.evaluate(rule.copy(privateOnly = privateOnly),
-            emptyList(), "client", policy, listOf(facts)) { null }
+            emptyList(), "client", listOf(facts)) { null }
         assertEquals(1, check(null).matching)
         assertEquals(1, check(true).pending)
         assertEquals(1, check(false).pending)
