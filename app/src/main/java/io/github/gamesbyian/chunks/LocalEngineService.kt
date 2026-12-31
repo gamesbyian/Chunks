@@ -345,8 +345,9 @@ class LocalEngineService : Service() {
             try { liveEngine?.takeIf { observationCurrent() }?.let { LocalPeerBlocks.refresh(it, peerBlocks, System.currentTimeMillis()) } }
             catch (_: Exception) {}
             val metered by lazy(LazyThreadSafetyMode.NONE) { LocalDataBudget.metered(this) }
+            val payload by lazy(LazyThreadSafetyMode.NONE) { LocalDataBudgetPolicy.PayloadObservation.read(observed) }
             if (liveEngine != null && observationCurrent()) try {
-                LocalRollingBudget.tick(this, observed, System.currentTimeMillis()) { metered }
+                LocalRollingBudget.tick(this, System.currentTimeMillis(), { payload }) { metered }
             }
             catch (_: Exception) { /* An unavailable warning never prevents monthly enforcement. */ }
             // Monthly data limit (opt-in): counted from payload counters; one journaled Pause, never a resume.
@@ -358,7 +359,7 @@ class LocalEngineService : Service() {
                             !stopping && LocalEngineHolder.current() === engine &&
                                 LocalDataBudget.mayPause(store, latest, System.currentTimeMillis(), LocalDataBudget.metered(this))
                         }.outcome
-                    }, observed, System.currentTimeMillis(), { metered }) }
+                    }, observed, System.currentTimeMillis(), { metered }, payload = { payload }) }
                     if (result.newlyHeld > 0) postDataLimitNotice(result)
                 }
             } catch (_: Exception) {}
