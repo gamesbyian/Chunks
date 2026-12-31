@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
@@ -36,6 +39,24 @@ class ExternalAddSourcePrivacyTest {
         assertTrue(reviewed.bytes.contentEquals(bytes))
         val watched = ExternalAddSource.TorrentDocument(uri, PendingLocalAdd(reviewed.preview, bytes))
         assertTrue(runCatching { watched.review(resolver, qBittorrentSelected = true) }.isFailure)
+    }
+
+    @Test fun sharedRepresentationsKeepExactPrivateSourceAfterSchemeNormalization() {
+        val url = "https://fixture.invalid/Exact/item.torrent?token=Private%2fValue"
+        fun share(text: String, extra: String?): ExternalAddSource? {
+            val clip = ClipData(ClipDescription("source", arrayOf("text/plain")),
+                ClipData.Item(text, null, Uri.parse(url)))
+            return ExternalAddSource.fromIntent(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                clipData = clip
+                putExtra(Intent.EXTRA_TEXT, extra)
+            })
+        }
+        val upper = "HTTPS://" + url.substringAfter("://")
+        assertEquals(ExternalAddSource.TorrentLink(url), share(upper, " $upper "))
+        assertEquals(null, share(url.replace("Exact", "exact"), url))
+        assertEquals(null, share(upper, url.replace("%2f", "%2F")))
+        assertEquals(null, share(upper, null))
     }
 
     @Test fun magnetTorrentLinkAndDocumentUriRenderOnlyNonSensitiveTypes() {

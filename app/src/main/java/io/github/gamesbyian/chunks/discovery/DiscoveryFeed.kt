@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.discovery
 
 import android.util.Xml
 import io.github.gamesbyian.chunks.LocalTorrentLink
+import io.github.gamesbyian.chunks.AddSourceScheme
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.engine.LocalPeerDefinition
 import io.github.gamesbyian.chunks.TorrentLinkCheck
@@ -311,7 +312,7 @@ object FeedParser {
             if (link != null || !type.equals("application/x-bittorrent", ignoreCase = true) &&
                 !url.substringBefore('?').lowercase(Locale.ROOT).endsWith(".torrent")) return
             when (val check = TorrentLinkCheck.inspect(url)) {
-                is TorrentLinkCheck.Fetchable -> link = "https://" + url.trim().substring("https://".length)
+                is TorrentLinkCheck.Fetchable -> link = AddSourceScheme.HTTPS.canonical(url.trim())
                 is TorrentLinkCheck.Problem -> if (check.message == TorrentLinkCheck.PLAIN_HTTP) insecure = true
                 TorrentLinkCheck.NotALink -> Unit
             }
@@ -342,9 +343,9 @@ object FeedParser {
 
     internal fun magnetOf(raw: String): String? {
         val candidate = raw.trim()
-        if (candidate.length > MagnetDraftCheck.MAX_LENGTH || !candidate.startsWith("magnet:?", ignoreCase = true)) return null
+        if (candidate.length > MagnetDraftCheck.MAX_LENGTH || !AddSourceScheme.MAGNET.matches(candidate)) return null
         if (candidate.any { it.isISOControl() || it == ' ' }) return null
-        return "magnet:?" + candidate.substring("magnet:?".length)
+        return AddSourceScheme.MAGNET.canonical(candidate)
     }
 
     /** 40 hex or 32 base32 characters to lower-case hex; anything else is unknown. */

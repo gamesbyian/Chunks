@@ -61,36 +61,30 @@ internal sealed interface ExternalAddSource {
             if (shared.stream != null) return null
             val uri = shared.clip?.uri
             val text = shared.clip?.text?.toString()
-            val source = when {
-                uri != null -> {
-                    val named = sharedTextSource(uri.toString()) ?: return null
-                    if (!text.isNullOrBlank() && sharedTextSource(text) != named) return null
-                    named
-                }
-                text != null -> sharedTextSource(text) ?: return null
-                else -> return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(::sharedTextSource)
-            }
-            // All parallel representations must describe the exact draft, including its query.
-            return source.takeIf {
-                !intent.hasExtra(Intent.EXTRA_TEXT) ||
-                    intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(::sharedTextSource) == source
-            }
+            val extra = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            // Compare every asserted spelling before parsing the chosen source.
+            // The host, path, query and fragment remain exact.
+            val candidate = (uri?.toString() ?: text ?: extra ?: return null).trim()
+            if (candidate.length > MagnetDraftCheck.MAX_LENGTH) return null
+            val source = AddSourceScheme.canonical(candidate)
+            if (uri != null && !text.isNullOrBlank() && AddSourceScheme.canonical(text.trim()) != source) return null
+            if (intent.hasExtra(Intent.EXTRA_TEXT) && (uri != null || text != null) &&
+                extra?.trim()?.let { AddSourceScheme.canonical(it) } != source) return null
+            return sharedTextSource(source)
         }
 
-        /** No URL fetch here. Preserve exact signed query and normalize only a URI scheme. */
-        private fun sharedTextSource(text: String): ExternalAddSource? {
-            val candidate = text.trim()
-            schemeNormalizedMagnet(candidate)?.let { return Magnet(it) }
-            val link = TorrentLinkCheck.inspect(candidate, allowHttp = true) as? TorrentLinkCheck.Fetchable ?: return null
-            return TorrentLink(link.uri.scheme.lowercase(java.util.Locale.ROOT) + candidate.substring(link.uri.scheme.length))
+        /** No URL fetch here. The exact spelling has already been selected. */
+        private fun sharedTextSource(source: String): ExternalAddSource? {
+            schemeNormalizedMagnet(source)?.let { return Magnet(it) }
+            if (TorrentLinkCheck.inspect(source, allowHttp = true) !is TorrentLinkCheck.Fetchable) return null
+            return TorrentLink(source)
         }
 
-        /** Only the URI scheme is normalized; the complete private query is untouched. */
         private fun schemeNormalizedMagnet(value: String): String? {
             val candidate = value.trim()
-            if (candidate.length > MagnetDraftCheck.MAX_LENGTH ||
-                !candidate.startsWith("magnet:?", ignoreCase = true)) return null
-            return "magnet:?" + candidate.substring("magnet:?".length)
+            val scheme = AddSourceScheme.MAGNET
+            if (candidate.length > MagnetDraftCheck.MAX_LENGTH || !scheme.matches(candidate)) return null
+            return scheme.canonical(candidate)
         }
     }
 }
