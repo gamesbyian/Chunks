@@ -189,7 +189,7 @@ internal object OwnedMediaStoreCopyRemoval {
             val path = Os.readlink("/proc/self/fd/${d.fd}")
             if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L || stat.st_size != size ||
                 !path.startsWith("/")) null
-            else Observed(modified, if (stat.st_blocks >= 0) stat.st_blocks * 512 else null, File(path))
+            else Observed(modified, stat.reportedAllocatedBytes(), File(path))
         }
     } catch (_: Exception) { null }
 

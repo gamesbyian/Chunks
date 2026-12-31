@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructStat
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.storage.OwnedReplacement.Item
 import io.github.gamesbyian.chunks.storage.OwnedReplacement.Result
@@ -38,13 +39,17 @@ internal object OwnedDownloadsReplace {
         } == true
     }
 
-    private fun same(fd: ParcelFileDescriptor, item: Item): Boolean {
+    private fun matchingStat(fd: ParcelFileDescriptor, item: Item): StructStat? {
         val stat = Os.fstat(fd.fileDescriptor)
         val path = Os.readlink("/proc/self/fd/${fd.fd}")
-        return OsConstants.S_ISREG(stat.st_mode) && stat.st_nlink == 1L && stat.st_size == item.size &&
-            stat.st_ino == item.inode && stat.st_dev == item.device && path.startsWith("/") &&
-            path.endsWith("/${Environment.DIRECTORY_DOWNLOADS}/${OwnedMediaStoreDocumentPublication.EXPORT_FOLDER}/${item.name}")
+        return stat.takeIf {
+            OsConstants.S_ISREG(stat.st_mode) && stat.st_nlink == 1L && stat.st_size == item.size &&
+                stat.st_ino == item.inode && stat.st_dev == item.device && path.startsWith("/") &&
+                path.endsWith("/${Environment.DIRECTORY_DOWNLOADS}/${OwnedMediaStoreDocumentPublication.EXPORT_FOLDER}/${item.name}")
+        }
     }
+
+    private fun same(fd: ParcelFileDescriptor, item: Item) = matchingStat(fd, item) != null
 
     private fun bytes(fd: ParcelFileDescriptor, item: Item): ByteArray {
         require(item.valid() && same(fd, item))
@@ -70,18 +75,24 @@ internal object OwnedDownloadsReplace {
 
     private fun read(context: Context, item: Item): ByteArray = readOwned(context, item) { bytes(it, item) }
 
-    private fun digest(fd: ParcelFileDescriptor, item: Item, cancelled: () -> Boolean = { false }): String {
+    private inline fun <T> readCheckedDigest(
+        fd: ParcelFileDescriptor, item: Item, noinline cancelled: () -> Boolean,
+        result: (String, StructStat) -> T
+    ): T {
         require(item.valid() && same(fd, item))
         val observed = PinnedRegularFile.digest(fd.fileDescriptor, item.size, cancelled)
-        check(same(fd, item))
-        return observed
+        return result(observed, checkNotNull(matchingStat(fd, item)))
     }
+
+    private fun digest(fd: ParcelFileDescriptor, item: Item): String =
+        readCheckedDigest(fd, item, { false }) { observed, _ -> observed }
 
     private fun readDigest(context: Context, item: Item): String = readOwned(context, item) { digest(it, item) }
 
-    private fun item(
-        context: Context, key: String, saves: List<String>, cancelled: () -> Boolean = { false }
-    ): Item {
+    private inline fun <T> inspectOriginal(
+        context: Context, key: String, saves: List<String>, noinline cancelled: () -> Boolean = { false },
+        result: (Item, StructStat) -> T
+    ): T {
         val e = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, key))
         require(e.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED &&
             e.expectedSize in 1L..OwnedReplacement.LIMIT.toLong() && OwnedReplacement.unused(root(context), key) &&
@@ -94,8 +105,10 @@ internal object OwnedDownloadsReplace {
             val stat = Os.fstat(fd.fileDescriptor)
             val item = Item(key, original.name, e.mime, original.sizeBytes, original.sha256, row,
                 stat.st_dev, stat.st_ino, original.dateModified)
-            check(digest(fd, item, cancelled) == item.sha && rowMatches(context, item))
-            item
+            readCheckedDigest(fd, item, cancelled) { observed, confirmed ->
+                check(observed == item.sha && rowMatches(context, item))
+                result(item, confirmed)
+            }
         }
     }
 
@@ -106,20 +119,17 @@ internal object OwnedDownloadsReplace {
     ): io.github.gamesbyian.chunks.model.CleanupPhysicalObject? {
         val key = evidence.operationId
         if (cancelled() || evidence != OwnedMediaStorePublicationJournal.readEvidence(context, key)) return null
-        val checked = item(context, key, saves, cancelled)
-        val stat = requireNotNull(context.contentResolver.openFileDescriptor(uri(checked.row), "r")).use { fd ->
-            if (!same(fd, checked)) return null
-            Os.fstat(fd.fileDescriptor)
+        return inspectOriginal(context, key, saves, cancelled) { checked, stat ->
+            if (cancelled() || evidence != OwnedMediaStorePublicationJournal.readEvidence(context, key) ||
+                !OwnedReplacement.unused(root(context), key) ||
+                OwnedMediaStoreCopyRemoval.attempts(context, key)?.isEmpty() != true) return@inspectOriginal null
+            io.github.gamesbyian.chunks.model.CleanupPhysicalObject(
+                checked.device.toString(), checked.inode.toString(),
+                io.github.gamesbyian.chunks.model.CleanupObjectKind.INDEPENDENT_LIBRARY_COPY,
+                stat.reportedAllocatedBytes(),
+                ownershipVerified = true, inventoryFresh = true, activeWriter = false,
+                otherPhysicalReferences = 0, torrentReferences = emptySet())
         }
-        if (cancelled() || !rowMatches(context, checked) || evidence != OwnedMediaStorePublicationJournal.readEvidence(context, key) ||
-            !OwnedReplacement.unused(root(context), key) ||
-            OwnedMediaStoreCopyRemoval.attempts(context, key)?.isEmpty() != true) return null
-        return io.github.gamesbyian.chunks.model.CleanupPhysicalObject(
-            checked.device.toString(), checked.inode.toString(),
-            io.github.gamesbyian.chunks.model.CleanupObjectKind.INDEPENDENT_LIBRARY_COPY,
-            stat.st_blocks.takeIf { it in 0L..Long.MAX_VALUE / 512 }?.times(512L),
-            ownershipVerified = true, inventoryFresh = true, activeWriter = false,
-            otherPhysicalReferences = 0, torrentReferences = emptySet())
     }
 
     fun unclaimed(engine: LocalTorrentEngine, names: List<String>) = synchronized(engine) {
@@ -128,7 +138,9 @@ internal object OwnedDownloadsReplace {
 
     fun review(context: Context, engine: LocalTorrentEngine, from: String, into: String, grow: Boolean = false): Review? = try {
         engine.completeSavePathInventory()?.let { saves ->
-            val pair = Review(item(context, from, saves), item(context, into, saves), grow)
+            val source = inspectOriginal(context, from, saves) { file, _ -> file }
+            val target = inspectOriginal(context, into, saves) { file, _ -> file }
+            val pair = Review(source, target, grow)
             pair.takeIf { it.valid() && synchronized(engine) { free(engine, it) } }
         }
     } catch (_: Exception) { null }
