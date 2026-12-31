@@ -1,4 +1,4 @@
-package io.github.gamesbyian.chunks.engine
+package io.github.gamesbyian.chunks.storage
 
 import android.os.Build
 import android.system.Os
@@ -18,7 +18,7 @@ import java.nio.file.attribute.BasicFileAttributes
  * A symlink is not a trusted app-private state record. The production
  * opener also refuses a link substituted between attribute check and open.
  */
-internal object LocalStateFileReader {
+internal object PrivateStateFileReader {
     // One stable default-opener identity lets host/fixture tests continue to
     // inject a short/failing InputStream. Android's production call uses the
     // pinned descriptor path instead of NIO's survey-then-open sequence.
@@ -33,13 +33,12 @@ internal object LocalStateFileReader {
     /**
      * Real Android file admission is READ ONLY. Open O_NONBLOCK *before*
      * classifying the inode: a FIFO substituted after a pathname preflight
-     * can otherwise indefinitely block session restoration. Never follow
+     * can otherwise indefinitely block recovery. Never follow
      * final links or reopen the path, and require the SAME regular, uniquely
-     * linked FD and exact byte length after the bounded read. A successful
-     * parse does not establish native payload ownership under #568.
+     * linked FD and exact byte length after the bounded read. Byte evidence
+     * still requires the caller to validate its format and intended owner.
      */
-    private fun readPinnedAndroid(file: File, maxBytes: Long): ByteArray? {
-        if (maxBytes <= 0L) return null
+    private fun readPinnedAndroid(file: File, range: LongRange): ByteArray? {
         val fd = try {
             Os.open(file.absolutePath, OsConstants.O_RDONLY or
                 OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK or
@@ -48,8 +47,7 @@ internal object LocalStateFileReader {
         try {
             val before = Os.fstat(fd)
             if (!OsConstants.S_ISREG(before.st_mode) ||
-                before.st_nlink != 1L || before.st_size !in 1L..maxBytes ||
-                before.st_size > Int.MAX_VALUE.toLong()) return null
+                before.st_nlink != 1L || before.st_size !in range) return null
             val bytes = ByteArray(before.st_size.toInt())
             var offset = 0
             while (offset < bytes.size) {
@@ -72,17 +70,19 @@ internal object LocalStateFileReader {
     fun read(
         file: File,
         maxBytes: Long,
+        allowEmpty: Boolean = false,
         open: (File) -> InputStream = defaultOpener
     ): ByteArray? {
-        if (open === defaultOpener && isAndroid()) return readPinnedAndroid(file, maxBytes)
-        return readPortable(file, maxBytes, open)
+        val range = (if (allowEmpty) 0L else 1L)..minOf(maxBytes, Int.MAX_VALUE.toLong())
+        if (open === defaultOpener && isAndroid()) return readPinnedAndroid(file, range)
+        return readPortable(file, range, open)
     }
 
-    private fun readPortable(file: File, maxBytes: Long,
+    private fun readPortable(file: File, range: LongRange,
                              open: (File) -> InputStream): ByteArray? = try {
         val attributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         val expectedLength = attributes.size()
-        if (!attributes.isRegularFile || expectedLength !in 1L..minOf(maxBytes, Int.MAX_VALUE.toLong())) null
+        if (!attributes.isRegularFile || expectedLength !in range) null
         else open(file).use { stream ->
             val bytes = ByteArray(expectedLength.toInt())
             var offset = 0

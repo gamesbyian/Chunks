@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.storage.PrivateStateFileReader
+
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.File
 import java.nio.ByteBuffer
@@ -43,7 +45,7 @@ internal class LocalRenameJournal(private val directory: File) {
 
     /** Read one complete intent, or null when it is absent or unreadable. */
     fun read(key: String): Intent? = try {
-        val bytes = LocalStateFileReader.read(file(key), MAX_BYTES.toLong())
+        val bytes = PrivateStateFileReader.read(file(key), MAX_BYTES.toLong())
             ?: throw java.io.IOException("Rename intent is not readable")
         require(bytes.last() == '\n'.code.toByte())
         val lines = bytes.toString(Charsets.UTF_8).split('\n')

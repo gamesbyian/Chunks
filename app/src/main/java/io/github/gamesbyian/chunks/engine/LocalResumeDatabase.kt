@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.storage.PrivateStateFileReader
+
 import android.database.DatabaseErrorHandler
 import android.database.CursorWindow
 import android.database.sqlite.SQLiteCursor
@@ -87,7 +89,7 @@ internal class LocalResumeDatabase private constructor(
                 }
                 syncDirectory(directory)
             }
-            if (LocalStateFileReader.read(marker, MARKER.size.toLong())?.contentEquals(MARKER) != true)
+            if (PrivateStateFileReader.read(marker, MARKER.size.toLong())?.contentEquals(MARKER) != true)
                 throw IOException("Unrecognized resume database marker; files preserved")
             val allowed = setOf("format", "authority", DATABASE, "$DATABASE-journal", "$DATABASE-wal", "$DATABASE-shm")
             val files = directory.listFiles() ?: throw IOException("Resume database cannot be listed")
@@ -111,7 +113,7 @@ internal class LocalResumeDatabase private constructor(
             val authority = File(directory, "authority")
             val authoritative = Files.exists(authority.toPath(), LinkOption.NOFOLLOW_LINKS)
             if (authoritative &&
-                LocalStateFileReader.read(authority, AUTHORITY.size.toLong())?.contentEquals(AUTHORITY) != true)
+                PrivateStateFileReader.read(authority, AUTHORITY.size.toLong())?.contentEquals(AUTHORITY) != true)
                 throw IOException("Resume authority receipt is incomplete; files preserved")
             if (authoritative && !Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS))
                 throw IOException("Authoritative resume database is missing; legacy restore refused")

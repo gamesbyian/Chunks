@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.storage.PrivateStateFileReader
+
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -162,7 +164,7 @@ internal object ImmutableNativeResumeV2 {
             }
         }
         val events = candidates.map { file ->
-            val bytes = LocalStateFileReader.read(file.toFile(), MAX_RECORD_BYTES)
+            val bytes = PrivateStateFileReader.read(file.toFile(), MAX_RECORD_BYTES)
                 ?: throw IOException("Unreadable or substituted immutable resume record")
             decode(hash, file, bytes)
         }.sortedBy { it.sequence }
