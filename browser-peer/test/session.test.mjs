@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { PeerSession } from '../site/session.mjs'
+import { PeerSession, captureCompletePieces } from '../site/session.mjs'
 
 test('replacing or retiring a session revokes its own download URLs', async () => {
   const session = new PeerSession()
@@ -56,4 +56,36 @@ test('starting or stopping progress reports cannot disarm the original deadline'
     clearTimeout(timeout)
     await session.dispose()
   }
+})
+
+test('pause capture waits for each complete piece and preserves its index', async () => {
+  const reads = []
+  const callbacks = new Map()
+  const captured = captureCompletePieces(5, { get: index => index % 2 === 0 }, {
+    get: (index, callback) => {
+      reads.push(index)
+      if (index === 0) callback(null, Uint8Array.of(1))
+      else callbacks.set(index, callback)
+    },
+  })
+  assert.deepEqual(reads, [0, 2, 4])
+
+  let finished = false
+  captured.then(() => { finished = true })
+  callbacks.get(4)(null, Uint8Array.of(5))
+  await Promise.resolve()
+  assert.equal(finished, false)
+  callbacks.get(2)(null, Uint8Array.of(3))
+  assert.deepEqual([...await captured].sort(([a], [b]) => a - b),
+    [[0, Uint8Array.of(1)], [2, Uint8Array.of(3)], [4, Uint8Array.of(5)]])
+  assert.equal((await captureCompletePieces(2, { get: () => false }, {
+    get: () => assert.fail('incomplete piece was read'),
+  })).size, 0)
+})
+
+test('pause capture cannot return a partial snapshot when a store read fails', async () => {
+  const failure = new Error('piece no longer in store')
+  await assert.rejects(captureCompletePieces(2, { get: () => true }, {
+    get: (index, callback) => queueMicrotask(() => callback(index === 0 ? null : failure, Uint8Array.of(1))),
+  }), failure)
 })
