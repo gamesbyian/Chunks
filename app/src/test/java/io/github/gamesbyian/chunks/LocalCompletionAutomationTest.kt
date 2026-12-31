@@ -461,7 +461,7 @@ class LocalCompletionAutomationTest {
             assertNull(CompletionHours.parse(bad))
         val day = requireNotNull(CompletionHours.parse("05:15-22:30"))
         for ((clock, inside) in listOf("22:29" to false, "22:30" to true, "00:00" to true, "05:14" to true, "05:15" to false)) {
-            val time = requireNotNull(CompletionHours.time(clock))
+            val time = requireNotNull(io.github.gamesbyian.chunks.model.ClockMinute.localTime(clock))
             assertEquals(!inside, day.includes(time))
             for (match in LocalCompletionWatches.Rule.Match.entries) {
                 val timed = rule.copy(match = match)
