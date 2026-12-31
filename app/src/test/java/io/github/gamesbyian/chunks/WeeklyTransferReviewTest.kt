@@ -40,6 +40,19 @@ class WeeklyTransferReviewTest {
         assertEquals(1, reads)
     }
 
+    @Test fun aRetiredRosterCannotFinishCountingAnOffer() {
+        val rows = (1..128).map { number ->
+            stopped.copy(key = UnifiedTransferKey.of(local, number.toString(16).padStart(40, '0')))
+        }
+        var visited = 0
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            WeeklyTransferReview.firstOffer(listOf(rule), snapshot.copy(transfers = rows), now) {
+                if (++visited == 4) throw kotlinx.coroutines.CancellationException()
+            }
+        }
+        assertEquals(4, visited)
+    }
+
     @Test fun sameDayFreshLocalOnlyAndNoMissedWeekReplay() {
         assertEquals(1, rule.matches(snapshot, now))
         assertNull(rule.copy(minimum = 2).matches(snapshot, now))
