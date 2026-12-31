@@ -12,32 +12,62 @@ internal class BoundedMediaZip(source: MediaByteSource) {
         val compressed: Long, val size: Long, val localOffset: Long
     )
 
-    /** A visitor may keep selected members. Use them only after the whole directory was accepted. */
-    fun visit(accept: (Entry) -> Unit): Boolean {
+    /** Directory bytes and record positions validated before a caller can select a member. */
+    class Directory internal constructor(private val bytes: ByteArray, private val offsets: IntArray) {
+        fun visit(accept: (Entry) -> Unit) {
+            for (offset in offsets) accept(entry(offset, name(offset)))
+        }
+
+        /** Preserve ZIP order and prefer an exact spelling to the first case-insensitive match. */
+        fun find(path: String): Entry? {
+            if (path.all { it.code <= 0x7f }) {
+                for (offset in offsets) {
+                    if (u16(bytes, offset + 28) == path.length &&
+                        path.indices.all { bytes[offset + 46 + it].toInt() == path[it].code })
+                        return entry(offset, path)
+                }
+            }
+            var fallback: Entry? = null
+            for (offset in offsets) {
+                val name = name(offset)
+                if (name == path) return entry(offset, name)
+                if (fallback == null && name.equals(path, ignoreCase = true)) fallback = entry(offset, name)
+            }
+            return fallback
+        }
+
+        private fun name(offset: Int): String = String(bytes, offset + 46, u16(bytes, offset + 28),
+            if (u16(bytes, offset + 8) and 0x800 != 0) Charsets.UTF_8 else Charsets.ISO_8859_1)
+
+        private fun entry(offset: Int, name: String) = Entry(name, u16(bytes, offset + 10),
+            u16(bytes, offset + 8), u32(bytes, offset + 16), u32(bytes, offset + 20),
+            u32(bytes, offset + 24), u32(bytes, offset + 42))
+    }
+
+    fun directory(): Directory? {
         val size = src.size
-        if (size < 22) return false
+        if (size < 22) return null
         val tailLength = minOf(size, 22L + 65_535).toInt()
         val tail = src.read(size - tailLength, tailLength)
         var eocd = -1
         for (i in tail.size - 22 downTo 0) if (u32(tail, i) == 0x06054b50L) { eocd = i; break }
-        if (eocd < 0) return false
+        if (eocd < 0) return null
         val count = u16(tail, eocd + 10)
         val dirSize = u32(tail, eocd + 12)
         val dirOffset = u32(tail, eocd + 16)
-        if (count == 0xFFFF || dirSize == 0xFFFFFFFFL || dirOffset == 0xFFFFFFFFL) return false // ZIP64
-        if (count > MAX_ENTRIES || dirSize > MAX_DIRECTORY_BYTES || dirOffset + dirSize > size) return false
+        if (count == 0xFFFF || dirSize == 0xFFFFFFFFL || dirOffset == 0xFFFFFFFFL) return null // ZIP64
+        if (count > MAX_ENTRIES || dirSize > MAX_DIRECTORY_BYTES || dirOffset + dirSize > size) return null
         val dir = src.read(dirOffset, dirSize.toInt())
-        var p = 0
-        repeat(count) {
-            if (p + 46 > dir.size || u32(dir, p) != 0x02014b50L) return false
-            val nameLength = u16(dir, p + 28); val extra = u16(dir, p + 30); val comment = u16(dir, p + 32)
-            if (p + 46 + nameLength > dir.size) return false
-            val name = String(dir, p + 46, nameLength, if (u16(dir, p + 8) and 0x800 != 0) Charsets.UTF_8 else Charsets.ISO_8859_1)
-            accept(Entry(name, u16(dir, p + 10), u16(dir, p + 8), u32(dir, p + 16),
-                u32(dir, p + 20), u32(dir, p + 24), u32(dir, p + 42)))
-            p += 46 + nameLength + extra + comment
+        if (dir.size.toLong() != dirSize) return null
+        val offsets = IntArray(count)
+        var position = 0
+        for (index in offsets.indices) {
+            if (position + 46 > dir.size || u32(dir, position) != 0x02014b50L) return null
+            offsets[index] = position
+            position += 46 + u16(dir, position + 28) + u16(dir, position + 30) + u16(dir, position + 32)
+            if (position > dir.size) return null
         }
-        return true
+        return Directory(dir, offsets)
     }
 
     /** One entry's bytes, refusing encryption, unknown methods and anything over [limit]. */
@@ -72,10 +102,10 @@ internal class BoundedMediaZip(source: MediaByteSource) {
         } finally { inflater.end() }
     }
 
-    private fun u16(b: ByteArray, i: Int) = (b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8)
-    private fun u32(b: ByteArray, i: Int) = (u16(b, i).toLong()) or (u16(b, i + 2).toLong() shl 16)
-
     private companion object {
+        fun u16(b: ByteArray, i: Int) = (b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8)
+        fun u32(b: ByteArray, i: Int) = (u16(b, i).toLong()) or (u16(b, i + 2).toLong() shl 16)
+
         const val MAX_DIRECTORY_BYTES = 4 * 1024 * 1024
         const val MAX_ENTRIES = 20_000
     }

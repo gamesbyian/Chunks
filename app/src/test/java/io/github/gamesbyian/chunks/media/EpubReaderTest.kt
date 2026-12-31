@@ -22,6 +22,19 @@ class EpubReaderTest {
         }
     }.toByteArray()
 
+    @Test fun coverSearchPrefersExactNameAndKeepsTheCaseInsensitiveFallback() {
+        fun cover(path: String, vararg sources: Pair<String, ByteArray>): ByteArray? {
+            val packageXml = """<package><metadata><dc:title>Book</dc:title></metadata>
+                <manifest><item href="$path" properties="cover-image"/></manifest></package>"""
+            return EpubReader.read(ByteArrayMediaByteSource(epub("content.opf", packageXml, *sources)))?.picture
+        }
+        val earlier = byteArrayOf(1, 2, 3)
+        val exact = byteArrayOf(4, 5, 6)
+        assertArrayEquals(exact, cover("cover.jpg", "COVER.JPG" to earlier, "cover.jpg" to exact))
+        assertArrayEquals(earlier, cover("cover.jpg", "COVER.JPG" to earlier))
+        assertArrayEquals(exact, cover("café.jpg", "CAFÉ.JPG" to earlier, "café.jpg" to exact))
+    }
+
     @Test fun epub3CoverImageAndDublinCoreMetadata() {
         val cover = ByteArray(400) { 3 }
         val opf = """<package><metadata><dc:title>Carrie</dc:title><dc:creator opf:role="aut">Stephen King</dc:creator>
