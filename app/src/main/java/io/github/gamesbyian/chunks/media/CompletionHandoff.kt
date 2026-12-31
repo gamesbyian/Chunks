@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
+import io.github.gamesbyian.chunks.fullDispatchHistories
 import io.github.gamesbyian.chunks.DispatchPreference
 import io.github.gamesbyian.chunks.decodeDispatchIds
 import io.github.gamesbyian.chunks.encodeDispatchIds
@@ -490,10 +491,24 @@ internal object CompletionHandoff {
             retainDispatches(sent, records.map { it.ruleId to it.hash })
         }
 
-        fun fullHistories(): Set<String> = synchronized(LOCK) {
-            val records = journalOrNull() ?: return@synchronized emptySet()
-            retained(records)?.filterValues { it.size >= MAX_DISPATCHES }?.keys.orEmpty()
+        /** Called after stale attempts settle, so the worker sees the current retained receipts. */
+        internal fun fullHistories(): Set<String> = synchronized(LOCK) { capacity(journalOrNull(), sentOrNull()) }
+
+        internal class Overview(
+            val rules: List<Rule>, val journal: List<Record>, val readable: Boolean, val full: Set<String>
+        )
+
+        internal fun overview(): Overview = synchronized(LOCK) {
+            val rules = rulesOrNull()
+            val journal = journalOrNull()
+            val sent = sentOrNull()
+            Overview(rules ?: emptyList(), journal.orEmpty(), rules != null && journal != null && sent != null,
+                capacity(journal, sent))
         }
+
+        private fun capacity(journal: List<Record>?, sent: Map<String, List<String>>?): Set<String> =
+            if (journal == null || sent == null) emptySet()
+            else fullDispatchHistories(sent, journal.map { it.ruleId to it.hash })
 
         internal companion object {
             /** Persisted alias; changing it strands every saved manager key. */

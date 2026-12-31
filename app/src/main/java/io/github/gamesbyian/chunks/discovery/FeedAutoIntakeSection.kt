@@ -101,7 +101,11 @@ internal fun FeedAutoIntakeSection(gate: DiscoveryGate, feeds: List<FeedSubscrip
             val limits = saved.filter(AdditionalClientFeedIntake::serves).associate {
                 it.id to FeedAutoIntake.Limits(noLabel = true, documentsOnly = AdditionalClientFeedIntake.documentsOnly(it)) }
             val showLocal = localVisible(context)
-            IntakeView(store.rules(), store.journal().filter { showLocal || it.profileId != "local" }, store.readable(), listOf("local" to "This device · Downloads/Chunks Downloads") + clients.filterNot { it.first == "local" }, limits, store.fullHistories(), showLocal)
+            val overview = store.overview()
+            val visibleJournal = if (showLocal) overview.journal else overview.journal.filter { it.profileId != "local" }
+            IntakeView(overview.rules, visibleJournal, overview.readable,
+                listOf("local" to "This device · Downloads/Chunks Downloads") + clients.filterNot { it.first == "local" },
+                limits, overview.full, showLocal)
         }
         settings = gate.settings
     }
@@ -263,7 +267,9 @@ internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> U
 private fun RuleEditor(feed: FeedSubscription, filters: List<String>, clients: List<Pair<String, String>>,
                        limits: Map<String, FeedAutoIntake.Limits>, existing: FeedAutoIntake.Rule?, onDismiss: () -> Unit, onSave: (FeedAutoIntake.Rule) -> Unit) {
     fun limitsOf(id: String?) = limits[id] ?: FeedAutoIntake.Limits()
-    val usable = filters.filter { DiscoveryFilter.parse(it).let { f -> !f.isEmpty && f.invalid.isEmpty() } }
+    val usable = remember(filters) {
+        filters.filter { DiscoveryFilter.parse(it).let { f -> !f.isEmpty && f.invalid.isEmpty() } }
+    }
     var filter by remember(feed) { mutableStateOf(usable.firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == existing?.filter }) }
     var client by remember(feed) { mutableStateOf(clients.firstOrNull { it.first == existing?.profileId }?.first) }
     var start by remember(feed) { mutableStateOf(existing?.start ?: false) }

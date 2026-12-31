@@ -18,6 +18,23 @@ internal fun retainDispatches(sent: Map<String, List<String>>, receipts: List<Pa
     return retained
 }
 
+/** Project capacity without rebuilding the lists used when persisting recovery evidence. */
+internal fun fullDispatchHistories(
+    sent: Map<String, List<String>>, receipts: List<Pair<String, String>>
+): Set<String> = buildSet {
+    val byOwner = receipts.groupBy({ it.first }, { it.second })
+    for (owner in sent.keys + byOwner.keys) {
+        val saved = sent[owner].orEmpty()
+        val recovered = byOwner[owner]
+        if (recovered == null) {
+            if (saved.size >= MAX_DISPATCHES) add(owner)
+        } else if (saved.size.toLong() + recovered.size >= MAX_DISPATCHES &&
+            (saved.asSequence() + recovered.asSequence()).distinct().take(MAX_DISPATCHES).count() == MAX_DISPATCHES) {
+            add(owner)
+        }
+    }
+}
+
 /** Reuses a read-only decode only while the exact preference value is current. Called under the store's lock. */
 internal class DispatchPreference<T : Any>(
     private val preferences: SharedPreferences,
