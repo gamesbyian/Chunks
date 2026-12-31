@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.SharedPreferences
 import java.util.Collections
+import java.util.WeakHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,11 +18,18 @@ internal class TimedChangeJournal<E : Any, R : Any>(
     private val lock = Any()
     private val entries = ObservedRows(readEntry)
     private val results = ObservedRows(readResult)
+    // Android may update the process cache even if a durable commit fails.
+    private val unconfirmed = Collections.newSetFromMap(WeakHashMap<SharedPreferences, Boolean>())
 
     inner class Store(private val prefs: SharedPreferences) {
-        fun entriesOrNull(): List<E>? = synchronized(lock) { entries.read(prefs, entriesKey) }
+        fun entriesOrNull(): List<E>? = synchronized(lock) { currentEntries() }
 
-        fun results(): List<R> = synchronized(lock) { results.read(prefs, RESULTS_KEY).orEmpty() }
+        fun results(): List<R> = synchronized(lock) {
+            if (prefs in unconfirmed) emptyList() else results.read(prefs, RESULTS_KEY).orEmpty()
+        }
+
+        private fun currentEntries(): List<E>? =
+            if (prefs in unconfirmed) null else entries.read(prefs, entriesKey)
 
         fun put(next: E, limit: Int = Int.MAX_VALUE, sameOwner: (E) -> Boolean): Boolean = update { all ->
             val rest = all.filterNot(sameOwner)
@@ -45,23 +53,31 @@ internal class TimedChangeJournal<E : Any, R : Any>(
             update(writeUnchanged = writeUnchanged) { all -> all.filterNot(match) }
 
         fun reset(): Boolean = synchronized(lock) {
-            try { prefs.edit().clear().commit() } catch (_: RuntimeException) { false }
+            val editor = try { prefs.edit().clear() } catch (_: RuntimeException) { return@synchronized false }
+            confirm(editor)
         }
 
         private fun update(
             result: R? = null, writeUnchanged: Boolean = true, edit: (List<E>) -> List<E>?
         ): Boolean = synchronized(lock) {
-            val all = entries.read(prefs, entriesKey) ?: return@synchronized false
+            val all = currentEntries() ?: return@synchronized false
             val next = edit(all) ?: return@synchronized false
             if (!writeUnchanged && next == all) return@synchronized true
-            try {
+            val editor = try {
                 val change = prefs.edit().putString(entriesKey, encode(next, writeEntry))
                 if (result != null) {
                     val kept = results.read(prefs, RESULTS_KEY).orEmpty().filterNot { sameResultOwner(it, result) }
                     change.putString(RESULTS_KEY, encode((kept + result).takeLast(MAX_RESULTS), writeResult))
                 }
-                change.commit()
-            } catch (_: RuntimeException) { false }
+                change
+            } catch (_: RuntimeException) { return@synchronized false }
+            confirm(editor)
+        }
+
+        private fun confirm(editor: SharedPreferences.Editor): Boolean {
+            val saved = try { editor.commit() } catch (_: RuntimeException) { false }
+            if (saved) unconfirmed.remove(prefs) else unconfirmed.add(prefs)
+            return saved
         }
     }
 
