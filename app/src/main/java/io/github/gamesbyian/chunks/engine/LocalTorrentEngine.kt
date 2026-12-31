@@ -8931,28 +8931,33 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return try {
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && it.isValid } ?: return null
-                fun matches(status: LocalTransferStatus) =
-                    !status.identityUnresolved && status.verifiedV2Identity == expectedV2 &&
-                        status.infoHash == key && status.nativeReviewToken == expectedToken &&
-                        status.savePath == expectedPlace && status.metadataKnown &&
-                        status.error == null && !status.stopsAfterCheck &&
-                        status.state in setOf(LocalTransferState.DOWNLOADING,
-                            LocalTransferState.FINISHED, LocalTransferState.SEEDING)
-                if (snapshot(key, handle, readTrackers = false, readAvailability = false)?.let(::matches) != true)
-                    return null
+                fun matchesRegistration() = handle.isValid && nativeReviewTokens[key] == expectedToken &&
+                    handle.savePath() == expectedPlace
+                if (!matchesRegistration()) return null
+                fun admits(status: TorrentStatus): Boolean {
+                    when (status.state()) {
+                        TorrentStatus.State.DOWNLOADING, TorrentStatus.State.FINISHED, TorrentStatus.State.SEEDING -> Unit
+                        else -> return false
+                    }
+                    val identity = observedStatusIdentity(key, status) ?: return false
+                    if (identity.takeIf { it.v2 != null } != expectedV2) return false
+                    val flags = status.runFlags()
+                    return (flags.paused || !flags.stopWhenReady) &&
+                        transferError(key, handle, status, nativeStatusError(status), transferCompletionHold(key, status, flags)) == null
+                }
                 val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
                 val full = LocalResumeIdentity.read(info)
                 if (full.legacyLocator() != key || full.v2 != null && full != expectedV2) return null
                 val count = info.numPieces()
                 if (count !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
-                val observed = handle.withVerifiedPieceStatus(count) { native, bits ->
+                val observed = handle.withOwnedPieceStatus { native, bits ->
+                    if (bits.size() != count || !admits(native)) return null
                     val blocks = LocalNativePieceEvidence.blocks(handle, native)
                     val available = LocalNativePieceEvidence.availability(handle, native)
                     val layout = LocalNativePieceEvidence.layout(handle, info, count)
                     LocalVerifiedPieceMap.observe(count, blocks, available, layout, bits::getBit)
                 } ?: return null
-                if (handles[key] !== handle ||
-                    snapshot(key, handle, readTrackers = false, readAvailability = false)?.let(::matches) != true) null
+                if (handles[key] !== handle || !matchesRegistration() || !handle.withBasicNativeStatus(::admits)) null
                 else observed
             }
         } catch (_: Exception) { null }
