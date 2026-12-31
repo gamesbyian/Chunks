@@ -22,7 +22,7 @@ class LocalSnapshotStoppedRestoreReviewInstrumentedTest {
         val preview = TorrentMetainfoReader.preview(torrent)
         return LocalSnapshotStoppedRestoreDraft(
             SnapshotVerifiedTorrentDocumentV1.Prepared(preview.infoHashV1,
-                preview.name, "safe.torrent", torrent.copyOf()),
+                preview.name, "safe.torrent", torrent.copyOf(), multiFile = preview.files.isNotEmpty()),
             "a".repeat(64), emptyList(), 17L)
     }
 
