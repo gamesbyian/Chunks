@@ -3,23 +3,14 @@ package io.github.gamesbyian.chunks
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import io.github.gamesbyian.chunks.model.ObservedChange
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionResult
-import io.github.gamesbyian.chunks.model.UnifiedTransferKey
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal const val CHANGE_CAUSES_TAG = "chunks.changes.causes"
 
@@ -48,8 +39,9 @@ internal object TransferChangeCauses {
 
     fun line(change: ObservedChange, commands: List<TransferAction>, time: (Long) -> String): String? {
         val rule = rules[change.text] ?: return null
-        val newest = commands.filter { it.kind in rule.deciding && it.result != TransferActionResult.REFUSED &&
-            it.at <= change.atEpochMillis && change.atEpochMillis - it.at <= WINDOW_MS }.maxByOrNull { it.at }
+        val newest = commands.asSequence().filter { it.kind in rule.deciding &&
+            it.result != TransferActionResult.REFUSED && it.at <= change.atEpochMillis &&
+            change.atEpochMillis - it.at <= WINDOW_MS }.maxByOrNull { it.at }
         val seen = "${change.text}, seen ${time(change.atEpochMillis)}"
         return if (newest == null || newest.kind !in rule.causes)
             "$seen: no recorded command explains it. The client itself, another app or device may have done it."
@@ -58,20 +50,15 @@ internal object TransferChangeCauses {
 
     /** Newest first, like the changes themselves. */
     fun lines(changes: List<ObservedChange>, commands: List<TransferAction>, time: (Long) -> String = ::outcomeTime): List<String> =
-        changes.asReversed().mapNotNull { line(it, commands, time) }.take(SHOWN)
+        changes.asReversed().asSequence().mapNotNull { line(it, commands, time) }.take(SHOWN).toList()
 }
 
 /** Nothing is shown while commands are not recorded: then a missing command would say nothing. */
 @Composable
-internal fun TransferChangeCausesList(key: UnifiedTransferKey, changes: List<ObservedChange>, copyOwner: DetailCopyOwner?) {
-    val context = LocalContext.current
-    val store = remember(context) { TransferActionStore.shared(context) }
-    val revision by TransferActionStore.revision.collectAsState()
-    var commands by remember(key) { mutableStateOf<List<TransferAction>?>(null) }
-    LaunchedEffect(key, revision) {
-        commands = withContext(Dispatchers.IO) { if (store.enabled) store.of(key.environment.value, key.actionIdentities()) else null }
-    }
-    val lines = TransferChangeCauses.lines(changes, commands ?: return)
+internal fun TransferChangeCausesList(
+    changes: List<ObservedChange>, commands: List<TransferAction>, copyOwner: DetailCopyOwner?
+) {
+    val lines = remember(changes, commands) { TransferChangeCauses.lines(changes, commands) }
     if (lines.isEmpty()) return
     Text("Likely causes", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
     Text("A guess from the commands this device recorded in the hour before each change. It was not confirmed by the client.",

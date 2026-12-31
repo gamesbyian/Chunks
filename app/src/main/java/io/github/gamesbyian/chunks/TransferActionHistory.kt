@@ -12,9 +12,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -60,19 +62,24 @@ internal fun actionReport(actions: List<TransferAction>): String? {
 
 private val LOCAL_ENVIRONMENT = TransferActionStore.environmentKey(EnvironmentSnapshots.LOCAL.value)
 
-/** F02.11: what Chunks asked for, kept apart from what was observed. It never offers to repeat a command. */
 @Composable
-internal fun TransferActionSection(key: UnifiedTransferKey, copyOwner: DetailCopyOwner?) {
+internal fun rememberTransferCommandHistory(transfer: UnifiedTransferKey): TransferActionStore.Detail? {
     val context = LocalContext.current
     val store = remember(context) { TransferActionStore.shared(context) }
     val revision by TransferActionStore.revision.collectAsState()
-    var actions by remember(key) { mutableStateOf<List<TransferAction>?>(null) }
-    LaunchedEffect(key, revision) {
-        actions = withContext(Dispatchers.IO) { store.of(key.environment.value, key.actionIdentities()) }
+    // Reset before the asynchronous read when the transfer changes.
+    return key(transfer, store) {
+        produceState<TransferActionStore.Detail?>(null, revision) {
+            value = withContext(Dispatchers.IO) { store.detail(transfer) }
+        }.value
     }
-    val rows = actions
-    if (rows.isNullOrEmpty()) return
-    val lines = rows.takeLast(SHOWN).asReversed().map { it.line() }
+}
+
+/** F02.11: what Chunks asked for, kept apart from what was observed. It never offers to repeat a command. */
+@Composable
+internal fun TransferActionSection(rows: List<TransferAction>, copyOwner: DetailCopyOwner?) {
+    if (rows.isEmpty()) return
+    val lines = remember(rows) { rows.takeLast(SHOWN).asReversed().map { it.line() } }
     Card(Modifier.fillMaxWidth().testTag(ACTION_HISTORY_TAG)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Commands sent", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
