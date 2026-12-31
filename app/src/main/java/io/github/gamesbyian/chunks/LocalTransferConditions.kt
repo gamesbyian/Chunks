@@ -25,6 +25,12 @@ internal data class LocalTransferConditions(
     val enabled get() = requireWifi || requireUnmetered || requireCharging || minimumBatteryPercent != null ||
         activityWindow != null
 
+    /** Collect only the platform facts required by this Local policy. Its calendar uses the caller's Instant. */
+    fun observeDevice(context: Context): DeviceTransferConditions = DeviceTransferConditions.read(
+        context, network = requireWifi || requireUnmetered,
+        battery = requireCharging || minimumBatteryPercent != null, utcClock = false
+    )
+
     data class Check(val requirement: String, val meets: Boolean?, val observedValue: String? = null)
 
     fun checks(observed: DeviceTransferConditions, now: Instant): List<Check> = buildList {
@@ -84,19 +90,21 @@ internal data class DeviceTransferConditions(
 ) {
     companion object {
         /** Android's default route and battery observations. Called from an IO or service lane. */
-        fun read(context: Context): DeviceTransferConditions {
-            val capabilities = context.defaultNetworkCapabilities()
-            val battery = runCatching {
+        fun read(
+            context: Context, network: Boolean = true, battery: Boolean = true, utcClock: Boolean = true
+        ): DeviceTransferConditions {
+            val capabilities = if (network) context.defaultNetworkCapabilities() else null
+            val batteryStatus = if (battery) runCatching {
                 context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            }.getOrNull()
-            val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-            val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            }.getOrNull() else null
+            val level = batteryStatus?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = batteryStatus?.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
             val percent = if (level != null && scale != null && scale > 0 && level in 0..scale)
                 (level * 100L / scale).toInt() else null
-            val charging = when (battery?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)) {
+            val charging = when (batteryStatus?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)) {
                 BatteryManager.BATTERY_STATUS_CHARGING -> true
                 BatteryManager.BATTERY_STATUS_FULL ->
-                    battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 }
+                    batteryStatus?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 }
                 BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
                 else -> null
             }
@@ -105,7 +113,7 @@ internal data class DeviceTransferConditions(
                 unmetered = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
                 charging = charging,
                 batteryPercent = percent,
-                utcTime = java.time.LocalTime.now(java.time.ZoneOffset.UTC).withSecond(0).withNano(0)
+                utcTime = if (utcClock) LocalTime.now(java.time.ZoneOffset.UTC).withSecond(0).withNano(0) else null
             )
         }
     }
@@ -215,7 +223,7 @@ internal fun LocalTransferStatus.canPauseForConditions(): Boolean = !stopped && 
 
 private fun unmetLocalTransferConditions(context: Context): List<String>? {
     val saved = runCatching { LocalTransferConditionStore(context).read() }.getOrNull() ?: return null
-    return if (saved.enabled) saved.unmet(DeviceTransferConditions.read(context)) else emptyList()
+    return if (saved.enabled) saved.unmet(saved.observeDevice(context)) else emptyList()
 }
 
 internal fun localConditionsPermitActivity(context: Context): Boolean? =
