@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,9 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -62,9 +66,8 @@ internal class TransferMoveStore(context: Context) {
 
     /** Client-to-client Moves whose original job is [infoHash] on this exact client. */
     fun fromClient(clientId: String, infoHash: String): List<TransferMove.Record> {
-        val source = scopeDigest(clientId)
-        return all(Direction.CLIENT_TO_CLIENT).filter {
-            it.serverScopeDigest == source && it.infoHash.equals(infoHash, ignoreCase = true)
+        return all(Direction.CLIENT_TO_CLIENT, scopeDigest(clientId)).filter {
+            it.infoHash.equals(infoHash, ignoreCase = true)
         }
     }
 
@@ -211,17 +214,29 @@ internal class TransferMoveStore(context: Context) {
         }
     }
 
+    /** The view reads after each change, without depending on its inventory refresh cadence. */
+    fun changes() = callbackFlow {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(Unit)
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.conflate()
+
     /** Enumerate every account's valid journal with exact-key precedence over
      * a duplicated legacy key. Neither list order nor a hash alone grants a
      * deletion or changes a remote profile. */
     @Synchronized
-    fun all(direction: Direction): List<TransferMove.Record> = try {
+    fun all(direction: Direction, scope: String? = null): List<TransferMove.Record> = try {
         val snapshot = prefs.all
+        val prefix = direction.name + "_"
+        val scopedPrefix = scope?.let { prefix + it + "_" }
         snapshot.entries.mapNotNull { (key, raw) ->
+            if (!key.startsWith(prefix) || scopedPrefix != null && !key.startsWith(scopedPrefix) &&
+                key.indexOf('_', startIndex = prefix.length) >= 0) return@mapNotNull null
             val record = (raw as? String)?.let(TransferMove::decode)
                 ?: return@mapNotNull null
             val legacy = key == legacyKey(direction, record.infoHash)
-            if (record.direction != direction ||
+            if (record.direction != direction || (scope != null && record.serverScopeDigest != scope) ||
                 (key != scopedKey(record) && !legacy) ||
                 // A broken or newer exact scoped entry must not let an older
                 // legacy value be resurrected for batch source retirement.

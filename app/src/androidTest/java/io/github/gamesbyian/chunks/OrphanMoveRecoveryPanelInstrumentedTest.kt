@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -53,6 +54,20 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
         }
     }
 
+    @Composable
+    private fun RecoveryPanel(
+        direction: Direction,
+        serverAliasScope: String,
+        visibleSourceHashes: List<String>,
+        enabled: Boolean,
+        observeSource: suspend (String) -> Observation,
+        onChanged: () -> Unit
+    ) {
+        val digest = TransferMoveStore.scopeDigest(serverAliasScope)
+        val records = rememberMoveJournal(store, direction, digest)
+        OrphanMoveRecoveryPanel(store, direction, digest, records, visibleSourceHashes, enabled, observeSource, onChanged)
+    }
+
     @Test fun noTorrentMutationAndTwoIndependentAbsenceReadsBeforeJournalCleanup() {
         val a = move(scopeA)
         val b = move(scopeB)
@@ -62,9 +77,9 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
         val changed = mutableIntStateOf(0)
         rule.setContent {
             MaterialTheme {
-                OrphanMoveRecoveryPanel(
+                RecoveryPanel(
                     direction = Direction.LOCAL_TO_SERVER, serverAliasScope = scopeA,
-                    visibleSourceHashes = emptyList(), enabled = true, revision = changed.intValue,
+                    visibleSourceHashes = emptyList(), enabled = true,
                     observeSource = { reads.incrementAndGet(); Observation.Absent },
                     onChanged = { changed.intValue++ }
                 )
@@ -101,9 +116,9 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
         val reads = AtomicInteger()
         rule.setContent {
             MaterialTheme {
-                OrphanMoveRecoveryPanel(
+                RecoveryPanel(
                     direction = Direction.LOCAL_TO_SERVER, serverAliasScope = scopeA,
-                    visibleSourceHashes = emptyList(), enabled = true, revision = 0,
+                    visibleSourceHashes = emptyList(), enabled = true,
                     observeSource = { if (reads.incrementAndGet() == 1) Observation.Absent
                         else Observation.Present },
                     onChanged = { error("A reappearing source cannot retire a journal") }
@@ -129,9 +144,9 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
         val active = mutableStateOf(scopeA)
         rule.setContent {
             MaterialTheme {
-                OrphanMoveRecoveryPanel(
+                RecoveryPanel(
                     direction = Direction.LOCAL_TO_SERVER, serverAliasScope = active.value,
-                    visibleSourceHashes = emptyList(), enabled = true, revision = 0,
+                    visibleSourceHashes = emptyList(), enabled = true,
                     observeSource = { Observation.Absent }, onChanged = {}
                 )
             }
@@ -159,7 +174,7 @@ class OrphanMoveRecoveryPanelInstrumentedTest {
         val returned = CompletableDeferred<Unit>()
         rule.setContent {
             MaterialTheme {
-                OrphanMoveRecoveryPanel(Direction.LOCAL_TO_SERVER, active.value, emptyList(), true, 0,
+                RecoveryPanel(Direction.LOCAL_TO_SERVER, active.value, emptyList(), true,
                     observeSource = {
                         if (reads.incrementAndGet() == 2) withContext(NonCancellable) {
                             release.await()

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -16,7 +15,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.model.TransferMove.Direction
@@ -25,6 +23,7 @@ import io.github.gamesbyian.chunks.model.TransferMove.Stage
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -66,29 +65,19 @@ internal object OrphanMoveRecovery {
  */
 @Composable
 internal fun OrphanMoveRecoveryPanel(
+    store: TransferMoveStore,
     direction: Direction,
-    serverAliasScope: String,
+    scopeDigest: String,
+    records: List<TransferMove.Record>,
     visibleSourceHashes: Collection<String>,
     enabled: Boolean,
-    revision: Int,
     observeSource: suspend (String) -> Observation,
     onChanged: () -> Unit
 ) {
-    val context = LocalContext.current
-    val store = remember(context) { TransferMoveStore(context) }
-    val scopeDigest = remember(serverAliasScope) { TransferMoveStore.scopeDigest(serverAliasScope) }
     val currentScope by rememberUpdatedState(scopeDigest)
     val currentlyEnabled by rememberUpdatedState(enabled)
-    var records by remember(store, direction, scopeDigest, revision) {
-        mutableStateOf(emptyList<TransferMove.Record>())
-    }
-    LaunchedEffect(store, direction, scopeDigest, revision) {
-        records = withContext(Dispatchers.IO) {
-            OrphanMoveRecovery.candidates(store.all(direction), direction, scopeDigest)
-        }
-    }
-    val entries = remember(records, visibleSourceHashes) {
-        OrphanMoveRecovery.missingFrom(records, visibleSourceHashes)
+    val entries = remember(records, visibleSourceHashes, direction, scopeDigest) {
+        OrphanMoveRecovery.missingFrom(OrphanMoveRecovery.candidates(records, direction, scopeDigest), visibleSourceHashes)
     }
     if (entries.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -187,14 +176,16 @@ private fun OrphanMoveRecoveryEntry(
                             if (!authorized() || !stillRecorded()) return@withContext false
                             val sourceNow = observeSource()
                             val operation = currentCoroutineContext()
-                            store.removeAfterSourceAbsence(record, sourceNow) {
+                            val removed = store.removeAfterSourceAbsence(record, sourceNow) {
                                 record.serverScopeDigest.takeIf { operation.isActive && authorized() }
                             }
+                            // The committed change can remove its own row before this coroutine resumes.
+                            if (removed) withContext(Dispatchers.Main.immediate + NonCancellable) {
+                                if (authorized()) onChanged()
+                            }
+                            removed
                         }
-                        if (cleared) {
-                            message = "Only the resolved local Move reminder was cleared."
-                            onChanged()
-                        } else {
+                        if (!cleared) {
                             message = "The source job is present or unverified, or the journal changed. " +
                                 "The Move reminder was kept. No torrent command was sent."
                         }

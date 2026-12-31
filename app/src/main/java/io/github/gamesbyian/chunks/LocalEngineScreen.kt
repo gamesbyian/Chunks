@@ -2279,13 +2279,13 @@ internal fun LocalEngineScreen(
         } // Add presentation
         if (pane == LocalPane.TRANSFERS) {
         moveServer?.let { server ->
-            val digest = TransferMoveStore.scopeDigest(server.aliasScope)
-            val pending = remember(transfers, moveRevision, digest) {
-                moveStore.all(TransferMove.Direction.LOCAL_TO_SERVER).filter { record ->
-                    record.stage == TransferMove.Stage.TARGET_VERIFIED && record.serverScopeDigest == digest &&
-                        transfers.any { it.exportIdentity()?.v1 != null && it.verifiedV2Identity == null &&
-                            it.infoHash.equals(record.infoHash, ignoreCase = true) &&
-                            TransferMove.sourceIdentityMatches(record, it.name, it.nativeReviewToken) }
+            val digest = remember(server.aliasScope) { TransferMoveStore.scopeDigest(server.aliasScope) }
+            val moveRecords = rememberMoveJournal(moveStore, TransferMove.Direction.LOCAL_TO_SERVER, digest)
+            val pending = remember(transfers, moveRecords) {
+                reviewedMoveRecords(moveRecords, transfers, { it.infoHash }) { record, row ->
+                    record.stage == TransferMove.Stage.TARGET_VERIFIED && row.exportIdentity()?.v1 != null &&
+                        row.verifiedV2Identity == null &&
+                        TransferMove.sourceIdentityMatches(record, row.name, row.nativeReviewToken)
                 }
             }
             BatchMoveRemovalPanel(
@@ -2315,11 +2315,14 @@ internal fun LocalEngineScreen(
                 onFinished = { text -> message = text; moveRevision++ }
             )
             OrphanMoveRecoveryPanel(
+                store = moveStore,
                 direction = TransferMove.Direction.LOCAL_TO_SERVER,
-                serverAliasScope = server.aliasScope,
-                visibleSourceHashes = transfers.map { it.infoHash },
+                scopeDigest = digest,
+                records = moveRecords,
+                visibleSourceHashes = remember(transfers, moveRecords.isEmpty()) {
+                    if (moveRecords.isEmpty()) emptyList() else transfers.map { it.infoHash }
+                },
                 enabled = !busy && !inventoryStale && inventory.confirmed,
-                revision = moveRevision,
                 observeSource = { hash -> TransferMoveObservations.local(hash) },
                 onChanged = {
                     message = "Only the resolved local Move reminder was cleared. " +
