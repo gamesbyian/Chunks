@@ -8,7 +8,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
@@ -29,6 +37,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.StatusPill
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,6 +125,26 @@ class ChunksComponentRenderTest {
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/chunks-visual/progress-bars-${theme.name.lowercase()}.png")
+    }
+
+    @Test fun advancingProgressRepaintsTheFilledChunks() {
+        val fill = Color(0xffbd35dd)
+        var progress by mutableFloatStateOf(.25f)
+        rule.setContent {
+            ChunksTheme {
+                ChunkedProgressBar(progress, Modifier.testTag("live-progress"), activeColor = fill,
+                    chunkEnds = listOf(150_000, 500_000))
+            }
+        }
+        val bar = rule.onNodeWithTag("live-progress")
+        fun filledOnCenterline(): Int {
+            val pixels = bar.captureToImage().toPixelMap()
+            return (0 until pixels.width).count { pixels[it, pixels.height / 2] == fill }
+        }
+        val before = filledOnCenterline()
+        rule.runOnIdle { progress = .75f }
+        assertTrue(before > 0)
+        assertTrue(filledOnCenterline() > 2 * before)
     }
 
     @Test fun fileRows() {
