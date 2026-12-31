@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks.model
 
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -59,8 +58,8 @@ object TransferActionLog {
 
     private val origin = ThreadLocal<TransferActionOrigin?>()
     private val nested = ThreadLocal<Boolean?>()
-    /** Transfers whose reviewed command already has a record, so the engine under it does not add a second one. */
-    private val covered: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+    /** Active reviewed commands cover their nested engine records until each command first settles. */
+    private val covered = ConcurrentHashMap<String, Int>()
 
     private fun transfer(environment: String, identity: String) = environment + "\u0000" + identity.lowercase()
 
@@ -71,32 +70,44 @@ object TransferActionLog {
         try { return block() } finally { if (previous == null) origin.remove() else origin.set(previous) }
     }
 
-    private fun request(environment: String, identity: String, kind: TransferActionKind,
-                        by: TransferActionOrigin?): Long? {
-        if (transfer(environment, identity) in covered) return null
+    internal class Recorded(private val sink: Sink, private val id: Long) {
+        fun settle(result: TransferActionResult) {
+            try { sink.settled(id, result) } catch (_: Exception) { }
+        }
+    }
+
+    private fun record(environment: String, identity: String, kind: TransferActionKind,
+                       by: TransferActionOrigin?): Recorded? {
+        val target = sink ?: return null
         return try {
-            sink?.requested(environment, identity, kind, by ?: origin.get() ?: TransferActionOrigin.PERSON)
+            target.requested(environment, identity, kind, by ?: origin.get() ?: TransferActionOrigin.PERSON)
+                ?.let { Recorded(target, it) }
         } catch (_: Exception) { null }
     }
 
-    private fun settle(id: Long?, result: TransferActionResult) {
-        if (id == null) return
-        try { sink?.settled(id, result) } catch (_: Exception) { }
-    }
+    private fun request(environment: String, identity: String, kind: TransferActionKind,
+                        by: TransferActionOrigin?): Recorded? =
+        if (covered.containsKey(transfer(environment, identity))) null else record(environment, identity, kind, by)
 
     /** One reviewed command that settles later, possibly after a restart of the screen that sent it. */
-    class Pending internal constructor(private val id: Long?, private val transfer: String) {
-        /** May be called again when a later read learns more. */
+    class Pending internal constructor(private val record: Recorded?, private var coveredTransfer: String?) {
+        /** May record subsequent readback, but only the original settlement releases this command's cover. */
+        @Synchronized
         fun settled(result: TransferActionResult) {
-            covered.remove(transfer)
-            settle(id, result)
+            coveredTransfer?.let { key ->
+                covered.computeIfPresent(key) { _, count -> (count - 1).takeIf { it > 0 } }
+                coveredTransfer = null
+            }
+            record?.settle(result)
         }
     }
 
     /** Call immediately before dispatch, and settle the returned command exactly as its receipt settles. */
     fun begin(environment: String, identity: String, kind: TransferActionKind, by: TransferActionOrigin? = null): Pending {
-        val id = request(environment, identity, kind, by)
-        return Pending(id, transfer(environment, identity).also { covered.add(it) })
+        val key = transfer(environment, identity)
+        val outer = covered.merge(key, 1) { count, _ -> count + 1 } == 1
+        val id = if (outer) record(environment, identity, kind, by) else null
+        return Pending(id, key)
     }
 
     /**
@@ -110,10 +121,11 @@ object TransferActionLog {
         try {
             val id = try { identity() } catch (_: Exception) { null }?.let { request(environment, it, kind, null) }
             val value = try { block() } catch (failure: Throwable) {
-                settle(id, TransferActionResult.UNCERTAIN)
+                id?.settle(TransferActionResult.UNCERTAIN)
                 throw failure
             }
-            settle(id, result(value))
+            val outcome = result(value)
+            id?.settle(outcome)
             return value
         } finally { nested.remove() }
     }
@@ -124,14 +136,14 @@ object TransferActionLog {
      */
     fun finished(environment: String, identity: String?, kind: TransferActionKind, result: TransferActionResult,
                  by: TransferActionOrigin? = null) {
-        if (identity != null) settle(request(environment, identity, kind, by), result)
+        if (identity != null) request(environment, identity, kind, by)?.settle(result)
     }
 
     /** The one action that the separate file writes of a reviewed change belong to. */
     private class Batch : AbstractCoroutineContextElement(Batch) {
         companion object Key : CoroutineContext.Key<Batch>
         var asked = false
-        var id: Long? = null
+        var id: Recorded? = null
         var result = TransferActionResult.VERIFIED
         fun add(next: TransferActionResult) { if (next != TransferActionResult.VERIFIED && result != TransferActionResult.UNCERTAIN) result = next }
     }
@@ -143,10 +155,11 @@ object TransferActionLog {
     suspend fun <T> batch(complete: (T) -> Boolean, block: suspend () -> T): T {
         val batch = Batch()
         val value = try { withContext(batch) { block() } } catch (failure: Throwable) {
-            settle(batch.id, TransferActionResult.UNCERTAIN)
+            batch.id?.settle(TransferActionResult.UNCERTAIN)
             throw failure
         }
-        settle(batch.id, if (complete(value)) batch.result else TransferActionResult.UNCERTAIN)
+        val outcome = if (complete(value)) batch.result else TransferActionResult.UNCERTAIN
+        batch.id?.settle(outcome)
         return value
     }
 
@@ -164,14 +177,15 @@ object TransferActionLog {
                 batch.id = request(environment, identity, kind, rule)
             }
         }.also { batch.add(result(it)) }
-        var id: Long? = null
+        var id: Recorded? = null
         val value = try {
             block { if (id == null && environment != null) id = request(environment, identity, kind, rule) }
         } catch (failure: Throwable) {
-            settle(id, TransferActionResult.UNCERTAIN)
+            id?.settle(TransferActionResult.UNCERTAIN)
             throw failure
         }
-        settle(id, result(value))
+        val outcome = result(value)
+        id?.settle(outcome)
         return value
     }
 }
