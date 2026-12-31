@@ -69,6 +69,12 @@ CASES = {
 
 # Each cohort is a fixed disposable fixture. Observe actual runner order.
 INSTALLED_GROUPS = {
+    "exact-stopped-snapshot-restore": (
+        PKG + "snapshots.AndroidSnapshotRestoreOnceInstrumentedTest#androidJournalBlocksDuplicateNativeSubmissionAndRestartsStopped",
+        PKG + "snapshots.LocalBep52RestoreInstrumentedTest#cancellationBetweenRegistrationsKeepsTheFirstAndDoesNotJournalTheNext",
+        PKG + "snapshots.LocalBep52RestoreInstrumentedTest#lostFirstReceiptNeverDispatchesTheSecondOrRestartsTheFirst",
+        PKG + "snapshots.LocalBep52RestoreInstrumentedTest#mixedGroupPreflightsEveryItemAndUsesTheSingleRestoreReceipts",
+    ),
     "original-torrent-deletion": tuple(
         PKG + "OriginalTorrentHandlingInstrumentedTest#" + case for case in (
             "deleteNeedsItsOwnConfirmationAndRemovesOnlyTheOriginal",
