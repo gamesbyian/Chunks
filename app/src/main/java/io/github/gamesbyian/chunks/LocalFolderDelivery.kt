@@ -21,11 +21,8 @@ import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
 import io.github.gamesbyian.chunks.storage.FolderDelivery
 import io.github.gamesbyian.chunks.storage.SafFolderDelivery
 import io.github.gamesbyian.chunks.storage.SafRoute
-import io.github.gamesbyian.chunks.storage.SftpFolderDelivery
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
-import io.github.gamesbyian.chunks.storage.WebDavFolderDelivery
 import io.github.gamesbyian.chunks.storage.FtpsClient
-import io.github.gamesbyian.chunks.storage.FtpsFolderDelivery
 import io.github.gamesbyian.chunks.storage.FtpsPlace
 import io.github.gamesbyian.chunks.storage.ServerPlace
 import io.github.gamesbyian.chunks.storage.WebDavPlace
@@ -93,25 +90,15 @@ internal object LocalFolderDeliveries {
         }
     }
 
-    private val davSessions = HashMap<String, ServerPlace>()
     @androidx.annotation.VisibleForTesting
     internal var dav: () -> WebDavDelivery = { WebDavDelivery() }
     @androidx.annotation.VisibleForTesting
     internal var ftps: (FtpsPlace, () -> Boolean) -> FtpsClient = { place, owner -> FtpsClient(place, owner = owner) }
 
-    /** What writes to one folder on a WebDAV or FTPS server. */
-    internal class ServerWriter(val run: (List<FolderDelivery.Member>, FolderDelivery.State, (Long) -> Unit) -> FolderDelivery.State,
-                                val discard: (FolderDelivery.State) -> Unit)
-
-    internal fun writer(place: ServerPlace, folder: String, current: () -> Boolean, record: (FolderDelivery.State) -> Unit) = when (place) {
-        is WebDavPlace -> WebDavFolderDelivery(dav(), place, folder, current, record).let { ServerWriter(it::run, it::discard) }
-        is FtpsPlace -> FtpsFolderDelivery({ ftps(place, current) }, place.root, folder, current, record).let { ServerWriter(it::run, it::discard) }
-    }
-
     val rules = mutableStateMapOf<String, Rule>()
     /** Bytes settled in the current run, by owner. */
     val sent = mutableStateMapOf<String, Long>()
-    private val sessions = HashMap<String, SftpSession>()
+    private val signIns = HashMap<String, FolderServerSignIn>()
     private val retryAt = HashMap<String, Long>()
     /** Ready, but waiting for a phone condition. */
     private val held = HashSet<String>()
@@ -148,9 +135,8 @@ internal object LocalFolderDeliveries {
     /** As after a process restart: only what was saved remains. */
     @androidx.annotation.VisibleForTesting
     @Synchronized internal fun restart() {
-        sessions.values.forEach { it.close() }
-        sessions.clear()
-        davSessions.clear()
+        signIns.values.forEach { it.close() }
+        signIns.clear()
         retryAt.clear()
         held.clear()
         rules.clear()
@@ -169,10 +155,9 @@ internal object LocalFolderDeliveries {
         if (!chosen && keepPassword && !SavedPassword(context).keep(rule.owner, rule.id, password)) return false
         if (chosen || !keepPassword) SavedPassword(context).forget(rule.owner)
         save(context, rule)
-        sessions.remove(rule.owner)?.close()
-        davSessions.remove(rule.owner)
-        if (place != null) sessions[rule.owner] = open(place, password)
-        if (davPlace != null) davSessions[rule.owner] = davPlace
+        signIns.remove(rule.owner)?.close()
+        if (place != null) signIns[rule.owner] = FolderServerSignIn.Sftp(rule.route, place.root, open(place, password))
+        else if (davPlace != null) signIns[rule.owner] = FolderServerSignIn.Web(rule.route, davPlace)
         retryAt.remove(rule.owner)
         return true
     }
@@ -190,8 +175,7 @@ internal object LocalFolderDeliveries {
     @Synchronized internal fun keepStanding(context: Context, id: String, password: String): Boolean {
         if (password.length !in 1..512 || !SavedPassword(context).keep(standingOwner(id), id, password)) return false
         rules.values.filter { it.standing == id && it.unfinished }.forEach { rule ->
-            sessions.remove(rule.owner)?.close()
-            davSessions.remove(rule.owner)
+            signIns.remove(rule.owner)?.close()
             if (SavedPassword(context).keep(rule.owner, rule.id, password) && rule.phase == Phase.SIGN_IN) again(context, rule.owner)
         }
         return true
@@ -202,8 +186,7 @@ internal object LocalFolderDeliveries {
     @Synchronized internal fun forgetStanding(context: Context, id: String) {
         SavedPassword(context).forget(standingOwner(id))
         rules.values.filter { it.standing == id && it.unfinished }.forEach { rule ->
-            sessions.remove(rule.owner)?.close()
-            davSessions.remove(rule.owner)
+            signIns.remove(rule.owner)?.close()
             SavedPassword(context).forget(rule.owner)
         }
     }
@@ -227,9 +210,8 @@ internal object LocalFolderDeliveries {
     @Synchronized fun signIn(context: Context, owner: String, password: String): Boolean {
         val rule = rules[owner]?.takeIf { it.unfinished } ?: return false
         if (password.length !in 1..512) return false
-        val place = SftpReadRoutes.place(rule.route)
-        if (place != null) sessions.put(owner, open(place, password))?.close()
-        else davSessions[owner] = DavRoute.of(rule.route)?.place(password) ?: return false
+        val signIn = FolderServerSignIn.open(rule.route, password) ?: return false
+        signIns.put(owner, signIn)?.close()
         again(context, owner)
         return true
     }
@@ -275,8 +257,7 @@ internal object LocalFolderDeliveries {
         // The record goes first, so an interruption here can never bring an ended delivery back.
         file(context, owner).delete()
         SavedPassword(context).forget(owner)
-        sessions.remove(owner)?.close()
-        davSessions.remove(owner)
+        signIns.remove(owner)?.close()
         retryAt.remove(owner)
         held.remove(owner)
         sent.remove(owner)
@@ -304,10 +285,9 @@ internal object LocalFolderDeliveries {
         val rule = rules[owner]?.takeIf { it.phase != Phase.DONE && it.phase != Phase.ENDING && it.state.part != null } ?: return null
         if (password != null) {
             if (password.length !in 1..512) return null
-            val place = SftpReadRoutes.place(rule.route)
-            if (place != null) sessions.put(owner, open(place, password))?.close()
-            else davSessions[owner] = DavRoute.of(rule.route)?.place(password) ?: return null
-        } else if (SafRoute.of(rule.route) == null && session(context, rule) == null && davSession(context, rule) == null) return null
+            val signIn = FolderServerSignIn.open(rule.route, password) ?: return null
+            signIns.put(owner, signIn)?.close()
+        } else if (SafRoute.of(rule.route) == null && serverSignIn(context, rule) == null) return null
         // A new id stops a step that is still running. Its last saved state names every file it can have started.
         val ending = rule.copy(phase = Phase.ENDING, note = null, id = java.util.UUID.randomUUID().toString())
         save(context, ending)
@@ -326,24 +306,19 @@ internal object LocalFolderDeliveries {
         return true
     }
 
-    @Synchronized internal fun session(context: Context, rule: Rule): SftpSession? {
-        sessions[rule.owner]?.takeIf { it.live() }?.let { return it }
-        // A changed SFTP routing choice ends the old session; the saved password opens one on the new route.
-        sessions.remove(rule.owner)?.close()
+    @Synchronized internal fun serverSignIn(context: Context, rule: Rule): FolderServerSignIn? {
+        if (rules[rule.owner]?.id != rule.id) return null
+        signIns[rule.owner]?.takeIf { it.route == rule.route && it.live() }?.let { return it }
+        signIns.remove(rule.owner)?.close()
         val password = SavedPassword(context).read(rule.owner, rule.id) ?: return null
-        return SftpReadRoutes.place(rule.route)?.let { open(it, password) }?.also { sessions[rule.owner] = it }
+        return FolderServerSignIn.open(rule.route, password)?.also { signIns[rule.owner] = it }
     }
-
-    @Synchronized internal fun davSession(context: Context, rule: Rule): ServerPlace? =
-        davSessions[rule.owner] ?: SavedPassword(context).read(rule.owner, rule.id)?.let { DavRoute.of(rule.route)?.place(it) }
-            ?.also { davSessions[rule.owner] = it }
 
     /** Only for the rule that just ended: a newer confirmation keeps its own sign-in. */
     @Synchronized internal fun finished(context: Context, rule: Rule) {
         val owner = rule.owner
         if (rules[owner]?.id != rule.id) return
-        sessions.remove(owner)?.close()
-        davSessions.remove(owner)
+        signIns.remove(owner)?.close()
         SavedPassword(context).forget(owner)
         sent.remove(owner)
     }
@@ -525,14 +500,10 @@ internal object LocalFolderDeliveryRunner {
         executor.execute {
             val current = { LocalFolderDeliveries.rules[owner]?.id == rule.id }
             try {
-                val place = SftpReadRoutes.place(rule.route)
                 val chosen = SafRoute.of(rule.route)
                 if (chosen != null) SafFolderDelivery(app.contentResolver, android.net.Uri.parse(chosen.tree), rule.folder, current) {}
                     .discard(rule.state)
-                else if (place != null) {
-                    val session = requireNotNull(LocalFolderDeliveries.session(app, rule))
-                    SftpFolderDelivery({ session.connect(current) }, place.root, rule.folder, current) {}.discard(rule.state)
-                } else LocalFolderDeliveries.writer(requireNotNull(LocalFolderDeliveries.davSession(app, rule)), rule.folder, current) {}
+                else requireNotNull(LocalFolderDeliveries.serverSignIn(app, rule)).writer(rule.folder, current) {}
                     .discard(rule.state)
                 if (current()) LocalFolderDeliveries.forget(app, owner)
             } catch (failure: Exception) {
@@ -555,14 +526,13 @@ internal object LocalFolderDeliveryRunner {
         val chosen = SafRoute.of(reviewed.route)
         if (place == null && chosen == null && LocalFolderDeliveries.DavRoute.of(reviewed.route) == null)
             return stop(app, reviewed, "The saved server is not valid.")
-        val session = if (place != null) LocalFolderDeliveries.session(app, reviewed) else null
-        val davPlace = if (place == null && chosen == null) LocalFolderDeliveries.davSession(app, reviewed) else null
-        if (session == null && davPlace == null && chosen == null) {
+        val signIn = if (chosen == null) LocalFolderDeliveries.serverSignIn(app, reviewed) else null
+        if (signIn == null && chosen == null) {
             if (reviewed.phase != LocalFolderDeliveries.Phase.SIGN_IN)
                 LocalFolderDeliveries.update(app, reviewed.copy(phase = LocalFolderDeliveries.Phase.SIGN_IN, note = null))
             return
         }
-        fun live() = session?.live() != false
+        fun live() = signIn?.live() != false
         val guard = FolderRequirements(reviewed.unmetered, reviewed.charging).guard(app)
         fun mine() = LocalFolderDeliveries.rules[reviewed.owner]?.let {
             it.id == reviewed.id && it.unmetered == reviewed.unmetered && it.charging == reviewed.charging } == true
@@ -595,10 +565,8 @@ internal object LocalFolderDeliveryRunner {
             fun throttled() = throttled({ running() && mine() }, ::current)
             if (chosen != null) SafFolderDelivery(app.contentResolver, android.net.Uri.parse(chosen.tree), rule.folder, throttled(), record)
                 .run(members, rule.state, progress)
-            else if (place != null && session != null)
-                SftpFolderDelivery({ session.connect(::current) }, place.root, rule.folder, ::current, record)
-                    .run(members, rule.state, progress)
-            else LocalFolderDeliveries.writer(requireNotNull(davPlace), rule.folder, throttled(), record).run(members, rule.state, progress)
+            else requireNotNull(signIn).writer(rule.folder, if (signIn is FolderServerSignIn.Sftp) ::current else throttled(), record)
+                .run(members, rule.state, progress)
             rule = rule.copy(wanted = row.wantedBytes)
             settle(LocalFolderDeliveries.Phase.DONE, "${members.size} files, ${members.sumOf { it.size }} bytes.")
             // This result means every wanted file was delivered, and a saved task may rely on it.

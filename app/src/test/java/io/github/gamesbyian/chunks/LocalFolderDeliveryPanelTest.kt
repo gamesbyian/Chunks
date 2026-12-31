@@ -58,6 +58,25 @@ class LocalFolderDeliveryPanelTest {
     private fun type(tag: String, value: String) =
         compose.onNodeWithTag("$FOLDER_DELIVERY_TAG.$tag").performScrollTo().performTextReplacement(value)
 
+    @Test fun replacingOrFinishingAWebSignInRetiresTheExactInMemoryGrant() {
+        val route = LocalFolderDeliveries.DavRoute("https://dav.example/collection/", "fixture").encode()
+        val rule = LocalFolderDeliveries.Rule("reviewed-delivery", hash, null, route, "Completed",
+            unmetered = false, charging = false)
+        assertTrue(LocalFolderDeliveries.confirm(app, rule, "first", keepPassword = false))
+        val first = requireNotNull(LocalFolderDeliveries.serverSignIn(app, rule))
+        assertTrue(first.live())
+        assertTrue(LocalFolderDeliveries.signIn(app, rule.owner, "second"))
+        assertFalse(first.live())
+        val current = requireNotNull(LocalFolderDeliveries.serverSignIn(app, rule))
+        assertTrue(current.live())
+
+        LocalFolderDeliveries.finished(app, rule.copy(id = "unrelated"))
+        assertTrue(current.live())
+        LocalFolderDeliveries.finished(app, rule)
+        assertFalse(current.live())
+        assertEquals(null, LocalFolderDeliveries.serverSignIn(app, rule))
+    }
+
     @Test fun editingTheDestinationReplansNamesWithoutReadingTheTransferAgain() {
         val folder = mutableStateOf("Season 02")
         val reads = java.util.concurrent.atomic.AtomicInteger()
