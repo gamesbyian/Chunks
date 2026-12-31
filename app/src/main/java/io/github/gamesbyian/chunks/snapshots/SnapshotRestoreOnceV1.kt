@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
+import java.io.IOException
 
 /**
  * A real, explicitly confirmed *single-definition* local restore transaction.
@@ -116,13 +117,36 @@ internal object SnapshotRestoreOnceV1 {
      * directory, even when that new directory happens to be writable. This
      * check belongs at the native-write boundary as well as in the UI.
      */
-    internal fun reviewedPlaceMatches(chosenPlace: File, verifiedPlaceFingerprint: String): Boolean {
+    internal fun existingCanonicalPlace(chosenPlace: File): String? {
         if (!chosenPlace.isAbsolute || !chosenPlace.isDirectory ||
-            java.nio.file.Files.isSymbolicLink(chosenPlace.toPath())) return false
-        val canonical = try { chosenPlace.canonicalPath }
-            catch (_: Exception) { return false }
-        return LocalSnapshotRestoreFingerprint.of("chunks-place-v1:" + canonical) ==
-            verifiedPlaceFingerprint
+            java.nio.file.Files.isSymbolicLink(chosenPlace.toPath())) return null
+        return try { chosenPlace.canonicalPath } catch (_: IOException) { null }
+    }
+
+    internal fun placeFingerprint(canonicalPlace: String): String =
+        LocalSnapshotRestoreFingerprint.of("chunks-place-v1:" + canonicalPlace)
+
+    internal fun reviewedCanonicalPlace(chosenPlace: File, fingerprint: String): String? =
+        existingCanonicalPlace(chosenPlace)?.takeIf { placeFingerprint(it) == fingerprint }
+
+    /** A complete inventory and the exact stopped Place together can settle a submitted item. */
+    internal fun verifyStopped(
+        journal: SnapshotRestoreJournalV1,
+        entry: SnapshotRestoreJournalV1.Entry,
+        observed: SnapshotTargetInventory,
+        canonicalPlace: String,
+        target: LocalTarget
+    ): Boolean {
+        val hash = entry.infoHashV1
+        if (hash !in observed.hashes) return false
+        val actual = try { target.observedStoppedPlace(hash)?.canonicalPath }
+            catch (_: Exception) { null }
+        if (actual != canonicalPlace) return false
+        if (entry.phase == SnapshotRestoreJournalV1.Phase.VERIFIED) return true
+        try { journal.reconcileWithStoppedProof(observed, listOf(hash)) }
+        catch (_: Exception) { return false }
+        return journal.entries().singleOrNull { it.infoHashV1 == hash }?.phase ==
+            SnapshotRestoreJournalV1.Phase.VERIFIED
     }
 
     /**
@@ -150,24 +174,14 @@ internal object SnapshotRestoreOnceV1 {
                 SnapshotRestoreJournalV1.Phase.VERIFIED
             ) || entry.placeFingerprint != verifiedPlaceFingerprint)
             return Outcome.JOURNAL_BLOCKED
-        if (!reviewedPlaceMatches(chosenPlace, verifiedPlaceFingerprint))
-            return Outcome.REFUSED
+        val canonical = reviewedCanonicalPlace(chosenPlace, verifiedPlaceFingerprint)
+            ?: return Outcome.REFUSED
 
         val observed = SnapshotTargetInventory.read(try { target.completeHashes() }
             catch (_: Exception) { null })
             ?: return Outcome.UNCERTAIN
-        if (infoHashV1 !in observed.hashes) return Outcome.UNCERTAIN
-
-        val actual = try { target.observedStoppedPlace(infoHashV1)?.canonicalPath }
-            catch (_: Exception) { null }
-        val expected = try { chosenPlace.canonicalPath } catch (_: Exception) { null }
-        if (actual == null || actual != expected) return Outcome.UNCERTAIN
-        if (entry.phase != SnapshotRestoreJournalV1.Phase.VERIFIED) {
-            try { journal.reconcileWithStoppedProof(observed, listOf(infoHashV1)) }
-            catch (_: Exception) { return Outcome.UNCERTAIN }
-        }
-        return if (journal.entries().singleOrNull { it.infoHashV1 == infoHashV1 }?.phase ==
-            SnapshotRestoreJournalV1.Phase.VERIFIED) Outcome.VERIFIED_PRESENT_STOPPED
+        return if (verifyStopped(journal, entry, observed, canonical, target))
+            Outcome.VERIFIED_PRESENT_STOPPED
         else Outcome.UNCERTAIN
     }
 
@@ -200,7 +214,8 @@ internal object SnapshotRestoreOnceV1 {
         expectedHashes: Set<String>?,
         target: LocalTarget
     ): Outcome {
-        if (!reviewedPlaceMatches(chosenPlace, verifiedPlaceFingerprint)) return Outcome.REFUSED
+        val canonical = reviewedCanonicalPlace(chosenPlace, verifiedPlaceFingerprint)
+            ?: return Outcome.REFUSED
         val hash = original.infoHashV1
         if (expectedHashes == null || expectedHashes.size > SnapshotTargetInventory.MAX_ROWS || hash in expectedHashes)
             return Outcome.STALE_TARGET
@@ -240,24 +255,12 @@ internal object SnapshotRestoreOnceV1 {
         val after = SnapshotTargetInventory.read(try { target.completeHashes() }
             catch (_: Exception) { null })
             ?: return Outcome.UNCERTAIN
-        if (hash !in after.hashes) return Outcome.UNCERTAIN
-        // Verifying identity and stopped state without the actual *new* Place
-        // could claim success after a concurrent Add or native path drift.
-        val verifiedPlace = try { target.observedStoppedPlace(hash)?.canonicalPath }
-            catch (_: Exception) { null }
-        val expectedPlace = try { chosenPlace.canonicalPath }
-            catch (_: Exception) { null }
-        if (verifiedPlace == null || verifiedPlace != expectedPlace)
-            return Outcome.UNCERTAIN
-        // Presence does not establish downloaded payload or completed files.
-        // This proof is supplied only AFTER separately checking the exact
-        // hash, stopped native state and canonical reviewed Place above.
-        // A concurrent same-hash registration or hash-only inventory is not
-        // enough to mark a journal entry verified.
-        try { journal.reconcileWithStoppedProof(after, listOf(hash)) }
-        catch (_: Exception) { return Outcome.UNCERTAIN }
-        return if (journal.entries().singleOrNull { it.infoHashV1 == hash }?.phase ==
-            SnapshotRestoreJournalV1.Phase.VERIFIED) Outcome.VERIFIED_PRESENT_STOPPED
+        // A later resolution of the selected path cannot redefine the approved Place.
+        if (existingCanonicalPlace(chosenPlace) != canonical) return Outcome.UNCERTAIN
+        val entry = journal.entries().singleOrNull { it.infoHashV1 == hash }
+            ?: return Outcome.UNCERTAIN
+        return if (verifyStopped(journal, entry, after, canonical, target))
+            Outcome.VERIFIED_PRESENT_STOPPED
         else Outcome.UNCERTAIN
     }
 }
