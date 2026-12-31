@@ -1,12 +1,16 @@
 package io.github.gamesbyian.chunks.media.inspection
 
+import java.util.zip.CRC32
 import java.util.zip.Inflater
 
 /** Bounded, read-only ZIP observations for embedded media. No filesystem extraction. */
 internal class BoundedMediaZip(source: MediaByteSource) {
     private val src = BudgetedMediaByteSource(source, 16L * 1024 * 1024)
 
-    class Entry(val name: String, val method: Int, val flags: Int, val compressed: Long, val size: Long, val localOffset: Long)
+    class Entry(
+        val name: String, val method: Int, val flags: Int, val crc: Long,
+        val compressed: Long, val size: Long, val localOffset: Long
+    )
 
     /** A visitor may keep selected members. Use them only after the whole directory was accepted. */
     fun visit(accept: (Entry) -> Unit): Boolean {
@@ -29,7 +33,8 @@ internal class BoundedMediaZip(source: MediaByteSource) {
             val nameLength = u16(dir, p + 28); val extra = u16(dir, p + 30); val comment = u16(dir, p + 32)
             if (p + 46 + nameLength > dir.size) return false
             val name = String(dir, p + 46, nameLength, if (u16(dir, p + 8) and 0x800 != 0) Charsets.UTF_8 else Charsets.ISO_8859_1)
-            accept(Entry(name, u16(dir, p + 10), u16(dir, p + 8), u32(dir, p + 20), u32(dir, p + 24), u32(dir, p + 42)))
+            accept(Entry(name, u16(dir, p + 10), u16(dir, p + 8), u32(dir, p + 16),
+                u32(dir, p + 20), u32(dir, p + 24), u32(dir, p + 42)))
             p += 46 + nameLength + extra + comment
         }
         return true
@@ -43,24 +48,28 @@ internal class BoundedMediaZip(source: MediaByteSource) {
         val start = e.localOffset + 30 + u16(header, 26) + u16(header, 28)
         val raw = src.read(start, e.compressed.toInt())
         if (raw.size.toLong() != e.compressed) return null
-        return when (e.method) {
+        val bytes = when (e.method) {
             0 -> raw.takeIf { it.size.toLong() == e.size }
-            8 -> {
-                val inflater = Inflater(true)
-                try {
-                    inflater.setInput(raw)
-                    val out = ByteArray(e.size.toInt())
-                    var n = 0
-                    while (n < out.size && !inflater.finished()) {
-                        val r = inflater.inflate(out, n, out.size - n)
-                        if (r == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
-                        n += r
-                    }
-                    out.takeIf { n == out.size }
-                } finally { inflater.end() }
-            }
+            8 -> inflateExact(raw, e.size.toInt())
             else -> null
-        }
+        } ?: return null
+        return bytes.takeIf { CRC32().apply { update(it) }.value == e.crc }
+    }
+
+    private fun inflateExact(raw: ByteArray, size: Int): ByteArray? {
+        val inflater = Inflater(true)
+        try {
+            inflater.setInput(raw)
+            val bytes = ByteArray(size)
+            var offset = 0
+            while (offset < size) {
+                val count = inflater.inflate(bytes, offset, size - offset)
+                if (count <= 0) return null
+                offset += count
+            }
+            if (!inflater.finished() && inflater.inflate(ByteArray(1)) != 0) return null
+            return bytes.takeIf { inflater.finished() && inflater.remaining == 0 }
+        } finally { inflater.end() }
     }
 
     private fun u16(b: ByteArray, i: Int) = (b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8)
