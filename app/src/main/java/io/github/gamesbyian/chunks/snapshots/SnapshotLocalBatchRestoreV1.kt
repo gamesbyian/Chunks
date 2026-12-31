@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks.snapshots
 
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 
 /**
@@ -20,7 +19,6 @@ internal object SnapshotLocalBatchRestoreV1 {
     // Bounded frozen buffers alongside the already-decoded .chunksnap must
     // not exhaust an older Android device before the first native Add.
     const val MAX_TOTAL_METAINFO_BYTES = 24 * 1024 * 1024
-    private val v1 = Regex("[0-9a-f]{40}")
 
     data class Result(
         val total: Int,
@@ -54,19 +52,11 @@ internal object SnapshotLocalBatchRestoreV1 {
             !SnapshotRestoreOnceV1.reviewedPlaceMatches(chosenPlace, verifiedPlaceFingerprint))
             return fail(SnapshotRestoreOnceV1.Outcome.REFUSED)
 
-        // A corrupt *later* definition must not permit an earlier item to be
-        // added. Copy ALL mutable review buffers before parsing any of them.
+        // A corrupt later definition must not permit an earlier item to be added.
         val prepared = try {
-            reviewed.map { candidate ->
-                require(v1.matches(candidate.infoHashV1))
-                val frozen = candidate.copyVerifiedBytes()
-                val parsed = TorrentMetainfoReader.preview(frozen)
-                require(parsed.infoHashV1 == candidate.infoHashV1 &&
-                    parsed.name == candidate.originalName)
-                candidate.copy(bytes = frozen)
-            }.also { items ->
-                require(items.map { it.infoHashV1 }.toSet().size == items.size)
-            }.sortedBy { it.infoHashV1 }
+            val items = reviewed.map { SnapshotRestoreOnceV1.FrozenOriginal.read(it) }.sortedBy { it.infoHashV1 }
+            require(items.asSequence().zipWithNext().none { (first, second) -> first.infoHashV1 == second.infoHashV1 })
+            items
         } catch (_: Exception) {
             return fail(SnapshotRestoreOnceV1.Outcome.REFUSED)
         }
@@ -83,7 +73,7 @@ internal object SnapshotLocalBatchRestoreV1 {
         // pending old individual restore in item N must not cause items 1..N-1
         // to be added before we discover it. Opening absent journals creates
         // only REVIEW records, never an Add or permission to replay one.
-        val journals = ArrayList<Pair<SnapshotVerifiedTorrentDocumentV1.Prepared,
+        val journals = ArrayList<Pair<SnapshotRestoreOnceV1.FrozenOriginal,
             SnapshotRestoreJournalV1>>(prepared.size)
         for (original in prepared) {
             val journal = try {
@@ -117,9 +107,8 @@ internal object SnapshotLocalBatchRestoreV1 {
                     SnapshotRestoreOnceV1.Outcome.REFUSED)
             }
             val outcome = try {
-                SnapshotRestoreOnceV1.execute(
-                    journal, original, chosenPlace, verifiedPlaceFingerprint,
-                    expected.toList(), userApproved = true, target = target
+                SnapshotRestoreOnceV1.executeFrozen(
+                    journal, original, chosenPlace, verifiedPlaceFingerprint, expected, target
                 )
             } catch (_: Exception) {
                 SnapshotRestoreOnceV1.Outcome.JOURNAL_BLOCKED

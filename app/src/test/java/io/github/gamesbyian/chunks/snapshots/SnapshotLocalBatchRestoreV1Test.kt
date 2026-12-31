@@ -50,10 +50,10 @@ class SnapshotLocalBatchRestoreV1Test {
             return entries.keys.toList()
         }
         override fun observedStoppedPlace(infoHashV1: String): File? = entries[infoHashV1]
-        override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean {
+        override fun submitStopped(original: SnapshotRestoreOnceV1.FrozenOriginal, chosenPlace: File): Boolean {
             calls++
             if (!acceptWrites) return false
-            val hash = TorrentMetainfoReader.preview(originalTorrent).infoHashV1
+            val hash = TorrentMetainfoReader.preview(original.copyBytes()).infoHashV1
             entries[hash] = chosenPlace
             addConcurrentIdentity?.let { other ->
                 entries[other] = chosenPlace

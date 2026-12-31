@@ -54,12 +54,12 @@ class SnapshotRestoreOnceV1Test {
         override fun completeHashes(): List<String> = hashes.toList()
         override fun observedStoppedPlace(infoHashV1: String): File? =
             if (nowStopped == true) observedPlace else null
-        override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean {
+        override fun submitStopped(original: SnapshotRestoreOnceV1.FrozenOriginal, chosenPlace: File): Boolean {
             writes++
             observedPlace = chosenPlace
             if (throwOnWrite) throw IllegalStateException("lost response after possible Add")
             if (ambiguousWrite) return false
-            hashes = hashes + TorrentMetainfoReader.preview(originalTorrent).infoHashV1
+            hashes = hashes + TorrentMetainfoReader.preview(original.copyBytes()).infoHashV1
             return true
         }
     }
@@ -118,8 +118,8 @@ class SnapshotRestoreOnceV1Test {
             engine.start()
             val target = SnapshotRestoreOnceV1.localEngine(engine)
             val replacedBeforeReadback = object : SnapshotRestoreOnceV1.LocalTarget by target {
-                override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean {
-                    check(target.submitStopped(originalTorrent, chosenPlace))
+                override fun submitStopped(original: SnapshotRestoreOnceV1.FrozenOriginal, chosenPlace: File): Boolean {
+                    check(target.submitStopped(original, chosenPlace))
                     val first = requireNotNull(engine.status(source.infoHashV1))
                     check(engine.removeKeepingData(source.infoHashV1))
                     val deadline = System.nanoTime() + 5_000_000_000L
@@ -127,7 +127,7 @@ class SnapshotRestoreOnceV1Test {
                         Thread.sleep(25)
                     }
                     check(engine.retiredNativeHandleDrained(source.infoHashV1))
-                    val replacement = engine.addStoppedChecked(originalTorrent, chosenPlace) as LocalAddResult.AddedStopped
+                    val replacement = engine.addStoppedChecked(original.copyBytes(), chosenPlace) as LocalAddResult.AddedStopped
                     assertNotEquals(first.nativeReviewToken, replacement.status.nativeReviewToken)
                     assertEquals(first.savePath, replacement.status.savePath)
                     assertTrue(replacement.status.stopped)
@@ -286,7 +286,7 @@ class SnapshotRestoreOnceV1Test {
             var hashes = emptyList<String>()
             override fun completeHashes() = hashes
             override fun observedStoppedPlace(infoHashV1: String) = other
-            override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean {
+            override fun submitStopped(original: SnapshotRestoreOnceV1.FrozenOriginal, chosenPlace: File): Boolean {
                 additions++
                 hashes = listOf(source.infoHashV1)
                 return true
@@ -432,9 +432,9 @@ class SnapshotRestoreOnceV1Test {
 
             override fun observedStoppedPlace(infoHashV1: String): File? = folder
 
-            override fun submitStopped(originalTorrent: ByteArray, chosenPlace: File): Boolean {
-                submitted = originalTorrent.copyOf()
-                hashes = listOf(TorrentMetainfoReader.preview(originalTorrent).infoHashV1)
+            override fun submitStopped(original: SnapshotRestoreOnceV1.FrozenOriginal, chosenPlace: File): Boolean {
+                submitted = original.copyBytes()
+                hashes = listOf(TorrentMetainfoReader.preview(original.copyBytes()).infoHashV1)
                 return true
             }
         }
