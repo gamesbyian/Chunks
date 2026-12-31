@@ -72,7 +72,7 @@ internal object OwnedDownloadsReplace {
 
     private fun digest(fd: ParcelFileDescriptor, item: Item, cancelled: () -> Boolean = { false }): String {
         require(item.valid() && same(fd, item))
-        val observed = OwnedMediaStoreDocumentPublication.readDescriptorDigest(fd.fileDescriptor, item.size, cancelled)
+        val observed = PinnedRegularFile.digest(fd.fileDescriptor, item.size, cancelled)
         check(same(fd, item))
         return observed
     }

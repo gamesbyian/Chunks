@@ -6,6 +6,7 @@ import android.system.StructStat
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
+import java.security.MessageDigest
 
 /** Android admission for an existing regular file. Callers own the descriptor and feature-specific identity checks. */
 internal object PinnedRegularFile {
@@ -15,6 +16,33 @@ internal object PinnedRegularFile {
 
     inline fun <T> inspect(file: File, read: (FileDescriptor, StructStat) -> T): T =
         open(file, closeAfterRead = true, read)
+
+    /** Read exactly one file through a borrowed descriptor without moving its offset. */
+    inline fun forEachExactChunk(
+        fd: FileDescriptor, length: Long, buffer: ByteArray, cancelled: () -> Boolean,
+        consume: (position: Long, count: Int) -> Unit
+    ) {
+        require(length >= 0 && buffer.isNotEmpty())
+        var position = 0L
+        while (position < length) {
+            if (cancelled()) throw IOException("Read cancelled")
+            val want = minOf(buffer.size.toLong(), length - position).toInt()
+            val count = Os.pread(fd, buffer, 0, want, position)
+            if (count !in 1..want) throw IOException("Source ended or stopped making progress")
+            consume(position, count)
+            position += count
+        }
+        if (cancelled()) throw IOException("Read cancelled")
+        if (Os.pread(fd, buffer, 0, 1, length) != 0) throw IOException("Source exceeds the expected length")
+        if (cancelled()) throw IOException("Read cancelled")
+    }
+
+    fun digest(fd: FileDescriptor, length: Long, cancelled: () -> Boolean): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(length.coerceIn(1, 32L * 1024).toInt())
+        forEachExactChunk(fd, length, buffer, cancelled) { _, count -> digest.update(buffer, 0, count) }
+        return digest.digest().toHexString()
+    }
 
     private inline fun <T> open(
         file: File, closeAfterRead: Boolean, read: (FileDescriptor, StructStat) -> T

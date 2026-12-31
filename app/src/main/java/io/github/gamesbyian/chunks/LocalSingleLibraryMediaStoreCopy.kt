@@ -353,7 +353,7 @@ internal object LocalPinnedPayloadRead {
                     (expected == null || stat.st_nlink == 1L && expected.matches(stat))
             if (!sameObject(before) || !sameObject(namedBefore))
                 throw IOException("Source file was substituted or did not have expected size")
-            val buffer = ByteArray(64 * 1024)
+            val buffer = ByteArray(expectedLength.coerceIn(1L, 64L * 1024).toInt())
             val captureBytes = minOf(captureLimit.toLong(), expectedLength).toInt()
             val captured = ByteArray(captureBytes)
             val digestFirst = MessageDigest.getInstance("SHA-256")
@@ -364,13 +364,8 @@ internal object LocalPinnedPayloadRead {
             val md5 = if (includeLegacy) MessageDigest.getInstance("MD5") else null
             val crc = if (includeLegacy) java.util.zip.CRC32() else null
             fun pass(hash: MessageDigest, capture: Boolean, base: Long) {
-                var offset = 0L
                 var lastProgress = 0L
-                while (offset < expectedLength) {
-                    if (cancelled()) throw IOException("Read cancelled")
-                    val want = minOf(buffer.size.toLong(), expectedLength - offset).toInt()
-                    val count = android.system.Os.pread(fd, buffer, 0, want, offset)
-                    if (count <= 0 || count > want) throw IOException("Source stopped making progress")
+                PinnedRegularFile.forEachExactChunk(fd, expectedLength, buffer, cancelled) { offset, count ->
                     hash.update(buffer, 0, count)
                     if (capture) {
                         sha1?.update(buffer, 0, count)
@@ -381,14 +376,12 @@ internal object LocalPinnedPayloadRead {
                             buffer.copyInto(captured, start, endIndex = minOf(count, captureBytes - start))
                         }
                     }
-                    offset += count
-                    if (offset - lastProgress >= 4L * 1024 * 1024 || offset == expectedLength) {
-                        lastProgress = offset
-                        onProgress(base + offset)
+                    val end = offset + count
+                    if (end - lastProgress >= 4L * 1024 * 1024 || end == expectedLength) {
+                        lastProgress = end
+                        onProgress(base + end)
                     }
                 }
-                if (android.system.Os.pread(fd, buffer, 0, 1, expectedLength) != 0)
-                    throw IOException("Source grew during read")
             }
             pass(digestFirst, true, 0L)
             pass(digestSecond, false, expectedLength)
