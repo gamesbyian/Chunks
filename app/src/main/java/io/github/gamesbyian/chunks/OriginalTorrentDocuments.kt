@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import java.io.FileNotFoundException
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -81,7 +82,9 @@ internal object OriginalTorrentDocuments {
                 delete(request.document)
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
+            } catch (_: IOException) {
+                false
+            } catch (_: RuntimeException) {
                 false
             }
             if (!accepted) return@withContext OriginalDeletionOutcome.REFUSED
@@ -90,7 +93,11 @@ internal object OriginalTorrentDocuments {
                 OriginalDeletionOutcome.UNCONFIRMED
             } catch (_: FileNotFoundException) {
                 OriginalDeletionOutcome.DELETED
-            } catch (_: Exception) {
+            } catch (_: IOException) {
+                OriginalDeletionOutcome.UNCONFIRMED
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: RuntimeException) {
                 // A revoked grant or other failed read after deletion cannot prove absence.
                 OriginalDeletionOutcome.UNCONFIRMED
             }
