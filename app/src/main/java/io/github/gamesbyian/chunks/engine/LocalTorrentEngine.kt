@@ -1981,6 +1981,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** The bound TCP listen port, or 0 if the session is not listening. */
     fun listenPort(): Int = session.swig()?.listen_port() ?: 0
 
+    @Synchronized
+    internal fun listenPortIfBound(): Int? {
+        if (!started) return null
+        return session.swig()?.takeIf { it.is_listening() }?.listen_port()?.takeIf { it in 1..65535 }
+    }
+
     /** O223: the bound SSL listen port, or 0 when no SSL peer can connect in. */
     fun sslListenPort(): Int = session.swig()?.ssl_listen_port() ?: 0
 
@@ -2274,8 +2280,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalReachability.Traffic(socket.label, accepted.size, peers.size - accepted.size,
                 peers.sumOf { it.downSpeed().toLong() }, peers.sumOf { it.upSpeed().toLong() })
         }
-        val listening = session.swig()?.let { it.is_listening() && it.listen_port() in 1..65535 } == true
-        val boundPort = if (listening) listenPort() else null
+        val boundPort = listenPortIfBound()
         val mapping = settings.getBoolean(settings_pack.bool_types.enable_upnp.swigValue()) ||
             settings.getBoolean(settings_pack.bool_types.enable_natpmp.swigValue())
         return io.github.gamesbyian.chunks.model.LocalReachability(
@@ -8025,9 +8030,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     fun status(infoHash: String): LocalTransferStatus? = status(infoHash, readAvailability = true)
 
     @Synchronized
-    internal fun status(infoHash: String, readAvailability: Boolean): LocalTransferStatus? {
+    internal fun status(infoHash: String, readAvailability: Boolean, readTrackers: Boolean = true): LocalTransferStatus? {
         val key = normal(infoHash)
-        return snapshot(key, handles[key] ?: return null, readAvailability = readAvailability)
+        return snapshot(key, handles[key] ?: return null, readTrackers = readTrackers, readAvailability = readAvailability)
     }
 
     private fun transferState(state: TorrentStatus.State?): LocalTransferState = when (state) {

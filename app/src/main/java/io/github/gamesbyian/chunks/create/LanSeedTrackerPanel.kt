@@ -77,12 +77,12 @@ private fun lanRoute(context: Context): LanRoute? {
 
 private fun seedPort(engine: LocalTorrentEngine, seed: CreateSeedCopy.Outcome.Seeding): Int? {
     if (LocalEngineHolder.current() !== engine || !engine.registrationCurrent(seed.registration)) return null
-    val row = engine.status(seed.infoHash) ?: return null
+    val row = engine.status(seed.infoHash, readAvailability = false, readTrackers = false) ?: return null
     if (row.nativeReviewToken != seed.registration.nativeReviewToken || row.identityUnresolved || !row.metadataKnown ||
         row.stopped || row.progressPpm != 1_000_000 || row.error != null || row.state != LocalTransferState.SEEDING) return null
     val transport = engine.transportStatus() ?: return null
     if (!transport.verified || transport.proxied || !transport.effective.acceptTcp) return null
-    return engine.reachability(seed.infoHash)?.listenPort
+    return engine.listenPortIfBound()
 }
 
 private class TrackerReview(
@@ -103,7 +103,7 @@ private fun reviewTracker(app: Context, seed: CreateSeedCopy.Outcome.Seeding): T
         val engine = LocalEngineHolder.current() ?: return null
         val port = seedPort(engine, seed) ?: return null
         TrackerReview(route, LanSeedTracker.prepare(route.address, route.prefix, port, seed.infoHash),
-            port, engine, SystemClock.elapsedRealtime(), engine.reachability(seed.infoHash))
+            port, engine, SystemClock.elapsedRealtime(), engine.reachability(seed.infoHash)?.takeIf { it.listenPort == port })
     } catch (_: RuntimeException) {
         null
     }

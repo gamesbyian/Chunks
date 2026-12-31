@@ -255,7 +255,7 @@ internal object CreateSeedCopy {
             if (hash != identity.legacyLocator() || created.nativeReviewToken.isBlank() ||
                 created.verifiedV2Identity != identity.takeIf { it.v2 != null }) return Outcome.Unconfirmed(target)
             if (engine.setRegisteredStarted(created, true).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
-            fun current() = engine.status(hash)?.takeIf {
+            fun current() = engine.status(hash, readAvailability = false, readTrackers = false)?.takeIf {
                 it.nativeReviewToken == created.nativeReviewToken && it.savePath == created.savePath &&
                     it.verifiedV2Identity == created.verifiedV2Identity && !it.stopped && it.error == null
             }
