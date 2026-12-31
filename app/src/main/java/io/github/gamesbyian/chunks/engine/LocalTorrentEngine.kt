@@ -743,14 +743,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * keeps reporting declared paths for a mapped registration.
      */
     private val effectiveMaps = ConcurrentHashMap<String, LocalRetainedFileMap.Record>()
-    // Native remove is asynchronous: hold identity until session.stop joins I/O.
-    private val retiredThisSession = ConcurrentHashMap.newKeySet<String>()
-    // Keep the removed native handles until libtorrent confirms they are
-    // invalid. Its API documents that a removed handle remains valid while
-    // asynchronous native tasks (including disk I/O) retain references.
-    // Only after invalidation may its same-session path claim be released.
-    // Both additions and removals hold this engine's monitor.
-    private val retiredNativeHandles = HashMap<String, TorrentHandle>()
+    // The engine monitor owns each retired identity and its native handle.
+    // Null is a confirmed invalid handle. The path claim still stays until
+    // a deliberate same-identity Add or a fully stopped native session.
+    private val retiredNativeHandles = HashMap<String, TorrentHandle?>()
     // Asynchronous native confirmation is never inferred from a vanished
     // session row. Each receipt owns the exact pending flag installed before
     // submitting its single delete_files request.
@@ -2441,7 +2437,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
-        if (hash in retiredThisSession)
+        if (hash in retiredNativeHandles)
             return LocalAddResult.Refused(
                 "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine restart also drains old work. Downloaded files were kept.")
         if (resumeEvents?.canRegister(hash) == false)
@@ -2596,7 +2592,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
-        if (hash in retiredThisSession)
+        if (hash in retiredNativeHandles)
             return LocalAddResult.Refused(
                 "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine restart also drains old work. Downloaded files were kept.")
         if (resumeEvents?.canRegister(hash) == false)
@@ -7669,8 +7665,23 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Read the exact retired native handle without releasing its saved path claim. */
     @Synchronized
-    internal fun retiredNativeHandleDrained(infoHash: String): Boolean =
-        retiredNativeHandles[normal(infoHash)]?.let { retirementDrained(it) } == true
+    internal fun retiredNativeHandleDrained(infoHash: String): Boolean = confirmRetiredHandle(normal(infoHash))
+
+    private fun confirmRetiredHandle(key: String): Boolean {
+        val handle = retiredNativeHandles[key] ?: return key in retiredNativeHandles
+        if (!retirementDrained(handle)) return false
+        retiredNativeHandles[key] = null
+        return true
+    }
+
+    private fun hasUndrainedNativeRetirement(): Boolean {
+        for (retired in retiredNativeHandles.entries) {
+            val handle = retired.value ?: continue
+            if (!retirementDrained(handle)) return true
+            retired.setValue(null)
+        }
+        return false
+    }
 
     private fun retirementDrained(handle: TorrentHandle): Boolean =
         try { !handle.isValid } catch (_: Exception) { false }
@@ -7711,10 +7722,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Only a deliberate exact-same-infohash re-Add may reclaim its old
         // paths. An unrelated torrent is NOT licensed to reuse that old
         // filename merely because the retired engine handle has drained.
-        val oldHandle = retiredNativeHandles[requestedHash] ?: return
-        if (pendingNativeDeletions.containsKey(requestedHash) || !retirementDrained(oldHandle)) return
+        if (pendingNativeDeletions.containsKey(requestedHash) || !confirmRetiredHandle(requestedHash)) return
         retiredNativeHandles.remove(requestedHash)
-        retiredThisSession.remove(requestedHash)
         checkedPayloadReservations.release(requestedHash)
     }
 
@@ -7838,7 +7847,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
 
     private fun deletionOwnershipSettled(): Boolean = restoreProblems.isEmpty() && pendingNativeDeletions.isEmpty() &&
-        retiredNativeHandles.values.none { it.isValid } && unresolvedBacking.isEmpty() &&
+        !hasUndrainedNativeRetirement() && unresolvedBacking.isEmpty() &&
         indeterminateLayouts.isEmpty() && promotingMaps.isEmpty() && completeIdentityInventory() != null
 
     private fun fullDeleteTargets(review: LocalTransferStatus): DeletePreparation.Ready? {
@@ -7960,7 +7969,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun unclaimedPublishedCopies(paths: List<File>): Boolean {
         check(Thread.holdsLock(this))
         if (paths.isEmpty() || restoreProblems.isNotEmpty() || completeIdentityInventory() == null ||
-            retiredNativeHandles.values.any { it.isValid } || pendingNativeDeletions.isNotEmpty() ||
+            hasUndrainedNativeRetirement() || pendingNativeDeletions.isNotEmpty() ||
             indeterminateLayouts.isNotEmpty() || unresolvedBacking.isNotEmpty() || promotingMaps.isNotEmpty()) return false
         val keys = paths.mapTo(HashSet()) { LocalPayloadCollisionSurvey.aliasKey(it.absolutePath) }
         return !checkedPayloadReservations.claimedByAnyone(keys) && competingBackingProblem("", keys) == null
@@ -8058,7 +8067,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (deletePayload) session.remove(handle, session_handle.delete_files)
             else session.remove(handle)
         } catch (_: Exception) { return LocalDeleteDataDispatch.UNCERTAIN }
-        retiredThisSession += key
         retiredNativeHandles[key] = handle
         val browser = synchronized(handles) {
             handles.remove(key)
@@ -8132,7 +8140,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun queueActivity(): LocalQueueActivity? = synchronized(handles) {
         if (!started || pendingVerifiedAdds.isNotEmpty() || unresolvedVerifiedRestores.isNotEmpty() ||
-            retiredNativeHandles.values.any { it.isValid }) return@synchronized null
+            hasUndrainedNativeRetirement()) return@synchronized null
         val settings = session.settings()
         val held = session.isPaused
         val rows = handles.map { (hash, handle) ->
@@ -8183,7 +8191,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun reviewedNativeQueue(): ReviewedQueueRoster = synchronized(handles) {
         if (handles.size > ReviewedQueueRoster.MAX_ROWS ||
-            retiredNativeHandles.values.any { it.isValid } || completeIdentityInventory() == null)
+            hasUndrainedNativeRetirement() || completeIdentityInventory() == null)
             throw java.io.IOException("This device could not confirm the full native queue")
         val rows = handles.map { (hash, handle) ->
             val metadata = handle.torrentFile()?.takeIf { it.isValid }
@@ -9288,7 +9296,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         unresolvedVerifiedRestores.clear()
         resumeEvents?.close()
         resumeEvents = null
-        retiredThisSession.clear()
         retiredNativeHandles.clear()
         nativeReviewTokens.clear()
         synchronized(webSeedFailures) { webSeedFailures.clear() }
