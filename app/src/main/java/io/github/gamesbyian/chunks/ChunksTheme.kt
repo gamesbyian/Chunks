@@ -256,5 +256,5 @@ internal fun ChunksTheme(
     if (ChunksColors.palette !== palette) ChunksColors.palette = palette
     val accent = ColourRole.ACCENT.color
     MaterialTheme(colorScheme = remember(palette, accent) { chunksColorScheme(palette, accent) }, typography = ChunksTypography,
-        shapes = ChunksShapes, content = content)
+        shapes = ChunksShapes) { ProvideEnvironmentAppearance(content) }
 }

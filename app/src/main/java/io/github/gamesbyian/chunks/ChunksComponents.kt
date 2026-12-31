@@ -24,8 +24,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -391,31 +389,9 @@ internal fun EnvironmentBadge(
     /** Stable environment ID; its saved identity colour replaces the default accent. */
     environment: io.github.gamesbyian.chunks.model.EnvironmentId? = null
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    // Observe the shared persisted palette revision. An environment ID stays
-    // stable when its chosen hue changes, so ID alone is not a valid cache key.
-    val paletteRevision = EnvironmentColourStore.revision
-    var hue by androidx.compose.runtime.remember(context, environment) {
-        androidx.compose.runtime.mutableStateOf<io.github.gamesbyian.chunks.model.EnvironmentHue?>(null)
-    }
-    var coloursEnabled by androidx.compose.runtime.remember(context) {
-        androidx.compose.runtime.mutableStateOf(true)
-    }
-    androidx.compose.runtime.LaunchedEffect(context, environment, paletteRevision) {
-        try {
-            val (enabled, resolved) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                EnvironmentColourStore(context).badgeAppearance(environment)
-            }
-            coloursEnabled = enabled
-            hue = resolved
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // Retain previous visible state rather than claiming an unsaved preference.
-        }
-    }
-    val accent = if (!coloursEnabled) ChunksColors.TextSecondary
-        else hue?.let { it.displayColor } ?: if (server) ChunksColors.Blue else ChunksColors.Cyan
+    val appearance = LocalEnvironmentAppearance.current
+    val accent = if (!appearance.shown) ChunksColors.TextSecondary
+        else appearance.displayedHue(environment)?.displayColor ?: if (server) ChunksColors.Blue else ChunksColors.Cyan
     val shape = MouldedShape("environment-badge", ChunksMoulds.Panel)
     Row(modifier.clip(shape).background(ChunksColors.SurfaceRaised).border(2.dp, accent, shape)
             .padding(horizontal = 10.dp, vertical = 6.dp),

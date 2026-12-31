@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,8 +19,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentHue
 import io.github.gamesbyian.chunks.model.EnvironmentId
-import io.github.gamesbyian.chunks.model.EnvironmentPalette
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,30 +31,16 @@ import kotlinx.coroutines.withContext
 internal fun EnvironmentColourPreference(
     id: EnvironmentId,
     label: String,
-    configuredIds: List<EnvironmentId> = listOf(id),
     /** Distinguishes identically named saved servers in TalkBack. */
     accessibilityLabel: String = label
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val revision = EnvironmentColourStore.revision
     val scope = rememberCoroutineScope()
-    var palette by remember(id) {
-        mutableStateOf(EnvironmentPalette.State(emptyMap(), emptyMap()))
-    }
+    val appearance = LocalEnvironmentAppearance.current
+    val palette = appearance.palette
     var expanded by rememberSaveable(id.value) { mutableStateOf(false) }
     var saving by remember(id) { mutableStateOf(false) }
     var notice by remember(id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(context, id, configuredIds, revision) {
-        try {
-            palette = withContext(Dispatchers.IO) {
-                EnvironmentColourStore(context).ensure(configuredIds)
-            }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            notice = "Colour preferences could not be read."
-        }
-    }
     val selected = palette.hueOf(id)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedButton(onClick = { expanded = !expanded },
@@ -96,7 +79,8 @@ internal fun EnvironmentColourPreference(
                 }
             }
         }
-        notice?.let { Text(it, color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall) }
+        (notice ?: "Colour preferences could not be read.".takeIf { appearance.readFailed })?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

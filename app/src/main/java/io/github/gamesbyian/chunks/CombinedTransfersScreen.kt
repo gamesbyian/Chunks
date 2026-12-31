@@ -102,7 +102,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import io.github.gamesbyian.chunks.model.EnvironmentHue
-import io.github.gamesbyian.chunks.model.EnvironmentPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -472,7 +471,6 @@ private data class CombinedEnvironmentPresentation(
 
 @Composable
 private fun rememberCombinedEnvironmentPresentation(
-    context: Context,
     serverAliasScope: String?,
     serverId: EnvironmentId?,
     savedProfiles: List<CombinedSavedProfile>,
@@ -501,31 +499,10 @@ private fun rememberCombinedEnvironmentPresentation(
                 put(serverId, compactServerLabel(serverAliasScope))
         })
     }
-    // Palette storage is a lifecycle effect, not work performed by remember or
-    // by LazyColumn composition. Read external changes via the shared revision:
-    // profile rename, navigation and chooser updates never overwrite user hues.
-    val paletteIdentities = remember(labels) { labels.keys.toList() }
-    val paletteRevision = EnvironmentColourStore.revision
-    var palette by remember { mutableStateOf(EnvironmentPalette.State(emptyMap(), emptyMap())) }
-    var coloursEnabled by remember { mutableStateOf(true) }
-    LaunchedEffect(context, paletteIdentities, paletteRevision) {
-        try {
-            val (savedPalette, enabled) = withContext(Dispatchers.IO) {
-                val store = EnvironmentColourStore(context)
-                store.ensure(paletteIdentities) to store.showEnvironmentColours()
-            }
-            palette = savedPalette
-            coloursEnabled = enabled
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // Keep prior colours and the global preference if storage is unreadable.
-        }
+    val appearance = LocalEnvironmentAppearance.current
+    return remember(labels, rowLabels, appearance) {
+        CombinedEnvironmentPresentation(labels, rowLabels, appearance::displayedHue)
     }
-    val hueFor: (EnvironmentId) -> EnvironmentHue? = { id ->
-        palette.hueOf(id).takeIf { coloursEnabled }
-    }
-    return CombinedEnvironmentPresentation(labels, rowLabels, hueFor)
 }
 
 /**
@@ -1004,7 +981,7 @@ internal fun CombinedTransfersScreen(
     // Exact env|hash keys, so a recycled lazy row never expands a different transfer.
     var expandedRows by rememberSaveable { mutableStateOf(listOf<String>()) }
     val (labels, rowLabels, hueFor) =
-        rememberCombinedEnvironmentPresentation(context, server?.aliasScope, serverId, savedProfiles, protocolProfiles)
+        rememberCombinedEnvironmentPresentation(server?.aliasScope, serverId, savedProfiles, protocolProfiles)
     val disclosures = rememberSaveable(saver = CombinedBrowseDisclosures.Saver) { CombinedBrowseDisclosures() }
     // Only environments with a live list here can open a row there.
     fun openFor(key: UnifiedTransferKey): (() -> Unit)? =

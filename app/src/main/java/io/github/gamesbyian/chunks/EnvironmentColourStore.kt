@@ -1,10 +1,44 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
 import io.github.gamesbyian.chunks.model.EnvironmentHue
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentPalette
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal data class EnvironmentAppearance(
+    val palette: EnvironmentPalette.State = EnvironmentPalette.State(emptyMap(), emptyMap()),
+    val shown: Boolean = true,
+    val readFailed: Boolean = false
+) {
+    fun displayedHue(id: EnvironmentId?) = if (shown && id != null) palette.hueOf(id) else null
+}
+
+internal val LocalEnvironmentAppearance = compositionLocalOf { EnvironmentAppearance() }
+
+/** Share one off-main palette observation among all screens hosted by this theme. */
+@Composable
+internal fun ProvideEnvironmentAppearance(content: @Composable () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val appearance = produceState(EnvironmentAppearance(), context, EnvironmentColourStore.revision) {
+        value = try {
+            withContext(Dispatchers.IO) { EnvironmentColourStore(context).appearance() }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: RuntimeException) {
+            value.copy(readFailed = true)
+        }
+    }
+    CompositionLocalProvider(LocalEnvironmentAppearance provides appearance.value, content = content)
+}
 
 /** Persists automatic and user-chosen environment colours by stable environment ID. */
 internal class EnvironmentColourStore(context: Context) {
@@ -39,21 +73,8 @@ internal class EnvironmentColourStore(context: Context) {
         EnvironmentPalette.State(automatic, chosen)
     }
 
-    /** A badge observes the visibility and the effective hue for just its own environment. */
-    fun badgeAppearance(environment: EnvironmentId?): Pair<Boolean, EnvironmentHue?> = synchronized(persistenceLock) {
-        val enabled = showEnvironmentColours()
-        if (!enabled || environment == null || !EnvironmentId.isStoredKey(environment.value))
-            return@synchronized enabled to null
-
-        fun savedHue(prefix: String): EnvironmentHue? {
-            val name = try {
-                preferences.getString(prefix + environment.value, null)
-            } catch (_: ClassCastException) {
-                null
-            }
-            return EnvironmentHue.entries.firstOrNull { it.name == name }
-        }
-        enabled to (savedHue("user_") ?: savedHue("auto_"))
+    fun appearance(): EnvironmentAppearance = synchronized(persistenceLock) {
+        EnvironmentAppearance(load(), showEnvironmentColours())
     }
 
     /** Global presentation preference, independent of per-profile saved hues. */

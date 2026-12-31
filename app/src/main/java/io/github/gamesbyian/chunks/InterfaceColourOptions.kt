@@ -20,7 +20,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,7 +46,6 @@ import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -191,21 +189,15 @@ private val EXAMPLE = EnvironmentId("server:example")
 private fun ClientColourOptions(onClients: (() -> Unit)?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val revision = EnvironmentColourStore.revision
-    var shown by remember { mutableStateOf(true) }
+    val appearance = LocalEnvironmentAppearance.current
+    val shown = appearance.shown
     var saving by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(context, revision) {
-        try { shown = withContext(Dispatchers.IO) { EnvironmentColourStore(context).showEnvironmentColours() } }
-        catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { notice = "Colour preference could not be read." }
-    }
     SettingsCard {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(shown, enabled = !saving, role = Role.Switch) { requested ->
             saving = true
             scope.launch {
                 val saved = withContext(Dispatchers.IO) { EnvironmentColourStore(context).setShowEnvironmentColours(requested) }
-                if (saved) shown = requested
                 notice = if (saved) null else "Could not save Show client colours."
                 saving = false
             }
@@ -213,7 +205,9 @@ private fun ClientColourOptions(onClients: (() -> Unit)?) {
             Text("Show client colours", modifier = Modifier.weight(1f))
             ChunksSwitch(identity = "client-colours", checked = shown, onCheckedChange = null)
         }
-        notice?.let { SelectableMessage(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        (notice ?: "Colour preference could not be read.".takeIf { appearance.readFailed })?.let {
+            SelectableMessage(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
         Text("Client colours can be changed in each client's settings.", style = MaterialTheme.typography.bodySmall)
         if (onClients != null) OutlinedButton(onClick = onClients,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("colours.clients")) {
