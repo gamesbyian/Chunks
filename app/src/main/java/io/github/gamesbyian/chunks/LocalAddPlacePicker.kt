@@ -123,14 +123,14 @@ internal fun LocalAddPlaceShortcutsPicker(
         }
         if (placeShortcuts == null) placeShortcuts = loaded
     }
-    fun updatePlaceShortcuts(update: () -> Boolean) {
+    fun updatePlaceShortcuts(update: () -> LocalPlaceShortcuts?) {
         if (saving) return
         saving = true
         notice = null
         scope.launch {
             try {
                 val updated = withContext(Dispatchers.IO) {
-                    try { if (update()) shortcutStore.read() else null } catch (_: SecurityException) { null }
+                    try { update() } catch (_: SecurityException) { null }
                 }
                 if (updated == null) notice = "The download location shortcuts could not be saved."
                 else placeShortcuts = updated
