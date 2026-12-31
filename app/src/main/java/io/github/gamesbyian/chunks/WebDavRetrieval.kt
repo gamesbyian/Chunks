@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import java.io.File
 import java.io.RandomAccessFile
-import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 
@@ -15,37 +14,26 @@ internal object WebDavRetrieval {
 
     @Synchronized fun copy(context: Context, source: LocalWebDavDelivery.Source, place: WebDavDelivery.ReviewedPlace,
              record: LocalWebDavReceiptJournal.Pending, checkpoint: (Long) -> Unit = {}, current: () -> Boolean): Copy? {
-        val journal = LocalWebDavReceiptJournal(context)
-        fun authorized() = current() && source.size == record.size && LocalWebDavDelivery.matches(source) &&
-            record in journal.verified(source.scope, place.place.scope) && current()
-        if (!authorized()) return null
-        val id = RetrievalCheckpoint.davId(record)
-        val stage = File(context.cacheDir, "dav-$id.part")
-        when (val publication = RetrievalCheckpoint.recoverPublication(
-            context, id, stage, record.size, record.digest, current, ::authorized
-        )) {
+        val retrieval = RetrievalCheckpoint.dav(context, source, place, record)
+        if (!retrieval.authorized(current)) return null
+        val stage = retrieval.file
+        when (val publication = retrieval.recoverPublication(context, current)) {
             RetrievalCheckpoint.Publication.Missing -> Unit
             RetrievalCheckpoint.Publication.Unconfirmed -> return null
             is RetrievalCheckpoint.Publication.Recovered -> return Copy(publication.name, publication.uri, true)
         }
         if (record.size > MAX_DAV_UPLOAD_BYTES) {
-            if (!download(context, source, place, record, stage, checkpoint, current) || !authorized()) return null
+            if (!download(context, source, place, record, stage, checkpoint, current) || !retrieval.authorized(current)) return null
             try {
-                val receipt = stage.inputStream().use {
-                    OwnedMediaStoreDocumentPublication.publishVerified(context, "WebDAV.bin",
-                        "application/octet-stream", it, record.size, record.digest, exactOperationId = id,
-                        cancelled = { !current() }, maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
-                }
+                val receipt = stage.inputStream().use { retrieval.publish(context, it, current) }
                 return Copy(receipt.publishedName, receipt.uri, false)
             } finally { stage.delete() }
         }
         val (bytes, priorBytes) = receive(context, source, place, record, stage, checkpoint, current) ?: return null
-        if (!authorized()) return null
+        if (!retrieval.authorized(current)) return null
         // Never infer a file type or a local path from a remote name. The exclusive durable intent
         // also rejects concurrent attempts and damaged journals unreadable above.
-        val receipt = OwnedMediaStoreDocumentPublication.publishVerified(context, "WebDAV.bin",
-            "application/octet-stream", bytes.inputStream(), record.size, record.digest,
-            exactOperationId = id, cancelled = { !current() })
+        val receipt = bytes.inputStream().use { retrieval.publish(context, it, current) }
         stage.delete()
         return Copy(receipt.publishedName, receipt.uri, false, priorBytes)
     }

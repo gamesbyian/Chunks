@@ -6,17 +6,22 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
+import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import io.github.gamesbyian.chunks.storage.WebDavDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
 import java.io.FileInputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 
-/** Only the private Downloads read cache. Never resolves a path from a remote filename or caller input. */
+/** A Downloads retrieval, including its private cache and exact publication receipt. */
 internal class RetrievalCheckpoint private constructor(
-    private val owner: Any, private val file: File, private val valid: () -> Boolean
+    private val owner: Any, val file: File, private val id: String,
+    private val record: LocalWebDavReceiptJournal.Pending,
+    private val requestedName: String,
+    private val valid: () -> Boolean
 ) {
     class Review internal constructor(
         internal val checkpoint: RetrievalCheckpoint,
@@ -33,8 +38,10 @@ internal class RetrievalCheckpoint private constructor(
         if (failure.errno == OsConstants.ENOENT) false else throw failure
     }
 
+    fun authorized(current: () -> Boolean): Boolean = current() && valid() && current()
+
     private fun read(current: () -> Boolean): Review? {
-        if (!current() || !valid() || !current()) return null
+        if (!authorized(current)) return null
         val descriptor = try {
             Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or
                 OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)
@@ -75,41 +82,48 @@ internal class RetrievalCheckpoint private constructor(
         data class Recovered(val name: String, val uri: Uri) : Publication
     }
 
-    companion object {
-        /** A recorded publication can only be recovered, even if its current bytes cannot be verified. */
-        fun recoverPublication(
-            context: Context, id: String, stage: File, size: Long, digest: String,
-            active: () -> Boolean, authorized: () -> Boolean
-        ): Publication {
-            val assessment = OwnedMediaStorePublicationJournal.assessExpected(context, id, size, digest) { !active() }
-            if (assessment.phase == null) {
-                val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$id.log")
-                return if (active() && Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) Publication.Missing
-                    else Publication.Unconfirmed
-            }
-            if (size > MAX_DAV_UPLOAD_BYTES) stage.delete()
-            val receipt = assessment.publishedEvidence ?: return Publication.Unconfirmed
-            val uri = receipt.rowUri ?: return Publication.Unconfirmed
-            if (!authorized()) return Publication.Unconfirmed
-            stage.delete()
-            return Publication.Recovered(receipt.requestedName, Uri.parse(uri))
+    /** A recorded publication can only be recovered, even if its current bytes cannot be verified. */
+    fun recoverPublication(
+        context: Context, current: () -> Boolean, duringRead: () -> Boolean = current
+    ): Publication {
+        val assessment = OwnedMediaStorePublicationJournal.assessExpected(context, id, record.size, record.digest) { !duringRead() }
+        if (assessment.phase == null) {
+            val path = OwnedMediaStorePublicationJournal.journalRoot(context).resolve("$id.log")
+            return if (duringRead() && Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) Publication.Missing
+                else Publication.Unconfirmed
         }
+        if (record.size > MAX_DAV_UPLOAD_BYTES) file.delete()
+        val receipt = assessment.publishedEvidence ?: return Publication.Unconfirmed
+        val uri = receipt.rowUri ?: return Publication.Unconfirmed
+        if (!authorized(current)) return Publication.Unconfirmed
+        file.delete()
+        return Publication.Recovered(receipt.requestedName, Uri.parse(uri))
+    }
 
+    fun publish(context: Context, input: InputStream, active: () -> Boolean) =
+        OwnedMediaStoreDocumentPublication.publishVerified(context, requestedName, "application/octet-stream", input,
+            record.size, record.digest, exactOperationId = id, cancelled = { !active() },
+            maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
+
+    companion object {
         fun davId(record: LocalWebDavReceiptJournal.Pending) =
             sha256("retrieve-v1:${record.place}:${record.source}:${record.id}:${record.digest}".toByteArray()).take(32)
         fun sftpId(record: LocalWebDavReceiptJournal.Pending, uid: Int) =
             sha256("sftp-get-v1:${record.place}:${record.source}:${record.id}:$uid:${record.digest}".encodeToByteArray()).take(32)
 
         fun dav(context: Context, source: LocalWebDavDelivery.Source, destination: WebDavDelivery.ReviewedPlace,
-                record: LocalWebDavReceiptJournal.Pending) =
-            RetrievalCheckpoint(WebDavRetrieval, File(context.cacheDir, "dav-${davId(record)}.part")) {
-                LocalWebDavDelivery.matches(source) &&
+                record: LocalWebDavReceiptJournal.Pending): RetrievalCheckpoint {
+            val id = davId(record)
+            return RetrievalCheckpoint(WebDavRetrieval, File(context.cacheDir, "dav-$id.part"), id, record, "WebDAV.bin") {
+                source.size == record.size && LocalWebDavDelivery.matches(source) &&
                     record in LocalWebDavReceiptJournal(context).verified(source.scope, destination.place.scope)
             }
+        }
 
         fun sftp(context: Context, review: LocalSftpDelivery.Review, record: LocalWebDavReceiptJournal.Pending): RetrievalCheckpoint? {
             val uid = LocalSftpDelivery.owner(record) ?: return null
-            return RetrievalCheckpoint(SftpRetrieval, File(context.cacheDir, "sftp-${sftpId(record, uid)}.part")) {
+            val id = sftpId(record, uid)
+            return RetrievalCheckpoint(SftpRetrieval, File(context.cacheDir, "sftp-$id.part"), id, record, "SFTP.bin") {
                 LocalWebDavDelivery.matches(review.source) && record in LocalSftpDelivery.history(context, review)
             }
         }

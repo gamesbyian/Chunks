@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
-import io.github.gamesbyian.chunks.storage.OwnedMediaStoreDocumentPublication
 import io.github.gamesbyian.chunks.storage.SftpDelivery
 import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
@@ -34,29 +33,21 @@ internal object SftpRetrieval {
              password: String, progress: (Long) -> Unit = {}, current: () -> Boolean): Copy? {
         val source = review.source
         fun active() = current() && LocalWebDavDelivery.matches(source) && current()
-        fun authorized() = active() && record in LocalSftpDelivery.history(context, review) && active()
-        if (!authorized()) return null
+        val checkpoint = RetrievalCheckpoint.sftp(context, review, record) ?: return null
+        if (!checkpoint.authorized(current)) return null
         val owner = LocalSftpDelivery.owner(record) ?: return null
-        val id = RetrievalCheckpoint.sftpId(record, owner)
-        val stage = File(context.cacheDir, "sftp-$id.part")
-        when (val publication = RetrievalCheckpoint.recoverPublication(
-            context, id, stage, record.size, record.digest, ::active, ::authorized
-        )) {
+        val stage = checkpoint.file
+        when (val publication = checkpoint.recoverPublication(context, current, ::active)) {
             RetrievalCheckpoint.Publication.Missing -> Unit
             RetrievalCheckpoint.Publication.Unconfirmed -> return null
             is RetrievalCheckpoint.Publication.Recovered -> return Copy(publication.name, publication.uri, 0, true)
         }
         val resumedAt = receive(review, record, password, owner, stage, progress, current) ?: return null
-        if (!authorized()) return null
+        if (!checkpoint.authorized(current)) return null
         val live = LocalWebDavDelivery.whileUnchanged(source, current)
         val large = record.size > MAX_DAV_UPLOAD_BYTES
         val result = try {
-            stage.inputStream().use {
-                OwnedMediaStoreDocumentPublication.publishVerified(context, "SFTP.bin",
-                    "application/octet-stream", it, record.size, record.digest,
-                    exactOperationId = id, cancelled = { !live() },
-                    maxBytes = OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
-            }
+            stage.inputStream().use { checkpoint.publish(context, it, live) }
         } finally { if (large) stage.delete() }
         stage.delete()
         return Copy(result.publishedName, result.uri, resumedAt, false)
