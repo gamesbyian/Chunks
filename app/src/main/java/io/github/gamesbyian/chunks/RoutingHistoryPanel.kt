@@ -30,17 +30,14 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, otherLabel: String, re
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var record by remember(history, revision) { mutableStateOf<RoutingHistory.Entry?>(null) }
-    var earlier by remember { mutableStateOf<RoutingHistory.Entry?>(null) }
+    var review by remember(history, revision) { mutableStateOf<RoutingHistory.Review?>(null) }
     LaunchedEffect(history, revision) {
-        val result = withContext(Dispatchers.IO) { history.read() }
-        record = result.getOrNull()
-        val prior = withContext(Dispatchers.IO) { history.earlierAutomatic() }
-        earlier = prior.getOrNull()
-        failed = result.isFailure || prior.isFailure
+        review = withContext(Dispatchers.IO) { history.review() }
+        failed = false
     }
-    if (failed) Text("Could not verify both job records. No command was repeated.")
-    val entry = record ?: return
+    val records = review ?: return
+    if (failed || records.unreadable) Text("Could not verify both job records. No command was repeated.")
+    val entry = records.latest ?: return
     val direction = if (reverse) "from" else "to"
     val action = when (entry.match) {
         RoutingHistory.Match.SUGGESTED -> "Accepted suggestion"
@@ -55,7 +52,7 @@ internal fun RoutingHistoryPanel(history: RoutingHistory, otherLabel: String, re
         RoutingHistory.Copy.UNCONFIRMED -> "Copy unconfirmed"
     }
     Text("Last copy $direction $otherLabel · ${Date(entry.at)}\n$action · $result")
-    earlier?.takeIf { it.id != entry.id }?.let { previous ->
+    records.earlierAutomatic?.takeIf { it.id != entry.id }?.let { previous ->
         Text("Earlier automatic copy · ${Date(previous.at)} · further automatic copies blocked for this job and account pair.")
     }
     entry.evidence?.let { proof ->

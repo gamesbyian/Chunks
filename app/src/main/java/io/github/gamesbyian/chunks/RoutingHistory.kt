@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import android.util.AtomicFile
+import io.github.gamesbyian.chunks.storage.readBoundedRecord
 import io.github.gamesbyian.chunks.storage.writeDurableRecord
 import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
@@ -53,6 +54,8 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
     }
 
     companion object {
+        // The largest supported row carries 32 pairs of 160-character ASCII filenames and fixed receipt fields.
+        private const val MAX_RECORD_BYTES = 16 * 1024
         private val lock = Any()
         val revision = MutableStateFlow(0L)
 
@@ -118,11 +121,18 @@ internal class RoutingHistory(root: File, source: String, target: String, hash: 
     private val file = AtomicFile(File(root, "job-route-$key"))
     private val priorAutomatic = AtomicFile(File(root, "job-route-automatic-$key"))
     private fun load(file: AtomicFile = this.file): Entry? = if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists())
-        decode(file.readFully().decodeToString()) else null
+        decode(file.readBoundedRecord(MAX_RECORD_BYTES).decodeToString(throwOnInvalidSequence = true)) else null
 
     fun read() = synchronized(lock) { runCatching { load() } }
 
-    fun earlierAutomatic() = synchronized(lock) { runCatching { load(priorAutomatic) } }
+    class Review(val latest: Entry?, val earlierAutomatic: Entry?, val unreadable: Boolean)
+
+    /** The last attempt and the earlier automatic dispatch belong to one exact direction and read. */
+    fun review(): Review = synchronized(lock) {
+        val latest = runCatching { load() }
+        val earlier = runCatching { load(priorAutomatic) }
+        Review(latest.getOrNull(), earlier.getOrNull(), latest.isFailure || earlier.isFailure)
+    }
 
     private fun save(entry: Entry, file: AtomicFile = this.file): Entry {
         file.writeDurableRecord { it.write(entry.encode().toByteArray()) }
