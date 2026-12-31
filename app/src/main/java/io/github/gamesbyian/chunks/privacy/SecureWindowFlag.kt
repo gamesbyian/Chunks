@@ -1,46 +1,45 @@
 package io.github.gamesbyian.chunks.privacy
 
 import android.app.Activity
+import android.view.Window
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import java.util.WeakHashMap
 
-/**
- * Reference-counted FLAG_SECURE per Activity window. Several independent owners (each privacy
- * gate, combined Transfers' own decision, a gate row inside a lazy list that is disposed when it
- * scrolls off-screen) may want the window secure at once. Window flags are not counted, so one
- * owner's clear must never remove another owner's protection: the flag is set by the first
- * acquire and cleared only by the last release. Main thread only (Compose effects).
- */
+/** Overlapping privacy surfaces borrow the platform window flag for their visible lifetime. */
 internal object SecureWindowFlag {
-    private val holders = WeakHashMap<Activity, Int>()
+    private const val FLAG = WindowManager.LayoutParams.FLAG_SECURE
+    private class Lease(val wasSecure: Boolean, var owners: Int = 1)
+    private val leases = WeakHashMap<Window, Lease>()
 
-    fun acquire(activity: Activity?) {
-        activity ?: return
-        val count = holders[activity] ?: 0
-        holders[activity] = count + 1
-        if (count == 0) activity.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    // Compose effects and platform Window access are main-thread only.
+    fun acquire(window: Window) {
+        val lease = leases[window]
+        if (lease != null) {
+            lease.owners++
+            return
+        }
+        val wasSecure = window.attributes.flags and FLAG != 0
+        leases[window] = Lease(wasSecure)
+        if (!wasSecure) window.addFlags(FLAG)
     }
 
-    fun release(activity: Activity?) {
-        activity ?: return
-        val count = holders[activity] ?: return
-        if (count <= 1) {
-            holders.remove(activity)
-            activity.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else holders[activity] = count - 1
+    fun release(window: Window) {
+        val lease = leases[window] ?: return
+        if (--lease.owners != 0) return
+        leases.remove(window)
+        if (!lease.wasSecure) window.clearFlags(FLAG)
     }
 
     @Composable
     fun Protect(activity: Activity?, enabled: Boolean = true) {
-        if (enabled && activity != null) {
-            DisposableEffect(activity) {
-                acquire(activity)
-                onDispose { release(activity) }
+        val window = activity?.window
+        if (enabled && window != null) {
+            DisposableEffect(window) {
+                acquire(window)
+                onDispose { release(window) }
             }
         }
     }
-
-    internal fun holdersFor(activity: Activity): Int = holders[activity] ?: 0
 }
