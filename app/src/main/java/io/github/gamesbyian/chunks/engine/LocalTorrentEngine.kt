@@ -4835,6 +4835,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { false }
     }
 
+    /** One read of the exact established registration for presentation and seed verification. */
+    @Synchronized
+    internal fun registeredStatus(reviewed: LocalTransferStatus, readTrackers: Boolean): LocalTransferStatus? {
+        val key = reviewed.infoHash
+        if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores ||
+            reviewed.nativeReviewToken.isBlank() || nativeReviewTokens[key] != reviewed.nativeReviewToken) return null
+        val handle = handles[key]?.takeIf { it.isValid } ?: return null
+        return snapshot(key, handle, readTrackers = readTrackers, readAvailability = false)?.takeIf {
+            it.metadataKnown && !it.identityUnresolved && reviewed.matchesRegistration(it)
+        }
+    }
+
     @Synchronized
     internal fun registrationStillStopped(added: LocalTransferStatus): Boolean {
         val handle = handles[added.infoHash]?.takeIf { it.isValid } ?: return false
