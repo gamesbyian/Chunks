@@ -160,7 +160,7 @@ class SeedboxFileAccessJourneyTest {
                                     proofStarted.set(true)
                                     awaitCancellation()
                                 }
-                                FileProofs.Some(listOf(FileProof(row, torrent.torrent, listOf(file))))
+                                FileProofs.Some(FileProof(row, torrent.torrent, listOf(file)))
                             },
                             login = {
                                 // Discovery rereads the exact account after successfully verifying content.

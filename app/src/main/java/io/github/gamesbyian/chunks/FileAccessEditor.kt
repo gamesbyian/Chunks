@@ -63,7 +63,9 @@ internal fun FileAccessRules(access: FileAccessState, clientId: String, store: R
 internal class FileProof(val torrent: ClientTorrent, val metainfo: ByteArray?, val files: List<ClientFile>?, val registered: TorrentIdentity? = null)
 
 internal sealed interface FileProofs {
-    class Some(val list: List<FileProof>) : FileProofs
+    class Some(val candidates: List<suspend () -> FileProof?>) : FileProofs {
+        constructor(proof: FileProof) : this(listOf(suspend { proof }))
+    }
     class None(val why: String) : FileProofs
 }
 
@@ -108,14 +110,19 @@ internal fun FileAccessEditor(
                      keep: (FileProof, MappingCheck.Verified) -> Boolean): Pair<String?, Pair<FileProof, MappingCheck.Verified>?> {
         val candidates = when (val found = proofs(root)) {
             is FileProofs.None -> return found.why to null
-            is FileProofs.Some -> found.list
+            is FileProofs.Some -> found.candidates
         }
         return withContext(Dispatchers.IO) {
             suspend fun run(): Pair<String?, Pair<FileProof, MappingCheck.Verified>?> {
                 var why: String? = null
-                for (candidate in candidates) {
+                for (open in candidates) {
+                    if (!liveLease()) {
+                        val refused = MappingCheck.Refused(MappingCheck.Reason.FOLDER_UNAVAILABLE)
+                        return "Not saved. ${RemotePathMapper.explain(refused)}" to null
+                    }
+                    val candidate = open() ?: continue
                     when (val check = RemotePathMapper.check(root, providerTree ?: treeFactory(context, tree), candidate.torrent, candidate.metainfo,
-                        registered = candidate.registered, files = candidate.files, current = lease)) {
+                        registered = candidate.registered, files = candidate.files, current = { liveLease() })) {
                         is MappingCheck.Verified -> return if (keep(candidate, check)) null to (candidate to check)
                             else "The pieces matched, but the folder could not be saved." to null
                         is MappingCheck.Refused -> {
@@ -129,7 +136,9 @@ internal fun FileAccessEditor(
                         }
                     }
                 }
-                return "Not saved. $why" to null
+                val reason = why?.let { "Not saved. $it" }
+                    ?: RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.NO_METAINFO))
+                return reason to null
             }
             if (isServerRoute(tree)) run() else AndroidTreeReadGrants.whileUsing(context, Uri.parse(tree)) { run() }
         }
@@ -550,7 +559,7 @@ internal class FileAccessClient(
     }
 
     /** A few small finished transfers in [root]. */
-    suspend fun proofs(root: String): FileProofs = withContext(Dispatchers.IO) {
+    suspend fun proofCandidates(root: String): FileProofs = withContext(Dispatchers.IO) {
         val here = ArrayList<ClientTorrent>(TRIES)
         for (row in client.torrents()) {
             if (!finished(row) || row.downloadDirectory?.let { RemotePaths.contains(root, it) } != true) continue
@@ -561,13 +570,21 @@ internal class FileAccessClient(
             here.add(index, row)
         }
         if (here.isEmpty()) return@withContext FileProofs.None("Nothing on $label has finished in $root yet. Files are checked against a finished transfer first.")
-        // Only the exact read says for certain which folder a transfer's files are in.
-        val usable = here.mapNotNull { listed -> client.torrent(listed.hash) }.mapNotNull { row -> metainfo(row.hash)?.let { torrent ->
-            val files = try { client.finishedFiles(row.hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-            FileProof(row, torrent, files)
-        } }
-        if (usable.isEmpty()) FileProofs.None(RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.NO_METAINFO)))
-        else FileProofs.Some(usable)
+        // Only open the next exact transfer when the previous candidate could not prove the folder.
+        FileProofs.Some(here.map { listed -> suspend { readProof(listed.hash) } })
+    }
+
+    private suspend fun readProof(hash: String): FileProof? {
+        val row = client.torrent(hash)?.takeIf { it.hash.equals(hash, ignoreCase = true) } ?: return null
+        val torrent = metainfo(row.hash) ?: return null
+        val files = try {
+            client.finishedFiles(row.hash)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+        return FileProof(row, torrent, files)
     }
 
 }
@@ -606,7 +623,7 @@ internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> U
                     style = MaterialTheme.typography.bodySmall)
                 val picker = key(profileId) { rememberRemotePathFolderPicker() }
                 FileAccessEditor(profileId, client.label, open, access, store, treeFactory, System::currentTimeMillis, picker,
-                    "a finished transfer", client::usualFolder, client::proofs, testable = true,
+                    "a finished transfer", client::usualFolder, client::proofCandidates, testable = true,
                     login = { savedLogin(context, profileId) }, discoveryAllowed = { credentials ->
                         val exact = client.profile?.takeIf { it.credentials == credentials && it.lastVerifiedAtMillis > 0 }
                         val privacyScope = when (exact?.backend) {

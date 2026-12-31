@@ -134,8 +134,7 @@ class FileActionsTest {
     private fun shoot(node: SemanticsNodeInteraction, name: String) = node.captureRoboImage("build/chunks-visual/files-$name.png")
     private fun rules() = (RemotePathRuleStore(context).read("box") as RemotePathRuleStore.Read.Rules).rules
 
-    private fun settings() {
-        val client = Client()
+    private fun settings(client: TorrentClient = Client()) {
         rule.setContent { ChunksTheme(AppTheme.DARK) { Surface(color = ChunksColors.Background) {
             var open by remember { mutableStateOf(false) }
             Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState())) {
@@ -154,7 +153,21 @@ class FileActionsTest {
 
     @Test fun aClientsSettingsSetUpTestChangeAndRemoveItsFileAccess() {
         web.needs = basic
-        settings()
+        val exact = Client()
+        val unusedReads = java.util.concurrent.atomic.AtomicInteger()
+        val client = object : TorrentClient by exact {
+            override suspend fun torrents(): List<ClientTorrent> {
+                val first = exact.torrents().single()
+                val larger = requireNotNull(first.totalBytes) + 1
+                return listOf(first, first.copy(hash = "b".repeat(40), totalBytes = larger, completedBytes = larger))
+            }
+
+            override suspend fun torrent(hash: String): ClientTorrent? {
+                if (hash != fx.infoHashV1) unusedReads.incrementAndGet()
+                return exact.torrent(hash)
+            }
+        }
+        settings(client)
         await("Not set up")
         rule.onNodeWithText("File access").performClick()
         awaitTag("$tag.setup")
@@ -175,6 +188,7 @@ class FileActionsTest {
         shoot(rule.onRoot(), "settings-saved")
         rule.onNodeWithTag("$tag.retest").assertHeightIsAtLeast(48.dp).performScrollTo().performClick()
         await("It works.")
+        assertEquals("A matching folder needs only the first transfer’s exact read", 0, unusedReads.get())
 
         // A change is saved only when it is proved. The old one stays until then.
         rule.onNodeWithTag("$tag.edit").performScrollTo().performClick()
