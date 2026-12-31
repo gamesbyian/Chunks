@@ -6686,7 +6686,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val priorities = handle.filePriorities().map { it.swig().toInt() }
                 val count = handle.torrentFile()?.files()?.numFiles() ?: return LocalShareModeOutcome.CHANGED
                 if (priorities.size != count) return LocalShareModeOutcome.CHANGED
-                val added = handle.status(TorrentHandle.QUERY_NAME).addedTime()
+                val added = handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { it.addedTime() }
                 if (added <= 0L) return LocalShareModeOutcome.CHANGED
                 val record = LocalShareModeRecords.Record(owner.native.identity, owner.native.place, priorities, added)
                 if (!records.write(key, record)) {
@@ -6697,7 +6697,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 handle.setFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
             }
         } catch (_: Exception) { return LocalShareModeOutcome.UNCERTAIN }
-        if (!awaitShareFlag(key, handle, owner, true, readbackTimeoutMs)) return LocalShareModeOutcome.UNCERTAIN
+        if (!awaitShareState(key, handle, owner, true, readbackTimeoutMs)) return LocalShareModeOutcome.UNCERTAIN
         val saved = config.stateDirectory == null || saveAndVerifySources(handle, owner) {
             it.flags.hasNativeFlag(org.libtorrent4j.TorrentFlags.SHARE_MODE)
         }
@@ -6722,8 +6722,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!registrationCurrent(reviewed, requireStopped = true)) return LocalShareModeOutcome.NOT_STOPPED
                 if (checkedPayloadReservations.isRebinding(key)) return LocalShareModeOutcome.CHANGED
                 owner = sourceRegistration(key, handle) ?: return LocalShareModeOutcome.CHANGED
-                record = currentShareRecord(key, handle.status(TorrentHandle.QUERY_NAME).addedTime())
-                    ?: return LocalShareModeOutcome.NO_RECORD
+                val added = handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { it.addedTime() }
+                record = currentShareRecord(key, added) ?: return LocalShareModeOutcome.NO_RECORD
                 if (record.identity != owner.native.identity || record.place != owner.native.place ||
                     record.priorities.size != handle.torrentFile()?.files()?.numFiles())
                     return LocalShareModeOutcome.CHANGED
@@ -6731,21 +6731,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 handle.prioritizeFiles(record.priorities.map { Priority.fromSwig(it) }.toTypedArray())
             }
         } catch (_: Exception) { return LocalShareModeOutcome.UNCERTAIN }
-        if (!awaitShareFlag(key, handle, owner, false, readbackTimeoutMs)) return LocalShareModeOutcome.UNCERTAIN
-        fun restored(values: List<Int>?) = values == record.priorities
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (!restored(try { handle.filePriorities().map { it.swig().toInt() } } catch (_: Exception) { null })) {
-            if (System.nanoTime() >= deadline) return LocalShareModeOutcome.UNCERTAIN
-            Thread.sleep(25)
-        }
+        if (!awaitShareState(key, handle, owner, false, readbackTimeoutMs, record.priorities))
+            return LocalShareModeOutcome.UNCERTAIN
         val saved = config.stateDirectory == null || saveAndVerifySources(handle, owner) { params ->
             !params.flags.hasNativeFlag(org.libtorrent4j.TorrentFlags.SHARE_MODE) &&
-                restored(params.filePriorities()?.map { it.swig().toInt() })
+                sharePrioritiesMatch(params.filePriorities(), record.priorities)
         }
         if (!saved) return LocalShareModeOutcome.UNCERTAIN
         synchronized(this) {
             if (!registrationStillStopped(reviewed) || handles[key] !== handle ||
-                handle.status(TorrentHandle.QUERY_NAME).addedTime() != record.added ||
+                handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { it.addedTime() } != record.added ||
                 !records.delete(key, record)) return LocalShareModeOutcome.UNCERTAIN
             shareRecovery.remove(key)
         }
@@ -6768,12 +6763,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!registrationCurrent(reviewed, requireStopped = true)) return LocalShareModeOutcome.NOT_STOPPED
                 owner = sourceRegistration(key, handle) ?: return LocalShareModeOutcome.CHANGED
                 val records = shareModeRecords
-                if (records != null && shareRecordHolds(records, key, handle.status(TorrentHandle.QUERY_NAME).addedTime()))
-                    return LocalShareModeOutcome.CHANGED
+                if (records != null) {
+                    val added = handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { it.addedTime() }
+                    if (shareRecordHolds(records, key, added)) return LocalShareModeOutcome.CHANGED
+                }
                 handle.unsetFlags(org.libtorrent4j.TorrentFlags.SHARE_MODE)
             }
         } catch (_: Exception) { return LocalShareModeOutcome.UNCERTAIN }
-        if (!awaitShareFlag(key, handle, owner, false, readbackTimeoutMs)) return LocalShareModeOutcome.UNCERTAIN
+        if (!awaitShareState(key, handle, owner, false, readbackTimeoutMs)) return LocalShareModeOutcome.UNCERTAIN
         val saved = config.stateDirectory == null || saveAndVerifySources(handle, owner) {
             !it.flags.hasNativeFlag(org.libtorrent4j.TorrentFlags.SHARE_MODE)
         }
@@ -6782,11 +6779,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalShareModeOutcome.CLEARED
     }
 
-    private fun awaitShareFlag(key: String, handle: TorrentHandle, owner: SourceRegistration,
-                               on: Boolean, timeoutMs: Long): Boolean =
-        awaitSourceReadback(key, handle, owner, timeoutMs) {
-            it.withOwnedStatus(TorrentHandle.QUERY_NAME) { observed -> observed.runFlags().shareMode == on }
-        }
+    private fun awaitShareState(
+        key: String, handle: TorrentHandle, owner: SourceRegistration, on: Boolean, timeoutMs: Long,
+        priorities: List<Int>? = null
+    ): Boolean = awaitSourceReadback(key, handle, owner, timeoutMs) {
+        val observed = it.withOwnedStatus(TorrentHandle.QUERY_NAME) { status -> status.runFlags().shareMode }
+        observed == on && (priorities == null || sharePrioritiesMatch(it.filePriorities(), priorities))
+    }
+
+    private fun sharePrioritiesMatch(actual: Array<out Priority>?, expected: List<Int>): Boolean =
+        actual != null && actual.size == expected.size && actual.indices.all { actual[it].swig().toInt() == expected[it] }
 
     internal fun setFileWanted(infoHash: String, reviewed: LocalTransferFile, wanted: Boolean): LocalCommandOutcome =
         when (setFilesWantedBatch(infoHash, listOf(reviewed), wanted, checkpoint = true)) {
