@@ -331,7 +331,7 @@ internal object RemoteBackgroundMonitor {
         connection: (String, String?) -> Unit = { id, label ->
             if (label == null) clearUnreachable(context, id) else notifyUnreachable(context, id, label)
         },
-        phone: () -> DeviceTransferConditions = { DeviceTransferConditions.read(context) },
+        phone: (LocalTransferConditions) -> DeviceTransferConditions = { it.observeDevice(context) },
         copyBatch: RemoteFolderCopies.Batch? = null,
         automate: suspend (RememberedRemoteProtocolProfiles.Profile, TorrentClient, () -> Boolean) -> Unit = { p, c, owner ->
             automate(context, p, c, owner, copyBatch)
@@ -411,7 +411,10 @@ internal object RemoteBackgroundMonitor {
             fun willNotify(alerts: Alerts) =
                 newComplete > 0 && entry.alerts.finished && alerts.finished ||
                     newErrors > 0 && entry.alerts.errors && alerts.errors
-            fun unmet(e: Entry) = if (e.phone.enabled) e.phone.unmet(phone()) else emptyList()
+            fun unmet(e: Entry): List<String> {
+                val conditions = e.phone
+                return if (conditions.enabled) conditions.unmet(phone(conditions)) else emptyList()
+            }
             val waiting = if (entry.automation && handsOff(profile)) unmet(entry) else emptyList()
             val updated = store.update(entry, change = { current ->
                 val notifying = willNotify(current.alerts)

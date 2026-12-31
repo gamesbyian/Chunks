@@ -80,7 +80,7 @@ internal class WatchedAddSchedule(
     val waitForConditions: Boolean = false,
     private val waitForNextSample: suspend (Long, List<String>) -> Unit = { left, _ -> delay(minOf(left, 10_000L)) },
     private val wallClock: () -> Instant = Instant::now,
-    private val readDevice: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) }
+    private val readDevice: (LocalTransferConditions) -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) }
 ) {
     init { require(!waitForConditions || conditions.enabled) }
 
@@ -110,7 +110,7 @@ internal class WatchedAddSchedule(
             // Wait only on device readings. Never repeat a document review or an Add.
             while (true) {
                 if (!live() || !current()) return false
-                unmet = withContext(Dispatchers.IO) { conditions.unmet(readDevice(), wallClock()) }
+                unmet = withContext(Dispatchers.IO) { conditions.unmet(readDevice(conditions), wallClock()) }
                 if (!live() || !current()) return false
                 if (unmet.isEmpty()) break
                 val left = expires - now()
@@ -124,7 +124,7 @@ internal class WatchedAddSchedule(
                 val verified = fresh?.watchedOrigin != null && fresh.preview == draft.preview &&
                     draft.stillMatchesReviewedSource(fresh.bytes) && draft.stillMatchesReviewedSource(draft.bytes) &&
                     destinationClear(destination, destination, draft.preview.name)
-                if (verified && conditions.enabled) unmet = conditions.unmet(readDevice(), wallClock())
+                if (verified && conditions.enabled) unmet = conditions.unmet(readDevice(conditions), wallClock())
                 verified
             } catch (_: SecurityException) { false }
         }
@@ -299,7 +299,7 @@ internal fun WatchedAddTimer(
                         waiting = "Waiting for " + missing.joinToString() + " · up to ${(left + 999) / 1000} seconds left"
                         delay(minOf(left, 10_000L))
                         waiting = null
-                    }) { DeviceTransferConditions.read(context) }
+                    }) { it.observeDevice(context) }
                 else close()
             }) { Text(if (start) "Schedule Add and Start" else "Schedule stopped Add") }
         },

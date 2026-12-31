@@ -531,7 +531,7 @@ internal object FeedAutoIntake {
         private val fetch: (FeedSubscription, DiscoveryGate.Ticket, () -> Boolean) -> FeedFetch,
         private val clock: () -> Long = System::currentTimeMillis,
         private val sourceGuard: (FeedSubscription) -> (() -> Boolean) = { { true } },
-        private val device: () -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) },
+        private val device: (LocalTransferConditions) -> DeviceTransferConditions = { DeviceTransferConditions(null, null, null, null) },
         /** Downloads one HTTPS .torrent link with the same checks as a manual link fetch. */
         private val fetchLink: suspend (String, () -> Boolean) -> io.github.gamesbyian.chunks.TorrentLinkResult = { link, proceed ->
             fetchTorrentLink(link, proceed, io.github.gamesbyian.chunks.DownloadSignInSource.current)
@@ -633,7 +633,7 @@ internal object FeedAutoIntake {
                 !it.paused && it.profileId == profileId && it.localDownloads == (profileId == "local") && !(it.localDownloads && it.links) &&
                     (!background || it.localBackground) && (!closed || it.localClosed)
             }
-            fun ready(rule: Rule) = !rule.conditions.enabled || rule.conditions.unmet(device()).isEmpty()
+            fun ready(rule: Rule) = !rule.conditions.enabled || rule.conditions.unmet(device(rule.conditions)).isEmpty()
             val due = rules.filter { rule -> clock().let { it >= rule.nextDueMillis && rule.inWindow(it) && ready(rule) } }
             // An unreadable journal could hide an earlier request: send nothing until the person clears it.
             if (due.isEmpty() || !store.readable()) return 0
@@ -869,7 +869,7 @@ internal object FeedAutoIntake {
         val signIns = io.github.gamesbyian.chunks.DownloadSignInSource.shared(context)
         return Runner(Store(context), gate, sources::list, filters::confirmed,
             { sub, ticket, active -> fetcher.refresh(sub.url, ticket, sub, active) },
-            device = { DeviceTransferConditions.read(context) },
+            device = { it.observeDevice(context) },
             sourceGuard = { sub ->
                 val ticket = sources.ticket(sub)
                 val valid: () -> Boolean = { ticket?.current == true }
