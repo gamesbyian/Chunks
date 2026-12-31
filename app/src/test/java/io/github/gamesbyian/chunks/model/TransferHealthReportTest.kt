@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.time.Instant
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -93,6 +94,28 @@ class TransferHealthReportTest {
         assertFalse(text.contains("owners"))
         assertTrue(r.bytes.size <= TransferHealthReport.MAX_BYTES)
         assertEquals(512, text.split("index").size - 1)
+    }
+
+    @Test fun encodedTitlesUseTheSameByteBudgetAndReportEachOmittedRow() {
+        val title = "\u202e".repeat(140)
+        val observed = 550
+        val reports = listOf(
+            TransferHealthReport.local(List(observed) { local(title = title) }, false, true, now),
+            TransferHealthReport.remote(List(observed) { remote.copy(name = title) }, "main", false, true, now)
+        )
+        for (report in reports) {
+            assertTrue(report.bytes.size <= TransferHealthReport.MAX_BYTES)
+            assertTrue(report.reported in 1 until TransferHealthReport.MAX_ROWS)
+            val text = report.bytes.decodeToString()
+            assertFalse(text.contains('\u202e'))
+            val json = JSONObject(text)
+            val rows = json.getJSONArray("entries")
+            assertEquals(report.reported, rows.length())
+            assertEquals(report.reported, json.getInt("reported"))
+            assertEquals(observed - rows.length(), json.getInt("omittedDueToLimit"))
+            assertEquals(rows.length() - 1, rows.getJSONObject(rows.length() - 1).getInt("index"))
+            assertEquals(title, rows.getJSONObject(0).getString("title"))
+        }
     }
 
     @Test fun unknownRemoteRateDoesNotMasqueradeAsZero() {

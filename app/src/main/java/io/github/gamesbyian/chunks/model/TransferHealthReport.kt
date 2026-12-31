@@ -26,7 +26,7 @@ internal object TransferHealthReport {
     private fun safeCount(n: Long) = n.coerceAtLeast(0L)
     private fun safePpm(n: Int) = n.coerceIn(0, 1_000_000)
 
-    private fun jsonQuoted(value: String): String = buildString(value.length + 8) {
+    private fun StringBuilder.appendQuoted(value: String): StringBuilder = apply {
         append('"')
         for (ch in value) {
             when (ch) {
@@ -44,7 +44,6 @@ internal object TransferHealthReport {
         append('"')
     }
 
-    private fun title(value: String) = jsonQuoted(value.take(140))
     private fun knownRate(rate: Long?): String = when {
         rate == null || rate < 0L -> "unreported"
         rate == 0L -> "zero"
@@ -57,33 +56,26 @@ internal object TransferHealthReport {
         stale: Boolean,
         includeTitles: Boolean = false,
         capturedAt: Instant = Instant.now()
-    ): Prepared = build("rtorrent", transfers.size, includeTitles, capturedAt) { out ->
+    ): Prepared = build("rtorrent", transfers, stale, includeTitles, capturedAt, metadata = {
         val view = serverView.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,48}")) } ?: "custom"
-        out.append(",\"serverView\":").append(jsonQuoted(view))
-        out.append(",\"fresh\":").append(!stale)
-        out.append(",\"observationCaveat\":").append(jsonQuoted(
-            "rTorrent started is intent, not proof of active peers; zero or unknown rate is one sample, not evidence of future progress."))
-        out.append(",\"entries\":[")
-        transfers.take(MAX_ROWS).forEachIndexed { index, item ->
-            if (index > 0) out.append(',')
-            out.append("{\"index\":").append(index)
+        append(",\"serverView\":").appendQuoted(view)
+    }, caveat = "rTorrent started is intent, not proof of active peers; zero or unknown rate is one sample, not evidence of future progress.") { out, index, item ->
+        out.append("{\"index\":").append(index)
                 .append(",\"startedFlag\":").append(item.started)
                 .append(",\"complete\":").append(
                     item.sizeBytes > 0L && item.completedBytes >= item.sizeBytes)
                 .append(",\"totalBytes\":").append(safeCount(item.sizeBytes))
                 .append(",\"completedBytes\":").append(safeCount(item.completedBytes))
-                .append(",\"downloadRateState\":").append(jsonQuoted(knownRate(item.downBytesPerSecond)))
-                .append(",\"uploadRateState\":").append(jsonQuoted(knownRate(item.upBytesPerSecond)))
-            item.downBytesPerSecond?.takeIf { it >= 0L }?.let {
-                out.append(",\"downloadBytesPerSecond\":").append(it)
-            }
-            item.upBytesPerSecond?.takeIf { it >= 0L }?.let {
-                out.append(",\"uploadBytesPerSecond\":").append(it)
-            }
-            if (includeTitles) out.append(",\"title\":").append(title(item.name))
-            out.append('}')
+                .append(",\"downloadRateState\":").appendQuoted(knownRate(item.downBytesPerSecond))
+                .append(",\"uploadRateState\":").appendQuoted(knownRate(item.upBytesPerSecond))
+        item.downBytesPerSecond?.takeIf { it >= 0L }?.let {
+            out.append(",\"downloadBytesPerSecond\":").append(it)
         }
-        out.append(']')
+        item.upBytesPerSecond?.takeIf { it >= 0L }?.let {
+            out.append(",\"uploadBytesPerSecond\":").append(it)
+        }
+        if (includeTitles) out.append(",\"title\":").appendQuoted(item.name.take(140))
+        out.append('}')
     }
 
     fun local(
@@ -91,15 +83,10 @@ internal object TransferHealthReport {
         stale: Boolean,
         includeTitles: Boolean = false,
         capturedAt: Instant = Instant.now()
-    ): Prepared = build("local", transfers.size, includeTitles, capturedAt) { out ->
-        out.append(",\"fresh\":").append(!stale)
-        out.append(",\"observationCaveat\":").append(jsonQuoted(
-            "Native status and peer count are one observation. Download counters are not a claim of newly hash-verified payload growth."))
-        out.append(",\"entries\":[")
-        transfers.take(MAX_ROWS).forEachIndexed { index, item ->
-            if (index > 0) out.append(',')
-            out.append("{\"index\":").append(index)
-                .append(",\"state\":").append(jsonQuoted(item.state.name))
+    ): Prepared = build("local", transfers, stale, includeTitles, capturedAt,
+        caveat = "Native status and peer count are one observation. Download counters are not a claim of newly hash-verified payload growth.") { out, index, item ->
+        out.append("{\"index\":").append(index)
+                .append(",\"state\":").appendQuoted(item.state.name)
                 .append(",\"stopped\":").append(item.stopped)
                 .append(",\"metadataKnown\":").append(item.metadataKnown)
                 .append(",\"uploadOnly\":").append(item.uploadOnly)
@@ -110,34 +97,66 @@ internal object TransferHealthReport {
                 .append(",\"verifiedCompletedBytes\":").append(safeCount(item.doneBytes))
                 .append(",\"allTimePayloadDownloadedBytes\":")
                 .append(safeCount(item.payloadDownloadedBytes))
-            if (includeTitles) out.append(",\"title\":").append(title(item.name))
-            out.append('}')
-        }
-        out.append(']')
+        if (includeTitles) out.append(",\"title\":").appendQuoted(item.name.take(140))
+        out.append('}')
     }
 
-    private fun build(
+    private fun <T> build(
         source: String,
-        observed: Int,
+        transfers: List<T>,
+        stale: Boolean,
         includeTitles: Boolean,
         capturedAt: Instant,
-        writeRows: (StringBuilder) -> Unit
+        metadata: StringBuilder.() -> Unit = {},
+        caveat: String,
+        writeRow: (StringBuilder, Int, T) -> Unit
     ): Prepared {
-        require(observed >= 0)
-        val out = StringBuilder()
-        out.append("{\"schema\":\"chunks-health-v1\",\"source\":")
-            .append(jsonQuoted(source))
-            .append(",\"capturedAtUtc\":").append(jsonQuoted(capturedAt.toString()))
-            .append(",\"hashesPathsTrackersOmitted\":true")
-            .append(",\"torrentTitlesIncluded\":").append(includeTitles)
-            .append(",\"observed\":").append(observed)
-            .append(",\"reported\":").append(observed.coerceAtMost(MAX_ROWS))
-            .append(",\"omittedDueToLimit\":").append((observed - MAX_ROWS).coerceAtLeast(0))
-        writeRows(out)
-        out.append('}')
-        val bytes = out.toString().toByteArray(Charsets.UTF_8)
-        require(bytes.size in 1..MAX_BYTES) { "Health report exceeds safe document bound" }
-        return Prepared(bytes, observed, observed.coerceAtMost(MAX_ROWS),
-            (observed - MAX_ROWS).coerceAtLeast(0), includeTitles)
+        val observed = transfers.size
+        val prefix = buildString {
+            append("{\"schema\":\"chunks-health-v1\",\"source\":").appendQuoted(source)
+            append(",\"capturedAtUtc\":").appendQuoted(capturedAt.toString())
+            append(",\"hashesPathsTrackersOmitted\":true")
+            append(",\"torrentTitlesIncluded\":").append(includeTitles)
+            append(",\"observed\":").append(observed)
+            append(",\"reported\":")
+        }.encodeToByteArray()
+        val omittedField = ",\"omittedDueToLimit\":"
+        val fields = buildString {
+            metadata()
+            append(",\"fresh\":").append(!stale)
+            append(",\"observationCaveat\":").appendQuoted(caveat)
+            append(",\"entries\":[")
+        }.encodeToByteArray()
+        val footer = "]}".encodeToByteArray()
+        val fixedBytes = prefix.size + omittedField.length + fields.size + footer.size
+        val rows = ArrayList<ByteArray>(minOf(observed, MAX_ROWS))
+        val row = StringBuilder()
+        var rowsBytes = 0
+        for (transfer in transfers) {
+            if (rows.size == MAX_ROWS) break
+            row.setLength(0)
+            if (rows.isNotEmpty()) row.append(',')
+            writeRow(row, rows.size, transfer)
+            val bytes = row.toString().encodeToByteArray()
+            val reported = rows.size + 1
+            val counts = reported.toString().length + (observed - reported).toString().length
+            if (fixedBytes + counts + rowsBytes + bytes.size > MAX_BYTES) break
+            rows += bytes
+            rowsBytes += bytes.size
+        }
+        val omitted = observed - rows.size
+        val counts = "${rows.size}$omittedField$omitted".encodeToByteArray()
+        val bytes = ByteArray(prefix.size + counts.size + fields.size + rowsBytes + footer.size)
+        var at = 0
+        fun append(section: ByteArray) {
+            section.copyInto(bytes, at)
+            at += section.size
+        }
+        append(prefix)
+        append(counts)
+        append(fields)
+        rows.forEach(::append)
+        append(footer)
+        return Prepared(bytes, observed, rows.size, omitted, includeTitles)
     }
 }
