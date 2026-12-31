@@ -10,17 +10,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.gamesbyian.chunks.Checkbox
+import io.github.gamesbyian.chunks.RadioButton
 import io.github.gamesbyian.chunks.ChunkedProgressBar
 import io.github.gamesbyian.chunks.ChunksProgressStyle
 import io.github.gamesbyian.chunks.MouldedShapes
@@ -95,6 +103,36 @@ class ChunksComponentRenderTest {
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/chunks-visual/components.png")
+    }
+
+    @Test fun cachedChoiceGeometryRepaintsAndKeepsNativeSemantics() {
+        var checked by mutableStateOf(false)
+        var selected by mutableStateOf(false)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.background(ChunksColors.Background)) {
+                    Checkbox("fixture-check", checked, { checked = it }, Modifier.testTag("choice-check"))
+                    RadioButton("fixture-radio", selected, { selected = !selected }, Modifier.testTag("choice-radio"))
+                }
+            }
+        }
+        val check = rule.onNodeWithTag("choice-check").assertIsOff()
+        val radio = rule.onNodeWithTag("choice-radio")
+        fun center(node: androidx.compose.ui.test.SemanticsNodeInteraction): Color =
+            node.captureToImage().toPixelMap().let { it[it.width / 2, it.height / 2] }
+        val blankCheck = center(check)
+        val blankRadio = center(radio)
+        check.performClick().assertIsOn()
+        radio.performClick().assertIsSelected()
+        assertTrue(center(check) != blankCheck)
+        assertTrue(center(radio) != blankRadio)
+        check.performClick().assertIsOff()
+        radio.performClick().assertIsNotSelected()
+        // Capture the silhouettes after any interaction feedback has faded.
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertTrue(center(check) == blankCheck)
+        assertTrue(center(radio) == blankRadio)
     }
 
     /** Each transfer's own outline: narrow, card and Details sizes, from empty to complete, in both themes. */
