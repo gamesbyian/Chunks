@@ -14,11 +14,18 @@ internal object LocalDownloadsCopyRuns {
     data class Run(val doing: String, val begun: Boolean = false, val stopping: Boolean = false)
     data class Outcome(val single: LocalSingleLibraryMediaStoreCopy.Result? = null,
                        val batch: LocalMultiLibraryMediaStoreCopy.Result? = null)
-    private class Ticket(val stopped: Outcome) { @Volatile var stop = false }
+    private class Ticket(
+        val key: String, val doing: String, val stopped: Outcome, val failed: Outcome,
+        val work: (progress: (String) -> Unit, cancelled: () -> Boolean) -> Outcome
+    ) {
+        @Volatile var stop = false
+    }
 
     val running = mutableStateMapOf<String, Run>()
     val outcomes = mutableStateMapOf<String, Outcome>()
-    private val tickets = HashMap<String, Ticket>()
+    // The roster is the queue. A stopped waiting ticket can release its captured work immediately.
+    private val tickets = LinkedHashMap<String, Ticket>()
+    private var draining = false
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "downloads-copy").apply { isDaemon = true } }
 
     val active: Int @Synchronized get() = tickets.size
@@ -29,31 +36,44 @@ internal object LocalDownloadsCopyRuns {
     fun begin(context: Context, key: String, doing: String, stopped: Outcome, failed: Outcome,
               service: (Context) -> Unit = LocalEngineService::start,
               work: (progress: (String) -> Unit, cancelled: () -> Boolean) -> Outcome): Boolean {
-        val ticket = Ticket(stopped)
         synchronized(this) {
             if (key in tickets) return false
             running[key] = Run(if (tickets.isEmpty()) doing else "Waiting for another copy")
-            tickets[key] = ticket
+            tickets[key] = Ticket(key, doing, stopped, failed, work)
             outcomes.remove(key)
-        }
-        executor.execute {
-            fun show(text: String) = synchronized(this) {
-                if (tickets[key] === ticket) running[key] = Run(text, begun = true, stopping = ticket.stop)
+            if (!draining) {
+                draining = true
+                executor.execute(::drain)
             }
-            if (synchronized(this) { tickets[key] !== ticket }) return@execute
-            show(doing)
-            settle(key, ticket, try { work(::show) { ticket.stop } } catch (_: Exception) { failed })
         }
         // Without the service the copy still runs while Chunks stays open.
         try { service(context.applicationContext) } catch (_: Exception) { }
         return true
     }
 
-    @Synchronized private fun settle(key: String, ticket: Ticket, outcome: Outcome) {
-        if (tickets[key] !== ticket) return
-        tickets.remove(key)
-        outcomes[key] = outcome
-        running.remove(key)
+    private fun drain() {
+        while (true) {
+            val ticket = synchronized(this) {
+                val next = tickets.values.firstOrNull()
+                if (next == null) {
+                    draining = false
+                    return
+                }
+                running[next.key] = Run(next.doing, begun = true)
+                next
+            }
+            fun show(text: String) = synchronized(this) {
+                if (tickets[ticket.key] === ticket) running[ticket.key] = Run(text, begun = true, stopping = ticket.stop)
+            }
+            settle(ticket, try { ticket.work(::show) { ticket.stop } } catch (_: Exception) { ticket.failed })
+        }
+    }
+
+    @Synchronized private fun settle(ticket: Ticket, outcome: Outcome) {
+        if (tickets[ticket.key] !== ticket) return
+        tickets.remove(ticket.key)
+        outcomes[ticket.key] = outcome
+        running.remove(ticket.key)
     }
 
     /** A waiting copy ends at once. The one being made ends after its current step has recorded what it did. */
@@ -61,10 +81,10 @@ internal object LocalDownloadsCopyRuns {
         val ticket = tickets[key] ?: return
         val run = running[key] ?: return
         ticket.stop = true
-        if (run.begun) running[key] = run.copy(stopping = true) else settle(key, ticket, ticket.stopped)
+        if (run.begun) running[key] = run.copy(stopping = true) else settle(ticket, ticket.stopped)
     }
 
-    fun stopAll() = synchronized(this) { tickets.keys.toList() }.forEach(::stop)
+    @Synchronized fun stopAll() = tickets.keys.toList().forEach(::stop)
 
     /** The person has seen the result and left. A copy that is still running keeps its place. */
     @Synchronized fun forget(key: String) { if (key !in tickets) outcomes.remove(key) }
