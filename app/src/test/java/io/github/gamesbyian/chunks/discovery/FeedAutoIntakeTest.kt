@@ -344,6 +344,18 @@ class FeedAutoIntakeTest {
         assertTrue(find(IntakeOutcome.ALL, "private").isEmpty())
     }
 
+    @Test fun capacityCountsRecoveredIdsOnceEvenAtTheLimit() {
+        val owner = feed.id
+        val ids = (1..4999).map(::hash)
+        val sent = mapOf(owner to (ids + ids.first()), "other" to ids)
+        val restored = listOf(owner to ids.first(), owner to hash(6000))
+        val expected = io.github.gamesbyian.chunks.retainDispatches(sent, restored)
+            .filterValues { it.size >= io.github.gamesbyian.chunks.MAX_DISPATCHES }.keys
+        assertEquals(setOf(owner), expected)
+        assertEquals(expected, io.github.gamesbyian.chunks.fullDispatchHistories(sent, restored))
+        assertTrue(io.github.gamesbyian.chunks.fullDispatchHistories(sent, restored.take(1)).isEmpty())
+    }
+
     @Test fun fullDispatchHistoryKeepsTheOldestHashAndRecoversEarlierUnconfirmedIds() {
         val owner = feed.id
         fun record(n: Int) = FeedAutoIntake.Record(FeedAutoIntake.recordKey(owner, hash(n)), owner, "client-1",
@@ -353,7 +365,7 @@ class FeedAutoIntakeTest {
         val hashes = org.json.JSONArray((1..5000).map { hash(it) })
         val prefs = context.getSharedPreferences("chunks_feed_auto_intake_v1", 0)
         assertTrue(prefs.edit().putString("sent", org.json.JSONObject().put(owner, hashes).toString()).commit())
-        assertEquals(setOf(owner), store.fullHistories())
+        assertEquals(setOf(owner), store.overview().full)
         assertFalse(store.begin(record(6001)))
         assertTrue(store.clear(includeUnconfirmed = true))
         val reopened = FeedAutoIntake.Store(context)

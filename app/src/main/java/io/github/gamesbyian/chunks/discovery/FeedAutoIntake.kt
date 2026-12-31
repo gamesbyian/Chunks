@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.DeviceTransferConditions
 
 import io.github.gamesbyian.chunks.CompletionHours
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
+import io.github.gamesbyian.chunks.fullDispatchHistories
 import io.github.gamesbyian.chunks.DispatchPreference
 import io.github.gamesbyian.chunks.decodeDispatchIds
 import io.github.gamesbyian.chunks.encodeDispatchIds
@@ -410,10 +411,21 @@ internal object FeedAutoIntake {
             retainDispatches(sent, records.map { it.feedId to it.hash })
         }
 
-        fun fullHistories(): Set<String> = synchronized(LOCK) {
-            val records = journalOrNull() ?: return@synchronized emptySet()
-            retained(records)?.filterValues { it.size >= MAX_DISPATCHES }?.keys.orEmpty()
+        internal class Overview(
+            val rules: Map<String, Rule>, val journal: List<Record>, val readable: Boolean, val full: Set<String>
+        )
+
+        internal fun overview(): Overview = synchronized(LOCK) {
+            val rules = rulesOrNull()
+            val journal = journalOrNull()
+            val sent = sentOrNull()
+            Overview(rules ?: emptyMap(), journal.orEmpty(), rules != null && journal != null && sent != null,
+                capacity(journal, sent))
         }
+
+        private fun capacity(journal: List<Record>?, sent: Map<String, List<String>>?): Set<String> =
+            if (journal == null || sent == null) emptySet()
+            else fullDispatchHistories(sent, journal.map { it.feedId to it.hash })
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .apply { r.maxPayloadMiB?.let { put("maxPayloadMiB", it) } }
@@ -631,16 +643,18 @@ internal object FeedAutoIntake {
             fun ready(rule: Rule) = !rule.conditions.enabled || rule.conditions.unmet(device(rule.conditions)).isEmpty()
             val due = rules.filter { rule -> clock().let { it >= rule.nextDueMillis && rule.inWindow(it) && ready(rule) } }
             // An unreadable journal could hide an earlier request: send nothing until the person clears it.
-            if (due.isEmpty() || !store.readable()) return 0
+            if (due.isEmpty()) return 0
+            val overview = store.overview()
+            if (!overview.readable) return 0
             val ops = operations()
             val ticket = gate.begin() ?: return 0
-            val open = store.journal().filter { it.state.open && it.profileId == profileId }
+            val open = overview.journal.filter { it.state.open && it.profileId == profileId }
             var sent = 0
             // Only receipts already pending before this pass can qualify. Never replay Add or Start.
-            val full = store.fullHistories()
+            val full = overview.full
             val dueFeeds = due.map { it.feedId }.toSet() - full
             val passTime = clock()
-            val pending = store.journal().filter { it.profileId == profileId && it.feedId in dueFeeds &&
+            val pending = overview.journal.filter { it.profileId == profileId && it.feedId in dueFeeds &&
                 it.state == State.PENDING && it.atMillis in 1..passTime && passTime - it.atMillis in INTERVAL_MS..24 * INTERVAL_MS }
             // Rotate across feeds so a permanently mismatched record cannot occupy the budget every hour.
             val followUp = if (pending.isEmpty()) emptyList() else {
@@ -655,8 +669,8 @@ internal object FeedAutoIntake {
                 val sub = sources().firstOrNull { it.id == rule.feedId && it.kind == FeedSubscription.Kind.FEED }
                     ?.takeIf { binding(it) == rule.feedBinding }
                 val filterText = filters().firstOrNull { DiscoveryWatchPolicy.filterIdentity(it) == rule.filter }
-                    ?.takeIf { DiscoveryFilter.parse(it).let { f -> !f.isEmpty && f.invalid.isEmpty() } }
-                if (sub == null || filterText == null) {
+                val filter = filterText?.let(DiscoveryFilter::parse)?.takeIf { !it.isEmpty && it.invalid.isEmpty() }
+                if (sub == null || filterText == null || filter == null) {
                     // The feed or its filter changed: nothing is added until the person reviews the rule again.
                     store.advance(rule, rule.copy(nextDueMillis = now + rule.intervalMillis, failures = rule.failures + 1, issue = RULE_CHANGED))
                     continue
@@ -681,14 +695,14 @@ internal object FeedAutoIntake {
                     is FeedFetch.Refused -> store.advance(rule, rule.copy(failures = rule.failures + 1, issue = result.message.take(200),
                         nextDueMillis = now + DiscoveryWatchPolicy.backoff(rule.intervalMillis, rule.failures + 1)))
                     // The per-check limit covers every feed bound to this client.
-                    is FeedFetch.Fetched -> sent += admit(rule, sub, filterText, result, ops, minOf(rule.perCheck, MAX_PER_CHECK - sent), ::authorized)
+                    is FeedFetch.Fetched -> sent += admit(rule, sub, filterText, filter, result, ops, minOf(rule.perCheck, MAX_PER_CHECK - sent), ::authorized)
                 }
             }
             return sent
         }
 
-        private suspend fun admit(rule: Rule, sub: FeedSubscription, filterText: String, result: FeedFetch.Fetched,
-                                  ops: Target, budget: Int, active: () -> Boolean): Int {
+        private suspend fun admit(rule: Rule, sub: FeedSubscription, filterText: String, filter: DiscoveryFilter,
+                                  result: FeedFetch.Fetched, ops: Target, budget: Int, active: () -> Boolean): Int {
             // Reopen the exact selections at effect boundaries, not for every network buffer.
             fun selected() = active() && sources().singleOrNull { it.id == sub.id } == sub &&
                 filterText in filters() && active()
@@ -711,7 +725,6 @@ internal object FeedAutoIntake {
                 return 0
             }
             val known = baseline.toHashSet()
-            val filter = DiscoveryFilter.parse(filterText)
             val deferred = mutableSetOf<String>()
             var sent = 0
             var downloads = 0

@@ -83,11 +83,12 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false,
             // Clients that cannot be read are not removed clients, so their rules are not listed as such.
             fun shown(rule: CompletionHandoff.Rule) = rule.device == deviceOnly && (deviceOnly ||
                 if (client != null) rule.profileId == client else saved != null && saved.none { it.id == rule.profileId })
-            val (mine, others) = store.rules().partition(::shown)
+            val overview = store.overview()
+            val (mine, others) = overview.rules.partition(::shown)
             val elsewhere = others.map { it.id }.toSet()
-            HandoffView(mine, store.journal().filter { record -> record.device == deviceOnly && (deviceOnly ||
+            HandoffView(mine, overview.journal.filter { record -> record.device == deviceOnly && (deviceOnly ||
                 if (client != null) mine.any { it.id == record.ruleId } else record.ruleId !in elsewhere) },
-                store.readable(), saved.orEmpty().filter { deviceOnly || it.id == client }, store.fullHistories())
+                overview.readable, saved.orEmpty().filter { deviceOnly || it.id == client }, overview.full)
         }
     }
     fun save(action: () -> Boolean, failure: String) {
