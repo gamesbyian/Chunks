@@ -38,17 +38,17 @@ data class UnifiedTransferKey private constructor(val environment: EnvironmentId
         get() = if (environment == EnvironmentSnapshots.LOCAL) identity.legacyLocator() else infoHash
 
     /** Legacy single digests retain their wire format. A hybrid must round-trip as one record. */
-    internal fun storedIdentity(): String =
-        if (identity.v1 != null && identity.v2 != null) identity.encode() else infoHash
+    internal fun storedIdentity(): String = identity.storedIdentity()
 
     companion object {
         fun of(environment: EnvironmentId, hash: String): UnifiedTransferKey {
             val normalized = hash.lowercase(Locale.ROOT)
-            require(normalized.matches(Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})"))) {
-                "Transfer identity must be a valid 40- or 64-digit hex infohash"
+            val identity = when (normalized.length) {
+                40 -> TorrentIdentity(normalized, null)
+                64 -> TorrentIdentity(null, normalized)
+                else -> throw IllegalArgumentException("Transfer identity must be a valid 40- or 64-digit hex infohash")
             }
-            return UnifiedTransferKey(environment, if (normalized.length == 40) TorrentIdentity(normalized, null)
-                else TorrentIdentity(null, normalized))
+            return UnifiedTransferKey(environment, identity)
         }
 
         internal fun fromLocal(environment: EnvironmentId, item: LocalTransferStatus): UnifiedTransferKey =
@@ -133,13 +133,16 @@ data class UnifiedTransferObservation(
 ) {
     /** Seconds until the wanted files are complete at the speed right now. Null while nothing arrives. */
     internal val secondsLeft: Long? get() = remainingWantedBytes?.takeIf { it > 0 && started != false }
-        ?.let { left -> downloadBytesPerSecond?.takeIf { it > 0 }?.let { (left + it - 1) / it } }
+        ?.let { left -> downloadBytesPerSecond?.takeIf { it > 0 }?.let { 1 + (left - 1) / it } }
 
     internal val privateRecordKey: UnifiedTransferKey? get() = key.takeUnless { localIdentityUnresolved }
 
     /** Everything besides the names that a search can match: [more], and the client's own labels. */
-    internal fun searchableWith(more: String?): String? =
-        (listOfNotNull(more) + clientLabels.orEmpty()).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    internal fun searchableWith(more: String?): String? {
+        val labels = clientLabels
+        if (labels.isNullOrEmpty()) return more
+        return labels.joinToString(" · ", prefix = more?.let { "$it · " }.orEmpty())
+    }
 
     init {
         require(sizeBytes == null || sizeBytes >= 0)
@@ -159,16 +162,19 @@ data class UnifiedTransferObservation(
  */
 data class TrackerFacts(val total: Int, val working: Int, val updating: Int, val failing: Int) {
     init {
-        require(total >= 0 && working >= 0 && updating >= 0 && failing >= 0)
-        require(working + updating + failing <= total)
+        require(consistent(total, working, updating, failing))
     }
     val notContacted: Int get() = total - working - updating - failing
 
     companion object {
+        private fun consistent(total: Int, working: Int, updating: Int, failing: Int): Boolean =
+            total >= 0 && working >= 0 && updating >= 0 && failing >= 0 &&
+                working.toLong() + updating + failing <= total
+
         /** Null for an inconsistent report, never a guessed count. */
         fun of(total: Int, working: Int, updating: Int, failing: Int): TrackerFacts? =
-            if (listOf(total, working, updating, failing).all { it >= 0 } && working + updating + failing <= total)
-                TrackerFacts(total, working, updating, failing) else null
+            if (consistent(total, working, updating, failing)) TrackerFacts(total, working, updating, failing)
+            else null
     }
 }
 
@@ -475,34 +481,41 @@ data class UnifiedTransferTotals(
     val uploadTotalBeyondRange: Boolean = false
 ) {
     companion object {
-        /** An overflow must never wrap into a negative rate later displayed as 0 B/s. */
-        private fun sumRates(
-            rows: List<UnifiedTransferObservation>,
-            rate: (UnifiedTransferObservation) -> Long?
-        ): Pair<Long, Boolean> {
-            var total = 0L
-            var beyondRange = false
-            for (row in rows) {
-                val measured = rate(row) ?: continue
-                if (measured > Long.MAX_VALUE - total) {
-                    total = Long.MAX_VALUE
-                    beyondRange = true
-                } else total += measured
-            }
-            return total to beyondRange
-        }
-
         fun of(result: UnifiedTransferQueryResult): UnifiedTransferTotals {
-            val eligible = result.sources.filter { it.canClaimCompleteLiveInventory }
-                .map { it.environment }.toSet()
-            val rows = result.transfers.filter { it.key.environment in eligible }
-            val (download, downloadOverflow) = sumRates(rows) { it.downloadBytesPerSecond }
-            val (upload, uploadOverflow) = sumRates(rows) { it.uploadBytesPerSecond }
+            val eligible = result.sources.mapNotNullTo(HashSet()) { source ->
+                source.environment.takeIf { source.canClaimCompleteLiveInventory }
+            }
+            var rows = 0
+            var unknown = 0
+            var download = 0L
+            var upload = 0L
+            var downloadOverflow = false
+            var uploadOverflow = false
+            for (row in result.transfers) {
+                if (row.key.environment !in eligible) continue
+                rows++
+                val down = row.downloadBytesPerSecond
+                val up = row.uploadBytesPerSecond
+                if (down == null || up == null) unknown++
+                // Saturation is reported independently for each rate.
+                if (down != null) {
+                    if (down > Long.MAX_VALUE - download) {
+                        download = Long.MAX_VALUE
+                        downloadOverflow = true
+                    } else download += down
+                }
+                if (up != null) {
+                    if (up > Long.MAX_VALUE - upload) {
+                        upload = Long.MAX_VALUE
+                        uploadOverflow = true
+                    } else upload += up
+                }
+            }
             return UnifiedTransferTotals(
-                liveRows = rows.size,
+                liveRows = rows,
                 downloadBytesPerSecond = download,
                 uploadBytesPerSecond = upload,
-                rowsWithUnknownRate = rows.count { it.downloadBytesPerSecond == null || it.uploadBytesPerSecond == null },
+                rowsWithUnknownRate = unknown,
                 excludedEnvironments = result.sources.size - eligible.size + result.missingSelectedEnvironments.size,
                 downloadTotalBeyondRange = downloadOverflow,
                 uploadTotalBeyondRange = uploadOverflow)
