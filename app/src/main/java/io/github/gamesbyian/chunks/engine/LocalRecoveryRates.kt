@@ -10,33 +10,16 @@ internal data class LocalRecoveryRates(val saved: LocalRateLimits, val live: Loc
     }
 }
 
-private fun LocalTorrentEngine.stoppedOwner(owner: LocalFolderOwner): LocalTransferStatus? {
-    val key = owner.identity.legacyLocator()
-    if (owner.token.isBlank() || owner.place.isBlank()) return null
-    return status(key)?.takeIf {
-        it.stopped && !it.automaticallyManaged && !it.waitingForSlot && !it.stopsAfterCheck &&
-            it.metadataKnown && !it.identityUnresolved && it.error == null &&
-            it.state in setOf(LocalTransferState.DOWNLOADING, LocalTransferState.FINISHED, LocalTransferState.SEEDING) &&
-            it.nativeReviewToken == owner.token && it.savePath == owner.place &&
-            readVerifiedInfohashes(key) == LocalVerifiedInfohashes(owner.identity, owner.token)
-    }
-}
-
-internal fun LocalTorrentEngine.reviewStoppedRates(owner: LocalFolderOwner): LocalRecoveryRates? = synchronized(this) {
-    stoppedOwner(owner) ?: return null
-    val record = recoveryRecord(LocalVerifiedInfohashes(owner.identity, owner.token)) ?: return null
-    record.rates.takeUnless { record.pending || record.prior }
-}
+internal fun LocalTorrentEngine.reviewStoppedRates(owner: LocalFolderOwner): LocalRecoveryRates? =
+    stoppedRecoveryRates(owner)?.second
 
 /** Use the stopped handle fence. Never hold the engine monitor while waiting for its native alert. */
 internal fun LocalTorrentEngine.checkpointRates(
     owner: LocalFolderOwner, reviewed: LocalRecoveryRates, current: () -> Boolean
 ): LocalCapResult {
-    val row = synchronized(this) {
-        if (reviewed.saved == reviewed.live || !current() || reviewStoppedRates(owner) != reviewed ||
-            !current()) return LocalCapResult.REFUSED
-        stoppedOwner(owner) ?: return LocalCapResult.REFUSED
-    }
+    if (reviewed.saved == reviewed.live || !current()) return LocalCapResult.REFUSED
+    val (row, rates) = stoppedRecoveryRates(owner) ?: return LocalCapResult.REFUSED
+    if (rates != reviewed || !current()) return LocalCapResult.REFUSED
     var stale = false
     val confirmed = saveReviewedStop(row) {
         stale = reviewStoppedRates(owner) != reviewed || !current()
