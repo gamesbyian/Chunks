@@ -79,7 +79,8 @@ def artifact_retention_counts(source):
         if not re.match(r"^ {6}-[ \t]+\S", line):
             continue
         section = [line]
-        for following in lines[i + 1:]:
+        for index in range(i + 1, len(lines)):
+            following = lines[index]
             if following.strip() and not following.lstrip().startswith("#"):
                 indent = len(following) - len(following.lstrip())
                 if indent <= 6:
@@ -101,7 +102,11 @@ def artifact_retention_counts(source):
 
 
 def inspect(path, root):
-    source = path.read_text(encoding="utf-8")
+    raw = path.read_bytes()
+    source_digest = hashlib.sha256(raw).hexdigest()
+    source = raw.decode("utf-8")
+    del raw
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
     clean = "\n".join(line for line in source.splitlines()
                       if not line.lstrip().startswith("#"))
     on = block(source, "on")
@@ -164,7 +169,7 @@ def inspect(path, root):
         "artifact_upload_steps_with_default_retention": default_retention_steps,
         "self_trigger_on_main_push": duplicate_self_candidate,
         "self_trigger_on_pr": self_on_pr,
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "sha256": source_digest,
         "events": events, "jobs": jobs, "local_workflow_calls": local_calls,
         "pr_paths_filter": any(re.search(r"(?m)^    paths(?:-ignore)?:", scope)
                                for scope in (pr_scope, pr_target_scope)),
