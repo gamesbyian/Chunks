@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.storage
 
+import com.hierynomus.sshj.sftp.RemoteResourceSelector
 import java.io.EOFException
 import java.io.IOException
 import java.util.EnumSet
@@ -135,7 +136,17 @@ internal class SftpSeedUpload(
         unsure = null
     }
 
-    private fun emptyFolder(path: String) = lookup { sftp.lstat(path) }?.type == FileMode.Type.DIRECTORY && sftp.ls(path).isEmpty()
+    private fun emptyFolder(path: String): Boolean {
+        if (lookup { sftp.lstat(path) }?.type != FileMode.Type.DIRECTORY) return false
+        active()
+        var empty = true
+        sftp.ls(path, RemoteResourceSelector {
+            active()
+            empty = false
+            RemoteResourceSelector.Result.BREAK
+        })
+        return empty
+    }
 
     private fun sizeOf(path: String): Long? {
         val stored = lookup { sftp.lstat(path) } ?: return null

@@ -62,6 +62,30 @@ class SftpReadTreeTest {
         }
     }
 
+    @Test fun directoryBoundsStopScanningAndRecoveryRejectsATruncatedView() {
+        val data = temp.newFolder("catalog")
+        repeat(256) { File(data, "file-$it").createNewFile() }
+        LocalOpenSsh(temp.root).use { server ->
+            val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${server.port}", server.user, server.pin, data.absolutePath))
+            fun tree(strict: Boolean) = SftpReadTree(place, { _, _, _ -> null }, { true }, server.login, strict)
+            tree(false).use { display ->
+                val root = server.untilReady(display::root)
+                val bounded = display.children(root, 3) {}
+                assertEquals(3, bounded.rows)
+                assertEquals(3, bounded.nodes.size)
+                assertTrue(bounded.truncated)
+                val complete = display.children(root, 256) {}
+                assertEquals(256, complete.rows)
+                assertFalse(complete.truncated)
+            }
+            tree(true).use { recovery ->
+                val root = requireNotNull(recovery.root())
+                assertThrows(IOException::class.java) { recovery.children(root, 3) {} }
+                assertEquals(256, recovery.children(root, 256) {}.rows)
+            }
+        }
+    }
+
     @Test fun realServerFilesAreFoundReadAndSoughtWithEveryPieceChecked() = runBlocking {
         val work = temp.root
         LocalOpenSsh(work).use { server ->
