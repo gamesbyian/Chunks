@@ -376,10 +376,10 @@ internal class WebDavDelivery(
             if (response.status != 200) throw IOException("The server did not return the file (${response.status}).")
             if (response.contentLength >= 0 && response.contentLength != size) return null
             return response.body().use { stream ->
-                IndependentReadbackWitness.checkedDigest(stream, size) {
+                IndependentReadbackWitness.sha256OfExactStream(stream, size) {
                     if (!current()) throw IOException("Delivery paused")
                     false
-                }?.sha256
+                }
             }
         }
     }

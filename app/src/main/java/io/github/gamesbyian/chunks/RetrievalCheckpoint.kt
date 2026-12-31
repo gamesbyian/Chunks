@@ -49,10 +49,10 @@ internal class RetrievalCheckpoint private constructor(
             val physical = LocalPinnedReadIdentity.from(stat)
             // Android's FileInputStream borrows the descriptor opened above.
             val digest = FileInputStream(descriptor).use {
-                IndependentReadbackWitness.checkedDigest(it, physical.size) { !current() }
+                IndependentReadbackWitness.sha256OfExactStream(it, physical.size) { !current() }
             } ?: return null
             if (!namedMatches(physical) || !current()) return null
-            return Review(this, physical, digest.sha256)
+            return Review(this, physical, digest)
         } finally {
             Os.close(descriptor)
         }

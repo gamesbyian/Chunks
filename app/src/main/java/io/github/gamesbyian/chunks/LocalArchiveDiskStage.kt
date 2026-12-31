@@ -120,13 +120,13 @@ internal class LocalArchiveDiskStage private constructor(
                 val hashes = readers.mapIndexed { index, volume ->
                     val expected = writers.getValue(plan.selected[index].index).digest.digest().toHexString()
                     val fd = volume.descriptor.fileDescriptor
-                    val readback = IndependentReadbackWitness.read(volume.size, {
+                    val readback = IndependentReadbackWitness.sha256ByIdentity(volume.size, {
                         ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd))
                     }, cancelled) ?: return null
                     val stat = Os.fstat(fd)
-                    if (readback.sha256 != expected || stat.st_size != volume.size || stat.st_nlink != 0L ||
+                    if (readback != expected || stat.st_size != volume.size || stat.st_nlink != 0L ||
                         Os.lseek(fd, 0L, OsConstants.SEEK_SET) != 0L) return null
-                    readback.sha256
+                    readback
                 }
                 if (cancelled()) return null
                 val staged = LocalArchiveDiskStage(readers.toList(), hashes)

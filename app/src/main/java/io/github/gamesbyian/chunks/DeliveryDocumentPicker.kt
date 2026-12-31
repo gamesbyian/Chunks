@@ -13,7 +13,7 @@ import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 
 internal fun deliveryDocumentDigest(input: InputStream, expectedSize: Long, current: () -> Boolean): String? {
     if (expectedSize !in 1L..MAX_DAV_UPLOAD_BYTES.toLong()) return null
-    return IndependentReadbackWitness.checkedDigest(input, expectedSize) { !current() }?.sha256
+    return IndependentReadbackWitness.sha256OfExactStream(input, expectedSize) { !current() }
 }
 
 /** Selecting a document alone never reads it or contacts the reviewed WebDAV Place. */
