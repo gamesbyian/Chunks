@@ -109,8 +109,9 @@ internal object LocalEngineHolder {
         catch (_: Exception) {}
         // Never expose a partially started engine as the live singleton.
         speedEnforcement.confirm(startupLimits)
+        if (vpnRequiredSaved(context) && !startRouteMonitor(context))
+            verified.setRequiredRoute(LocalRequiredRoute.HELD)
         engine = verified
-        startRouteMonitor(context)
         return verified
     }
 
@@ -486,19 +487,28 @@ internal object LocalEngineHolder {
         return store.save(proposed)
     }
 
-    @Volatile private var routeMonitor: LocalVpnRouteMonitor? = null
+    private data class RouteMonitor(val owner: Any, val observation: LocalVpnRouteMonitor)
+    private var routeMonitor: RouteMonitor? = null
 
-    /** O074: follows Android's default network for the life of the process once an engine exists. */
-    private fun startRouteMonitor(context: Context) {
-        if (routeMonitor != null) return
+    /** A live VPN requirement owns the default route callback. Call under the holder monitor. */
+    private fun startRouteMonitor(context: Context): Boolean {
+        if (routeMonitor != null) return true
         val app = context.applicationContext
-        routeMonitor = LocalVpnRouteMonitor(app) { observed -> followVpnRoute(app, observed) }
-            .also { if (it.start()) it.refresh() }
+        val owner = Any()
+        val monitor = LocalVpnRouteMonitor(app) { observed -> followVpnRoute(app, owner, observed) }
+        if (!monitor.start()) {
+            monitor.close()
+            return false
+        }
+        routeMonitor = RouteMonitor(owner, monitor)
+        monitor.refresh()
+        return true
     }
 
     @Synchronized
-    private fun followVpnRoute(context: Context, observed: LocalRequiredRoute) {
-        LocalVpnRequiredSettings.follow(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context), observed)
+    private fun followVpnRoute(context: Context, owner: Any, observed: LocalRequiredRoute) {
+        if (owner === routeMonitor?.owner)
+            LocalVpnRequiredSettings.follow(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context), observed)
     }
 
     fun vpnRequiredSaved(context: Context) = runCatching { LocalVpnRequiredStore(context).read() != false }.getOrDefault(true)
@@ -516,13 +526,23 @@ internal object LocalEngineHolder {
         val result = LocalVpnRequiredSettings.require(live?.requiredRouteAccess(), LocalVpnRequiredStore(context),
             proxySaved = live?.peerProxy() != null || peerProxySaved(context),
             observed = LocalVpnRouteSource.read(context.applicationContext))
-        if (engine != null) startRouteMonitor(context)
+        if (live != null && vpnRequiredSaved(context) && !startRouteMonitor(context)) {
+            live.setRequiredRoute(LocalRequiredRoute.HELD)
+            if (result is LocalVpnRequiredSettings.Result.Applied)
+                return LocalVpnRequiredSettings.Result.Applied(LocalVpnRequiredSettings.describeEngine(live.requiredRoute()))
+        }
         return result
     }
 
     @Synchronized
     fun stopRequiringVpn(context: Context) = deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::vpnRecorded) {
-        LocalVpnRequiredSettings.stop(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context))
+        val stopped = LocalVpnRequiredSettings.stop(engine?.requiredRouteAccess(), LocalVpnRequiredStore(context))
+        if (stopped is LocalVpnRequiredSettings.Result.Applied) {
+            val previous = routeMonitor
+            routeMonitor = null
+            previous?.observation?.close()
+        }
+        stopped
     }
 
     fun peerProxySaved(context: Context) = runCatching { LocalPeerProxyStore(context).read() != null }.getOrDefault(true)
