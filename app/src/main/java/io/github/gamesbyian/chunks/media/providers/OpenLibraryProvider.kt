@@ -79,9 +79,9 @@ class OpenLibraryProvider : MediaMetadataProvider {
             // Open Library descriptions often end with a source note or link list after a rule.
             ?.substringBefore("\n----")?.replace(Regex("\\[([^\\]]{1,200})]\\([^)]{0,500}\\)"), "$1")
             ?.let(ProviderHttp::plain)
-        val subjects = json["subjects"]?.array.orEmpty().mapNotNull { it.string?.trim() }
+        val subjects = json["subjects"]?.array.orEmpty().asSequence().mapNotNull { it.string?.trim() }
             .filter { s -> s.length in 3..40 && ':' !in s && NOISE.none { s.contains(it, ignoreCase = true) } }
-            .map { s -> s.replaceFirstChar { it.uppercase() } }.distinctBy { it.lowercase() }.take(3)
+            .map { s -> s.replaceFirstChar { it.uppercase() } }.distinctBy { it.lowercase() }.take(3).toList()
         if (description == null && subjects.isEmpty()) return candidate
         return candidate.copy(overview = candidate.overview ?: description,
             genres = (candidate.genres + subjects).distinctBy { it.lowercase() }.take(5))
