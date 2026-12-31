@@ -170,6 +170,8 @@ class RemoteOriginalTorrentHandlingInstalledInstrumentedTest {
                 waitFor("Add target choice for the shared document") { tagged(ChunksSemantics.ADD_TARGET_REMOTE) }
                 val addJourney = InstalledUniversalAddJourney(rule)
                 addJourney.activate(ChunksSemantics.ADD_TARGET_REMOTE)
+                AddFormActions.awaitReviewedSource(rule, 30_000)
+                AddFormActions.options(rule)
                 waitFor("remote review of the shared .torrent") {
                     bringTag(ChunksSemantics.ADD_ORIGINAL_HANDLING_SUMMARY)
                     tagged(ChunksSemantics.ADD_ORIGINAL_HANDLING_SUMMARY)
