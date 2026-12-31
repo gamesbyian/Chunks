@@ -8,6 +8,10 @@ import java.io.FileDescriptor
 import java.io.IOException
 import java.security.MessageDigest
 
+/** Android reports physical allocation in 512-byte blocks. An unrepresentable count is unknown. */
+internal fun StructStat.reportedAllocatedBytes(): Long? =
+    st_blocks.takeIf { it in 0..Long.MAX_VALUE / 512 }?.times(512L)
+
 /** Android admission for an existing regular file. Callers own the descriptor and feature-specific identity checks. */
 internal object PinnedRegularFile {
     class NotRegular : IOException("Read source is not a regular file")
