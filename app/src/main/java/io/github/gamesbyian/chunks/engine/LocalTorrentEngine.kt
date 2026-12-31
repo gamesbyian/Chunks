@@ -891,11 +891,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val stored = if (sslListening) try { config.sslCredentials(key) } catch (_: Exception) { null } else null
                 if (stored != null) {
                     try {
-                        if (applySslCredential(handle, stored)) {
-                            sslInstalled[key] = handle.swig().id()
-                            sslNeedsCertificate.remove(key)
-                            return
-                        }
+                        if (applySslCredential(key, handle, stored)) return
                     } finally { stored.wipe() }
                 }
                 sslNeedsCertificate.add(key)
@@ -2052,9 +2048,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             listenValue(peerNetwork.listenBase(appliedRoute)) &&
             (appliedPeerProxy != null || appliedRoute?.held == true || session.isPaused || sslListenPort() > 0)
 
-    private fun applySslCredential(handle: TorrentHandle, credential: LocalSslCredential): Boolean = try {
-        handle.swig().set_ssl_certificate_buffer_ex(LocalSslTorrents.toVector(credential.certificatePem),
-            LocalSslTorrents.toVector(credential.privateKeyPem), org.libtorrent4j.swig.byte_vector())
+    private fun applySslCredential(key: String, handle: TorrentHandle, credential: LocalSslCredential): Boolean = try {
+        LocalSslTorrents.giveCredential(handle, credential)
+        sslInstalled[key] = handle.swig().id()
+        sslNeedsCertificate.remove(key)
         true
     } catch (_: Exception) {
         false
@@ -2069,10 +2066,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (sslListening && sslInstalled[key] != handle.swig().id() && key in sslNeedsCertificate) {
             val stored = try { config.sslCredentials(key) } catch (_: Exception) { null }
             if (stored != null) try {
-                if (handles[key] == handle && applySslCredential(handle, stored)) {
-                    sslInstalled[key] = handle.swig().id()
-                    sslNeedsCertificate.remove(key)
-                }
+                if (handles[key] == handle) applySslCredential(key, handle, stored)
             } finally { stored.wipe() }
         }
         val port = sslListenPort()
@@ -2108,10 +2102,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (nativeReviewTokens[key] != row.nativeReviewToken || handle.savePath() != row.savePath)
                     return LocalSslOutcome.CHANGED
                 if (pendingPeerNetworkReadback == null && sslListenerVerified()) {
-                    if (!applySslCredential(handle, credential)) return LocalSslOutcome.UNAVAILABLE
-                    sslInstalled[key] = handle.swig().id()
-                    sslNeedsCertificate.remove(key)
-                    return LocalSslOutcome.INSTALLED
+                    return if (applySslCredential(key, handle, credential)) LocalSslOutcome.INSTALLED
+                        else LocalSslOutcome.UNAVAILABLE
                 }
             }
             if (System.nanoTime() >= deadline) break
