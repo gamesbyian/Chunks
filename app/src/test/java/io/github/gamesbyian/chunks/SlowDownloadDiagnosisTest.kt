@@ -120,6 +120,13 @@ class SlowDownloadDiagnosisTest {
         assertEquals("Check that this client's network allows peer connections.", peers.nextAction)
     }
 
+    @Test fun aReportedZeroAvailabilityDoesNotBecomeAFullCopyWhenThereAreNoPeers() {
+        val report = run(detail(0, swarm = facts(0, availability = 0)),
+            detail(12_000, swarm = facts(0, availability = 0))).single { it.stage == Stage.AVAILABILITY }
+        assertEquals(Evidence.TESTED, report.evidence)
+        assertEquals("The client reports piece availability below one full copy.", report.text)
+    }
+
     @Test fun growthAndAvailabilityAreTestedWhenReported() {
         val findings = run(detail(0, ppm = 100_000, swarm = facts(5, 0, availability = 800)),
             detail(15_000, ppm = 200_000, swarm = facts(5, 0, availability = 800)))

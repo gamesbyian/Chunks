@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -62,5 +63,20 @@ class LocalSearchQueryTest {
         val path = "Folder/$hash.txt"
         assertNotNull(LocalSearchQuery("456789ABC", files).cost(path))
         assertNull(LocalSearchQuery("0123456789abcdef0123456789abcdef01234568", files).cost(path))
+    }
+
+    @Test fun transferIdentitySkipsArtworkWhileTermsCanSpanTheTitleAndDirectory() {
+        val v1 = "a".repeat(40)
+        val v2 = "b".repeat(64)
+        val exact = LocalSearchQuery(v2.uppercase(), LocalSearchQuery.Domain.TRANSFERS)
+        assertTrue(exact.matchesTransfer(v1, "name", "name", v2 = v2) {
+            error("An exact identity must not look up artwork")
+        })
+        assertFalse(exact.matchesTransfer(v1, v2, v2) {
+            error("An exact identity must not look up artwork")
+        })
+        val fuzzy = LocalSearchQuery("offcie restorred", LocalSearchQuery.Domain.TRANSFERS)
+        assertTrue(fuzzy.matchesTransfer(v1, "episode", "episode", "restored") { "The Office" })
+        assertFalse(fuzzy.matchesTransfer(v1, "episode", "episode", "restored") { "The Library" })
     }
 }

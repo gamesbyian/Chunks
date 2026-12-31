@@ -301,15 +301,18 @@ internal fun compactEnvironmentLabels(
     exact: Map<EnvironmentId, String>,
     compact: Map<EnvironmentId, String>
 ): Map<EnvironmentId, String> {
-    val counts = exact.keys.mapNotNull { id ->
-        compact[id]?.trim()?.takeIf(String::isNotEmpty)?.let { displayKey(id, it) }
-    }
-        .groupingBy { it }.eachCount()
+    val exactKeys = exact.mapValues { (id, label) -> displayKey(id, label) }
+    val exactCounts = exactKeys.values.groupingBy { it }.eachCount()
+    val shortLabels = compact.mapValues { (_, label) -> label.trim() }
+    val shortKeys = exact.keys.mapNotNull { id ->
+        shortLabels[id]?.takeIf(String::isNotEmpty)?.let { id to displayKey(id, it) }
+    }.toMap()
+    val counts = shortKeys.values.groupingBy { it }.eachCount()
     return exact.mapValues { (id, full) ->
-        val short = compact[id]?.trim()?.takeIf(String::isNotEmpty)
-        val candidate = short?.let { displayKey(id, it) }
-        if (short != null && candidate != null && counts[candidate] == 1 &&
-            exact.none { (other, label) -> other != id && displayKey(other, label) == candidate }) short else full
+        val candidate = shortKeys[id]
+        val ownExact = if (candidate == exactKeys[id]) 1 else 0
+        if (candidate != null && counts[candidate] == 1 && (exactCounts[candidate] ?: 0) == ownExact)
+            shortLabels.getValue(id) else full
     }
 }
 
@@ -470,36 +473,38 @@ private data class CombinedEnvironmentPresentation(
 @Composable
 private fun rememberCombinedEnvironmentPresentation(
     context: Context,
-    server: CombinedServerSource?,
+    serverAliasScope: String?,
     serverId: EnvironmentId?,
     savedProfiles: List<CombinedSavedProfile>,
     protocolProfiles: List<CombinedReadOnlyProtocolProfile>
 ): CombinedEnvironmentPresentation {
-    val labels = distinctAccountLabels(LinkedHashMap<EnvironmentId, String>().apply {
-        put(EnvironmentSnapshots.LOCAL, LOCAL_ENVIRONMENT_LABEL)
-        if (server != null && serverId != null)
-            put(serverId, connectedServerFriendlyLabel(server.aliasScope, serverId, savedProfiles))
-        savedProfiles.forEach { profile -> putIfAbsent(EnvironmentId(profile.id), "Remote · " + profile.label) }
-        protocolProfiles.forEach { profile ->
-            putIfAbsent(profile.environment,
-                profile.backend.name.lowercase().replaceFirstChar { it.uppercase() } + " · " + profile.label)
-        }
-    })
-    val rowLabels = remember(labels, savedProfiles, server?.aliasScope) {
+    val labels = remember(serverAliasScope, serverId, savedProfiles, protocolProfiles) {
+        distinctAccountLabels(buildMap {
+            put(EnvironmentSnapshots.LOCAL, LOCAL_ENVIRONMENT_LABEL)
+            if (serverAliasScope != null && serverId != null)
+                put(serverId, connectedServerFriendlyLabel(serverAliasScope, serverId, savedProfiles))
+            savedProfiles.forEach { profile -> putIfAbsent(EnvironmentId(profile.id), "Remote · " + profile.label) }
+            protocolProfiles.forEach { profile ->
+                putIfAbsent(profile.environment,
+                    profile.backend.name.lowercase().replaceFirstChar { it.uppercase() } + " · " + profile.label)
+            }
+        })
+    }
+    val rowLabels = remember(labels, savedProfiles, protocolProfiles, serverAliasScope, serverId) {
         compactEnvironmentLabels(labels, buildMap {
             put(EnvironmentSnapshots.LOCAL, LOCAL_ENVIRONMENT_LABEL)
             savedProfiles.forEach { profile ->
                 profile.shortLabel?.let { put(EnvironmentId(profile.id), "Remote · $it") }
             }
             protocolProfiles.forEach { profile -> put(profile.environment, profile.label) }
-            if (server != null && serverId != null && serverId !in this)
-                put(serverId, compactServerLabel(server.aliasScope))
+            if (serverAliasScope != null && serverId != null && serverId !in this)
+                put(serverId, compactServerLabel(serverAliasScope))
         })
     }
     // Palette storage is a lifecycle effect, not work performed by remember or
     // by LazyColumn composition. Read external changes via the shared revision:
     // profile rename, navigation and chooser updates never overwrite user hues.
-    val paletteIdentities = labels.keys.toList()
+    val paletteIdentities = remember(labels) { labels.keys.toList() }
     val paletteRevision = EnvironmentColourStore.revision
     var palette by remember { mutableStateOf(EnvironmentPalette.State(emptyMap(), emptyMap())) }
     var coloursEnabled by remember { mutableStateOf(true) }
@@ -730,10 +735,16 @@ internal fun CombinedTransfersScreen(
             profile.environment to CombinedReadOnlyProtocolAdmission.privacyScope(profile)
         }
     }
-    val savedPrivacyScopes = remember(savedProfiles.map { it.id to it.aliasScope }) {
+    val verifiedSavedScopes = remember(savedProfiles) {
+        savedProfiles.mapNotNull { profile ->
+            val scope = profile.aliasScope ?: return@mapNotNull null
+            if (SavedProfileIdentity.matches(profile.id, scope)) EnvironmentId(profile.id) to scope else null
+        }.toMap()
+    }
+    val savedPrivacyScopes = remember(savedProfiles, verifiedSavedScopes) {
         savedProfiles.associate { profile ->
-            EnvironmentId(profile.id) to profile.aliasScope
-                ?.takeIf { EnvironmentSnapshots.serverIdOfAliasScope(it)?.value == profile.id }
+            val id = EnvironmentId(profile.id)
+            id to verifiedSavedScopes[id]?.takeIf { it == profile.aliasScope }
                 ?.let(RemoteTransferPrivacyScope::fromAuthenticatedAliasScope)
         }
     }
@@ -821,25 +832,25 @@ internal fun CombinedTransfersScreen(
                 TransferPrivacyRuntime.session.onExit(ownProtocolViewScope)
         }
     }
-    val serverId = server?.let {
-        EnvironmentSnapshots.serverIdOfAliasScope(it.aliasScope)
+    val serverId = remember(server?.aliasScope) {
+        server?.aliasScope?.let(EnvironmentSnapshots::serverIdOfAliasScope)
     }
-    // A saved source can be read only while this exact profile's privacy gate
-    // allows it. Both the server identity and visibility are checked again
-    // before a background read is allowed to publish its response.
-    val activeSavedScopes = savedProfiles.mapNotNull { profile ->
-        val id = EnvironmentId(profile.id)
-        profile.aliasScope?.takeIf { scope ->
-            id != serverId && SavedProfileIdentity.matches(profile.id, scope) &&
-                profile.listOnly != null && savedPrivacy[id]?.mayShow == true
-        }?.let { id to it }
-    }.toMap()
-    // An invalid saved authenticated endpoint/account identity may remain
-    // visible as a configured row, but never load or borrow another scope.
-    val invalidSavedProfiles = savedProfiles.filter { it.aliasScope != null &&
-        !SavedProfileIdentity.matches(it.id, it.aliasScope) &&
-        EnvironmentId(it.id) != serverId
-    }.map { EnvironmentId(it.id) }.toSet()
+    // Only a verified saved account with a visible policy may publish a read.
+    val activeSavedScopes = remember(savedProfiles, verifiedSavedScopes, serverId, savedPrivacy) {
+        savedProfiles.mapNotNull { profile ->
+            val id = EnvironmentId(profile.id)
+            verifiedSavedScopes[id]?.takeIf {
+                id != serverId && it == profile.aliasScope && profile.listOnly != null && savedPrivacy[id]?.mayShow == true
+            }?.let { id to it }
+        }.toMap()
+    }
+    val invalidSavedProfiles = remember(savedProfiles, verifiedSavedScopes, serverId) {
+        savedProfiles.asSequence()
+            .mapNotNull { profile ->
+                val id = EnvironmentId(profile.id)
+                id.takeIf { it != serverId && profile.aliasScope != null && verifiedSavedScopes[it] != profile.aliasScope }
+            }.toSet()
+    }
     val currentSavedScopes = rememberUpdatedState(activeSavedScopes)
     val savedListingFence = remember { SavedListingResponseFence() }
     // Privacy evidence is re-read asynchronously on every (re)entry. Until it
@@ -851,17 +862,15 @@ internal fun CombinedTransfersScreen(
         // leave its old rows or network status in this view.
         listings = listings.filter { (id, listing) ->
             activeSavedScopes[id]?.let { it == listing.sourceAliasScope }
-                ?: (privacyEvidence == null && savedProfiles.any { profile ->
-                    profile.id == id.value && profile.aliasScope != null &&
-                        profile.aliasScope == listing.sourceAliasScope &&
-                        SavedProfileIdentity.matches(profile.id, profile.aliasScope)
-                })
+                ?: (privacyEvidence == null && verifiedSavedScopes[id] != null &&
+                    verifiedSavedScopes[id] == listing.sourceAliasScope)
         }
     }
-    val loadable = savedProfiles.filter { profile ->
-        val id = EnvironmentId(profile.id)
-        id != serverId && profile.listOnly != null && profile.aliasScope != null &&
-            activeSavedScopes[id] == profile.aliasScope
+    val loadable = remember(savedProfiles, activeSavedScopes) {
+        savedProfiles.filter { profile ->
+            profile.listOnly != null && profile.aliasScope != null &&
+                activeSavedScopes[EnvironmentId(profile.id)] == profile.aliasScope
+        }
     }
     // Last read attempt per exact profile + account scope (automatic or tapped).
     val autoReadAttempts = remember { mutableMapOf<SavedProfileAutoRead.Key, Long>() }
@@ -995,7 +1004,7 @@ internal fun CombinedTransfersScreen(
     // Exact env|hash keys, so a recycled lazy row never expands a different transfer.
     var expandedRows by rememberSaveable { mutableStateOf(listOf<String>()) }
     val (labels, rowLabels, hueFor) =
-        rememberCombinedEnvironmentPresentation(context, server, serverId, savedProfiles, protocolProfiles)
+        rememberCombinedEnvironmentPresentation(context, server?.aliasScope, serverId, savedProfiles, protocolProfiles)
     val disclosures = rememberSaveable(saver = CombinedBrowseDisclosures.Saver) { CombinedBrowseDisclosures() }
     // Only environments with a live list here can open a row there.
     fun openFor(key: UnifiedTransferKey): (() -> Unit)? =

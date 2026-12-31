@@ -158,7 +158,7 @@ internal object LocalPeerBlocklists {
     /** Parses one chosen file; nothing is saved or applied. */
     fun review(name: String, input: InputStream, now: Long): Review {
         val digest = MessageDigest.getInstance("SHA-256")
-        val parsed = DigestInputStream(input, digest).use { LocalPeerBlocklist.parse(it) }
+        val parsed = LocalPeerBlocklist.parse(DigestInputStream(input, digest))
         return when (parsed) {
             is LocalPeerBlocklist.Parse.Refused -> Review.Refused(parsed.reason)
             is LocalPeerBlocklist.Parse.Ready -> Review.Ready(parsed.list, LocalBlocklistProvenance(

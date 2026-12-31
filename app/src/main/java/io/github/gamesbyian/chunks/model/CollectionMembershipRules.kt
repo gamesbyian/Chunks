@@ -22,16 +22,16 @@ object CollectionMembershipRules {
         return name
     }
 
-    fun add(existing: Set<String>, proposed: String): Set<String>? {
-        val name = cleanName(proposed) ?: return null
-        val valid = existing.mapNotNull(::cleanName).toSet()
-        if (valid.any { it.equals(name, ignoreCase = true) }) return valid
-        if (valid.size >= MAX_PER_TRANSFER) return null
-        return valid + name
+    /** The caller has already validated the roster and normalized the incoming name. */
+    internal fun addValidatedName(members: MutableSet<String>, name: String): Boolean {
+        if (members.any { it.equals(name, ignoreCase = true) }) return true
+        if (members.size >= MAX_PER_TRANSFER) return false
+        members.add(name)
+        return true
     }
 
-    fun remove(existing: Set<String>, name: String): Set<String> =
-        existing.mapNotNull(::cleanName).filterNot { it.equals(name, ignoreCase = true) }.toSet()
+    internal fun removeValidatedName(existing: Set<String>, name: String): Set<String> =
+        existing.filterNotTo(LinkedHashSet()) { it.equals(name, ignoreCase = true) }
 
     internal fun nameKey(name: String): String = name.lowercase(Locale.ROOT)
 

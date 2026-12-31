@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.model.NumericAddress
 import io.github.gamesbyian.chunks.CompletionWebhook.Delivery
 import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
@@ -954,10 +955,7 @@ internal object CompletionHandoff {
             val review = try {
                 io.github.gamesbyian.chunks.CompletionWebhook.Review(rule.label, URI(rule.address),
                     rule.pins.map { pin ->
-                        // Only stored numeric addresses: an IPv4 dotted quad or text with ':' is parsed, never looked up.
-                        require(IPV4.matches(pin) && pin.split('.').all { it.toInt() <= 255 } ||
-                            ':' in pin && pin.all { it in "0123456789abcdefABCDEF:." })
-                        java.net.InetAddress.getByName(pin)
+                        requireNotNull(NumericAddress.parse(pin, allowPaddedIpv4 = true))
                     }.toSet())
             } catch (_: Exception) { store.withdraw(record); return ADDRESS_CHANGED }
             val body = requireNotNull(record.reservedBody()).toByteArray(Charsets.UTF_8)
@@ -988,7 +986,6 @@ internal object CompletionHandoff {
     private const val COLLECTION_FAILED = "The Collection could not be saved. Chunks tries again later."
     private const val NO_ANSWER = "The receiver's address could not be resolved now. Chunks tries again later."
     private const val BLOCKED = "The request was blocked before sending. Chunks tries again later."
-    private val IPV4 = Regex("[0-9]{1,3}(\\.[0-9]{1,3}){3}")
     private const val ADDRESS_CHANGED = "The receiver's address changed or is no longer public. Remove and set up this webhook again."
     private const val CLIENT_CHANGED = "The saved client now points at a different address or account. Change this rule to confirm it, or remove it."
     private const val OPEN_LIMIT = "Could not reserve a handoff. Check unconfirmed records and the history limit."

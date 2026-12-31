@@ -27,17 +27,18 @@ internal object LocalArchiveAutomaticRunner {
     )
     /** A ZIP waits this often for space or a free worker, then saves what it can. */
     private const val WAITS = 3
-    private val refused = object : LinkedHashMap<Attempt, Int>(128, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Attempt, Int>) = size > 128
-    }
-    private val attempted = object : LinkedHashMap<Attempt, Long>(128, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Attempt, Long>?) = size > 128
+    private class AttemptState(
+        var nextAt: Long = 0L, var refusals: Int = 0, var isPack: Boolean = false
+    )
+
+    private val attempts = object : LinkedHashMap<Attempt, AttemptState>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Attempt, AttemptState>) = size > 128
     }
 
-    /** Folders whose ZIPs were opened as one archive. */
-    private val packs = java.util.Collections.newSetFromMap(object : LinkedHashMap<Attempt, Boolean>(128, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Attempt, Boolean>?) = size > 128
-    })
+    private fun state(attempt: Attempt): AttemptState = attempts.getOrPut(attempt) { AttemptState() }
+
+    private fun waiting(attempt: Attempt): Boolean =
+        (attempts[attempt]?.nextAt ?: 0L) > SystemClock.elapsedRealtime()
 
     fun observe(
         context: Context, engine: LocalTorrentEngine, inventory: List<LocalTransferStatus>,
@@ -73,12 +74,13 @@ internal object LocalArchiveAutomaticRunner {
                     fun settle(attempt: Attempt, outcome: LocalZipTransferExtraction.Outcome?) {
                         if (!authorized()) return
                         val again = outcome is LocalZipTransferExtraction.Outcome.Refused
-                        if (again) refused[attempt] = (refused[attempt] ?: 0) + 1
-                        attempted[attempt] = if (again) SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
+                        val state = state(attempt)
+                        if (again) state.refusals++
+                        state.nextAt = if (again) SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
                     }
                     fun open(attempt: Attempt, archive: LocalZipTransferExtraction.Review, file: LocalTransferFile) =
                         LocalZipTransferExtraction.extractAutomatically(app, engine, archive, file, approval.values.nested,
-                            approval.values.nestedSets, strict = (refused[attempt] ?: 0) < WAITS, authorized = ::authorized)
+                            approval.values.nestedSets, strict = (attempts[attempt]?.refusals ?: 0) < WAITS, authorized = ::authorized)
                             .also { settle(attempt, it) }
                     /** A RAR or 7z that holds archives these settings open is left to the pass that opens them. */
                     fun holds(members: List<LocalArchiveOutputManifest.Member>) = LocalZipInnerSets.holds(
@@ -90,7 +92,7 @@ internal object LocalArchiveAutomaticRunner {
                             !(LocalArchiveInventory.canStageExactBytes(candidate) ||
                                 LocalArchiveInventory.canPinExactBytes(candidate))) continue
                         val attempt = Attempt(review.nativeToken, candidate, approval.values)
-                        if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
+                        if (waiting(attempt)) continue
                         val worker = LocalRarAndroidWorker(app) { !authorized() }
                         var retiredReply = false
                         var backstopMs = 0L
@@ -108,7 +110,7 @@ internal object LocalArchiveAutomaticRunner {
                         else if (authorized()) {
                             // An unconfirmed worker exchange has no publication authority and can
                             // be retried after its wall-clock backstop has had time to retire it.
-                            attempted[attempt] = if (retiredReply ||
+                            state(attempt).nextAt = if (retiredReply ||
                                 outcome != LocalRarDownloadsExtraction.Outcome.Refused) Long.MAX_VALUE
                             // The single isolated service instance refuses a second decode while an
                             // unconfirmed one lives; wait for part of its remaining backstop, capped.
@@ -126,24 +128,31 @@ internal object LocalArchiveAutomaticRunner {
                         val pack = LocalZipPack.review(zips, first)?.takeIf { checkNotNull(it.root).ready() } ?: continue
                         val files = checkNotNull(pack.root).files
                         val attempt = Attempt(review.nativeToken, files, approval.values)
-                        val due = attempted[attempt] ?: 0L
+                        val previous = attempts[attempt]
+                        val due = previous?.nextAt ?: 0L
                         if (due == Long.MAX_VALUE) {
-                            if (attempt in packs) packed += files
+                            if (previous?.isPack == true) packed += files
                             continue
                         }
                         if (due > SystemClock.elapsedRealtime()) { packed += files; continue }
                         if (!LocalZipPack.worthOpening(files) { LocalZipTransferExtraction.holdsOnlyAPart(app, engine, zips, it, ::authorized) == true }) {
-                            if (authorized()) attempted[attempt] = Long.MAX_VALUE
+                            if (authorized()) state(attempt).apply {
+                                nextAt = Long.MAX_VALUE
+                                isPack = false
+                            }
                             continue
                         }
                         val outcome = open(attempt, pack, files.first())
                         // These ZIPs are not one archive, or it stayed closed too often: each is an ordinary ZIP again.
                         if (outcome is LocalZipTransferExtraction.Outcome.Refused && authorized() &&
-                            (outcome.reason == LocalZipPack.NOT_ONE || (refused[attempt] ?: 0) > WAITS)) {
-                            attempted[attempt] = Long.MAX_VALUE
+                            (outcome.reason == LocalZipPack.NOT_ONE || (attempts[attempt]?.refusals ?: 0) > WAITS)) {
+                            state(attempt).apply {
+                                nextAt = Long.MAX_VALUE
+                                isPack = false
+                            }
                             continue
                         }
-                        packs += attempt
+                        state(attempt).isPack = true
                         return@pass
                     }
                     for (file in zips.zips) {
@@ -151,7 +160,7 @@ internal object LocalArchiveAutomaticRunner {
                         if (file in packed) continue
                         if (!LocalZipTransferExtraction.complete(file)) continue
                         val attempt = Attempt(review.nativeToken, file, approval.values)
-                        if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
+                        if (waiting(attempt)) continue
                         val outcome = open(attempt, zips, file)
                         if (outcome != null) return@pass
                     }
@@ -160,7 +169,7 @@ internal object LocalArchiveAutomaticRunner {
                         if (!authorized()) break
                         if (!split.ready()) continue
                         val attempt = Attempt(review.nativeToken, split.files, approval.values)
-                        if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
+                        if (waiting(attempt)) continue
                         openInside(attempt, split)
                         return@pass
                     }
@@ -170,12 +179,12 @@ internal object LocalArchiveAutomaticRunner {
                         if (!authorized()) break
                         if (!group.canExtract) continue
                         val attempt = Attempt(review.nativeToken, group, approval.values)
-                        if ((attempted[attempt] ?: 0L) > SystemClock.elapsedRealtime()) continue
+                        if (waiting(attempt)) continue
                         val outcome = LocalSevenZipDownloadsPublication.extractAutomatically(app, engine, sevens, group, ::holds, ::authorized)
                         if (outcome?.holdsArchives == true) openInside(attempt, LocalArchiveRoot.SevenZip(sevens, group))
                         else if (authorized()) {
                             // Receipts fence every publication; only a refusal (no receipt written) may retry.
-                            attempted[attempt] = if (outcome?.failed == LocalSevenZipDownloadsPublication.Outcome.Refused)
+                            state(attempt).nextAt = if (outcome?.failed == LocalSevenZipDownloadsPublication.Outcome.Refused)
                                 SystemClock.elapsedRealtime() + 10 * 60_000L else Long.MAX_VALUE
                         }
                         if (outcome != null) return@pass

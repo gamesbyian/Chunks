@@ -113,10 +113,44 @@ object SlowDownloadDiagnosis {
     private fun complete(observation: UnifiedTransferObservation) =
         observation.metadataPending != true && observation.progressPpm == 1_000_000
 
-    /** The state alone explains why nothing downloads (complete, error, stopped, checking): no need to watch. */
-    fun conclusiveNow(observation: UnifiedTransferObservation): Boolean =
-        complete(observation) || observation.hasError || observation.started == false ||
-            observation.checkingExistingData == true || observation.waitingToDownload
+    private enum class EndState(val finding: Finding) {
+        COMPLETE(Finding(Stage.STATE, Evidence.TESTED, "This transfer is complete. Nothing is left to download.")),
+        ERROR(Finding(Stage.STATE, Evidence.TESTED, "The client reports an error for this transfer.",
+            "Read the client's message for this transfer before changing anything.")),
+        STOPPED(Finding(Stage.STATE, Evidence.TESTED, "This transfer is stopped, so it is not downloading.",
+            "Start it if you want it to download.")),
+        CHECKING(Finding(Stage.STATE, Evidence.TESTED, "The client is checking data already on disk. Downloading continues after the check.",
+            "Wait for the check to finish.")),
+        QUEUED(Finding(Stage.STATE, Evidence.TESTED, "The client reports that this transfer is waiting in its download queue.",
+            "Wait for an active download slot or review the client's queue settings."))
+    }
+
+    private fun endState(observation: UnifiedTransferObservation, reportedChecking: Boolean = false): EndState? = when {
+        complete(observation) -> EndState.COMPLETE
+        observation.hasError -> EndState.ERROR
+        observation.started == false -> EndState.STOPPED
+        observation.checkingExistingData == true || reportedChecking -> EndState.CHECKING
+        observation.waitingToDownload -> EndState.QUEUED
+        else -> null
+    }
+
+    /** A read with a conclusive state can be explained immediately. */
+    fun conclusiveNow(observation: UnifiedTransferObservation): Boolean = endState(observation) != null
+
+    private data class CounterProgress(val growth: Long, val reset: Boolean)
+
+    private inline fun List<Sample>.counterProgress(value: (Sample) -> Long?): CounterProgress? {
+        if (size < MIN_READS) return null
+        val first = value(first()) ?: return null
+        var previous = first
+        var reset = false
+        for (index in 1 until size) {
+            val next = value(this[index]) ?: return null
+            if (next < previous) reset = true
+            previous = next
+        }
+        return CounterProgress(previous - first, reset)
+    }
 
     /** Bytes still to download; null when the size or progress is not reported. */
     private fun remainingBytes(observation: UnifiedTransferObservation): Long? {
@@ -178,24 +212,12 @@ object SlowDownloadDiagnosis {
                     }
                 }))
 
-        // Stage: state. A state that fully explains "no download" ends the check here.
-        val stop: Finding? = when {
-            complete(observation) -> Finding(Stage.STATE, Evidence.TESTED, "This transfer is complete. Nothing is left to download.")
-            observation.hasError -> Finding(Stage.STATE, Evidence.TESTED, "The client reports an error for this transfer.",
-                "Read the client's message for this transfer before changing anything.")
-            observation.started == false -> Finding(Stage.STATE, Evidence.TESTED, "This transfer is stopped, so it is not downloading.",
-                "Start it if you want it to download.")
-            observation.checkingExistingData == true || reported.checking == true -> Finding(Stage.STATE, Evidence.TESTED,
-                "The client is checking data already on disk. Downloading continues after the check.",
-                "Wait for the check to finish.")
-            observation.waitingToDownload -> Finding(Stage.STATE, Evidence.TESTED,
-                "The client reports that this transfer is waiting in its download queue.",
-                "Wait for an active download slot or review the client's queue settings.")
-            else -> null
+        val stopped = endState(observation, reported.checking == true)
+        if (stopped != null) {
+            findings += stopped.finding
+            if (stopped == EndState.ERROR) storage(observation, freeSpace)?.let(findings::add)
+            return findings
         }
-        // An erroring transfer may have run out of space; the other stops are explained by their state alone.
-        if (stop != null) return findings + listOfNotNull(stop,
-            storage(observation, freeSpace).takeIf { observation.hasError && !complete(observation) })
         findings += when {
             observation.metadataPending == true -> Finding(Stage.STATE, Evidence.TESTED,
                 "Waiting for metadata. A magnet link needs a connected peer that has the torrent's metadata.")
@@ -254,43 +276,45 @@ object SlowDownloadDiagnosis {
             availability < 1000 && (connected ?: 0) > 0 -> Finding(Stage.AVAILABILITY, Evidence.INFERRED,
                 "Connected peers hold less than one full copy between them, so some pieces may not be available now.",
                 "Keep the transfer started; pieces can arrive when a seed connects.")
+            availability < 1000 -> Finding(Stage.AVAILABILITY, Evidence.TESTED,
+                "The client reports piece availability below one full copy.")
             else -> Finding(Stage.AVAILABILITY, Evidence.TESTED,
                 "Connected peers hold at least one full copy between them.")
         }
 
         // Stage: completed-byte growth across the watched reads.
-        val counts = samples.mapNotNull { it.completedBytes }
+        val counts = samples.counterProgress { it.completedBytes }
         val span = (samples.last().atEpochMillis - samples.first().atEpochMillis) / 1000
         if (observation.key.environment == EnvironmentSnapshots.LOCAL) {
-            val received = samples.mapNotNull { it.received }
+            val received = samples.counterProgress { it.received }
             findings += when {
-                received.size < MIN_READS || received.size != samples.size ||
+                received == null ||
                     samples.any { it.registration == null || it.registration != observation.localRegistration ||
                         !samples.first().samePayload(it) } ->
                     Finding(Stage.RECEIVED, Evidence.UNKNOWN, "No continuous payload counter for this registration.")
-                received.zipWithNext().any { (before, after) -> after < before } ->
+                received.reset ->
                     Finding(Stage.RECEIVED, Evidence.UNKNOWN, "The payload counter reset during this check.")
-                received.last() > received.first() ->
+                received.growth > 0 ->
                     Finding(Stage.RECEIVED, Evidence.TESTED,
-                        "Received ${received.last() - received.first()} payload bytes in ${span}s. A piece can still be incomplete.")
+                        "Received ${received.growth} payload bytes in ${span}s. A piece can still be incomplete.")
                 else -> Finding(Stage.RECEIVED, Evidence.TESTED, "No new payload bytes in ${span}s.")
             }
         }
         findings += when {
-            counts.size < 2 || counts.size != samples.size -> Finding(Stage.BYTES, Evidence.UNKNOWN,
+            counts == null -> Finding(Stage.BYTES, Evidence.UNKNOWN,
                 "Completed bytes are not reported, so growth could not be measured.")
             samples.any { !samples.first().samePayload(it) || it.estimated != samples.first().estimated } ->
                 Finding(Stage.BYTES, Evidence.UNKNOWN,
                     "The transfer or its byte reporting changed during the check. Run a new check to measure growth.")
-            counts.zipWithNext().any { (before, after) -> after < before } -> Finding(Stage.BYTES, Evidence.UNKNOWN,
+            counts.reset -> Finding(Stage.BYTES, Evidence.UNKNOWN,
                 "The completed byte count went down during the check. Run a new check to measure growth.")
-            samples.first().estimated && counts.last() > counts.first() -> Finding(Stage.BYTES, Evidence.INFERRED,
-                "Reported progress suggests about ${Units.bytes(counts.last() - counts.first())} of growth in ${span}s.")
+            samples.first().estimated && counts.growth > 0 -> Finding(Stage.BYTES, Evidence.INFERRED,
+                "Reported progress suggests about ${Units.bytes(counts.growth)} of growth in ${span}s.")
             samples.first().estimated -> Finding(Stage.BYTES, Evidence.UNKNOWN,
                 "Reported progress stayed flat in ${span}s. Rounding can hide small changes in completed bytes.",
                 "Try a longer check or review piece states in Details.")
-            counts.last() > counts.first() -> Finding(Stage.BYTES, Evidence.TESTED,
-                "Completed bytes grew by ${Units.bytes(counts.last() - counts.first())} in ${span}s.")
+            counts.growth > 0 -> Finding(Stage.BYTES, Evidence.TESTED,
+                "Completed bytes grew by ${Units.bytes(counts.growth)} in ${span}s.")
             samples.any { (it.downloadBytesPerSecond ?: 0) > 0 } -> Finding(Stage.BYTES, Evidence.TESTED,
                 "The client reported download traffic, but completed bytes did not grow in ${span}s.")
             else -> Finding(Stage.BYTES, Evidence.TESTED, "Completed bytes did not grow in ${span}s.")

@@ -24,22 +24,22 @@ internal class TransferCollectionStore(context: Context) {
         // A cached membership is not durable evidence until explicitly re-committed.
         private val unverifiedKeys = mutableSetOf<String>()
 
-        private fun orderedStored(value: Any?): List<String> {
-            if (value == null) return emptyList()
+        private fun validatedStored(value: Any?): Set<String> {
+            if (value == null) return emptySet()
             check(value is Set<*> && value.size <= CollectionMembershipRules.MAX_PER_TRANSFER) {
                 "Invalid stored collection membership"
             }
-            val names = value.map {
-                check(it is String && CollectionMembershipRules.cleanName(it) == it) {
-                    "Invalid stored collection membership"
-                }
-                it
+            val keys = HashSet<String>(value.size)
+            for (member in value) {
+                check(member is String && CollectionMembershipRules.cleanName(member) == member &&
+                    keys.add(CollectionMembershipRules.nameKey(member))) { "Invalid stored collection membership" }
             }
-            check(names.distinctBy(CollectionMembershipRules::nameKey).size == names.size) {
-                "Invalid stored collection membership"
-            }
-            return names.sortedWith(String.CASE_INSENSITIVE_ORDER)
+            // Android's stored sets are borrowed read-only. Edits always take a copy.
+            @Suppress("UNCHECKED_CAST")
+            return value as Set<String>
         }
+
+        private fun orderedStored(value: Any?): List<String> = validatedStored(value).sortedWith(String.CASE_INSENSITIVE_ORDER)
 
         private inline fun orderedOrEmpty(value: () -> Any?): List<String> =
             try { orderedStored(value()) } catch (_: ClassCastException) { emptyList() }
@@ -88,7 +88,9 @@ internal class TransferCollectionStore(context: Context) {
         val key = key(scope, infoHash)
         if (key in unverifiedKeys) return@synchronized false
         val original = readOrNull(key) ?: return@synchronized false
-        val updated = CollectionMembershipRules.add(original, name) ?: return@synchronized false
+        val clean = CollectionMembershipRules.cleanName(name) ?: return@synchronized false
+        val updated = original.toMutableSet()
+        if (!CollectionMembershipRules.addValidatedName(updated, clean)) return@synchronized false
         if (!authorized()) return@synchronized false
         if (updated == original) return@synchronized true
         commit(mapOf(key to updated))
@@ -132,9 +134,10 @@ internal class TransferCollectionStore(context: Context) {
         val before = readOrNull(key) ?: return@synchronized false
         if (before != expected.toSet() || removals.any { name -> before.none { it.equals(name, ignoreCase = true) } })
             return@synchronized false
-        var after = before.filterNot { saved -> removals.any { it.equals(saved, ignoreCase = true) } }.toSet()
+        val after = before.filterNotTo(LinkedHashSet()) { saved -> removals.any { it.equals(saved, ignoreCase = true) } }
         for (addition in additions) {
-            after = CollectionMembershipRules.add(after, addition) ?: return@synchronized false
+            val clean = CollectionMembershipRules.cleanName(addition) ?: return@synchronized false
+            if (!CollectionMembershipRules.addValidatedName(after, clean)) return@synchronized false
         }
         if (!authorized()) return@synchronized false
         after == before || commit(mapOf(key to after))
@@ -148,7 +151,8 @@ internal class TransferCollectionStore(context: Context) {
         if (scope.isBlank() || hashes.isEmpty() || hashes.size > 512) return@synchronized false
         val collection = CollectionMembershipRules.cleanName(proposedName) ?: return@synchronized false
         val keys = try {
-            hashes.map { key(scope, it.trim()) }
+            val digest = MessageDigest.getInstance("SHA-256")
+            hashes.map { "membership_" + privateTransferRecordKey(scope, it.trim(), digest) }
         } catch (_: IllegalArgumentException) {
             return@synchronized false
         }
@@ -158,7 +162,8 @@ internal class TransferCollectionStore(context: Context) {
         for (key in keys) {
             if (key in unverifiedKeys) return@synchronized false
             val before = readOrNull(key) ?: return@synchronized false
-            val after = CollectionMembershipRules.add(before, collection) ?: return@synchronized false
+            val after = before.toMutableSet()
+            if (!CollectionMembershipRules.addValidatedName(after, collection)) return@synchronized false
             if (after != before) updates[key] = after
         }
         if (updates.isEmpty()) return@synchronized true
@@ -171,7 +176,7 @@ internal class TransferCollectionStore(context: Context) {
         val original = readOrNull(key) ?: return@synchronized false
         if (original.none { it.equals(name, ignoreCase = true) }) return@synchronized false
         if (!authorized()) return@synchronized false
-        commit(mapOf(key to CollectionMembershipRules.remove(original, name)))
+        commit(mapOf(key to CollectionMembershipRules.removeValidatedName(original, name)))
     }
 
     /** Explicit recovery of the exact displayed set, never a stale automatic retry. */
@@ -205,7 +210,7 @@ internal class TransferCollectionStore(context: Context) {
         }
     }
 
-    private fun read(key: String): Set<String> = orderedStored(prefs.getStringSet(key, null)).toSet()
+    private fun read(key: String): Set<String> = validatedStored(prefs.getStringSet(key, null))
 
     private fun readOrNull(key: String): Set<String>? =
         try { read(key) } catch (_: ClassCastException) { null } catch (_: IllegalStateException) { null }

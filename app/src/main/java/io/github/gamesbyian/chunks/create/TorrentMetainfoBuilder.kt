@@ -80,15 +80,7 @@ object TorrentMetainfoBuilder {
         magnet: String?, paddingBytes: Long = 0, infoHashV2: String? = null,
         internal val choices: List<MagnetFile> = emptyList(),
         internal val browserFileSha256: String? = null
-    ) : Created(torrent, pieceLength, pieceCount, totalBytes, magnet, paddingBytes, infoHashV2) {
-        /** Minimal public topic. No tracker parameters, source names or machine paths leave the review. */
-        internal fun selectiveMagnet(selected: Set<Int>): String? {
-            if (magnet == null || infoHashV2 != null || selected.isEmpty() || selected.size >= choices.size) return null
-            val indices = choices.map { it.index }.filter { it in selected }
-            if (indices.size != selected.size) return null
-            return "magnet:?xt=urn:btih:$infoHashV1&so=" + indices.joinToString(",")
-        }
-    }
+    ) : Created(torrent, pieceLength, pieceCount, totalBytes, magnet, paddingBytes, infoHashV2)
 
     class MagnetFile internal constructor(val index: Int, val path: String, val bytes: Long)
 

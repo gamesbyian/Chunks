@@ -17,6 +17,29 @@ class RemoteSmartConnectObservedHttpStatusTest {
     private val version = "<methodResponse><params><param><value>" +
         "<string>0.9.8</string></value></param></params></methodResponse>"
 
+    @Test fun connectionClosedBeforeHeadersRetainsTheNetworkStageAndExactPath() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
+        val received = Collections.synchronizedList(mutableListOf<String>())
+        server.createContext("/") { exchange ->
+            received += exchange.requestURI.rawPath
+            exchange.requestBody.use { it.readBytes() }
+            exchange.close()
+        }
+        server.start()
+        try {
+            val host = "http://127.0.0.1:${server.address.port}"
+            val failure = runCatching {
+                RemoteSmartConnect.connect(host, "alice", "private-password") { RTorrentRemote(it).version() }
+            }.exceptionOrNull() as RemoteSmartConnect.ConnectionFailed
+            assertEquals(RemoteSmartConnect.Category.NETWORK, failure.category)
+            assertEquals(TransportFailure.Stage.CONNECTION_LOST, failure.stage)
+            assertEquals(1, failure.tested)
+            assertEquals(listOf("/rutorrent/plugins/httprpc/action.php"), received)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun genuineHttp404MayAdvanceToSecondSameOriginCandidate() = runBlocking {
         val server = HttpServer.create(
             InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)

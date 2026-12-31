@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import java.util.TreeSet
+
 /**
  * Explicit semantic names, independent of loaded transfers and physical Places.
  * Adding a Collection name does not add members or contact any server.
@@ -34,10 +36,11 @@ object CollectionNameRegistryRules {
         if (existing.size >= MAX_NAMES) return existing
         val added = mutableListOf<String>()
         val keys = existing.mapTo(HashSet(), CollectionMembershipRules::nameKey)
+        val caseInsensitive = TreeSet(String.CASE_INSENSITIVE_ORDER).apply { addAll(existing) }
         for (proposed in confirmed) {
             val name = CollectionMembershipRules.cleanName(proposed) ?: continue
-            if (existing.any { it.equals(name, ignoreCase = true) } ||
-                added.any { it.equals(name, ignoreCase = true) } || !keys.add(CollectionMembershipRules.nameKey(name))) continue
+            if (name in caseInsensitive || !keys.add(CollectionMembershipRules.nameKey(name))) continue
+            caseInsensitive.add(name)
             added += name
             if (existing.size + added.size == MAX_NAMES) break
         }

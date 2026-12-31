@@ -62,23 +62,7 @@ data class LocalReachability(
                 endpoint.count { it == ':' } == 1 -> endpoint.substringBefore(':')
                 else -> endpoint
             }
-            if (host.isEmpty() || !host.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == '.' || it == ':' })
-                return AddressKind.UNKNOWN
-            val address = runCatching {
-                if (':' in host) {
-                    // Require valid bracketed IPv6 grammar before parsing the numeric address.
-                    java.net.URI("http://[$host]/")
-                    InetAddress.getByName(host)
-                } else {
-                    val octets = host.split('.')
-                    require(octets.size == 4)
-                    InetAddress.getByAddress(ByteArray(4) { i ->
-                        val value = octets[i].toInt()
-                        require(value in 0..255 && value.toString() == octets[i])
-                        value.toByte()
-                    })
-                }
-            }.getOrNull() ?: return AddressKind.UNKNOWN
+            val address = NumericAddress.parse(host) ?: return AddressKind.UNKNOWN
             return addressKind(address)
         }
 

@@ -48,6 +48,40 @@ class TimedLimitsTest {
     private var now = 1_000_000L
     private val hour = 60 * 60_000L
 
+    @Test fun failedPreferenceCommitFencesEvenAReopenedTimedStore() {
+        val backing = context.getSharedPreferences("timed-durability-fixture", android.content.Context.MODE_PRIVATE)
+        var fail = false
+        val prefs = object : android.content.SharedPreferences by backing {
+            override fun edit(): android.content.SharedPreferences.Editor {
+                val editor = backing.edit()
+                return object : android.content.SharedPreferences.Editor by editor {
+                    override fun putString(key: String, value: String?): android.content.SharedPreferences.Editor =
+                        apply { editor.putString(key, value) }
+                    override fun clear(): android.content.SharedPreferences.Editor = apply { editor.clear() }
+                    override fun commit(): Boolean = editor.commit() && !fail
+                }
+            }
+        }
+        val fixture = object : android.content.ContextWrapper(context) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String, mode: Int) = prefs
+        }
+        val saved = TimedLimits.Timed(target.profileId, target.binding, BandwidthField.DOWNLOAD,
+            BandwidthTarget.Limit(2048), BandwidthTarget.Unlimited, now)
+        val first = TimedLimits.Store(fixture)
+        assertTrue(first.put(saved))
+        fail = true
+        assertFalse(first.replace(saved, saved.copy(sent = true)))
+        assertTrue(requireNotNull(backing.getString("limits", null)).contains("\"sent\":true"))
+        val reopened = TimedLimits.Store(fixture)
+        assertNull(reopened.limitsOrNull())
+        assertFalse(reopened.put(saved))
+        assertFalse(reopened.reset())
+        fail = false
+        assertTrue(reopened.reset())
+        assertEquals(emptyList<TimedLimits.Timed>(), reopened.limitsOrNull())
+    }
+
     private class Client(var value: NativeBandwidth) : TorrentClient {
         override val kind = TorrentClientKind.QBITTORRENT
         var writes = 0

@@ -1943,7 +1943,7 @@ internal fun ChunksApp(
                         refresh = { if (server === remote) refresh() },
                         liveProgress = remote::readLiveProgress)
                 },
-                savedProfiles = combinedSavedProfiles(savedProfiles),
+                savedProfiles = remember(savedProfiles) { combinedSavedProfiles(savedProfiles) },
                 protocolProfiles = combinedProtocolProfiles,
                 protocolOwnerCurrent = savedConnections.catalogProtocolOwner(
                     expectedTransient = transientReadOnlyProfile,
