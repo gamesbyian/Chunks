@@ -1,10 +1,15 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
@@ -76,17 +81,21 @@ class NativeScheduleEditTest {
         val daemon = Daemon(original)
         val editor = ClientScheduleEditor(daemon, 2, 0)
         rule.setContent {
-            ChunksTheme { NativeScheduleSettings("Studio", "Transmission", editor) { daemon.nativeSchedule() } }
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    NativeScheduleSettings("Studio", "Transmission", editor) { daemon.nativeSchedule() }
+                }
+            }
         }
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Speed schedule · off")).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Transfer speed schedule").performClick()
-        rule.onNodeWithText("Saved native settings text").performTextInput(PortableNativeSettings.export(
+        rule.onNodeWithText("Transfer speed schedule").performScrollTo().performClick()
+        rule.onNodeWithText("Saved native settings text").performScrollTo().performTextInput(PortableNativeSettings.export(
             PortableNativeSettings.Client.TRANSMISSION_SCHEDULE, mapOf("enabled" to 1L, "days" to 65L)))
-        rule.onNodeWithText("Compare native settings").performClick()
+        rule.onNodeWithText("Compare native settings").performScrollTo().performClick()
         rule.onNodeWithText("Review saved Schedule days: weekends").assertExists()
-        rule.onNodeWithText("Review saved Speed schedule: On").performClick()
+        rule.onNodeWithText("Review saved Speed schedule: On").performScrollTo().performClick()
         assertTrue(daemon.writes.isEmpty())
-        rule.onNodeWithText("Apply change").performClick()
+        rule.onNodeWithText("Apply change").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("Speed schedule · on")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf(true), daemon.writes)
         assertEquals(original.copy(enabled = true), daemon.value)
