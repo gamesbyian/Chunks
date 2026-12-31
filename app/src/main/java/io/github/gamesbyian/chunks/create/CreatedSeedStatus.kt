@@ -35,9 +35,6 @@ internal data class SeedReading(val summary: String, val uploaded: Long, val at:
     }
 }
 
-internal fun createdSeedStatus(engine: LocalTorrentEngine, seed: CreateSeedCopy.Outcome.Seeding) =
-    createdSeedReading(engine, seed)?.summary
-
 internal fun createdSeedReading(engine: LocalTorrentEngine, seed: CreateSeedCopy.Outcome.Seeding): SeedReading? {
     val original = seed.registration
     if (original.infoHash != seed.identity.legacyLocator() ||

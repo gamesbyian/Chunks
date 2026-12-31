@@ -105,11 +105,6 @@ private fun ChecksumTools(rows: List<Pending>, text: String, scope: String, enab
     report.forEach { Text(it) }
 }
 
-internal fun compareSavedChecksums(rows: List<Pending>, supplied: String): List<String> {
-    if (supplied.isEmpty() || deliveryManifest(rows) == null) return emptyList()
-    return compareManifest(rows, supplied, LocalChecksumComparison.MAX_INPUT, "this page")
-}
-
 internal fun compareManifest(rows: List<Pending>, supplied: String, limit: Int, scope: String): List<String> {
     if (supplied.length > limit)
         return listOf("Paste up to $limit characters. Nothing was compared.")
@@ -121,7 +116,8 @@ internal fun compareManifest(rows: List<Pending>, supplied: String, limit: Int, 
     val parsed = LocalChecksumManifest.parse(input, Algorithm.SHA256, emptyList())
     if (parsed is LocalChecksumManifest.ReviewResult.Refused) return listOf(parsed.reason)
     val entries = (parsed as LocalChecksumManifest.ReviewResult.Ready).plan.entries.associateBy { it.row.path }
-    val outside = entries.keys.count { name -> rows.none { it.name == name } }
+    val reviewedNames = rows.mapTo(HashSet()) { it.name }
+    val outside = entries.keys.count { it !in reviewedNames }
     return buildList {
         if (outside > 0) add("Names outside $scope · $outside")
         rows.forEach { row ->

@@ -1687,16 +1687,6 @@ internal fun canCloseRemoteAddReview(
     else -> false
 }
 
-/** Retain a previously confirmed exact-session hash only while the same
- * coordinator STILL owns that positive confirmation. */
-internal fun retainedAcknowledgedHash(
-    current: String?,
-    previous: String?,
-    phase: UniversalAddCoordinator.Phase
-): String? = current ?: previous?.takeIf {
-    phase == UniversalAddCoordinator.Phase.SESSION_CONFIRMED
-}
-
 /**
  * Keep/Archive/Delete for the person's own .torrent document, after a remote
  * Add the engine positively verified as a NEW exact job of the reviewed

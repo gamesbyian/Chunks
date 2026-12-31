@@ -53,8 +53,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Exact Local Device stored identity: v1, v2-only or a verified hybrid pair. */
-internal fun isLocalAliasIdentity(identity: String): Boolean =
-    isAliasIdentity(EnvironmentSnapshots.LOCAL, identity)
+
 
 /**
  * Batch list-name review for transfers on this device. Proposals lead with the confirmed media

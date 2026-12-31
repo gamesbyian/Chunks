@@ -91,7 +91,7 @@ class DeliveryChecksumsTest {
         val same = "${row.digest.uppercase()} *example.bin"
         val different = "${"b".repeat(64)}  other.bin"
         val nested = "${row.digest}  folder/absent"
-        fun report(text: String) = compareSavedChecksums(rows, text)
+        fun report(text: String) = compareManifest(rows, text, LocalChecksumComparison.MAX_INPUT, "this page")
         assertEquals(listOf("Names outside this page · 1", "Matches saved checksum · example.bin",
             "Differs from saved checksum · other.bin", "No supplied checksum · absent"),
             report("\uFEFF$different\r\n$nested\r\n$same\r\n"))

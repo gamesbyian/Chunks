@@ -261,14 +261,12 @@ class ConnectionsScreenPresentationTest {
 
     @Test fun settingsAfterSignInRequireTheVerySameVerifiedSessionAndAnExplicitTap() {
         withBandwidthFixture { remote, reads ->
-            val id = requireNotNull(io.github.gamesbyian.chunks.model.EnvironmentSnapshots
-                .serverIdOfAliasScope(remote.addAccountScope())).value
-            assertTrue(currentRTorrentSettingsTarget(remote, id, true, null)?.remote === remote)
-            assertEquals(null, currentRTorrentSettingsTarget(remote, id, false, null))
-            assertEquals(null, currentRTorrentSettingsTarget(remote, "other", true, null))
-            assertEquals(null, currentRTorrentSettingsTarget(remote, id, true, "other"))
+            val target = NativeClientSettingsTarget.capture(null, remote, true) as? NativeClientSettingsTarget.RTorrent
+            assertTrue(target?.remote === remote)
+            assertEquals(null, NativeClientSettingsTarget.capture(null, remote, false))
+            assertEquals(NativeClientSettingsTarget.Protocol("other"), NativeClientSettingsTarget.capture("other", remote, true))
             val public = RTorrentRemote(RemoteCredentials("http://127.0.0.1:9090/RPC2", "", ""))
-            assertEquals(null, currentRTorrentSettingsTarget(public, null, true, null))
+            assertEquals(null, NativeClientSettingsTarget.capture(null, public, true))
             render(connected = "Studio", remote = remote)
             rule.onNodeWithText("Settings").performClick()
             assertEquals(0, reads.get())

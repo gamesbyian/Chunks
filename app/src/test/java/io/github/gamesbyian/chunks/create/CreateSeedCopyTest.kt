@@ -61,8 +61,8 @@ class CreateSeedCopyTest {
         assertTrue(File(root, "Shared set").walk().none { it.name.endsWith(".chunks-part") })
 
         val seed = outcome as CreateSeedCopy.Outcome.Seeding
-        assertEquals("Last check · Seeding", requireNotNull(createdSeedStatus(seeder, seed)).lineSequence().first())
-        assertNull(createdSeedStatus(seeder, seed.copy(registration = seed.registration.copy(nativeReviewToken = "old"))))
+        assertEquals("Last check · Seeding", requireNotNull(createdSeedReading(seeder, seed)).summary.lineSequence().first())
+        assertNull(createdSeedReading(seeder, seed.copy(registration = seed.registration.copy(nativeReviewToken = "old"))))
         val baseline = requireNotNull(createdSeedReading(seeder, seed))
         val leecher = engine()
         val target = temp.newFolder("peer")
@@ -94,7 +94,7 @@ class CreateSeedCopyTest {
         val report = final.summary
         assertTrue(report, report.contains("cannot confirm public reachability"))
         seeder.pause(hash)
-        assertTrue(requireNotNull(createdSeedStatus(seeder, seed)).startsWith("Last check · Stopped"))
+        assertTrue(requireNotNull(createdSeedReading(seeder, seed)).summary.startsWith("Last check · Stopped"))
         for ((path, bytes) in payload) {
             val downloaded = File(target, "Shared set/$path")
             assertTrue("Native peer reported completion but file is missing: " +
