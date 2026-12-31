@@ -122,8 +122,9 @@ class FinishInOrderRunnerTest {
                     return if (attempts == 2) false else port.save(infoHash, record)
                 }
             }
-            assertTrue(FinishInOrderRunner(failing).step(hash, record(port))
-                is Step.StorageFailed)
+            val failed = FinishInOrderRunner(failing).step(hash, record(port)) as Step.StorageFailed
+            assertEquals(port.stored, failed.record)
+            assertTrue(failed.record.pending.isNotEmpty())
             assertEquals(1, port.log.count { it.startsWith("apply:") })
         }
 
@@ -237,6 +238,20 @@ class FinishInOrderRunnerTest {
             if (confirms) flag = on
             return confirms
         }
+    }
+
+    @Test fun anUnconfirmedIdleBaselinePreventsASequentialFlagWrite() = kotlinx.coroutines.runBlocking {
+        val port = SequentialPort(episodes(3))
+        val before = record(port.inner, Mode.SEQUENTIAL_PLAYBACK)
+        // These bands already match. The runner still has to persist the manual-edit baseline.
+        port.inner.files.replaceAll { it.copy(priority = if (it.index == 3) 7 else 1) }
+        port.inner.saveWorks = false
+
+        val result = FinishInOrderRunner(port).step(hash, before) as Step.StorageFailed
+
+        assertEquals(before, result.record)
+        assertTrue(port.flagWrites.isEmpty())
+        assertTrue(port.inner.log.isEmpty())
     }
 
     @Test fun sequentialPlaybackTurnsTheFlagOnWithFinishFirstPrioritiesAndOffWhenDone() = kotlinx.coroutines.runBlocking {
