@@ -31,7 +31,7 @@ object UnifiedBatchLifecycle {
     data class Target(val key: UnifiedTransferKey, val started: Boolean?)
 
     fun interface Adapter {
-        suspend fun setStarted(infoHash: String, start: Boolean): LifecycleReply
+        suspend fun setStarted(key: UnifiedTransferKey, start: Boolean): LifecycleReply
     }
 
     data class ItemResult(val key: UnifiedTransferKey, val evidence: CommandEvidence, val reason: String? = null)
@@ -50,8 +50,8 @@ object UnifiedBatchLifecycle {
 
         /** Only every item VERIFIED or already in state counts as complete success. */
         val fullyVerified: Boolean
-            get() = items.all { it.evidence == CommandEvidence.VERIFIED ||
-                it.evidence == CommandEvidence.ALREADY_SATISFIED }
+            get() = environments.all { report -> report.items.all { it.evidence == CommandEvidence.VERIFIED ||
+                it.evidence == CommandEvidence.ALREADY_SATISFIED } }
     }
 
     suspend fun run(
@@ -67,26 +67,30 @@ object UnifiedBatchLifecycle {
         preflightRefusals: Map<UnifiedTransferKey, String> = emptyMap()
     ): Report {
         require(targets.isNotEmpty() && targets.size <= MAX_ITEMS) { "Select 1 to $MAX_ITEMS transfers" }
-        require(targets.map { it.key }.toSet().size == targets.size) { "Batch contains duplicate identities" }
-        require(sources.map { it.environment }.toSet().size == sources.size) {
-            "Duplicate client snapshots cannot be merged by guessing"
-        }
+        val selected = targets.mapTo(HashSet(targets.size)) { it.key }
+        require(selected.size == targets.size) { "Batch contains duplicate identities" }
         val byEnvironment = sources.associateBy { it.environment }
-        // Order: environments as first selected, items in selection order.
-        val order = targets.map { it.key.environment }.distinct()
+        require(byEnvironment.size == sources.size) { "Duplicate client snapshots cannot be merged by guessing" }
+        val observations by lazy(LazyThreadSafetyMode.NONE) { selectedRows(sources, selected) }
+        // First selection fixes the environment order; later selections append to its report.
         val results = LinkedHashMap<EnvironmentId, MutableList<ItemResult>>()
-        order.forEach { results[it] = ArrayList() }
         var halted: UnifiedTransferKey? = null
 
         for (target in targets) {
             val environment = target.key.environment
-            val out = results.getValue(environment)
+            val out = results.getOrPut(environment) { ArrayList() }
             if (halted != null) {
                 out += ItemResult(target.key, CommandEvidence.NOT_ATTEMPTED, "Batch halted earlier")
                 continue
             }
             val refusal = refusals[environment] ?: preflightRefusals[target.key]
-                ?: refusal(byEnvironment[environment], adapters[environment], target)
+                ?: refusal(byEnvironment[environment], adapters[environment]) ?: when {
+                    target.key !in observations -> "Not in this client's current list"
+                    observations.getValue(target.key).started != target.started ->
+                        "Selected state has changed; review the current list before acting"
+                    target.started == null -> "Current state is unknown; refresh first"
+                    else -> null
+                }
             if (refusal != null) {
                 out += ItemResult(target.key, CommandEvidence.REFUSED, refusal)
                 continue
@@ -101,7 +105,7 @@ object UnifiedBatchLifecycle {
                 continue
             }
             val reply = try {
-                adapters.getValue(environment).setStarted(target.key.infoHash, start)
+                adapters.getValue(environment).setStarted(target.key, start)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -140,7 +144,22 @@ object UnifiedBatchLifecycle {
         return Report(start, results.map { (id, items) -> EnvironmentReport(id, items) }, halted)
     }
 
-    private fun refusal(source: EnvironmentTransferSnapshot?, adapter: Adapter?, target: Target): String? = when {
+    internal fun selectedRows(
+        sources: List<EnvironmentTransferSnapshot>, selected: Set<UnifiedTransferKey>
+    ): Map<UnifiedTransferKey, UnifiedTransferObservation> {
+        val environments = selected.mapTo(HashSet()) { it.environment }
+        return buildMap {
+            for (source in sources) {
+                if (source.environment !in environments) continue
+                for (row in source.transfers) {
+                    if (row.key in selected) put(row.key, row)
+                    if (size == selected.size) return@buildMap
+                }
+            }
+        }
+    }
+
+    private fun refusal(source: EnvironmentTransferSnapshot?, adapter: Adapter?): String? = when {
         source == null -> "Client is not configured or not loaded"
         source.availability == EnvironmentAvailability.LOCKED -> "Client is locked"
         source.availability == EnvironmentAvailability.OFFLINE -> "Client is offline"
@@ -148,10 +167,6 @@ object UnifiedBatchLifecycle {
         !source.inventoryComplete -> "Transfer list is incomplete; refresh the full inventory first"
         source.observedAtEpochMillis == null -> "Transfer list has no verified observation; refresh first"
         adapter == null -> "This client does not support Start/Stop here"
-        source.transfers.none { it.key == target.key } -> "Not in this client's current list"
-        source.transfers.first { it.key == target.key }.started != target.started ->
-            "Selected state has changed; review the current list before acting"
-        target.started == null -> "Current state is unknown; refresh first"
         else -> null
     }
 }

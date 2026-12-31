@@ -60,7 +60,7 @@ class Aria2ListLifecycleInteropTest {
                     io.github.gamesbyian.chunks.model.EnvironmentId("a".repeat(64)), job.infoHash),
                 name, name, null, null, !start, null, null, null)
             return typedLifecycleAdapter("a".repeat(64), listOf(row), ProtocolOperationReceipts.owner,
-                { read.operations(it) }) { true }.setStarted(job.infoHash, start)
+                { read.operations(it) }) { true }.setStarted(row.key, start)
         }
         assertEquals(LifecycleReply.VERIFIED, step(true))
         assertEquals(LifecycleReply.VERIFIED, step(false))
