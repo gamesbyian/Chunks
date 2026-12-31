@@ -1,11 +1,15 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
 import android.content.SharedPreferences
 import java.io.IOException
 import java.util.WeakHashMap
 
 /** Exact string records that control the route or trust of a remote connection. */
-internal class ClientConnectionRecords(private val prefs: SharedPreferences) {
+internal class ClientConnectionRecords(context: Context, file: String) {
+    private val app = context.applicationContext
+    private val prefs by lazy { app.getSharedPreferences(file, Context.MODE_PRIVATE) }
+
     fun read(key: String): String? = synchronized(lock) {
         if (unconfirmed[prefs]?.contains(key) == true) throw IOException("Connection setting could not be confirmed")
         stored(key)
@@ -13,16 +17,17 @@ internal class ClientConnectionRecords(private val prefs: SharedPreferences) {
 
     /** Android may expose the new in-memory value even when persistence failed. */
     fun write(key: String, value: String?): Boolean = synchronized(lock) {
+        val preferences = try { prefs } catch (_: RuntimeException) { return@synchronized false }
         val confirmed = try {
-            val edit = prefs.edit()
+            val edit = preferences.edit()
             if (value == null) edit.remove(key) else edit.putString(key, value)
             edit.commit() && stored(key) == value
         } catch (_: Exception) { false }
         if (confirmed) {
-            val pending = unconfirmed[prefs]
+            val pending = unconfirmed[preferences]
             pending?.remove(key)
-            if (pending?.isEmpty() == true) unconfirmed.remove(prefs)
-        } else unconfirmed.getOrPut(prefs) { mutableSetOf() }.add(key)
+            if (pending?.isEmpty() == true) unconfirmed.remove(preferences)
+        } else unconfirmed.getOrPut(preferences) { mutableSetOf() }.add(key)
         confirmed
     }
 

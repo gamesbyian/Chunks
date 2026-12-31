@@ -113,7 +113,8 @@ internal data class DownloadSignInEntry(val origin: String, val kind: DownloadSi
  */
 internal class DownloadSignInStore internal constructor(context: Context, private val keys: SealingKeys) :
     DownloadSignInSource, DownloadSignInPort {
-    private val prefs = context.applicationContext.getSharedPreferences("chunks_download_signins_v1", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val prefs by lazy { app.getSharedPreferences("chunks_download_signins_v1", Context.MODE_PRIVATE) }
 
     private fun records(): List<JSONObject> {
         val raw = prefs.getString(K_RECORDS, null) ?: return emptyList()

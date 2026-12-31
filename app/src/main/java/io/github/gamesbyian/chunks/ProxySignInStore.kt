@@ -33,18 +33,17 @@ import kotlinx.coroutines.withContext
 
 /** Sign-ins for proxies, each sealed on this device and readable only for the exact proxy it was saved for. */
 internal class ProxySignInStore internal constructor(context: Context, private val keys: SealingKeys) : ProxySignInSource {
-    private val prefs = context.applicationContext.getSharedPreferences("chunks_proxy_sign_ins_v1", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val prefs by lazy { app.getSharedPreferences("chunks_proxy_sign_ins_v1", Context.MODE_PRIVATE) }
 
     @Synchronized
-    override fun lookup(endpoint: String): ProxySignInLookup {
-        if (!prefs.contains(endpoint)) return ProxySignInLookup.None
-        return runCatching {
-            val parts = String(SealedBlob.open(requireNotNull(keys.decryptionKey()),
-                Base64.decode(requireNotNull(prefs.getString(endpoint, null)), Base64.NO_WRAP)), Charsets.UTF_8).split('\n')
-            require(parts.size == 3 && parts[0] == endpoint)
-            ProxySignInLookup.Saved(requireNotNull(ProxySignIn.of(parts[1], parts[2])))
-        }.getOrDefault(ProxySignInLookup.Unreadable)
-    }
+    override fun lookup(endpoint: String): ProxySignInLookup = runCatching<ProxySignInLookup> {
+        if (!prefs.contains(endpoint)) return@runCatching ProxySignInLookup.None
+        val parts = String(SealedBlob.open(requireNotNull(keys.decryptionKey()),
+            Base64.decode(requireNotNull(prefs.getString(endpoint, null)), Base64.NO_WRAP)), Charsets.UTF_8).split('\n')
+        require(parts.size == 3 && parts[0] == endpoint)
+        ProxySignInLookup.Saved(requireNotNull(ProxySignIn.of(parts[1], parts[2])))
+    }.getOrDefault(ProxySignInLookup.Unreadable)
 
     /** True only after the sign-in reads back exactly. */
     @Synchronized

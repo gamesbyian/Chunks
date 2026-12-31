@@ -48,9 +48,7 @@ import org.json.JSONObject
  * they are stored readable in app-private storage; a damaged record stops its connection instead of being ignored.
  */
 internal class PrivateCertificateStore internal constructor(context: Context) : ClientTrustSource {
-    private val records = ClientConnectionRecords(
-        context.applicationContext.getSharedPreferences("chunks_client_certificates_v1", Context.MODE_PRIVATE)
-    )
+    private val records = ClientConnectionRecords(context, "chunks_client_certificates_v1")
     private class Opened(val record: String, val choice: ClientTrustLookup.Saved)
     private val opened = HashMap<String, Opened>()
     /** The last change of each choice in this process, so a temporary one is told apart from a later choice that reads the same. */
