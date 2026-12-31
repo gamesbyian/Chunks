@@ -78,12 +78,12 @@ internal class MappedPieces private constructor(
 
         companion object {
             fun read(metainfo: ByteArray, hash: String): V1Review? {
-                val preview = TorrentMetainfoReader.preview(metainfo)
+                val plan = TorrentMetainfoReader.v1PieceLayout(metainfo)
+                val preview = plan.preview
                 if (!preview.infoHashV1.equals(hash, ignoreCase = true)) return null
-                val digests = TorrentMetainfoReader.v1PieceHashes(metainfo)
                 val layout = preview.files.ifEmpty { listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
                 return V1Review(preview, MappedPieces(layout, preview.pieceLength, preview.sizeBytes, preview.sizeBytes) {
-                    V1Sum(digests)
+                    V1Sum(plan.digests)
                 })
             }
         }

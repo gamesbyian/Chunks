@@ -387,7 +387,7 @@ class LocalMetainfoReviewTest {
         assertFalse(selectedLayout.rows.first().toString().contains("payload"))
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, compare(imported(payload, 32 * 1024)))
         val changed = Entry.bdecode(sameLayout)
-        val pieceHashes = TorrentMetainfoReader.v1PieceHashes(sameLayout).also { it[0] = it[0].inc() }
+        val pieceHashes = TorrentMetainfoReader.v1PieceLayout(sameLayout).digests.also { it[0] = it[0].inc() }
         requireNotNull(changed.dictionary()["info"]).swig().set("pieces", Vectors.bytes2byte_vector(pieceHashes))
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PAYLOAD, compare(changed.bencode()))
         assertEquals(listOf(hash), engine.completeIdentityInventory())
@@ -597,7 +597,7 @@ class LocalMetainfoReviewTest {
         assertEquals(LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH, observed.result)
         val ticket = requireNotNull(observed.verification)
         assertEquals(32 * 1024, ticket.pieceLength)
-        assertArrayEquals(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.v1PieceHashes(imported), ticket.hashes)
+        assertArrayEquals(io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.v1PieceLayout(imported).digests, ticket.hashes)
         assertTrue(LocalCrossSeedComparison.pieceHashesMatch(bytes, ticket.pieceLength, ticket.hashes))
         assertFalse(LocalCrossSeedComparison.pieceHashesMatch(bytes, 16 * 1024, ticket.hashes))
         val renamed = File(temp.newFolder("different-name"), "other.bin").apply { writeBytes(bytes) }
@@ -629,7 +629,7 @@ class LocalMetainfoReviewTest {
         val definition = TorrentBuilder().path(file).pieceSize(16 * 1024).flags(TorrentBuilder.V1_ONLY)
             .generate().entry().bencode()
         val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(definition)
-        val hashes = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.v1PieceHashes(definition)
+        val hashes = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.v1PieceLayout(definition).digests
         val length = preview.pieceLength.toInt()
         assertTrue(LocalCrossSeedComparison.pieceHashesMatch(bytes, length, hashes))
         for (index in listOf(0, length, bytes.lastIndex)) {
@@ -647,7 +647,7 @@ class LocalMetainfoReviewTest {
         val definition = TorrentBuilder().path(file).pieceSize(256 * 1024).flags(TorrentBuilder.V1_ONLY)
             .generate().entry().bencode()
         val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.preview(definition)
-        val hashes = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.v1PieceHashes(definition)
+        val hashes = io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.v1PieceLayout(definition).digests
         fun sha256(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
             .digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val pinned = sha256(bytes)

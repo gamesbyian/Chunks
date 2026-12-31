@@ -113,8 +113,8 @@ class BrowserSeederExportTest {
         val code = requireNotNull(export.peerCode())
         assertEquals(javaClass.getResource("/browser-peer-code.txt")!!.readText().trim(), code)
         assertArrayEquals(export.bytes, java.util.Base64.getDecoder().decode(code.substringAfter(':')))
-        assertArrayEquals(TorrentMetainfoReader.v1PieceHashes(created.torrent),
-            TorrentMetainfoReader.v1PieceHashes(export.bytes))
+        assertArrayEquals(TorrentMetainfoReader.v1PieceLayout(created.torrent).digests,
+            TorrentMetainfoReader.v1PieceLayout(export.bytes).digests)
         assertTrue(TorrentMetainfoReader.infoOnlyCopy(export.bytes).droppedKeys.isEmpty())
         assertFalse(export.bytes.decodeToString().contains("hidden"))
         assertFalse(export.bytes.decodeToString().contains("mirror.example"))

@@ -150,14 +150,14 @@ internal object LocalRenamedFileCheck {
             }
             if (owner?.identity?.v2 != null) return null
             val definition = port.metainfo(hash) ?: return null
-            val preview = TorrentMetainfoReader.preview(definition)
+            val plan = TorrentMetainfoReader.v1PieceLayout(definition)
+            val preview = plan.preview
             if (preview.infoHashV1 != hash || preview.fileCount !in 1..MAX_LAYOUT_FILES) return null
             val declared = members(preview).withIndex().filterNot { it.value.padding }
             if (original.size != declared.size || original.zip(declared).any { (file, member) ->
                     file.index != member.index || file.path != member.value.path ||
                         file.sizeBytes != member.value.sizeBytes
                 }) return null
-            val digests = TorrentMetainfoReader.v1PieceHashes(definition)
             val paths = roster.associate { it.index to it.path }
             val wanted = roster.filter { it.wanted }.mapTo(HashSet()) { it.index }
             val fresh = port.status(hash)
@@ -166,7 +166,7 @@ internal object LocalRenamedFileCheck {
                 val effective = window.copy(path = paths.getValue(window.index),
                     siblings = window.siblings.map { it.copy(path = paths.getValue(it.index)) })
                 Review(hash, source, effective, preview.files.isNotEmpty(), preview.pieceLength.toInt(),
-                    digests.copyOfRange(window.firstPiece * 20, window.endPiece * 20))
+                    plan.digests.copyOfRange(window.firstPiece * 20, window.endPiece * 20))
             }
         } catch (cancel: CancellationException) {
             throw cancel
