@@ -194,6 +194,9 @@ internal class RemoteAddSessions {
         return session
     }
 
+    /** An Add that this signed-in account already received must be settled before the choices open again. */
+    fun locked(server: Any?, scope: String) = server != null && scope.isNotBlank() && forAccount(scope).alreadyAttempted
+
     fun selectMagnet(authenticatedScope: String) {
         pendingMagnetSelection = true
         if (authenticatedScope.isNotBlank()) forAccount(authenticatedScope)
