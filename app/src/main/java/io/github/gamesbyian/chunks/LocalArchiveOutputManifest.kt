@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.hasWindowsDrivePrefix
 import io.github.gamesbyian.chunks.model.isBidiFormattingControl
 import java.io.InputStream
 import java.security.MessageDigest
@@ -18,7 +19,6 @@ internal object LocalArchiveOutputManifest {
     /** Streamed RAR output; the caller sizes each budget from actual free space. */
     const val MAX_LARGE_OUTPUT_BYTES = 64L * 1024 * 1024 * 1024
     const val MAX_RAR_VOLUMES = 256
-    private val drive = Regex("^[A-Za-z]:")
     private val digestChars = Regex("[0-9a-f]{64}")
     private val decimal = Regex("0|[1-9][0-9]{0,10}")
 
@@ -30,7 +30,7 @@ internal object LocalArchiveOutputManifest {
      * overrides, no broken or private-use characters, and no component that another system reads as a different name.
      */
     fun validPath(path: String): Boolean {
-        if (path.length !in 1..MAX_PATH || drive.containsMatchIn(path) || path.any {
+        if (path.length !in 1..MAX_PATH || path.hasWindowsDrivePrefix() || path.any {
                 it.isISOControl() || it == '\\' || it.isBidiFormattingControl() ||
                     it in '\uE000'..'\uF8FF' }) return false
         for (index in path.indices) {

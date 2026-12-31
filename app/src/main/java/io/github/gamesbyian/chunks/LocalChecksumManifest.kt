@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.hasWindowsDrivePrefix
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -63,7 +64,7 @@ internal object LocalChecksumManifest {
             if (line.isBlank() || (algorithm == LocalChecksumComparison.Algorithm.CRC32 && line.startsWith(';')))
                 continue
             val row = LocalChecksumComparison.namedRow(algorithm, line) ?: return invalid(index)
-            if (!LocalChecksumComparison.safeRelativePath(row.path) || drivePrefix.containsMatchIn(row.path))
+            if (!LocalChecksumComparison.safeRelativePath(row.path) || row.path.hasWindowsDrivePrefix())
                 return invalid(index)
             if (rows.putIfAbsent(row.path, row) != null)
                 return ReviewResult.Refused("Line ${index + 1} repeats a checksum path. Choose a manifest with one row per file.")
@@ -88,7 +89,6 @@ internal object LocalChecksumManifest {
         return Plan(algorithm, rows.map { row -> Entry(row, unique[row.path]) })
     }
 
-    private val drivePrefix = Regex("^[A-Za-z]:")
 
     private fun invalid(index: Int) = ReviewResult.Refused("Line ${index + 1} is not a supported checksum row or comment.")
 }
