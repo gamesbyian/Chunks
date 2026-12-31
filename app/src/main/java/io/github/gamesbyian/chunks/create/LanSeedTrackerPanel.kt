@@ -76,10 +76,10 @@ private fun lanRoute(context: Context): LanRoute? {
 }
 
 private fun seedPort(engine: LocalTorrentEngine, seed: CreateSeedCopy.Outcome.Seeding): Int? {
-    if (LocalEngineHolder.current() !== engine || !engine.registrationCurrent(seed.registration)) return null
-    val row = engine.status(seed.infoHash, readAvailability = false, readTrackers = false) ?: return null
-    if (row.nativeReviewToken != seed.registration.nativeReviewToken || row.identityUnresolved || !row.metadataKnown ||
-        row.stopped || row.progressPpm != 1_000_000 || row.error != null || row.state != LocalTransferState.SEEDING) return null
+    if (LocalEngineHolder.current() !== engine || seed.infoHash != seed.registration.infoHash) return null
+    val row = engine.registeredStatus(seed.registration, readTrackers = false) ?: return null
+    if (row.stopped || row.progressPpm != 1_000_000 || row.error != null || row.state != LocalTransferState.SEEDING)
+        return null
     val transport = engine.transportStatus() ?: return null
     if (!transport.verified || transport.proxied || !transport.effective.acceptTcp) return null
     return engine.listenPortIfBound()

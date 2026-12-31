@@ -255,10 +255,8 @@ internal object CreateSeedCopy {
             if (hash != identity.legacyLocator() || created.nativeReviewToken.isBlank() ||
                 created.verifiedV2Identity != identity.takeIf { it.v2 != null }) return Outcome.Unconfirmed(target)
             if (engine.setRegisteredStarted(created, true).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
-            fun current() = engine.status(hash, readAvailability = false, readTrackers = false)?.takeIf {
-                it.nativeReviewToken == created.nativeReviewToken && it.savePath == created.savePath &&
-                    it.verifiedV2Identity == created.verifiedV2Identity && !it.stopped && it.error == null
-            }
+            fun current() = engine.registeredStatus(created, readTrackers = false)
+                ?.takeIf { !it.stopped && it.error == null }
             val deadline = System.nanoTime() + verifyTimeoutMs * 1_000_000L
             while (true) {
                 val row = current() ?: return Outcome.Unconfirmed(target)
