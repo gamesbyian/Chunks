@@ -18,8 +18,10 @@ internal class WebDavRangedUpload(
     fun suits(size: Long) = supported && size >= FROM
 
     /** Compares the [held] bytes at [path] with the start of [input], which is left just after them. */
-    fun matches(path: List<String>, input: InputStream, held: Long): Boolean =
-        server.digest(place, path, held, current) == digest(input, held)
+    fun matches(path: List<String>, input: InputStream, held: Long): Boolean {
+        val remote = server.digest(place, path, held, current) ?: return false
+        return remote == digest(input, held)
+    }
 
     /**
      * Continues at [held], already compared by [matches], or creates the file when that is null. [proven] says that

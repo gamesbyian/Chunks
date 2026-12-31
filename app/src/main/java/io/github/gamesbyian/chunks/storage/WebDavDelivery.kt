@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.storage
 
 import android.util.Base64
-import android.util.Xml
 import io.github.gamesbyian.chunks.MAX_DAV_STREAM_BYTES
 import io.github.gamesbyian.chunks.MAX_DAV_UPLOAD_BYTES
 import io.github.gamesbyian.chunks.HomeServices
@@ -21,7 +20,6 @@ import java.net.URI
 import java.text.Normalizer
 import java.security.MessageDigest
 import java.util.Locale
-import org.xmlpull.v1.XmlPullParser
 
 /** Exact, temporary credential and collection selection for an independent copy. */
 internal class WebDavPlace private constructor(val collection: URI, val principal: String, internal val authorization: String) : ServerPlace {
@@ -209,61 +207,25 @@ internal class WebDavDelivery(
     }
 
     private fun children(uri: URI, xml: ByteArray, rowLimit: Int): Listing {
-        val parser = Xml.newPullParser().apply {
-            setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
-            setInput(xml.inputStream(), null)
-        }
-        val path = mutableListOf<String>()
-        val property = listOf("multistatus", "response", "propstat")
-        val text = StringBuilder()
-        var href = ""
-        var collection = false
-        var size: Long? = null
-        var pendingCollection = false
-        var pendingSize: Long? = null
-        var ok = false
         var seen = 0
         val rows = ArrayList<Listed>()
-        fun plain(value: String) = Normalizer.normalize(value.trimEnd('/'), Normalizer.Form.NFC)
-        val own = plain(uri.path)
-        while (true) {
-            when (parser.next()) {
-                XmlPullParser.END_DOCUMENT -> break
-                XmlPullParser.START_TAG -> {
-                    path += if (parser.namespace == "DAV:") parser.name else ""
-                    text.clear()
-                    if (path == property.take(2)) { href = ""; collection = false; size = null }
-                    if (path == property) { ok = false; pendingCollection = false; pendingSize = null }
-                    if (path == property + listOf("prop", "resourcetype", "collection")) pendingCollection = true
-                }
-                XmlPullParser.TEXT -> text.append(parser.text.orEmpty())
-                XmlPullParser.END_TAG -> {
-                    if (path == property.take(2) + "href") href = text.toString().trim()
-                    if (path == property + listOf("prop", "getcontentlength"))
-                        pendingSize = text.toString().trim().toLongOrNull()?.takeIf { it >= 0 }
-                    if (path == property + "status") ok = Regex("HTTP/[0-9.]+ 200(?: .*)?").matches(text.toString().trim())
-                    if (path == property && ok) {
-                        collection = collection || pendingCollection
-                        size = size ?: pendingSize
-                    }
-                    if (path == property.take(2)) {
-                        val named = runCatching { uri.resolve(href) }.getOrNull()
-                        val full = named?.path?.trimEnd('/')
-                        if (full != null && plain(full) != own) {
-                            if (++seen > rowLimit) return Listing(rows, rowLimit, true)
-                            val name = full.substringAfterLast('/')
-                            if (plain(full.substringBeforeLast('/')) == own && RemotePaths.safeSegment(name) &&
-                                !named.rawPath.contains("%2f", ignoreCase = true))
-                                rows += Listed(name, collection, size.takeUnless { collection })
-                        }
-                    }
-                    path.removeAt(path.lastIndex)
-                    text.clear()
-                }
+        val own = normalizedPath(uri.path)
+        val complete = WebDavProperties.walk(xml) row@{ properties ->
+            val named = runCatching { uri.resolve(properties.href) }.getOrNull()
+            val full = named?.path?.trimEnd('/')
+            if (full != null && normalizedPath(full) != own) {
+                if (++seen > rowLimit) return@row false
+                val name = full.substringAfterLast('/')
+                if (normalizedPath(full.substringBeforeLast('/')) == own && RemotePaths.safeSegment(name) &&
+                    !named.rawPath.contains("%2f", ignoreCase = true))
+                    rows += Listed(name, properties.collection, properties.size.takeUnless { properties.collection })
             }
+            true
         }
-        return Listing(rows, seen, false)
+        return Listing(rows, seen.coerceAtMost(rowLimit), !complete)
     }
+
+    private fun normalizedPath(value: String) = Normalizer.normalize(value.trimEnd('/'), Normalizer.Form.NFC)
 
     /** True only when this request made the folder. */
     fun makeFolder(place: WebDavPlace, path: List<String>, current: () -> Boolean): Boolean =
@@ -414,53 +376,10 @@ internal class WebDavDelivery(
      * differently (hex case, extra escapes, entities), so the decoded paths are compared.
      */
     private fun described(uri: URI, xml: ByteArray): Described? = runCatching {
-        val parser = Xml.newPullParser().apply {
-            setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
-            setInput(xml.inputStream(), null)
-        }
-        val path = mutableListOf<String>()
-        val property = listOf("multistatus", "response", "propstat")
-        val text = StringBuilder()
-        val hrefs = mutableListOf<String>()
-        var responses = 0
-        var typed = false
-        var collection = false
-        var pendingType = false
-        var pendingCollection = false
-        var pendingSize: Long? = null
-        var size: Long? = null
-        var ok = false
-        while (true) {
-            when (parser.next()) {
-                XmlPullParser.END_DOCUMENT -> break
-                XmlPullParser.START_TAG -> {
-                    path += if (parser.namespace == "DAV:") parser.name else ""
-                    text.clear()
-                    if (path == property.take(2)) responses++
-                    if (path == property) { ok = false; pendingType = false; pendingCollection = false; pendingSize = null }
-                    if (path == property + listOf("prop", "resourcetype")) pendingType = true
-                    if (path == property + listOf("prop", "resourcetype", "collection")) pendingCollection = true
-                }
-                XmlPullParser.TEXT -> text.append(parser.text.orEmpty())
-                XmlPullParser.END_TAG -> {
-                    if (path == property.take(2) + "href") hrefs += text.toString().trim()
-                    if (path == property + "status") ok = Regex("HTTP/[0-9.]+ 200(?: .*)?").matches(text.toString().trim())
-                    if (path == property + listOf("prop", "getcontentlength"))
-                        pendingSize = text.toString().trim().toLongOrNull()?.takeIf { it >= 0 }
-                    if (path == property && ok) {
-                        typed = typed || pendingType
-                        collection = collection || pendingCollection
-                        size = size ?: pendingSize
-                    }
-                    path.removeAt(path.lastIndex)
-                    text.clear()
-                }
-            }
-        }
-        fun plain(value: String) = Normalizer.normalize(value.trimEnd('/'), Normalizer.Form.NFC)
-        val actual = uri.resolve(hrefs.single())
-        if (responses != 1 || !typed || plain(actual.path) != plain(uri.path)) null
-        else if (collection) Described(Entry.FOLDER, null) else Described(Entry.FILE, size)
+        val properties = WebDavProperties.single(xml) ?: return@runCatching null
+        val actual = uri.resolve(properties.href)
+        if (!properties.typed || normalizedPath(actual.path) != normalizedPath(uri.path)) null
+        else if (properties.collection) Described(Entry.FOLDER, null) else Described(Entry.FILE, properties.size)
     }.getOrNull()
 
     // A restored intent can be inspected after a lost PUT response. It still needs a strong
@@ -611,63 +530,9 @@ internal class WebDavDelivery(
         internal fun matchesCollection(uri: URI, xml: ByteArray): Boolean = collectionProperties(uri, xml) != null
 
         internal fun collectionProperties(uri: URI, xml: ByteArray): Quota? = runCatching {
-            val used = "quota-used-bytes"
-            val available = "quota-available-bytes"
-            val values = mutableMapOf<String, Long?>()
-            val pending = mutableMapOf<String, Long?>()
-            fun record(target: MutableMap<String, Long?>, name: String, value: Long?) {
-                target[name] = if (name in target) null else value
-            }
-            val parser = Xml.newPullParser().apply {
-                setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
-                setInput(xml.inputStream(), null)
-            }
-            val path = mutableListOf<String>()
-            val response = listOf("multistatus", "response")
-            val property = response + "propstat"
-            val text = StringBuilder()
-            var href: URI? = null
-            var count = 0
-            var collection = false
-            var collectionProperty = false
-            var propertyOk = false
-            while (true) {
-                when (parser.nextToken()) {
-                    XmlPullParser.END_DOCUMENT -> break
-                    XmlPullParser.DOCDECL, XmlPullParser.ENTITY_REF -> return@runCatching null
-                    XmlPullParser.START_TAG -> {
-                        if (path == property + listOf("prop", used) || path == property + listOf("prop", available))
-                            pending[path.last()] = null
-                        path += if (parser.namespace == "DAV:") parser.name else ""
-                        text.clear()
-                        if (path == response) count++
-                        if (path == property) { pending.clear(); propertyOk = false; collectionProperty = false }
-                        if (path == property + listOf("prop", "resourcetype", "collection")) collectionProperty = true
-                    }
-                    XmlPullParser.TEXT, XmlPullParser.CDSECT -> text.append(parser.text.orEmpty())
-                    XmlPullParser.END_TAG -> {
-                        when (path.toList()) {
-                            response + "href" -> {
-                                if (href != null) return@runCatching null
-                                href = uri.resolve(text.toString().trim())
-                            }
-                            property + "status" -> propertyOk = Regex("HTTP/[0-9.]+ 200(?: .*)?").matches(text.toString().trim())
-                            property + listOf("prop", used), property + listOf("prop", available) -> {
-                                val digits = text.toString().trim()
-                                record(pending, path.last(), digits.takeIf { it.all { c -> c in '0'..'9' } }?.toLongOrNull())
-                            }
-                            property -> if (propertyOk) {
-                                if (collectionProperty) collection = true
-                                pending.forEach { (name, value) -> record(values, name, value) }
-                            }
-                        }
-                        path.removeAt(path.lastIndex)
-                        text.clear()
-                    }
-                }
-            }
-            if (count == 1 && collection && href?.let { matchingCollection(uri, it) } == true)
-                Quota(values[used], values[available]) else null
+            val properties = WebDavProperties.single(xml, strictTokens = true) ?: return@runCatching null
+            if (properties.collection && matchingCollection(uri, uri.resolve(properties.href)))
+                Quota(properties.used, properties.available) else null
         }.getOrNull()
 
         private fun matchingCollection(expected: URI, actual: URI): Boolean =

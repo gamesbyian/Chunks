@@ -41,6 +41,22 @@ class WebDavDeliveryTest {
         org.junit.Assert.assertThrows(java.io.IOException::class.java) { short.completeDigest {} }
     }
 
+    @Test fun aWrongSizedRemotePrefixDoesNotConsumeTheLocalSource() {
+        val transport = object : TorrentLinkTransport {
+            override fun get(uri: URI, addresses: List<InetAddress>, timeoutMs: Int) = error("Unexpected GET")
+            override fun getSignedLarge(uri: URI, addresses: List<InetAddress>, timeoutMs: Int,
+                                        headers: Map<String, String>, current: () -> Boolean): TorrentLinkHop {
+                assertEquals("/collection/partial.bin", uri.rawPath)
+                return hop(200, bytes)
+            }
+        }
+        val remote = WebDavDelivery({ listOf(ip) }, transport)
+        val local = object : java.io.InputStream() {
+            override fun read(): Int = error("The wrong-sized remote prefix cannot be resumed")
+        }
+        assertFalse(WebDavRangedUpload(remote, place) { true }.matches(listOf("partial.bin"), local, bytes.size + 1L))
+    }
+
     @Test fun quotaRequiresExactCollectionAndSuccessfulUnambiguousProperties() {
         fun properties(xml: String, href: String = "/collection/") = WebDavDelivery.collectionProperties(uri,
             collection(href).decodeToString().replace("</d:response>", "$xml</d:response>").encodeToByteArray())
