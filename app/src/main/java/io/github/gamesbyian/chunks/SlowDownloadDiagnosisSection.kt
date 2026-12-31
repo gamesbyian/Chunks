@@ -32,6 +32,7 @@ import java.nio.file.LinkOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -43,7 +44,7 @@ private sealed interface DiagnosisRun {
         val samples: List<SlowDownloadDiagnosis.Sample>
     ) : DiagnosisRun
     /** The diagnosed read and samples; findings are drawn with the free-space reading once it arrives. */
-    data class Done(val detail: UnifiedTransferDetail, val samples: List<SlowDownloadDiagnosis.Sample>) : DiagnosisRun
+    data class Done(val token: Int, val detail: UnifiedTransferDetail, val samples: List<SlowDownloadDiagnosis.Sample>) : DiagnosisRun
     data object Cancelled : DiagnosisRun
     data class TimedOut(val reads: Int) : DiagnosisRun
 }
@@ -78,27 +79,30 @@ internal fun SlowDownloadDiagnosisSection(
     var reported by remember(detail.key, readOwner) { mutableStateOf(SlowDownloadDiagnosis.Reported()) }
     val watching = run as? DiagnosisRun.Watching
 
-    if (readReported != null && nextToken > 0) LaunchedEffect(detail.key, readOwner, nextToken) {
-        reported = SlowDownloadDiagnosis.Reported()
-        reported = try {
-            withContext(Dispatchers.IO) { readReported() }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            SlowDownloadDiagnosis.Reported(asked = true)
-        }
+    val activeToken = when (val state = run) {
+        is DiagnosisRun.Watching -> state.token
+        is DiagnosisRun.Done -> state.token
+        else -> null
     }
-
-    // One free-space reading per started check, on the IO dispatcher (no Compose-time I/O). A remote client is
-    // asked once for its own disk; every other fact comes from the reads Details already receives.
-    if (readFreeSpace != null && nextToken > 0) LaunchedEffect(detail.key, readOwner, nextToken) {
-        freeSpace = null
-        freeSpace = try {
-            withContext(Dispatchers.IO) { readFreeSpace() }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            SlowDownloadDiagnosis.FreeSpace.Unreadable
+    // One request lifetime for both optional reads. A completed watch can still receive its evidence.
+    if (activeToken != null) LaunchedEffect(detail.key, readOwner, activeToken) {
+        if (readReported != null) launch {
+            reported = try {
+                withContext(Dispatchers.IO) { readReported() }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                SlowDownloadDiagnosis.Reported(asked = true)
+            }
+        }
+        if (readFreeSpace != null) launch {
+            freeSpace = try {
+                withContext(Dispatchers.IO) { readFreeSpace() }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                SlowDownloadDiagnosis.FreeSpace.Unreadable
+            }
         }
     }
 
@@ -109,7 +113,7 @@ internal fun SlowDownloadDiagnosisSection(
         val samples = SlowDownloadDiagnosis.watchDetail(current.samples, detail)
         val stateExplainsDelay = sample != null && detail.observation?.let(SlowDownloadDiagnosis::conclusiveNow) == true
         run = if (stateExplainsDelay || SlowDownloadDiagnosis.enoughWatched(samples, current.window)) {
-            DiagnosisRun.Done(detail, samples)
+            DiagnosisRun.Done(current.token, detail, samples)
         } else {
             current.copy(samples = samples)
         }
@@ -148,7 +152,10 @@ internal fun SlowDownloadDiagnosisSection(
                 }
                 is DiagnosisRun.Done -> {
                     val context = if (current) emptyList() else listOf("Results from the last check. ${detail.readState.explanation}")
-                    context + diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace, reported)) +
+                    val findings = remember(state, freeSpace, reported) {
+                        diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace, reported))
+                    }
+                    context + findings +
                         "Tested: read from the client during this check. Inferred: a likely cause. Unknown: unavailable evidence."
                 }
                 DiagnosisRun.Cancelled -> listOf("Check cancelled. Nothing was changed.")
@@ -167,8 +174,10 @@ internal fun SlowDownloadDiagnosisSection(
                     val observation = detail.observation
                     val first = SlowDownloadDiagnosis.sample(detail)
                     val token = ++nextToken
+                    reported = SlowDownloadDiagnosis.Reported()
+                    freeSpace = null
                     run = if (observation != null && first != null && SlowDownloadDiagnosis.conclusiveNow(observation))
-                        DiagnosisRun.Done(detail, listOf(first))
+                        DiagnosisRun.Done(token, detail, listOf(first))
                     else DiagnosisRun.Watching(token, window, listOfNotNull(first))
                 }) { Text(if (run == DiagnosisRun.Idle) "Diagnose" else "Diagnose again") }
                 if (!current) Text("Needs a current read: ${detail.readState.explanation}",
