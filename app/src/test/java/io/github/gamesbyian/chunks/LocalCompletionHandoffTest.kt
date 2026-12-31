@@ -19,6 +19,9 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,6 +91,45 @@ class LocalCompletionHandoffTest {
     @Test fun aWebhookConsumesTheExternalOfferAndKeepsOnlyARedactedReceipt() = exerciseWebhook(false)
 
     @Test fun omittingUtcTimeIsBoundToThePostedAndReconciledBody() = exerciseWebhook(true)
+
+    @Test fun webhookCancellationSettlesTheEvidenceReachedByTheIoWorker() = runBlocking {
+        for (cancelInLookup in listOf(true, false)) {
+            val receipt = finish()
+            var posts = 0
+            val attempt = launch {
+                val owner = checkNotNull(currentCoroutineContext()[Job])
+                val address = java.net.InetAddress.getByAddress(byteArrayOf(8, 8, 4, 4))
+                var reviewed = false
+                val transport = object : TorrentLinkTransport {
+                    override fun get(uri: java.net.URI, addresses: List<java.net.InetAddress>, timeoutMs: Int): TorrentLinkHop =
+                        error("No GET")
+                    override fun postJsonSigned(uri: java.net.URI, addresses: List<java.net.InetAddress>, timeoutMs: Int,
+                        headers: Map<String, String>, body: ByteArray, current: () -> Boolean): TorrentLinkHop {
+                        posts++
+                        return object : TorrentLinkHop {
+                            override val status = 202
+                            override val contentLength = 0L
+                            override fun header(name: String): String? = null
+                            override fun body(): java.io.InputStream = error("No response body")
+                            override fun close() { owner.cancel() }
+                        }
+                    }
+                }
+                val webhook = CompletionWebhook({
+                    if (reviewed && cancelInLookup) owner.cancel()
+                    listOf(address)
+                }, transport)
+                val review = requireNotNull(webhook.review("Receiver", "https://receiver.example/approved"))
+                reviewed = true
+                submitCompletionWebhook(context, receipt, review, "review-key", webhook) { true }
+            }
+            attempt.join()
+            assertTrue(attempt.isCancelled)
+            assertEquals(if (cancelInLookup) 0 else 1, posts)
+            assertEquals(if (cancelInLookup) Outcome.WEBHOOK_BLOCKED else Outcome.WEBHOOK_ACKNOWLEDGED,
+                LocalCompletionHistoryStore(context).read().single().outcome)
+        }
+    }
 
     private fun exerciseWebhook(omitTime: Boolean) = runBlocking {
         val receipt = finish()

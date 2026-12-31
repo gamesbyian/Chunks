@@ -11,7 +11,6 @@ import io.github.gamesbyian.chunks.LocalCompletionWatches.Outcome
 import java.security.MessageDigest
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -63,38 +62,23 @@ internal suspend fun submitCompletionHandoff(
     resolve: () -> List<CompletionRecipient> = { completionRecipients(context) },
     now: () -> Long = System::currentTimeMillis,
     launch: (Intent) -> Unit = { context.startActivity(it) }
-): String {
-    if (!current()) return "Review expired. Nothing sent."
-    val reserved = withContext(Dispatchers.IO) {
-        LocalCompletionNotices.transitionHandoff(context, receipt, Outcome.HANDOFF_UNCERTAIN)
+): String = settleCompletionDelivery(context, receipt, CompletionDelivery.APP, current) { reservation, settle ->
+    val available = withContext(Dispatchers.IO) {
+        target in resolve() && LocalCompletionNotices.readHistory(context)?.contains(reservation) == true
     }
-    if (!reserved) return "Could not reserve this handoff. Nothing sent."
-    val reservation = receipt.copy(outcome = Outcome.HANDOFF_UNCERTAIN)
-    var result = Outcome.HANDOFF_BLOCKED
-    val confirmed: Boolean
-    try {
-        val available = withContext(Dispatchers.IO) {
-            target in resolve() && LocalCompletionNotices.readHistory(context)?.contains(reservation) == true
-        }
-        currentCoroutineContext().ensureActive()
-        if (available && current() && LocalCompletionNotices.activityVisible(context) &&
-            LocalCompletionNotices.reservedHandoff(receipt) && reservation.currentAt(now())) {
-            val intent = textIntent().setComponent(target.component)
-                .putExtra(Intent.EXTRA_TEXT, completionSummary(receipt))
-            result = Outcome.HANDOFF_UNCERTAIN
-            try {
-                launch(intent)
-                result = Outcome.HANDOFF_SUBMITTED
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: RuntimeException) {
-                // Never infer non-delivery after entering Android.
-            }
-        }
-    } finally {
-        confirmed = result == Outcome.HANDOFF_UNCERTAIN || withContext(NonCancellable + Dispatchers.IO) {
-            LocalCompletionNotices.transitionHandoff(context, reservation, result)
+    currentCoroutineContext().ensureActive()
+    if (available && current() && LocalCompletionNotices.activityVisible(context) &&
+        LocalCompletionNotices.reservedHandoff(receipt) && reservation.currentAt(now())) {
+        val intent = textIntent().setComponent(target.component)
+            .putExtra(Intent.EXTRA_TEXT, completionSummary(receipt))
+        settle(Outcome.HANDOFF_UNCERTAIN)
+        try {
+            launch(intent)
+            settle(Outcome.HANDOFF_SUBMITTED)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            // Entering Android makes delivery uncertain until it returns.
         }
     }
-    return if (confirmed) result.description else "Handoff result could not be saved. Do not resend."
 }
