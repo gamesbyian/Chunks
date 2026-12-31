@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks.visual
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -43,6 +43,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.gamesbyian.chunks.PieceCell
+import io.github.gamesbyian.chunks.PieceGrid
 import io.github.gamesbyian.chunks.AppTheme
 import io.github.gamesbyian.chunks.ChunksColors
 import io.github.gamesbyian.chunks.ChunksSlider
@@ -233,10 +235,9 @@ class ChunksSwitchRenderTest {
         assertTrue((0 until 64).map { tiles.shape(it) }.toSet().size > 24)
         assertSame(tiles.shape(4096), tiles.shape(4096))
         rule.setContent {
-            Canvas(Modifier.size(320.dp, 72.dp).background(Color.Black)) {
-                val grid = MouldedShapes.Grid(32, this.size.width, density)
-                val drawn = grid.tiles("cd".repeat(20))
-                repeat(32) { with(drawn) { drawTile(it, grid.at(it), Color.DarkGray, Color.Green to it / 32f, Color.Yellow to 0.1f) } }
+            Box(Modifier.size(320.dp, 72.dp).background(Color.Black)) {
+                val cells = List(32) { PieceCell(it, 160, listOf(Color.Green to it * 5, Color.Yellow to 16)) }
+                PieceGrid("cd".repeat(20), cells, Color.DarkGray)
             }
         }
         rule.onRoot().captureRoboImage("build/chunks-visual/piece-tiles.png")
